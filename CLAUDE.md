@@ -69,7 +69,9 @@ first, so nothing gets duplicated (STYLEGUIDE.md, "No duplicated code").
 ## Definition of done
 
 The project's full check — the global done-rule points here for the exact commands. All
-must pass before any task is "done":
+must pass before any task is "done". Run it with `scripts/check.sh` (`-j N` sets how many
+test groups run at once; default the core count). It runs the four commands below, the
+browser tests when a browser is installed, and pytest in parallel groups:
 
 ```
 uv run pytest

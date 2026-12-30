@@ -34,7 +34,7 @@ from pathlib import Path
 
 from chief import safebin
 from chief.tools.nofollow import real_path
-from chief.tools.shell.frame import resolve_shell
+from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.walls import linux_args, macos_args
 
 logger = logging.getLogger("chief.tools.shell.sandbox")

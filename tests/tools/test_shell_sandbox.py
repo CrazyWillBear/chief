@@ -26,12 +26,13 @@ from chief.gate_text import hook_denied
 from chief.handover import LOCK
 from chief.home import code_dir
 from chief.hooks.pretool import PreTool, Ruling, Verdict
+from chief.install import update_guard
 from chief.instance_lock import acquire_instance_lock
 from chief.persistence.state_dir import enter_state_dir, state_dir
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.tools import ToolContext, ToolRegistry
-from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.sandbox import (
@@ -867,6 +868,23 @@ async def test_live_shell_cannot_take_chiefs_lock(tmp_path: Path) -> None:
         assert (tmp_path / "took").exists()
         acquire_instance_lock(lock).close()  # it would raise
         lock.write_text("boot")
+        assert (await service.run("t", f"cat {lock}"))["stdout"] == ""
+    finally:
+        await service.aclose()
+
+
+async def test_live_shell_cannot_take_the_updates_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    monkeypatch.setattr("chief.boot.walls.code_dir", lambda: tmp_path)
+    marker = update_guard.marker_path(tmp_path)
+    with update_guard.update_lock(marker, 0):
+        pass  # as the first boot does
+    lock = marker.with_suffix(".lock")
+    lock.write_text("lock")
+    service = _service(tmp_path, blocked=prepare_hidden(tmp_path))
+    try:
         assert (await service.run("t", f"cat {lock}"))["stdout"] == ""
     finally:
         await service.aclose()

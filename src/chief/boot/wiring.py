@@ -249,7 +249,7 @@ def build_adapters(
             owner_db_path=config.imessage_owner_db_path,
             owner_handles=config.imessage_owner_handles,
             state=STATE,
-            tell_owner=partial(dispatcher.keep_notice, "web", "web:main"),
+            tell_owner=partial(dispatcher.post_notice, "web", "web:main"),
             poll_seconds=config.imessage_poll_seconds,
             restart=core.restart,
             # Poll stage, ahead of the FIFO worker: card answers, mid-turn owner texts.

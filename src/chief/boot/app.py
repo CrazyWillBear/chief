@@ -433,6 +433,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         monitor_service=core.monitors,
         cron_service=core.cron,
         restart_request=core.restart.request,
+        outside_turn=core.restart.outside_turn,
         audit=gate.audit,
         skills=skills,
         shell_service=shell_service,

@@ -16,19 +16,19 @@ from chief.handover import JOB_ENVS
 from chief.provider.base import ToolCall
 from chief.tools import NeedsNetwork, ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
-from chief.tools.shell.frame import (
+from chief.tools.shell.host import (
     SHELL_DIED_EXIT_CODE,
     SYNTAX_ERROR_EXIT_CODE,
     TIMEOUT_EXIT_CODE,
-    format_shell_result,
+    ShellHost,
     resolve_shell,
 )
-from chief.tools.shell.host import ShellHost
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.prompt import host_label, shell_prompt_line
 from chief.tools.shell.service import (
     GUARD_REFUSED_EXIT_CODE,
     ShellService,
+    _format_shell_result,
     guarded_runner,
     register_shell_tool,
 )
@@ -51,9 +51,9 @@ def _call(command: str) -> ToolCall:
 
 def test_format_result_marks_what_went_wrong() -> None:
     result = {"stdout": "", "stderr": "boom", "exit_code": 2, "truncated": True}
-    text = format_shell_result(result)
+    text = _format_shell_result(result)
     assert "boom" in text and "exit code 2" in text and "truncated" in text
-    assert format_shell_result({}) == "(no output)"
+    assert _format_shell_result({}) == "(no output)"
 
 
 # ---- resolve_shell -------------------------------------------------------------
@@ -276,14 +276,14 @@ async def test_syntax_check_timeout_lets_the_command_proceed(
 ) -> None:
     # A parse-check process that never returns must not hang the real command forever
     # — it is killed by its own bounded timeout and treated as "no syntax error found".
-    from chief.tools.shell import frame
+    from chief.tools.shell import host
 
     hang_script = tmp_path / "hang_shell.sh"
     hang_script.write_text("#!/bin/sh\nsleep 30\n")
     hang_script.chmod(0o755)
-    monkeypatch.setattr(frame, "_SYNTAX_CHECK_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(host, "_SYNTAX_CHECK_TIMEOUT_SECONDS", 0.2)
 
-    result = await frame._shell_syntax_error((str(hang_script),), "echo hi")
+    result = await host._shell_syntax_error((str(hang_script),), "echo hi")
 
     assert result is None
 

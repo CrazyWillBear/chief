@@ -9,7 +9,7 @@ import pytest
 
 from chief.config import load_config
 from chief.gate_text import pending_text
-from chief.tools.shell.frame import resolve_shell
+from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import WEB, next_reply, web_cockpit, web_send
 from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn

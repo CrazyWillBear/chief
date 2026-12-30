@@ -13,31 +13,44 @@ sends the owner a link instead and waits, bounded, for the address the browser
 ends up on.
 """
 
+import asyncio
 import logging
+import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
+import httpx
 from mcp.client.auth import OAuthClientProvider
 
 from chief.audit import AuditLog
-from chief.mcpclient import oauth_attempt as attempts
-from chief.mcpclient import oauth_login as login
 from chief.mcpclient.config import ServerConfig
-from chief.mcpclient.oauth_flow import LoginFlow, new_provider
+from chief.mcpclient.oauth_flow import LoginFlow, callback_params, new_provider
 from chief.mcpclient.oauth_notice import Notices
 from chief.mcpclient.oauth_types import (
     FLOW_TTL_SECONDS,
     AuthState,
     LoginAttempt,
+    LoginError,
     LoginResult,
     Send,
     ServerAuth,
     Surface,
+    leaf,
 )
 from chief.mcpclient.token_store import FileTokenStorage
 
 logger = logging.getLogger(__name__)
+
+LOGIN_WAIT_SECONDS = 60.0  # how long a /login or a paste waits on the far end
+LINK_SENT = "login link sent to the owner"
+REPLACED = "replaced by a newer login request"
+_UNAVAILABLE = {
+    "connected": "{} is already connected",
+    "connecting": "{} is still connecting; try again in a moment",
+    "disabled": "{} failed to start; check the daemon log, then restart",
+}
 
 
 class OAuthBroker:
@@ -136,7 +149,12 @@ class OAuthBroker:
         Returns:
             The ``/login`` attempt that woke it.
         """
-        return await attempts.next_attempt(self._servers[server])
+        record = self._servers[server]
+        while True:
+            await record.wake.wait()
+            record.wake.clear()
+            if record.attempt is not None and not record.attempt.done.done():
+                return record.attempt
 
     def connected(self, server: str, count: int, attempt: LoginAttempt | None) -> None:
         """Mark ``server`` up, clear its notice and end the logins that got it here.
@@ -150,7 +168,20 @@ class OAuthBroker:
         record.state = "connected"
         record.dropped.clear()
         self._notices.clear(server)
-        if attempts.connected(record, count, attempt):
+        # ``attempt`` is not always ``record.attempt``: a ``start_login`` that gave up
+        # waiting cleared that, and a newer ``/login`` replaced it. End both: the
+        # first so a later network blip is not read as its login breaking, the second
+        # so its owner, who is still waiting, gets the answer.
+        ending = [
+            a for a in (attempt, record.attempt) if a is not None and not a.connected
+        ]
+        record.attempt = None
+        plural = "tool" if count == 1 else "tools"
+        result = LoginResult(True, f"{server} connected ({count} {plural})")
+        for ended in ending:
+            ended.connected = True
+            ended.finish(result)
+        if ending:
             self._audit_best_effort("mcp_auth_complete", server, "connected")
 
     def disconnected(self, server: str) -> None:
@@ -189,8 +220,14 @@ class OAuthBroker:
             exc: Why it failed.
         """
         record = self._servers[attempt.server]
-        reason = attempts.failed(record, attempt, exc)
-        self._audit_best_effort("mcp_auth_fail", attempt.server, reason)
+        error = leaf(exc)
+        reason = str(error) if isinstance(error, LoginError) else repr(error)
+        logger.warning("mcp login for %s failed: %s", attempt.server, reason)
+        attempt.finish(LoginResult(False, f"login failed: {reason}"))
+        if record.attempt is attempt:
+            record.attempt = None
+        kind = type(error).__name__
+        self._audit_best_effort("mcp_auth_fail", attempt.server, kind)
 
     async def logged_out(self, server: str) -> None:
         """Wait for ``logout`` to ask the live connection to end.
@@ -233,9 +270,28 @@ class OAuthBroker:
         record = self._servers.get(server)
         if record is None:
             return _unknown(server)
-        if record.state == "needs_auth":
-            self._audit.record("mcp_auth_start", server=server, reason="requested")
-        return await login.start(record, surface)
+        if record.state != "needs_auth":
+            return _UNAVAILABLE[record.state].format(server)
+        self._audit.record("mcp_auth_start", server=server, reason="requested")
+        if record.attempt is not None:
+            record.attempt.finish(LoginResult(False, f"login failed: {REPLACED}"))
+        record.reject_flow(REPLACED)
+        loop = asyncio.get_running_loop()
+        attempt = LoginAttempt(
+            server, surface, loop.create_future(), loop.create_future()
+        )
+        record.attempt = attempt
+        record.wake.set()
+        outcomes: set[asyncio.Future[Any]] = {attempt.link, attempt.done}
+        await asyncio.wait(
+            outcomes, timeout=LOGIN_WAIT_SECONDS, return_when=asyncio.FIRST_COMPLETED
+        )
+        if attempt.done.done():
+            return attempt.done.result().message
+        if attempt.link.done():
+            return LINK_SENT
+        record.attempt = None  # a link that turns up late goes nowhere
+        return f"error: timed out reaching {server}'s login page; try /login again"
 
     async def complete_login(
         self, callback_url: str, server: str | None = None
@@ -249,9 +305,36 @@ class OAuthBroker:
         Returns:
             Whether the login succeeded, and a message for the owner.
         """
-        records = self._servers.values()
-        clock, ttl = self._clock, self._ttl
-        return await login.complete(records, callback_url, server, clock, ttl)
+        # The link's ``state`` is the only thing that ties an address to a login, so
+        # it is matched in constant time against the open links and nothing else is
+        # believed: an unknown state completes nothing.
+        params = callback_params(callback_url)
+        unknown = LoginResult(
+            False,
+            f"flow expired or not recognized — /login {server or '<server>'} again",
+        )
+        record = _match(self._servers.values(), params.get("state", ""), server)
+        if record is None or record.flow is None or record.attempt is None:
+            return unknown
+        flow, attempt = record.flow, record.attempt
+        record.flow = None  # one answer per link
+        if self._clock() - flow.created_at > self._ttl:
+            flow.future.set_exception(LoginError("the login link expired"))
+            return unknown
+        if "error" in params:
+            flow.future.set_exception(LoginError(f"login denied ({params['error']})"))
+        elif not params.get("code"):
+            flow.future.set_exception(
+                LoginError("the address has no authorization code")
+            )
+        else:
+            flow.future.set_result((params["code"], params["state"]))
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(attempt.done), LOGIN_WAIT_SECONDS
+            )
+        except TimeoutError:
+            return LoginResult(False, f"{flow.server} is taking too long to connect")
 
     async def logout(self, server: str) -> str:
         """Forget ``server``'s login without telling the owner it needs one again.
@@ -265,11 +348,22 @@ class OAuthBroker:
         record = self._servers.get(server)
         if record is None:
             return _unknown(server)
-        result = await login.logout(record, self._storage(record))
-        if result.ok:
-            self._notices.mark(server)
-            self._audit.record("mcp_auth_logout", server=server, reason="requested")
-        return result.message
+        if record.state == "connecting":
+            return _UNAVAILABLE["connecting"].format(server)
+        storage = self._storage(record)
+        await _revoke(storage)
+        # The connection this ends can still refresh on its way out (its goodbye is
+        # sent through the OAuth client); bump first so that refresh cannot write the
+        # login back over the deletion. No await sits between the bump and the delete.
+        record.generation += 1
+        storage.clear()
+        record.reject_flow("logged out")
+        if record.state == "connected":
+            record.state = "needs_auth"  # calls stop at once; the supervisor follows
+            record.dropped.set()
+        self._notices.mark(server)
+        self._audit.record("mcp_auth_logout", server=server, reason="requested")
+        return f"{server} logged out"
 
     def _audit_best_effort(self, kind: str, server: str, reason: str) -> None:
         """Write an audit record, logging instead of raising on OSError."""
@@ -295,3 +389,39 @@ class OAuthBroker:
 
 def _unknown(server: str) -> str:
     return f"error: '{server}' is not an OAuth MCP server"
+
+
+def _match(
+    records: Iterable[ServerAuth], state: str, server: str | None
+) -> ServerAuth | None:
+    if not state:
+        return None
+    for record in records:
+        flow = record.flow
+        if flow is None or server not in (None, record.config.name):
+            continue
+        if secrets.compare_digest(flow.state.encode(), state.encode()):
+            return record
+    return None
+
+
+async def _revoke(storage: FileTokenStorage) -> None:
+    """Ask the server to revoke the tokens (RFC 7009); a failure never blocks."""
+    endpoint, tokens = storage.revocation_endpoint(), await storage.get_tokens()
+    if not endpoint or tokens is None:
+        return
+    info = await storage.get_client_info()
+    hint = "refresh_token" if tokens.refresh_token else "access_token"
+    data = {
+        "token": tokens.refresh_token or tokens.access_token,
+        "token_type_hint": hint,
+        "client_id": (info.client_id if info else None) or "",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.post(endpoint, data=data)
+    except httpx.HTTPError as exc:
+        logger.warning("could not revoke at %s: %s", endpoint, exc)
+        return
+    if response.is_error:
+        logger.warning("revoking at %s answered %s", endpoint, response.status_code)

@@ -960,7 +960,8 @@ start. Prevents two daemons on one instance double-polling `chat.db` and answeri
 Whoever can open the file can lock it, even read-only, and so keep chief from
 starting. So the shell can neither read nor write it (`boot/walls.py`,
 `prepare_hidden`), and boot takes only a regular file with no second name; anything
-else at that path is moved aside, unopened.
+else at that path is moved aside, unopened. The lock an update holds, beside its marker
+in the checkout's git directory, is hidden for the same reason.
 
 `flock` was chosen over a PID file because the OS releases it when the holder
 exits — SIGKILL, crash, or the restart `execv` that replaces the image — so a

@@ -7,6 +7,9 @@ from chief.safebin import exe
 
 RunJxa = Callable[[str, tuple[str, ...]], Awaitable[str]]
 
+#: What the script returns when Messages took the text but never said it was sent.
+TIMED_OUT = "timed out"
+
 SEND_TEXT_SCRIPT = (
     "function run(argv) {\n"
     "  const app = Application('Messages');\n"
@@ -27,7 +30,13 @@ SEND_TEXT_SCRIPT = (
     "  if (target === undefined) {\n"
     "    target = account.participants.byId('iMessage;-;' + argv[0]);\n"
     "  }\n"
-    "  app.send(argv[1], {to: target});\n"
+    "  try {\n"
+    "    app.send(argv[1], {to: target});\n"
+    "  } catch (e) {\n"
+    "    // errAETimeout, two minutes after the request: it may still go out.\n"
+    f"    if (e.errorNumber === -1712) return '{TIMED_OUT}';\n"
+    "    throw e;\n"
+    "  }\n"
     "  return 'sent';\n"
     "}"
 )

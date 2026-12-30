@@ -149,7 +149,9 @@ Until then:
 - texts people send to chief are read when its desktop opens;
 - texts chief sends you are kept (`data/state/imessage_held.json`) and go out then, each
   with the time chief wrote it. One to a handle that is no longer yours is dropped. One
-  that keeps failing is tried for a day, and then shown in the web chat instead;
+  that keeps failing is tried for a day, less and less often, and then shown in the web
+  chat instead. So is one that Messages took but never confirmed: it may be out already,
+  so it is not sent again;
 - texts to anyone else are not kept: the send fails, and chief is told so.
 
 **After a restart**, a power cut or a macOS update:
@@ -357,8 +359,9 @@ minute once that wait should have ended.
   and then does an ordinary restart: turns get 30 seconds to end and send their answer,
   and a longer one is resumed. The restarted process asks launchd, sees the desktop's
   job running, and waits, so the lock is free for that one. The move comes after what a
-  restart would cut for good: an update, or an approved call or scheduled command, for
-  which it waits 10 minutes at most.
+  restart would cut for good: an update, or an approved call or scheduled command. One
+  of those that starts while turns are ending puts the move off, and chief takes new
+  messages meanwhile. After 10 minutes chief moves anyway.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
@@ -411,9 +414,14 @@ taken only from `update.source` (the official repo by default).
 6. `git merge --ff-only <commit>`. A checkout carrying local commits cannot
    fast-forward: nothing moves, the marker goes back to what it was, return 1.
 7. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
-   sync again, put the marker back, return 1.
-8. Note in the marker that the switch is over, and print `updated to vX.Y.Z`.
-   Exit `0` updated or nothing to do, `1` refused or failed.
+   sync again, remove the marker, return 1.
+8. Print `updated to vX.Y.Z`. Exit `0` updated or nothing to do, `1` refused or
+   failed.
+
+From step 3 on it holds a lock beside the marker. A chief that starts meanwhile waits
+for the end, 25 minutes at most, and then loads the new code. An update is refused
+while another one runs, and while the release before it is still on trial or being
+reverted (the boot guard, below).
 
 The daemon runs only a `uv` the shell cannot change (`docs/SECURITY.md`); with
 none, its `update` tool refuses before step 4, and the remedy is to install `uv`
