@@ -166,17 +166,40 @@ first_login() {
     echo "  Full Disk Access, add /bin/bash (press Cmd-Shift-G in the file window to type"
     echo "  it). That counts for every account on this Mac."
   fi
-  say "log in as $CHIEF_USER once, so chief can use the desktop"
+  say "open $CHIEF_USER's desktop, so chief can start"
   echo "  A Screen Sharing window opens to this same Mac. In it:"
-  echo "    1. Log in as $CHIEF_USER, with the password you just chose for it."
-  echo "    2. Skip the setup questions macOS asks a new account."
+  echo "    1. Type $CHIEF_USER's password, tick \"Remember password\" and click Sign In."
+  echo "    2. Choose \"Log in as yourself: $CHIEF_USER\" (not \"Ask for permission\") and"
+  echo "       click Connect."
+  echo "    3. The first time, skip the setup questions macOS asks a new account."
   if [ "$IMESSAGE" = yes ]; then
-    echo "    3. Open Messages and sign in with chief's own Apple ID."
+    echo "    4. The first time, open Messages and sign in with chief's own Apple ID."
   fi
-  echo "  When macOS asks whether bash or uv may do something, allow it."
-  echo "  Chief starts by itself once you are logged in. Keep that login open."
-  open "vnc://$CHIEF_USER@127.0.0.1" \
-    || miss "could not open Screen Sharing: open it and connect to 127.0.0.1"
+  echo "  When macOS asks whether bash or uv may do something, allow it. Chief then starts"
+  echo "  by itself. Close the window, but don't log out in it."
+  echo "  After a restart the window opens when you log in, and only step 2 is left."
+  echo "  More: docs/OPERATIONS.md, \"Chief's desktop, on a Mac\""
+  echo "  https://github.com/Wilcus-Industries/chief/blob/main/docs/OPERATIONS.md"
+  # Loading them opens the window. They load at every login of yours from now on.
+  local domain job
+  domain="gui/$(id -u)"
+  for job in com.chief.relay com.chief.window; do
+    launchctl bootout "$domain/$job" 2>/dev/null || true
+    launchctl bootstrap "$domain" "$HOME/Library/LaunchAgents/$job.plist" || {
+      miss "the window can't open from here: log in to this Mac's desktop as yourself"
+      break
+    }
+  done
+}
+
+# Chief runs inside its own desktop, so its web UI answering proves that desktop is
+# open, and not a view of yours.
+await_desktop() {
+  as_chief await-health --timeout 300 && return
+  miss "chief's desktop isn't open yet, still waiting"
+  echo "  If the window shows your own desktop, close it. To open it again:"
+  echo "    launchctl kickstart gui/$(id -u)/com.chief.window"
+  as_chief await-health --timeout 3300
 }
 
 open_url() {
@@ -193,7 +216,7 @@ if [ "$NO_LAUNCH" = 1 ]; then
   say "skipping launch (--no-launch)"
   echo "  start chief with: chief start (service) or chief run (foreground)"
 else
-  wait_seconds=120
+  wait_for_chief() { as_chief await-health --timeout 120; }
   if [ "$NO_SERVICE" = 1 ]; then
     say "starting the daemon in the background (no service installed)"
     # shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
@@ -202,10 +225,10 @@ else
   elif [ "$DESKTOP" = yes ] \
     && ! sudo launchctl print "gui/$(id -u "$CHIEF_USER")" >/dev/null 2>&1; then
     first_login
-    wait_seconds=3600
+    wait_for_chief() { await_desktop; }
   fi
   say "waiting for the web UI"
-  if as_chief await-health --timeout "$wait_seconds"; then
+  if wait_for_chief; then
     open_url "$(as_chief web-url)"
   else
     miss "the web UI did not come up — check ~$CHIEF_USER/.chief/data/chief.log (or: sudo journalctl -u chief)"

@@ -51,6 +51,12 @@ from chief.install.session import (
     session_plan,
 )
 from chief.install.units import Runner, default_runner
+from chief.install.window import (
+    window_jobs,
+    window_port,
+    window_removal_steps,
+    window_steps,
+)
 from chief.install.wizard_io import WizardIO
 
 #: Runs one step for real, letting sudo talk to the terminal.
@@ -192,7 +198,13 @@ def setup_account(
     )
     if platform == "darwin" and not needs_desktop and recorded is not None:
         # An earlier install may have set it up, for answers that were yes then.
-        session = SessionPlan(desktop_removal_steps(recorded))
+        session = SessionPlan(
+            (
+                *window_removal_steps(home, os.getuid()),
+                *desktop_removal_steps(recorded),
+            )
+        )
+    port = window_port(home, probe) if needs_desktop else None
     old = (*old_service, *old_command_steps(home))
     take_tree = tree_owner(tree)[0] != answers.user
     if take_tree and (closed := _closed_parent(tree)):
@@ -221,7 +233,9 @@ def setup_account(
             answers,
             platform=platform,
             session=session,
-            desktop=desktop is not None,
+            home=home,
+            port=port,
+            auto_login=auto_login,
             old=old,
             replaces=bool(old_service),
             scratch=scratch,
@@ -254,7 +268,9 @@ def _build(
     *,
     platform: str,
     session: SessionPlan,
-    desktop: bool,
+    home: Path,
+    port: int | None,
+    auto_login: bool,
     old: tuple[Step, ...],
     replaces: bool,
     scratch: Path,
@@ -263,7 +279,13 @@ def _build(
     report: Path | None,
     execute: StepRunner,
 ) -> Setup:
-    """Show every step, and on a yes run them and seal the account record."""
+    """Show every step, and on a yes run them and seal the account record.
+
+    ``port`` leads to chief's desktop over Screen Sharing; None when it needs none.
+    """
+    if port is not None:
+        for label, text in window_jobs(plan.user, port).items():
+            (scratch / f"{label}.plist").write_text(text)
     browser, by_hand = (
         browser_steps(platform, scratch) if answers.browser else ((), None)
     )
@@ -275,6 +297,7 @@ def _build(
         *_reach_checks(plan.user, (*answers.read, *answers.write)),
         *browser,
         *session.steps,
+        *(window_steps(scratch, home) if port is not None else ()),
         *old,
     )
     _show((*plan.account, *seal, *rest), io)
@@ -311,12 +334,13 @@ def _build(
     # a second run, or an uninstall, can go by.
     record.write_text(
         f"mode={answers.choice}\nuser={plan.user}\nuid={_uid(plan.user)}\n"
+        + (f"auto_login={'yes' if auto_login else 'no'}\n" if port is not None else "")
     )
     run_steps(seal, io, execute)
     run_steps(rest, io, execute)
     setup = Setup(
         user=plan.user,
-        desktop=desktop,
+        desktop=port is not None,
         imessage=answers.imessage,
         manual=(
             *((by_hand,) if by_hand else ()),

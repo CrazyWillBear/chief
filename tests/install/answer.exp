@@ -7,6 +7,8 @@ set timeout 300
 set desktop [lindex $argv 0]
 set folder [lindex $argv 1]
 set login_password "e2e-login-pass1"
+# macOS logs chief in by itself only when the job asks for that.
+set auto_login [expr {[info exists env(E2E_AUTO_LOGIN)] ? $env(E2E_AUTO_LOGIN) : "n"}]
 spawn -noecho {*}[lrange $argv 2 end]
 expect {
   -ex {[C/e]: }                          { send "c\r"; exp_continue }
@@ -17,7 +19,7 @@ expect {
   -ex {chief may read and write, space-separated (empty = none): } { send "\r"; exp_continue }
   -re {login password \(min \d+ chars\): } { send "$login_password\r"; exp_continue }
   -ex {chief's login password: }         { send "$login_password\r"; exp_continue }
-  -re {Give it to \w+ instead\? \[y/N\]: } { send "y\r"; exp_continue }
+  -re {Should macOS log \w+ in by itself\? \[y/N\]: } { send "$auto_login\r"; exp_continue }
   -ex {confirm: }                        { send "$login_password\r"; exp_continue }
   -ex {run them? [Y/n]: }                { send "y\r"; exp_continue }
   -ex {empty to skip): }                { send "\r"; exp_continue }

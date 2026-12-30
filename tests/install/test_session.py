@@ -8,10 +8,12 @@ import pytest
 
 from chief.install import posture
 from chief.install.account_ask import Answers, ask_auto_login, ask_password
+from chief.install.identity import record_path
 from chief.install.posture import read_posture
 from chief.install.session import (
     Desktop,
     SessionPlan,
+    auto_login_removal,
     auto_login_user,
     desktop_removal_steps,
     disk_encrypted,
@@ -20,7 +22,7 @@ from chief.install.session import (
     session_plan,
 )
 from chief.install.wizard_io import WizardIO
-from tests.install.fakes import FakeRunner
+from tests.install.fakes import FAKE_CHIEF_UID, FakeRunner, write_record
 
 _AUTO_LOGIN = [
     "sudo sh -c umask 077; rm -f /etc/kcpassword; base64 -d > /etc/kcpassword",
@@ -30,7 +32,10 @@ _AUTO_LOGIN = [
 
 
 def _plan(desktop: Desktop | None, password: str | None = None) -> SessionPlan:
-    return session_plan(desktop=desktop, user="chief", owner="alice", password=password)
+    """The plan of an owner who said yes to automatic login."""
+    return session_plan(
+        desktop=desktop, user="chief", owner="alice", password=password, auto_login=True
+    )
 
 
 def _commands(plan: SessionPlan) -> list[str]:
@@ -87,7 +92,8 @@ def test_an_encrypted_mac_lets_chief_unlock_the_disk(encrypted: bool | None) -> 
     # macOS asks for the owner's password itself, and either may fail.
     assert all(s.stdin is None and s.fallback for s in plan.steps[-2:])
     assert "logs chief in by itself" in plan.manual[0]
-    assert "pick chief" in plan.manual[1] and "vnc://127.0.0.1" in plan.manual[1]
+    assert "pick chief" in plan.manual[1]
+    assert "Log in as yourself: chief" in plan.manual[1]
 
 
 def test_what_a_mac_already_has_is_not_set_up_again() -> None:
@@ -108,30 +114,38 @@ def test_the_owner_is_told_what_gets_weaker() -> None:
 
 
 @pytest.mark.parametrize(("typed", "taken"), [("", False), ("n", False), ("y", True)])
-def test_another_accounts_automatic_login_is_only_replaced_on_a_yes(
-    typed: str, taken: bool
+def test_macos_logs_chief_in_by_itself_only_on_a_yes(typed: str, taken: bool) -> None:
+    said: list[str] = []
+    io = WizardIO(prompt=lambda _: typed, say=said.append)
+    for before in (None, "alice", "chief"):
+        said.clear()
+        desktop = Desktop(encrypted=False, auto_login=before)
+        assert ask_auto_login(io, "chief", desktop) is taken
+        # What a no costs comes first.
+        assert "all of chief is off until its desktop is open" in said[0]
+        assert any("logs alice in today" in s for s in said) is (before == "alice")
+    said.clear()
+    assert not ask_auto_login(io, "chief", None) and not said
+
+
+@pytest.mark.parametrize("encrypted", [True, False, None])
+def test_without_automatic_login_the_owner_opens_the_desktop(
+    encrypted: bool | None,
 ) -> None:
-    asked: list[str] = []
-
-    def prompt(question: str) -> str:
-        asked.append(question)
-        return typed
-
-    io = WizardIO(prompt=prompt)
-    theirs = Desktop(encrypted=False, auto_login="alice")
-    assert ask_auto_login(io, "chief", theirs) is taken
-    assert "logs alice in by itself" in asked[0]
-    for free in (None, Desktop(False), Desktop(False, auto_login="chief")):
-        assert ask_auto_login(io, "chief", free)
-    assert len(asked) == 1
-
-
-def test_without_automatic_login_the_owner_opens_the_desktop() -> None:
-    desktop = Desktop(encrypted=False, auto_login="alice", sharing=True)
-    plan = session_plan(desktop=desktop, user="chief", owner="alice", auto_login=False)
+    """And chief gets no right to unlock the disk: the owner does that anyway."""
+    desktop = Desktop(encrypted=encrypted, auto_login="alice", sharing=True)
+    plan = session_plan(desktop=desktop, user="chief", owner="alice")
     assert plan.steps == ()
-    assert "log in as chief" in plan.manual[0]
+    assert "log in to this Mac as yourself" in plan.manual[0]
+    assert "Log in as yourself: chief" in plan.manual[0]
+    assert "two small jobs go in your own login" in plan.weaker[1]
     assert not any("own screen" in line for line in plan.weaker)
+
+
+def test_a_no_ends_the_automatic_login_an_earlier_yes_set_up() -> None:
+    desktop = Desktop(encrypted=False, auto_login="chief", sharing=True)
+    plan = session_plan(desktop=desktop, user="chief", owner="alice")
+    assert plan.steps == (auto_login_removal("chief"),)
 
 
 def test_the_macs_state_is_read_from_its_own_tools() -> None:
@@ -165,7 +179,9 @@ def test_an_account_named_for_automatic_login_needs_its_password_stored() -> Non
 def _password(answers: Answers, desktop: Desktop | None, *typed: str) -> str | None:
     hidden = iter(typed)
     io = WizardIO(prompt_secret=lambda _: next(hidden), say=lambda _: None)
-    return ask_password(io, answers, platform="darwin", desktop=desktop)
+    return ask_password(
+        io, answers, platform="darwin", desktop=desktop, auto_login=True
+    )
 
 
 def test_automatic_login_refuses_a_password_matching_the_apple_id() -> None:
@@ -223,18 +239,32 @@ def test_posture_reads_the_three_facts() -> None:
     assert ["launchctl", "print", "gui/502"] in runner.calls
 
 
-@pytest.mark.parametrize("disk", ["On", "Off"])
-def test_posture_catches_the_silent_auto_login_breakage(disk: str) -> None:
-    """The whole reason the check exists: an OS update clears autoLoginUser,
-    chief never comes back after the next reboot, and nothing says so."""
-    runner = _posture_runner(
-        filevault=f"FileVault is {disk}.\n", auto=None, session=False
-    )
+@pytest.mark.parametrize(
+    ("recorded", "warned"),
+    [("auto_login=yes\n", True), ("auto_login=no\n", False), ("", False)],
+    ids=["asked for", "declined", "an older record"],
+)
+def test_posture_catches_the_silent_auto_login_breakage(
+    recorded: str, warned: bool
+) -> None:
+    """An OS update clears autoLoginUser, and nothing else says so."""
+    record = write_record(record_path("darwin"), "chief", FAKE_CHIEF_UID)
+    with record.open("a") as sealed:
+        sealed.write(recorded)
+    runner = _posture_runner(filevault="FileVault is Off.\n", auto=None, session=True)
     state = read_posture(platform="darwin", user="chief", uid=502, runner=runner)
-    problems = state.problems()
-    assert any("not logged in to its desktop" in p for p in problems)
-    assert any("automatic login is not set to chief" in p for p in problems)
-    assert state.summary() != "ok"
+    assert ("no longer logs chief in by itself" in state.summary()) is warned
+    assert (state.summary() == "ok") is not warned
+
+
+def test_posture_says_how_to_open_a_closed_desktop() -> None:
+    """With no account record too, as on a Mac installed before there was one."""
+    runner = _posture_runner(filevault="FileVault is Off.\n", auto=None, session=False)
+    state = read_posture(platform="darwin", user="chief", uid=502, runner=runner)
+    (problem,) = state.problems()
+    assert "chief is off until it is" in problem
+    assert "log in to this Mac as yourself" in problem
+    assert "from another computer" in problem
 
 
 def test_posture_is_quiet_on_a_healthy_unencrypted_mac() -> None:

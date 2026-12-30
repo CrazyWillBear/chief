@@ -92,8 +92,9 @@ wiping it.
 It asks whether Chief will use a web browser (and installs Chrome if so) and, on a
 Mac, iMessage, which needs an Apple ID of Chief's own. On a Mac either one needs
 Chief logged in to its desktop, so the installer opens a Screen Sharing window and
-walks you through that first login. After a restart the Mac logs Chief in by itself
-(an encrypted one once you unlock its disk), and you switch to your own account.
+walks you through that first login. After a restart Chief stays off until you log in to
+the Mac as yourself: a window to Chief's desktop opens, and you log Chief in with two
+clicks. For a Mac nobody logs in to, macOS can log Chief in by itself instead.
 The installer says what that makes less safe before it changes anything. Details are
 in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
