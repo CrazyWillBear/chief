@@ -78,6 +78,9 @@ def macos_args(
         "(version 1)(allow default)"
         f"(deny file-read-data file-write* file-link file-clone {subpaths})"
         "(deny signal (target others))"
+        # launchd runs a job outside the walls (launchctl submit/bootstrap), as
+        # systemd-run does on Linux; no grant reopens it.
+        "(deny job-creation)"
     )
     # file-link too: a hard link made outside the path would write the same file.
     for i in range(len(read_only)):
@@ -90,10 +93,14 @@ def macos_args(
     for i in range(len(ancestors)):
         profile += f'(deny file-write* (literal (param "A{i}")))'
     # DNS is answered by a system service, so denying sockets isn't enough.
+    # Apple events and LaunchServices opens make another app act (send a text,
+    # run a script, open a window) outside the wall, so they are denied too.
     if not network:
         profile += (
             "(deny network-outbound)"
             '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
+            "(deny appleevent-send)"
+            "(deny lsopen)"
         )
     for i in range(len(sockets)):
         profile += (
