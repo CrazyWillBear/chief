@@ -12,7 +12,13 @@ from chief.adapters.base import OWNER
 from chief.agent.reply_reminder import TALK
 from chief.persistence.store import MessageStore
 from chief.provider.base import SENDER_KEY
-from chief.provider.images import GROUP_KEY, HOOK_KEY, MAIL_ID_KEY
+from chief.provider.images import (
+    GROUP_EARLIER,
+    GROUP_KEY,
+    HOOK_KEY,
+    MAIL_ID_KEY,
+    NOTE_KEY,
+)
 
 
 @dataclass(frozen=True)
@@ -23,8 +29,8 @@ class Activity:
         seen: When output last arrived; None when the thread has none.
         worked: When its last turn began or its last non-talk tool call ran;
             None when it has no turn.
-        typed: Whether the owner gave the latest turn its work (see
-            :func:`typed_by_owner`).
+        typed: Whether the owner's text was the last to give the thread work
+            (see :func:`typed_by_owner`).
         running: Whether a turn is in progress in this process.
         tool: The tool the running turn is in, if any.
     """
@@ -76,34 +82,51 @@ async def read_activity(store: MessageStore, thread_key: str) -> Activity:
             for call in message.get("tool_calls") or []
         ):
             worked = at
-    typed = typed_by_owner(m for _, m in rows[start:])
-    return Activity(seen=seen, worked=worked, typed=typed)
+    return Activity(seen=seen, worked=worked, typed=typed_by_owner(m for _, m in rows))
 
 
-def typed_by_owner(span: Iterable[dict[str, Any]]) -> bool:
-    """Tell whether the owner gave a turn its work, from the turn's messages.
-
-    The turn's span is its opener, the messages that join it, and its closing
-    message, in order. Who last gave it work decides: the owner's own text
-    makes it the owner's, and mail (opening or joining, from anyone, the owner
-    included) makes it not. Notes, unread group posts, approval outcomes,
-    subagent results and resumes give no work, so they change nothing.
+def typed_by_owner(messages: Iterable[dict[str, Any]], typed: bool = False) -> bool:
+    """Fold messages into who last gave the thread its work.
 
     Args:
-        span: The turn's messages, oldest first.
+        messages: Messages, oldest first.
+        typed: The answer before them.
 
     Returns:
         True when the owner's text was the last to give the work.
     """
-    typed = False
-    for message in span:
-        if message.get(HOOK_KEY) or message.get(GROUP_KEY):
-            continue
-        if MAIL_ID_KEY in message:
-            typed = False
-        elif message.get(SENDER_KEY) == OWNER:
-            typed = True
+    for message in messages:
+        given = gives_work(message)
+        if given is not None:
+            typed = given
     return typed
+
+
+def gives_work(message: dict[str, Any]) -> bool | None:
+    """Tell who a message gives the work of its turn to, if it gives any.
+
+    The owner's own text gives it to the owner (True). Mail gives it away
+    (False), a group post that woke its reader included. Nothing else gives
+    work: a note, the group context before a post, hook output, an approval
+    outcome, a subagent's result or a resume (None).
+
+    Args:
+        message: One stored or built message.
+
+    Returns:
+        True for the owner, False for mail, None for nothing.
+    """
+    if (
+        message.get(HOOK_KEY)
+        or message.get(NOTE_KEY)
+        or message.get(GROUP_KEY) == GROUP_EARLIER
+    ):
+        return None
+    if MAIL_ID_KEY in message:
+        return False
+    if message.get(SENDER_KEY) == OWNER:
+        return True
+    return None
 
 
 def is_closing(message: dict[str, Any]) -> bool:

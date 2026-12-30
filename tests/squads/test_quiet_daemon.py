@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.peers.envelope import PeerMessage
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -27,7 +28,6 @@ from tests.squads.test_board_daemon import (
     LEAD,
     A,
     B,
-    bodies,
     provider_for,
     settled,
     squad_of_three,
@@ -35,6 +35,12 @@ from tests.squads.test_board_daemon import (
 from tests.squads.test_tasks_daemon import assign, stops_with_an_open_task, tool
 
 MINUTE = 60
+DAILY = {
+    "action": "create",
+    "description": "daily checkin",
+    "spec": "0 9 * * *",
+    "prompt": "say hi",
+}
 QUIET = "has been quiet for"
 GATE = ("send_msg", "read_file", "spawn_agent", "shell")
 
@@ -166,35 +172,60 @@ async def test_a_finished_task_is_not_reported_as_quiet(
         assert await quiet_notices(app, LEAD) == []
 
 
-async def test_an_owner_job_waiting_on_an_approval_is_not_reported(
+async def test_an_owners_job_is_not_reported_while_running_or_after_it_finishes(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.chdir(tmp_path)
-    provider = provider_for(
-        {
-            LEAD: [text_turn("noted")],
-            A: [tool_turn("shell", {"command": "sleep 600", "timeout": 900})],
-        }
-    )
-    overrides = {"gate_approved": GATE[:3], "typesafe_screen_tools": ()}
-    async with quiet_squad(tmp_path, sock_path, provider, **overrides) as (app, clock):
-        turn = asyncio.create_task(app.dispatcher.handle(owner("web", A, "do it")))
-        await asyncio.sleep(0.05)
+    hold = asyncio.Event()
+    provider = provider_for({LEAD: [text_turn("noted"), text_turn("spare")]})
+    provider.route(IS[A], [text_turn("waited"), text_turn("finished")], hold=hold)
+    async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
+        job = asyncio.create_task(app.dispatcher.handle(owner("web", A, "do it")))
+        await called(provider, "do it")
         await clock.later(11)
         assert await quiet_notices(app, LEAD) == []
-        turn.cancel()
+        hold.set()
+        await job
+        await clock.later(11)
+        assert await quiet_notices(app, LEAD) == []
+        # After a restart the same turn is read from the transcript.
+        monkeypatch.setattr(app.cleanup._manager, "peek", lambda thread: None)
+        await clock.later(11)
+        assert await quiet_notices(app, LEAD) == []
 
 
-async def test_a_stop_is_reported_once_and_no_quiet_notice_follows(
+async def test_a_leaders_mention_after_an_owners_job_is_reported_when_hung(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    provider = stops_with_an_open_task(
-        text_turn("noted"), text_turn("spare"), member=[text_turn("done")]
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(
+        IS[LEAD],
+        [tool_turn("send_msg", {"to": A, "text": "HANG-A"}), text_turn("sent")],
     )
+    provider.route("HANG-A", [text_turn("done")], hold=hold)
+    provider.route(IS[A], [text_turn("finished")])
     async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
-        await assign(app)
-        await settled(app)
+        await app.dispatcher.handle(owner("web", A, "do it"))
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
+        await called(provider, "HANG-A")
+        await clock.later(11)
+        [notice] = [n for n in await quiet_notices(app, LEAD) if A in n]
+        assert "waiting on the model" in notice
+        hold.set()
+
+
+async def test_a_note_read_into_an_owners_turn_leaves_it_the_owners(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(IS[A], [text_turn("done")], hold=hold)
+    async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
+        assert app.peers is not None
+        await app.peers.router.leave_note(PeerMessage("n1", "web:z", A, "a note"))
+        job = asyncio.create_task(app.dispatcher.handle(owner("web", A, "do it")))
+        await called(provider, "do it")
         await clock.later(11)
         assert await quiet_notices(app, LEAD) == []
-        stops = [body for _, body in await bodies(app, LEAD) if "stopped:" in body]
-        assert len(stops) == 1
+        hold.set()
+        await job

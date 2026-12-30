@@ -29,7 +29,7 @@ from typing import Any, Protocol
 
 from chief.agent.timestamps import user_message
 from chief.persistence.models import PeerMessageRow
-from chief.provider.images import MAIL_ID_KEY
+from chief.provider.images import MAIL_ID_KEY, NOTE_KEY
 
 # Delivers an answer the model finished while an injected owner message was
 # already waiting, before the turn continues on that message (see
@@ -59,12 +59,15 @@ def mail_message(row: PeerMessageRow) -> dict[str, Any]:
     Args:
         row: The saved message.
     """
-    return {
+    message = {
         **user_message(
             row.text, row.created_at, sender=row.sender_label, injected=True
         ),
         MAIL_ID_KEY: row.id,
     }
+    if row.wake is False:
+        message[NOTE_KEY] = True
+    return message
 
 
 async def one_each(rows: list[PeerMessageRow]) -> list[dict[str, Any]]:

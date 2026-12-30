@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from chief.agent.activity import Activity, is_closing, read_activity, typed_by_owner
+from chief.agent.activity import Activity, read_activity, typed_by_owner
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
@@ -237,12 +237,11 @@ class Session:
         # The tool the running call is in, for the squad view; None between calls.
         self.current_tool: str | None = None
         # Wall-clock stamps the quiet check reads (#475): when output last arrived,
-        # when work last began (a turn, or a non-talk tool), the messages that have
-        # given the latest turn its work (since the last closing answer), and whether
-        # one is running now.
+        # when work last began (a turn, or a non-talk tool), whether the owner's text
+        # was the last to give work (see typed_by_owner), and whether one is running.
         self._seen_at: float | None = None
         self._worked_at: float | None = None
-        self._span: list[dict[str, Any]] = []
+        self._typed = False
         self._running = False
         self._budget = budget
         self._downgrade_model = downgrade_model
@@ -279,6 +278,7 @@ class Session:
             history: The transcript to go on from; extended in place.
         """
         self._messages = history
+        self._typed = typed_by_owner(history)
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
@@ -619,9 +619,7 @@ class Session:
         is_group: bool | None,
         woken_by: frozenset[str],
     ) -> TurnResult:
-        if self._span and is_closing(self._span[-1]):
-            self._span = []
-        self._span.extend(opening)
+        self._typed = typed_by_owner(opening, self._typed)
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
         if held := await self._stop_text():
@@ -813,7 +811,7 @@ class Session:
         return Activity(
             seen=self._seen_at,
             worked=self._worked_at,
-            typed=typed_by_owner(self._span),
+            typed=self._typed,
             running=self._running,
             tool=self.current_tool,
         )
@@ -1022,7 +1020,7 @@ class Session:
     async def _live_append(self, message: dict[str, Any]) -> None:
         """Persist one turn message the instant the loop produces it."""
         self._stamp()
-        self._span.append(message)
+        self._typed = typed_by_owner((message,), self._typed)
         # ``self._messages`` is extended once, in ``_one_turn``, after the whole
         # turn finishes; this only writes the store early, so a concurrent
         # reader sees real progress mid-turn.
