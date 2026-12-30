@@ -10,6 +10,7 @@ from chief.approvals import Approval
 from chief.gate import AskApproval
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
+from chief.policy import Audience
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -21,6 +22,7 @@ def make_registry(
     primary: tuple[str, str] | None = None,
     tools_factory: ToolsFactory = lambda thread, channel: ToolRegistry(),
     ask: AskApproval | None = None,
+    audience: Audience | None = None,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -29,6 +31,7 @@ def make_registry(
         default_model="default-model",
         system_prompt="s",
         max_concurrent=4,
+        audience=audience,
     )
     registry = ToolRegistry()
     register_session_tools(
@@ -142,6 +145,15 @@ async def test_create_defaults_channel_to_context(
     registry, _ = make_registry(store)
     await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
     assert await store.channel("cli:new") == "cli"
+
+
+async def test_create_records_the_agent_that_made_the_session(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert await manager.made_unasked("cli:new", CTX.thread_key)
+    assert not await manager.made_unasked("cli:new", "cli:someone-else")
 
 
 async def test_create_with_policy_persists_a_normalized_override(
@@ -475,7 +487,7 @@ class _Card:
         self.questions: list[tuple[str, str]] = []
 
     async def __call__(
-        self, context: ToolContext, question: Callable[[int], str]
+        self, context: ToolContext, question: Callable[[int], str], call: str
     ) -> Approval:
         self.questions.append((context.thread_key, question(1)))
         return self.answer

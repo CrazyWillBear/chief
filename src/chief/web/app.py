@@ -1,6 +1,6 @@
 """The web UI's ASGI app: login, chat, sessions, SSE stream, monitor list."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -14,7 +14,7 @@ from starlette.responses import (
 from starlette.routing import Route
 
 from chief.adapters.base import HandleMessage, Inject, SendNow
-from chief.agent.manager import SessionManager
+from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
@@ -28,7 +28,7 @@ from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME
 from chief.web.auth import COOKIE_NAME, Auth
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
-from chief.web.policy_routes import build_policy_routes
+from chief.web.policy_routes import build_policy_routes, readable_override
 from chief.web.send_route import build_send_routes
 from chief.web.status_routes import build_status_routes
 from chief.web.view import render_transcript, tool_call_response
@@ -68,7 +68,7 @@ def build_web_app(
         monitors: Source of the sidebar monitor list.
         store: Backs the session list and per-thread transcript history.
         palette: Yields the current ``/command`` names for input completion.
-        manager: Lists, pins and deletes buffers for the sidebar.
+        manager: Lists, pins, guards and deletes buffers for the sidebar.
         approvals: The broker the gate's cards run on; ``/approve`` resolves
             it directly, so a dashboard and an origin-channel answer race for
             the same pending future (#267).
@@ -111,14 +111,12 @@ def build_web_app(
             row["leader"] = leaders.get(str(row["thread"]))
             # ponytail: one stream_policy query per row; fine at LAN single-owner
             # scale (a handful of threads). Fold into list_sessions if it grows.
-            override = await manager.stream_policy(str(row["thread"]))
+            thread, channel = str(row["thread"]), str(row["channel"])
+            override = await readable_override(store, thread, channel, channel_defaults)
             row["send_guard"] = guard_audience(
-                str(row["channel"]),
-                str(row["thread"]),
-                override,
-                channel_defaults,
-                owner_handles,
+                channel, thread, override, channel_defaults, owner_handles
             )
+            row["verifiable"] = manager.verifiable(channel, thread)
         return JSONResponse(rows)
 
     async def history(request: Request) -> Response:
@@ -150,7 +148,7 @@ def build_web_app(
         if not deletable(thread):
             return PlainTextResponse("this chat can't be deleted", status_code=400)
         try:
-            deleted = await manager.delete(thread)
+            deleted = await manager.delete(thread, actor="owner")
         except DeleteRefusedError as refusal:
             return PlainTextResponse(str(refusal), status_code=409)
         if not deleted:
@@ -167,6 +165,25 @@ def build_web_app(
         # Every open page, not only those watching the thread: it is the sidebar.
         hub.broadcast({"type": "pin", "thread": thread, "pinned": pinned})
         return PlainTextResponse("", status_code=200)
+
+    def flag(
+        name: str, setter: Callable[[str, bool], Awaitable[bool]]
+    ) -> Callable[[Request], Awaitable[Response]]:
+        """A route setting one owner's flag on a chat, refusals as text."""
+
+        async def route(request: Request) -> Response:
+            body = await request.json()
+            thread, value = str(body.get("thread", "")), body.get(name)
+            if not isinstance(value, bool):
+                return PlainTextResponse(f"{name} must be true or false", 400)
+            try:
+                if not await setter(thread, value):
+                    return PlainTextResponse("that chat isn't saved yet", 404)
+            except VerifiedError as refusal:
+                return PlainTextResponse(str(refusal), status_code=409)
+            return PlainTextResponse("", status_code=200)
+
+        return route
 
     async def commands(request: Request) -> Response:
         return JSONResponse(palette())
@@ -199,6 +216,16 @@ def build_web_app(
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/pin", pin, methods=["POST"]),
+                    Route(
+                        "/shield",
+                        flag("shielded", manager.set_shielded),
+                        methods=["POST"],
+                    ),
+                    Route(
+                        "/verify",
+                        flag("verified", manager.set_verified),
+                        methods=["POST"],
+                    ),
                     Route("/history", history),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),

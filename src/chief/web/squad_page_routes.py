@@ -15,6 +15,7 @@ from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.peers.envelope import body_of
+from chief.peers.router import PeerRouter
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
@@ -42,6 +43,7 @@ def build_squad_page_routes(
     stops: SquadStops,
     manager: SessionManager,
     approvals: ApprovalBroker,
+    router: PeerRouter,
 ) -> list[Route]:
     """Build the squad page's read and the changes it makes.
 
@@ -52,6 +54,7 @@ def build_squad_page_routes(
         stops: Stops, resumes and limits each squad's spend.
         manager: Supplies each member's busy state, for its state on the page.
         approvals: Supplies the cards each member has open, for its state.
+        router: Lists the paused pairs and resumes one.
 
     Returns:
         The ``/squads/page`` read, and the ``/squads`` posts that change a squad.
@@ -62,6 +65,7 @@ def build_squad_page_routes(
         spend = await stops.spend(squad)
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
+        inside = {squad.leader, *squad.members}
         return {
             "name": squad.name,
             "leader": squad.leader,
@@ -80,6 +84,9 @@ def build_squad_page_routes(
                     "state": state_of(squad, thread, manager, approvals),
                 }
                 for thread, role in roles(squad)
+            ],
+            "paused": [
+                pair for pair in router.paused_pairs() if inside.issuperset(pair)
             ],
             "tasks": [_task(squad, task, by_number) for task in found],
             "posts": [_post(row) for row in rows],
@@ -132,6 +139,9 @@ def build_squad_page_routes(
     async def resume(body: Body) -> None:
         await stops.resume(text_of(body, "squad"), "")
 
+    async def resume_pair(body: Body) -> str:
+        return await router.resume(text_of(body, "a"), text_of(body, "b"))
+
     return [
         Route("/squads/page", refusing(page), methods=["GET"]),
         Route("/squads/post", answering(post), methods=["POST"]),
@@ -140,6 +150,7 @@ def build_squad_page_routes(
         Route("/squads/limit", answering(limit), methods=["POST"]),
         Route("/squads/stop", answering(stop), methods=["POST"]),
         Route("/squads/resume", answering(resume), methods=["POST"]),
+        Route("/squads/resume-pair", answering(resume_pair), methods=["POST"]),
     ]
 
 

@@ -131,14 +131,11 @@ def build_squads(
         rendered = render(message, "the owner")
         await router.deliver(message, WEB_CHANNEL, rendered, OWNER)
 
-    async def announce(channel: str, thread_key: str, text: str) -> None:
-        # A refused record still reaches the owner live; the notice is not kept.
-        if not await core.dispatcher.post_notice(channel, thread_key, text):
-            await core.dispatcher.send_notice(channel, thread_key, text)
-
     def alert(text: str) -> None:
         channel, thread = primary_target(config)
-        router.wake_later(channel, thread, partial(announce, text=text))
+        router.wake_later(
+            channel, thread, partial(core.dispatcher.keep_notice, text=text)
+        )
 
     if core.ask is None:
         raise ValueError(
@@ -241,7 +238,7 @@ def build_squads(
     register_squad_post_tool(core.registry, board)
 
     core.manager.set_on_wipe(lambda _: changed())
-    core.manager.set_on_create(changed)
+    core.manager.set_on_listing(changed)
     core.manager.set_on_activity(
         lambda key: seen(key, {"type": "activity", "thread": key})
     )
@@ -249,7 +246,9 @@ def build_squads(
     register_squad_task_tool(core.registry, tasks)
     routes = [
         *build_squad_routes(service, model_aliases, approvals, carded_less),
-        *build_squad_page_routes(service, board, tasks, stops, core.manager, approvals),
+        *build_squad_page_routes(
+            service, board, tasks, stops, core.manager, approvals, router
+        ),
     ]
 
     async def tidy(thread_key: str) -> None:

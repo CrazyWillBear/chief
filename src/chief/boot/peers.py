@@ -13,11 +13,14 @@ from chief.audit import AuditLog
 from chief.boot.wiring import Core
 from chief.config import Config
 from chief.daemon import Peers
+from chief.owner import primary_target
 from chief.peers.loopguard import PairCounter
+from chief.peers.pauses import Pauses
 from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
+from chief.squads.text import as_argument, short_name
 from chief.subagents.drive import RunDeps
 from chief.subagents.notices import write_notices
 from chief.subagents.pool import SubagentPool
@@ -52,9 +55,33 @@ def build_peers(
     if core.tools_factory is None:
         raise ValueError("build_peers needs the core's tools_factory")
     counter = PairCounter(config.peers_loop_warn_count, config.peers_loop_window_s)
+
+    async def paused(a: str, b: str) -> None:
+        first, second = (as_argument(short_name(key)) for key in (a, b))
+        text = (
+            f"Paused {short_name(a)} and {short_name(b)}: they kept messaging each "
+            "other for 10 rounds without doing anything else. Their messages are "
+            f"kept. To let them go on: /session resume {first} {second}"
+        )
+        # Saved in the owner's primary thread, as a wake so the pause never waits.
+        channel, thread = primary_target(config)
+        router.wake_later(
+            channel, thread, partial(core.dispatcher.keep_notice, text=text)
+        )
+
+    pauses = Pauses(paused)
+    core.dispatcher.set_on_turn(pauses.record_turn)
+    core.dispatcher.set_on_owner(pauses.owner_spoke)
+    core.manager.set_on_wipe(pauses.forget)
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     router = PeerRouter(
-        core.manager, store, audit, core.dispatcher.wake_mail, counter, audience
+        core.manager,
+        store,
+        audit,
+        core.dispatcher.wake_mail,
+        counter,
+        pauses,
+        audience,
     )
     deps = RunDeps(
         provider=provider,

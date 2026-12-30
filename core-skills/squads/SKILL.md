@@ -125,4 +125,5 @@ worth keeping is committed and landed, delete schedules and monitors aimed at sq
 sessions (`schedule action=list`, `monitor action=list`), then
 `squad action=delete`. It asks the owner on a card, and again before deleting the
 sessions made for the squad. To drop one member, `squad action=remove session=<name>`.
-The shared folder stays, and a worktree with unmerged work is kept.
+The shared folder stays, and a worktree with unmerged work is kept, as is one with files
+git ignores, other than installed dependencies and caches.

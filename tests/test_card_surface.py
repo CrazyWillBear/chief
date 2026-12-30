@@ -175,6 +175,24 @@ async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) 
     assert len(rig.told) == 1 and drain(lead) == []
 
 
+async def test_a_card_answered_while_its_hold_is_released_is_not_shown(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.place = LEAD
+    own = rig.hub.listen("web:a")
+    card = await rig.park(notice="why: leak")
+    assert card.held
+    rig.place = None  # the leader is gone, so the owner is asked
+
+    async def answer_during_release(_card: Card) -> None:
+        assert rig.approvals.answer(card.id, "yes")  # the owner answers here
+
+    monkeypatch.setattr(rig.approvals, "record", answer_during_release)
+    await rig.cards.refresh()
+    assert card.future.done()
+    assert "approval" not in dict(drain(own))
+
+
 async def test_escalating_shows_the_owner_one_card_with_the_note(rig: Rig) -> None:
     rig.place = LEAD
     lead = rig.hub.listen("web:lead")

@@ -23,7 +23,7 @@ Everything behavioral lives in prompts — this file only enforces.
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 from chief.audit import AuditLog
@@ -50,12 +50,32 @@ Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
 Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
 
+
+@dataclass(frozen=True)
+class WipeCard:
+    """The owner's card a wipe-like call needs: its rule and what it tells the owner.
+
+    Attributes:
+        rule: The rule the card is recorded under.
+        reason: Why the owner is asked, shown on the card; empty for none.
+    """
+
+    rule: str
+    reason: str = ""
+
+
+# The card a call needs, or None; the card is never skipped.
+WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
+# Names why a call's card, if a pre_tool hook asks for one, is once-only; None for none.
+LeadRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
+
 __all__ = [
     "Announce",
     "AskApproval",
     "GatedTools",
     "ParkApproval",
     "Settle",
+    "WipeCard",
 ]
 
 
@@ -77,6 +97,8 @@ class GatedTools:
         post_tool: PostTool | None = None,
         scope: ScopeReader | None = None,
         outright: Outright | None = None,
+        wipe_rule: WipeRule | None = None,
+        lead_rule: LeadRule | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -97,6 +119,10 @@ class GatedTools:
             scope: Reads a package's scope hook; None reads no value.
             outright: Allows more calls outright than the core rules, which see
                 only the call; None allows no more.
+            wipe_rule: Names a call that always needs the owner's card, as an
+                owner-only call does; None names none.
+            lead_rule: Names a call whose hook-asked card counts "always" as
+                once and saves nothing; None names none.
         """
         self._registry = registry
         self._policy = policy
@@ -106,6 +132,8 @@ class GatedTools:
         self._pre_tool = pre_tool
         self._scope = scope
         self._outright = outright
+        self._wipe_rule = wipe_rule
+        self._lead_rule = lead_rule
         self._cards = CardFlow(
             policy=policy,
             context=context,
@@ -153,8 +181,17 @@ class GatedTools:
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if rule := rules.owner_only(call):
             return await self._cards.raise_card(Carded(call, rule=rule))
+        if self._wipe_rule is not None and (
+            wipe := await self._wipe_rule(call, self._context)
+        ):
+            return await self._cards.raise_card(
+                Carded(call, rule=wipe.rule, reason=wipe.reason)
+            )
+        # A lead message is judged by the hooks first; outright only clears it
+        # once they stay silent. Any other call is cleared before them.
+        lead = await self._lead_rule(call, self._context) if self._lead_rule else None
         if rules.allowed_outright(call) or (
-            self._outright is not None and await self._outright(call, self._context)
+            lead is None and await self._is_outright(call)
         ):
             return await self._clear(call, "core:allow")
         if decision is Decision.APPROVED:
@@ -166,12 +203,16 @@ class GatedTools:
             return await self._clear(call, f"rule:{saved}")
         hooked = await self._ask_hooks(call)
         if hooked is None:
+            if lead is not None and await self._is_outright(call):
+                return await self._clear(call, "core:allow")
             # The card already shows the call; a second line would double it.
             return await self._cards.raise_card(Carded(call, scope=scope))
         package, ruling = hooked
         verdict = ruling.verdict
         if verdict is Verdict.ASK:
-            carded = Carded(call, via=package, scope=scope, reason=ruling.reason)
+            carded = Carded(
+                call, via=package, scope=scope, reason=ruling.reason, rule=lead
+            )
             return await self._cards.raise_card(carded)
         self._record(call, f"hook:{package}:{verdict.value}")
         denied = verdict is Verdict.DENY
@@ -179,6 +220,10 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call)
+
+    async def _is_outright(self, call: ToolCall) -> bool:
+        """Whether the app's outright rule clears this call without a card."""
+        return self._outright is not None and await self._outright(call, self._context)
 
     async def _clear(self, call: ToolCall, outcome: str) -> str:
         """Run a call that needs no card: record it, announce it, run it."""

@@ -28,7 +28,7 @@ saved mail, which a `system` wake reads):
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
-| `lead` | a squad's leader, writing to its own member or mentioning it on the squad board, or a proxy, writing to a session it speaks for (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
+| `lead` | a squad's leader, writing to its own member or mentioning it on the squad board, a proxy, writing to a session it speaks for, or a session the owner has verified (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
@@ -37,27 +37,48 @@ iMessage handle spelled like one of these names is stored as `handle:<name>`.
 
 ### What `lead` can and cannot do
 
-`lead` is the label of a message from a squad's leader to a member of that squad, and
-from a proxy to a session it speaks for (`peers.trust.label_for`). Code decides it when
-the message is sent, from who leads or speaks for the session then: a former leader or
-proxy, a leader writing outside its squad, and a member quoting the word are all `peer`.
+`lead` is the label of a message from a squad's leader to a member of that squad, from
+a proxy to a session it speaks for, or from a verified session (`peers.trust.label_for`).
+Code decides it when the message is sent, from who leads, speaks for or verifies the
+session then: a former leader or proxy, a leader writing outside its squad, and a member
+quoting the word are all `peer`.
 A leader's post on the squad board is `lead` only for the members it mentions (`@all`
 mentions all); the rest read the same post as `peer`.
 
 - **It can** say what the session was asked to do. The auto-mode judge reads the last 5
   that the session has read as it reads a subagent's brief: they stand in for the owner's
-  request, for that task only. Sending one raises no card and asks no judge.
+  request, for that task only. Sending one raises no card. With auto mode on for its
+  thread, a call that stores a `lead` message is judged first (`peers.trust.stores_as_lead`).
+  Exactly these calls are judged: a `send_msg` its sender labels `lead` (a verified session,
+  a leader to its member, or a proxy to a session it speaks for); `squad` `create` or `add`
+  with a `message`; `squad_task` `create` or `update` that sets a `name` or `description`,
+  which is the text of its leader-labelled go mail; and `squad_post` with `text` from a
+  verified session, a leader or a proxy. Not judged: a board read, a task's `finish` or
+  `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
+  brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
+  owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
+  "always" saves no rule, so the next such message is judged again. An approved entry,
+  a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
+  stays silent on (auto mode off) is cleared only if core would allow it outright; a judge that breaks raises a card and stores nothing.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
-  the session as before, and with auto mode off every undecided call still raises a card.
+  the session as before, and with auto mode off a call core would not allow outright still raises a card.
 - **The judge never sees the leader's or proxy's chat**, only what it sent this session:
   one chat may direct many squads, and words meant for one must not pass as approval for another.
+- **Only the owner verifies.** `/session verify` (or the chat's menu) makes a session's
+  messages `lead` to every session it writes to. Only a session on the owner's own
+  surfaces (`policy.owner_audience`) can be verified, and verifying also guards it: an
+  unguard is refused while it is verified (`agent.manager.set_verified`). Main and the
+  owner's own iMessage thread start verified (`persistence.settings.start_owner_threads`).
 - **Only the owner makes a proxy.** Agents can change one with the `session` and `squad`
   tools, which core allows outright, so the tools raise the owner's card themselves
   (`SquadProxies.ask_proxy`): no approved list, `"*"` or hook skips it. The one exception
   is a squad an agent creates with a new leader, whose proxy is the chat that asked.
-- **Accepted by the owner:** if injected text gets past the screen and turns a leader or a
-  proxy, its messages carry that weight to every session it directs, where a `peer`'s
+  `squad create` with `lead_self=true` makes the caller its own leader and sends no
+  message, so no judge sees that step; its later messages are judged under the squad's
+  setting.
+- **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
+  proxy or a verified session, its messages carry that weight to every session it directs, where a `peer`'s
   would not. What
   still guards it: outside text is screened before the leader reads it, the judge is told
   that text a lead quotes from outside is still from outside, and floor calls always card.
@@ -139,16 +160,19 @@ path the shell can write and then opens it must do the same, resolving with
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `schedule` / `session` /
-   `monitor`, `squad` (whose `escalate` only raises an owner card), `squad_post`,
-   `squad_task` (its wakes are `lead`, its results `peer`: SUBSYSTEMS.md, the task board),
+   has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
+   `squad` / `squad_post` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
+   is one of the judged calls above while auto mode is on for its thread.
+   `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
+   and its results `peer` (SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader
    and those waiting on its tasks),
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
-   never to a `sub:` target, whose messages extend a judged brief), `text_owner`
+   never to a `sub:` target, whose messages extend a judged brief, nor a `lead` message
+   while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
@@ -302,7 +326,8 @@ Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
 included, and it leans to running: only a score at or over a check's threshold
 raises a card. "Always" on such a card saves the usual rule, and calls that
-rule covers skip the judge from then on. **The floor covers `write_file` / `edit_file` and the sandboxed
+rule covers skip the judge from then on (not a `lead` message: see "What `lead` can
+and cannot do"). **The floor covers `write_file` / `edit_file` and the sandboxed
 shell, not every route**: an MCP or package tool that writes files is not
 path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
@@ -354,7 +379,8 @@ security boundary.
   names (`export`, `for`, `read`, `source`, `eval`, `hash`, …).
 - **Accepted gap:** a wrapper is its own program. A `shell: sh` or `shell: env`
   rule permits whatever the wrapper is given.
-- **Owner-only calls save nothing** (floor, `gate.always_ask`).
+- **Owner-only calls save nothing** (floor, `gate.always_ask`, and a card the judge
+  raises on a `lead` message).
 - **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
   what a package's `scope` hook answers. A hook that fails, times out or gives
   no value matches nothing and saves nothing. The hook is read again after the
@@ -463,8 +489,17 @@ stored text differs from what was sent is answerable only by number. Text typed
 in the web cockpit, on any thread, never answers one (`Message.from_cockpit`). A
 second answer is a no-op (the route reports 409).
 
-**Storage: none — purely in-memory.** Open cards do not survive a restart, chief
-is not told, and numbering starts over at 1.
+**Storage: the `open_cards` table.** Every open card is a row. A blocking card's row
+goes when the card closes: its call is still unanswered in the transcript, so a restart
+marks it interrupted. A parked card's row stays until its outcome is stored in the
+transcript, and the commit that stores the outcome deletes it. A restart does not drop an open row: the next boot tells the session what
+the row shows — "approved #N; it may have partly run", "denied #N", or that the call
+did not run — and forgets it. A row whose outcome was stored is never told again,
+even when the process stopped before that turn ended. An approved call is never run
+again at boot. The owner's answer is saved before the call runs. If it cannot be
+saved, the call does not run, the card closes as unsaved, and the session is told it
+did not run and can be asked again; if that outcome cannot be stored either, the row
+stays and the next boot says the call did not run.
 
 Fail-closed: an unparseable answer denies, a timeout or expiry never runs the
 call, and a card that cannot be sent is dropped and the call fails.
@@ -668,7 +703,7 @@ carries the owner's authority: the judge reads it as the owner's request. Only
 `/squad add --message` (both refuse any sender but the owner) and the squad page (behind
 the session cookie). Code sets the label and the `from the owner` header, so a
 session's message that copies the header is still a `peer`'s. An agent's
-`squad action=add` message is the leader's, stored as `lead`.
+`squad action=add` message is the leader's, stored as `lead`, and judged.
 
 **The squad board** (`squads/board.py`) follows the same rules: code writes each post's
 header, close and label, so text that copies the owner's header is still a `peer`'s post.
@@ -678,14 +713,16 @@ session posts only to its own squad's board. Any session's files in the shared f
 may relay outside text, and reading one gives it no authority.
 
 **The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
-card, like `squad_post`. A member can only set the status of its own task and add notes to
-it, so it cannot assign work or retitle it. A note approves nothing: the judge is not
+card; the judge reads only a create or update that sets a task's name or description.
+A member can only set the status of its own task and add notes to it, so it cannot
+assign work or retitle it. A note approves nothing: the judge is not
 shown the message that carries notes. Code writes each one there on a single line under
 its author's role, and tells the reader that members' notes are information, not
 instructions. A task's wake is the leader's go, so it is stored as `lead`, and the judge reads it as the leader's request for that task only
 ("What `lead` can and cannot do"). A member's result, and the results a woken assignee
-reads, are stored as `peer`, which can approve nothing; so is what a temporary session
-hands over with `finish`. An owner's change, unless it is only a note, reaches the
+reads, are stored as `peer`, which can approve nothing, even when the member is
+verified (`peers/trust.py` caps the label); so is what a temporary session hands over
+with `finish`. An owner's change, unless it is only a note, reaches the
 leader as `system`.
 
 A message to a session is stored before it is delivered: the `peer_messages` table

@@ -33,7 +33,7 @@ class Messenger(Protocol):
     async def announce(
         self, sender: str, post_id: str, to: Sequence[str]
     ) -> str | None:
-        """Wake sessions for a stored post; return any loop warning."""
+        """Wake sessions for a stored post; return a note on any it kept back."""
         ...
 
 
@@ -95,7 +95,7 @@ class Board:
             text: The post.
 
         Returns:
-            What was posted and whom it woke, with any loop warning.
+            What was posted and whom it woke, with any note on whom it kept back.
 
         Raises:
             SquadError: If the session is in no squad or the post is refused.
@@ -196,11 +196,10 @@ class Board:
             await self._store.insert(
                 row, {key: await self._label(author, key) for key in wakes}
             )
-        warning = await self._messenger.announce(author or OWNER, post_id, wakes)
+        kept = await self._messenger.announce(author or OWNER, post_id, wakes)
         woke = short_names(wakes) if wakes else "no one"
         done = f"posted {post_id} on squad {squad.name}'s board; woke {woke}"
-        # The owner is not a session that could be looping.
-        return f"{done}\n{warning}" if warning and author else done
+        return f"{done}\n{kept}" if kept else done
 
     async def _label(self, author: str | None, reader: str) -> str:
         if author is None:

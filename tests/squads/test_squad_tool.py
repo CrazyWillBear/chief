@@ -211,6 +211,21 @@ async def test_a_leader_recruits_two_members_and_each_runs_its_first_message(
         assert {m for m, _ in runs_of(provider, "Your role: member")} == {"test-model"}
 
 
+async def test_a_helper_a_leader_adds_is_one_the_leader_made(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("noted")])
+    add = {"action": "add", "name": "site", "session": "d", "message": "D-GO"}
+    provider.route("LEAD-GO", [tool_turn("squad", add), text_turn("recruited")])
+    provider.route("D-GO", [text_turn("d here")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO recruit"))
+        await ticks.wait("web:d")
+        assert await app.store.made_unasked("web:d", "web:lead")
+
+
 async def test_a_recruit_runs_on_the_model_and_effort_it_was_given(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -376,6 +391,33 @@ async def test_delete_takes_the_squad_then_only_approved_made_sessions(
         assert await state(app) == expected
         assert ("web:made" in await threads(app)) is made_left
         assert {"web:lead", "web:a"} <= await threads(app)
+
+
+async def test_a_squads_delete_asks_about_and_takes_no_guarded_session(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "DELETE-GO",
+        [tool_turn("squad", {"action": "delete", "name": "site"}), text_turn("asked")],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        for name in ("gone", "safe"):  # sessions made for the squad
+            await on_web(app, f"/squad add site {name}")
+        await on_web(app, "/session guard safe")
+        pending = turn(app, "web:lead", "DELETE-GO")
+        first = await next_card(app, "web:lead")
+        answer(app, "web:lead", f"yes {first}")
+        second = await next_card(app, "web:lead", after=first)
+        asked = str(open_card(app, "web:lead", second).question)
+        assert "web:gone" in asked and "web:safe" not in asked
+        # The yes covers what the card named, whatever changed while it was open.
+        await on_web(app, "/session unguard safe")
+        answer(app, "web:lead", f"yes {second}")
+        await pending
+        assert {"web:gone", "web:safe"} & await threads(app) == {"web:safe"}
+        [reply] = await results(app, "web:lead")
+        assert "skipped 1 guarded: safe" in reply
 
 
 async def test_the_leaders_own_made_session_is_never_deleted_by_its_own_delete(

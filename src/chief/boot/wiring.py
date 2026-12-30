@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
-from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.routing import Route
 
 from chief.adapters.imessage import IMessageAdapter
@@ -24,7 +23,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
 from chief.approval_tools import CardOutcomes
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, CardLedger
 from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
 from chief.bus import EventBus
@@ -40,23 +39,15 @@ from chief.gate_store import APPROVED_NAME, load_approved
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
-from chief.install.update_guard import on_trial
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.build import photo_stash
 from chief.monitors.service import MonitorService
-from chief.persistence.db import (
-    SessionFactory,
-    init_schema,
-    make_engine,
-    make_session_factory,
-)
-from chief.persistence.state_dir import enter_state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
-from chief.restart.inflight import INFLIGHT_FILE, InflightLog
+from chief.restart.inflight import InflightLog
 from chief.skills import SkillsPoller
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
@@ -115,26 +106,6 @@ class Adapters:
     web_server: WebServer | None
 
 
-async def build_persistence(
-    config: Config,
-) -> tuple[AsyncEngine, SessionFactory, MessageStore]:
-    """Build the durable layer: engine, schema, session factory, store.
-
-    An older release's database and in-flight record are moved into the state
-    dir first, so build this before anything that opens either.
-
-    Args:
-        config: Supplies the database path.
-
-    Returns:
-        The engine, session factory and message store.
-    """
-    engine = make_engine(enter_state_dir(config.db_path, (INFLIGHT_FILE,)))
-    await init_schema(engine, on_trial=on_trial())
-    factory = make_session_factory(engine)
-    return engine, factory, MessageStore(factory)
-
-
 def build_compactor(config: Config, provider: Provider) -> Compactor:
     """Build context compaction, sized to each thread's current model window.
 
@@ -181,6 +152,7 @@ def build_gate(
     config: Config,
     rules: CoreRules | None = None,
     config_path: Path = Path("config.yaml"),
+    ledger: CardLedger | None = None,
 ) -> Gate:
     """Build the audit log, gate policy, always-allow persister, and broker.
 
@@ -188,6 +160,8 @@ def build_gate(
         config: Supplies the gate lists, tool scopes and the data directory.
         rules: Core's own rules for this box; None allows and floors nothing.
         config_path: Where an "always" rule is written, into ``gate.approved``.
+        ledger: Where open cards are recorded across a restart; None keeps them in
+            memory.
 
     Returns:
         The gate layer.
@@ -214,7 +188,7 @@ def build_gate(
                 exc_info=True,
             )
 
-    return Gate(audit, policy, allow_always, ApprovalBroker())
+    return Gate(audit, policy, allow_always, ApprovalBroker(ledger=ledger))
 
 
 def _save_rule(rule: str, path: Path) -> None:

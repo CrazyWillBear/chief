@@ -112,7 +112,7 @@ chief update     # switch to the newest release
 chief stop       # stop the daemon (chief start brings it back)
 chief run        # run in the foreground instead of the service
 chief squad      # squads, as /squad in chat (try: chief squad list --json)
-chief session    # web sessions, as /session in chat (new, list, delete)
+chief session    # web sessions, as /session in chat (new, list, delete, guard, unguard)
 chief wizard     # re-run the first-run wizard
 chief account    # give Chief its own system user (interactive only)
 chief uninstall  # remove service + launcher; --purge-data removes data too

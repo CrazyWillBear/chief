@@ -1,0 +1,42 @@
+"""Boot phase for the database: the engine, its schema and the message store."""
+
+from functools import partial
+
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.config import Config
+from chief.install.update_guard import on_trial
+from chief.owner import owner_thread
+from chief.persistence.db import (
+    SessionFactory,
+    init_schema,
+    make_engine,
+    make_session_factory,
+)
+from chief.persistence.state_dir import enter_state_dir
+from chief.persistence.store import MessageStore
+from chief.restart.inflight import INFLIGHT_FILE
+
+
+async def build_persistence(
+    config: Config,
+) -> tuple[AsyncEngine, SessionFactory, MessageStore]:
+    """Build the durable layer: engine, schema, session factory, store.
+
+    An older release's database and in-flight record are moved into the state
+    dir first, so build this before anything that opens either. The owner's own
+    threads from before guards existed are guarded.
+
+    Args:
+        config: Supplies the database path and the owner's handles.
+
+    Returns:
+        The engine, session factory and message store.
+    """
+    engine = make_engine(enter_state_dir(config.db_path, (INFLIGHT_FILE,)))
+    await init_schema(engine, on_trial=on_trial())
+    factory = make_session_factory(engine)
+    own = partial(owner_thread, owner_handles=config.imessage_owner_handles)
+    store = MessageStore(factory, own)
+    await store.start_owner_threads()
+    return engine, factory, store

@@ -9,10 +9,12 @@ from chief.persistence.membership import leave
 from chief.persistence.models import (
     FinishedSessionRow,
     MessageRow,
+    OpenCardRow,
     PeerMessageRow,
     SessionRow,
 )
-from chief.provider.images import MAIL_ID_KEY
+from chief.provider.base import SENDER_KEY
+from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY
 
 
 class MessageStore(MailStore):
@@ -38,11 +40,14 @@ class MessageStore(MailStore):
         """
         async with self._factory() as db:
             if await db.get(SessionRow, thread_key) is None:
+                owner = self._owner_thread(channel, thread_key) or None
                 db.add(
                     SessionRow(
                         thread_key=thread_key,
                         channel=channel,
                         stream_policy=stream_policy,
+                        shielded=owner,
+                        verified=owner,
                     )
                 )
                 await db.commit()
@@ -68,6 +73,8 @@ class MessageStore(MailStore):
                     SessionRow.thread_key,
                     SessionRow.channel,
                     SessionRow.created_at,
+                    SessionRow.shielded,
+                    SessionRow.verified,
                     func.count(MessageRow.id),
                     func.max(MessageRow.created_at),
                 )
@@ -80,8 +87,12 @@ class MessageStore(MailStore):
                     "channel": channel,
                     "count": count,
                     "last": (last or created).isoformat(),
+                    "shielded": bool(shielded),
+                    "verified": bool(verified),
                 }
-                for thread_key, channel, created, count, last in rows
+                for thread_key, channel, created, shielded, verified, count, last in (
+                    rows
+                )
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions
@@ -118,6 +129,8 @@ class MessageStore(MailStore):
 
         An entry read from the thread's mail or its squad's board marks that
         read in the same commit, so a crash can neither lose it nor deliver it twice.
+        An approval card's outcome forgets the card's open row in that same commit,
+        so a restart never tells the session of a card it has already heard.
 
         Args:
             thread_key: The thread's key.
@@ -126,8 +139,16 @@ class MessageStore(MailStore):
         async with self._factory() as db:
             for message in messages:
                 db.add(MessageRow(thread_key=thread_key, message=message))
+            if any(m.get(SENDER_KEY) == "owner" for m in messages):
+                await db.execute(
+                    update(SessionRow)
+                    .where(SessionRow.thread_key == thread_key)
+                    .values(owner_typed=True)
+                )
             if read := [m[MAIL_ID_KEY] for m in messages if MAIL_ID_KEY in m]:
                 await mark_read(db, thread_key, read)
+            if closed := [m[CARD_ID_KEY] for m in messages if CARD_ID_KEY in m]:
+                await db.execute(delete(OpenCardRow).where(OpenCardRow.id.in_(closed)))
             await db.commit()
 
     async def replace(self, thread_key: str, messages: list[dict[str, Any]]) -> None:
@@ -181,6 +202,11 @@ class MessageStore(MailStore):
                 update(SessionRow)
                 .where(SessionRow.proxy == thread_key)
                 .values(proxy=None)
+            )
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.made_by == thread_key)
+                .values(made_by=None)
             )
             await leave(db, thread_key)
             await db.execute(

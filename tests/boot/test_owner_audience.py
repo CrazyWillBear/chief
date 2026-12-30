@@ -138,6 +138,32 @@ async def test_cron_wake_into_a_stranger_thread_sends_nothing(
         await shutdown(app, streams)
 
 
+async def test_a_guard_notice_is_recorded_on_the_owners_thread(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    config = make_config(tmp_path, sock_path, imessage_owner_handles=(OWNER_HANDLE,))
+    app = await build_app(config, provider=FakeProvider([text_turn("ok")]))
+    await app.store.ensure_session("web:briefs", "web")
+    await app.store.set_shielded("web:briefs", True)
+    await app.cron_service.create(
+        description="brief",
+        spec="@every 0.05",
+        wake_channel="web",
+        wake_thread="web:briefs",
+        prompt="say hi",
+        fresh=True,
+    )
+    await app.start()
+    streams = await asyncio.open_unix_connection(str(config.socket_path))
+    try:
+        notice = "schedule #1 ran without clearing web:briefs: it is guarded."
+        async with asyncio.timeout(5):
+            while notice not in await assistant_texts(app, "web:main"):
+                await asyncio.sleep(0.01)
+    finally:
+        await shutdown(app, streams)
+
+
 async def test_a_bad_settings_file_on_a_quiet_thread_reaches_the_owner_once(
     tmp_path: Path, sock_path: Path
 ) -> None:

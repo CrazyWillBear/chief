@@ -69,7 +69,7 @@ from chief.agent.restart_gate import (
 )
 from chief.agent.session import Session
 from chief.agent.text_owner import only_text_owner
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
 from chief.policy import (
@@ -138,6 +138,8 @@ PREVIEW_CHARS = 120
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
 # Told when a turn stops: its thread, the text it ended with, and whether it failed.
 TurnStopped = Callable[[str, str, bool], Awaitable[None]]
+# Told when a turn completes: its thread and the names of its tool calls.
+TurnRecorded = Callable[[str, tuple[str, ...]], Awaitable[None]]
 
 
 @dataclass(eq=False)
@@ -201,6 +203,7 @@ class Dispatcher:
         self._bus = bus
         self._hub = hub
         self._approvals = approvals
+        self._refusal_notices: set[asyncio.Task[bool]] = set()
         self._strangers = strangers
         self._restart = restart
         self._channel_defaults = channel_defaults or {}
@@ -209,6 +212,8 @@ class Dispatcher:
         self._commands: CommandRunner | None = None
         self._owner_notice: Callable[[str], Awaitable[None]] | None = None
         self._on_stop: TurnStopped | None = None
+        self._on_turn: TurnRecorded | None = None
+        self._on_owner: Callable[[str], None] | None = None
         self._inflight = inflight
         self._queued: list[_Queued] = []
         # Threads the boot is resuming: new messages wait behind the replay.
@@ -237,6 +242,22 @@ class Dispatcher:
             notify: Called with the thread, its final text and whether it failed.
         """
         self._on_stop = notify
+
+    def set_on_turn(self, record: TurnRecorded) -> None:
+        """Attach the hook told when a turn completes, to count peer pauses.
+
+        Args:
+            record: Called with the thread and the names of the turn's tools.
+        """
+        self._on_turn = record
+
+    def set_on_owner(self, note: Callable[[str], None]) -> None:
+        """Attach the hook told when the owner types into a thread.
+
+        Args:
+            note: Called with the thread, for each owner message, injected or not.
+        """
+        self._on_owner = note
 
     def register(self, adapter: Adapter) -> None:
         """Make an adapter reachable for outbound sends on its channel.
@@ -328,11 +349,21 @@ class Dispatcher:
         if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
         # Numbered first: "yes 2" replied to a card must not read as a reason.
-        if self._approvals.resolve(message.thread_key, message.text):
-            return True
-        return bool(message.replying_to) and self._approvals.answer_card(
-            message.thread_key, message.replying_to, message.text
+        answered = self._approvals.resolve(message.thread_key, message.text) or (
+            bool(message.replying_to)
+            and self._approvals.answer_card(
+                message.thread_key, message.replying_to, message.text
+            )
         )
+        for card_id in self._approvals.take_refused():
+            notice = asyncio.create_task(
+                self.post_notice(
+                    message.channel, message.thread_key, refusal_text(card_id)
+                )
+            )
+            self._refusal_notices.add(notice)
+            notice.add_done_callback(self._refusal_notices.discard)
+        return answered
 
     async def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.
@@ -352,7 +383,10 @@ class Dispatcher:
             is a squad member's, or it is a slash command (those always route
             through :meth:`handle`).
         """
-        if message.sender != OWNER or message.text.startswith("/"):
+        if message.sender != OWNER:
+            return False
+        self._owner_typed(message.thread_key)
+        if message.text.startswith("/"):
             return False
         if message.attachments:
             return False  # an injected turn carries text only; queue the photo
@@ -471,6 +505,8 @@ class Dispatcher:
                 iMessage FIFO, at enqueue); otherwise it is recorded here.
         """
         ticket = ticket or self.track(message)
+        if message.sender == OWNER:
+            self._owner_typed(message.thread_key)
         async with RestartAfter(self._restart if fire_restart else None):
             try:
                 await self._route(message, ticket)
@@ -492,6 +528,9 @@ class Dispatcher:
             thread_key: The thread the parked call belongs to.
             pair: The synthetic assistant message and the tool result.
         """
+        # Behind the boot's replays of this thread, as any new message is.
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
         session = await self._manager.get_or_create(thread_key, channel)
         # Recorded like any message the dispatcher holds, so a death before the
         # turn runs still owes it after the reboot (``replay``).
@@ -561,6 +600,17 @@ class Dispatcher:
             await self.adapter(channel).send(thread_key, text)
         except Exception:
             logger.exception("could not send a notice on %s", channel)
+
+    async def keep_notice(self, channel: str, thread_key: str, text: str) -> None:
+        """Post a notice, or send it live alone when the thread refuses it.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to post the notice in.
+            text: The notice's text.
+        """
+        if not await self.post_notice(channel, thread_key, text):
+            await self.send_notice(channel, thread_key, text)
 
     async def wake_mail(self, channel: str, thread_key: str) -> None:
         """Run a turn on a thread's unread mail; do nothing if it has none.
@@ -790,6 +840,7 @@ class Dispatcher:
             message.thread_key, message.channel
         )
         tk = message.thread_key
+        calls: list[str] = []
         # Absolute: ignores the sender, so owner-from-web is quiet here too.
         quiet = not self._audience(message.channel, tk)
         unsent = only_text_owner(message.channel, tk, self._audience)
@@ -824,6 +875,7 @@ class Dispatcher:
                 self.tapped(tk, {"type": "final", "thread": tk, "text": text, **mark})
 
         async def on_tool(call: ToolCall) -> None:
+            calls.append(call.name)
             # Web turns get tool ticks too — the WebAdapter never emits them.
             if frame := tool_frame(policy, tk, name=call.name, call_id=call.id):
                 self.tapped(tk, frame)
@@ -904,6 +956,7 @@ class Dispatcher:
         if not quiet and (speaks or result.from_host):
             await adapter.send(tk, result.text)
         self._turn_end(message, result.text, unsent and not result.from_host)
+        await self._turned(tk, tuple(calls))
         if result.notice and not quiet:
             await adapter.send(tk, result.notice)
         elif result.notice:
@@ -921,6 +974,19 @@ class Dispatcher:
         except Exception:
             # The turn's own reply still goes out; only what its leader hears is lost.
             logger.exception("could not report that %s stopped", thread_key)
+
+    def _owner_typed(self, thread_key: str) -> None:
+        if self._on_owner is not None:
+            self._on_owner(thread_key)
+
+    async def _turned(self, thread_key: str, tools: tuple[str, ...]) -> None:
+        if self._on_turn is None:
+            return
+        try:
+            await self._on_turn(thread_key, tools)
+        except Exception:
+            # The turn already happened; only its peer count is lost.
+            logger.exception("could not count the turn of %s", thread_key)
 
     async def _reply(
         self, adapter: Adapter, message: Message, text: str, quiet: bool

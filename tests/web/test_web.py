@@ -28,7 +28,13 @@ from chief.web.auth import Auth
 from chief.web.view import render_transcript
 from tests.agent.test_loop import echo_registry
 from tests.agent.test_session import noop_delta
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import (
+    FakeProvider,
+    bad_stream_policies,
+    store_stream_policy,
+    text_turn,
+    tool_turn,
+)
 from tests.node_js import needs_node, run_js
 
 HANDLED: list[Message] = []
@@ -1034,6 +1040,44 @@ async def test_policy_post_rejects_an_unknown_results_mode(web: WebParts) -> Non
     )
     assert response.status_code == 400
     assert await store.stream_policy("web:main") is None  # untouched
+
+
+@bad_stream_policies
+async def test_an_unreadable_policy_guards_the_chat_until_the_owner_saves_one(
+    web: WebParts,
+    engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    stranger = "+15551234567"
+    await store.ensure_session(stranger, "imessage")
+    await store.ensure_session("cli:t", "cli")
+    await store_stream_policy(engine, stranger, stored)
+    await store_stream_policy(engine, "cli:t", stored)
+
+    async def guards() -> dict[str, bool]:
+        rows = (await client.get("/sessions")).json()
+        return {row["thread"]: row["send_guard"] for row in rows}
+
+    # The cli chat reaches only the owner, so it never asks, whatever is stored.
+    assert await guards() == {stranger: True, "cli:t": False}
+    assert caplog.text.count(f"stream policy of {stranger}") == 1
+
+    shown = (await client.get("/policy", params={"thread": "cli:t"})).json()
+    guarded = {**COARSE.to_dict(), "send_guard": True}
+    assert shown == {
+        "channel": "cli",
+        "resolved": guarded,
+        "default": COARSE.to_dict(),
+        "override": guarded,  # not None, so the page offers to reset it
+    }
+
+    body = {"thread": stranger, "policy": COARSE.to_dict()}
+    assert (await client.post("/policy", json=body)).status_code == 200
+    assert await store.stream_policy(stranger) == COARSE.to_dict()
+    assert (await guards())[stranger] is False
 
 
 async def test_policy_override_survives_a_fresh_manager_lookup(

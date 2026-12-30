@@ -72,7 +72,13 @@ class SquadAdder:
         if not session:
             raise SquadError("add needs a session")
         need_job(temporary, message)
-        add = partial(self._squads.add, model=model, effort=effort, temporary=temporary)
+        add = partial(
+            self._squads.add,
+            model=model,
+            effort=effort,
+            temporary=temporary,
+            origin=context.thread_key,
+        )
         before = await self._squads.proxies()
         # Each card the owner approves lifts its own check for the next try.
         who, approved = session, None
@@ -111,7 +117,10 @@ class SquadAdder:
                     f"not added: the owner did not approve going past the limit ({exc})"
                 )
                 limit = None
-            if await self._ask(context, question) is Approval.DENY:
+            if (
+                await self._ask(context, question, "add a session to a squad")
+                is Approval.DENY
+            ):
                 return refusal
             approved = squad
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"

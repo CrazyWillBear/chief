@@ -375,6 +375,41 @@ async def test_a_call_too_long_to_show_whole_gets_a_card(tmp_path: Path) -> None
     assert provider.calls == []  # never shown, clipped, to the judge
 
 
+def test_a_call_whose_escaped_text_is_too_long_is_not_judgeable() -> None:
+    # Quotes grow six-fold when escaped; the raw length alone looks fine.
+    quoted = ToolCall(id="1", name="shell", arguments={"command": "'" * 19_900})
+    assert not hooks.judgeable(quoted)
+
+
+def test_a_call_whose_raw_text_is_too_long_is_not_judgeable() -> None:
+    long = ToolCall(id="1", name="shell", arguments={"command": "a" * 20_000})
+    assert not hooks.judgeable(long)
+
+
+def test_a_quote_heavy_call_within_the_escaped_cap_is_judged() -> None:
+    # Escaped, this is about 30,000 characters: short enough for the judge.
+    quoted = ToolCall(id="1", name="shell", arguments={"command": "'" * 5_000})
+    assert hooks.judgeable(quoted)
+
+
+async def test_a_quote_heavy_call_gets_a_card_and_no_judge_call(
+    tmp_path: Path,
+) -> None:
+    registry, provider = wire(tmp_path, [])
+    await command(registry, "auto-mode", "on", "web:z")
+    ((_, judge),) = registry.pre_tool()
+    quoted = ToolCall(id="1", name="shell", arguments={"command": "'" * 19_900})
+    verdict = await judge(quoted, ToolContext("web:z", "web"), Turn([], 0))
+    assert verdict == Ruling(
+        Verdict.ASK, "the call is too long for the risk check to read whole"
+    )
+    assert provider.calls == []
+
+
+def test_an_empty_turn_that_cannot_fit_is_dropped_not_fatal() -> None:
+    assert hooks._fit([], -1) == []
+
+
 def test_an_ordinary_long_file_write_is_judged_whole() -> None:
     content = "x" * 19_000 + " the last line"
     call = ToolCall(

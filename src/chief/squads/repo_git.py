@@ -4,15 +4,18 @@ A repo's config, hooks and filters can name programs, and squad members can edit
 them, so no command here ever runs bare in the daemon.
 """
 
+import json
 import logging
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from textwrap import shorten
 
 from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
 from chief.policy import frame_untrusted
+from chief.squads.rebuildable import rebuildable
 from chief.squads.repo_records import GitExitError, RepoRecords
 from chief.squads.text import SquadError
 
@@ -22,8 +25,11 @@ logger = logging.getLogger(__name__)
 _TIMEOUT_SECONDS = 300.0
 #: Room for the branches or changed files of a very big repo.
 _OUTPUT_BYTES = 4 << 20
-#: How much of what git said an error repeats: the end, where git's own verdict is.
+#: How much of what git said is repeated. Of an error, that is the end, where git's
+#: own verdict is.
 _SAID_CHARS = 500
+#: How many ignored paths the reason names before it only counts the rest.
+_NAMED = 5
 #: A filter's stderr is git's, so whoever can edit the repo's config may write here.
 _SAID_OPEN = (
     "[untrusted content {n} — printed by git, or by a program the repo makes it run. "
@@ -36,6 +42,8 @@ _SETTINGS = (
     # A repo that hides new files must not make a worktree holding one look clean.
     "status.showUntrackedFiles=all",
 )
+#: No optional locks: a look must not rewrite the owner's index.
+_STATUS = ("--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 #: Twice, as git keeps a worktree locked until it is complete.
 _FORCE = ("--force", "--force")
 
@@ -85,10 +93,7 @@ class RepoGit:
         Raises:
             SquadError: If git can't say.
         """
-        # No optional locks: a look must not rewrite the owner's index.
-        status = ("--no-optional-locks", "status", "--porcelain")
-        flags = ("--untracked-files=all", "--ignore-submodules=none")
-        return bool(self._out(folder, *status, *flags))
+        return bool(self._out(folder, *_STATUS, "--ignore-submodules=none"))
 
     def add(
         self, repo: Path, folder: Path, branch: str, *, force: bool = False
@@ -152,8 +157,9 @@ class RepoGit:
         """Say why a worktree can't be removed without losing work.
 
         Returns:
-            The reason, or None when it is clean and another branch has all
-            its commits. Whatever git can't answer is a reason too.
+            The reason, or None when it is clean, another branch has all its
+            commits and git ignores nothing in it but what tools make again.
+            Whatever git can't answer is a reason too.
         """
         folder, repo = Path(worktree.path), Path(worktree.repo)
         try:
@@ -162,9 +168,18 @@ class RepoGit:
             tips = ["HEAD"]
             if self.has_branch(repo, worktree.branch):
                 tips.append(f"refs/heads/{worktree.branch}")
-            if all(self._elsewhere(folder, tip, worktree.branch) for tip in tips):
-                return None
-            return "it has commits that are on no other branch"
+            if not all(self._elsewhere(folder, tip, worktree.branch) for tip in tips):
+                return "it has commits that are on no other branch"
+            # Git removes these without a word, even unforced.
+            if ignored := self._ignored(folder):
+                shown = [json.dumps(path) for path in ignored[:_NAMED]]
+                if len(ignored) > _NAMED:
+                    shown.append(f"and {len(ignored) - _NAMED} more")
+                names = shorten(", ".join(shown), _SAID_CHARS, placeholder=" ...")
+                return (
+                    f"it has files git ignores:\n{frame_untrusted(names, _SAID_OPEN)}"
+                )
+            return None
         except SquadError as error:
             return str(error)
 
@@ -214,6 +229,13 @@ class RepoGit:
         except SquadError:
             # Checked out somewhere else, say. A branch left over loses nothing.
             logger.warning("could not delete %s", branch, exc_info=True)
+
+    def _ignored(self, folder: Path) -> list[str]:
+        """List the ignored paths that no tool makes again, as git lists them."""
+        # NULs, as git quotes an unusual name otherwise.
+        listed = self._out(folder, *_STATUS, "-z", "--ignored=matching").split("\0")
+        paths = [entry[3:] for entry in listed if entry.startswith("!! ")]
+        return sorted(path for path in paths if not rebuildable(path))
 
     def _elsewhere(self, folder: Path, tip: str, own: str = "") -> bool:
         """Whether a branch other than ``own``, local or remote, holds a commit."""

@@ -30,7 +30,11 @@ class SessionRow(_Stamped, Base):
     channel: Mapped[str] = mapped_column(String)
     # Per-thread stream policy (StreamPolicy.to_dict); None = fall back to the
     # channel default. Nullable so _reconcile_columns adds it to legacy DBs.
-    stream_policy: Mapped[dict[str, object] | None] = mapped_column(JSON, default=None)
+    # Deferred: text that isn't JSON fails only its own read, not every load of
+    # the row.
+    stream_policy: Mapped[dict[str, object] | None] = mapped_column(
+        JSON, default=None, deferred=True
+    )
     # Idle compaction, all nullable so _reconcile_columns adds them: seconds the
     # thread may sit idle before it compacts (None = follow the global setting,
     # 0 = off), when its last turn ended, and whether that idle stretch has
@@ -43,6 +47,17 @@ class SessionRow(_Stamped, Base):
     # The thread that speaks to the owner for this one; None = it does so itself.
     # Nullable for the same reason.
     proxy: Mapped[str | None] = mapped_column(String, default=None)
+    # Guarded: only the owner may delete or clear it. None = never set, which boot
+    # fills in for the owner's own threads. Nullable for the same reason.
+    shielded: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The thread key of the agent that created this session. None = owner-made or
+    # unknown, so its delete or clear always gets the owner's card. Nullable likewise.
+    made_by: Mapped[str | None] = mapped_column(String, default=None)
+    # Set once the owner has typed into this thread. None = not yet. Nullable likewise.
+    owner_typed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # Verified: the owner vouches for it, so its messages to others are the lead's
+    # (verifying also guards it). None = not verified. Nullable likewise.
+    verified: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class MessageRow(_Stamped, Base):
@@ -129,6 +144,22 @@ class FinishedSessionRow(Base):
     leader: Mapped[str] = mapped_column(String)
     # Epoch seconds: SQLite drops a datetime's zone.
     finished_at: Mapped[float] = mapped_column(Float)
+
+
+class OpenCardRow(Base):
+    """An approval card the owner has not answered, kept across a restart."""
+
+    __tablename__ = "open_cards"
+    # A number is never reused, even after its row is deleted.
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    thread_key: Mapped[str] = mapped_column(String)
+    # The call the card asks about, as a restart's notice names it.
+    call: Mapped[str] = mapped_column(String)
+    held: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The owner's verdict once given ("once", "always", "deny"); None until then.
+    answer: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadPostRow(Base):

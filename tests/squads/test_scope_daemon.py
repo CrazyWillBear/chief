@@ -20,6 +20,7 @@ from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
 from tests.squads.test_squad_daemon import on_web, squad_of_two
+from tests.squads.test_squad_tool import answer, next_card
 from tests.subagents.test_subagents_async import (
     AGENT_MD,
     SPAWN_PASSES,
@@ -49,12 +50,26 @@ async def squad(
         yield app
 
 
+async def wiped(app: App, thread: str) -> None:
+    """Wait until an approved wipe has emptied a thread's transcript."""
+    async with asyncio.timeout(5):
+        while await app.store.load(thread):
+            await asyncio.sleep(0.01)
+
+
 async def use(
     app: App, provider: FakeProvider, thread: str, tool: str, **args: Any
 ) -> str:
-    """Have a thread's turn, started by a wake, call one tool; its result."""
+    """Have a thread's turn, started by a wake, call one tool; its result.
+
+    A parked card records its result and the turn's last reply after the wake
+    returns, so wait for the turn to finish before the next one takes its script.
+    """
     provider._script[:0] = [tool_turn(tool, args), text_turn("ok")]
     await app.dispatcher.handle(Message("web", "system", thread, "go"))
+    async with asyncio.timeout(5):
+        while (await app.store.load(thread))[-1]["content"] != "ok":
+            await asyncio.sleep(0.01)
     results = [m for m in await app.store.load(thread) if m["role"] == "tool"]
     return str(results[-1]["content"])
 
@@ -243,8 +258,15 @@ async def test_a_member_cannot_wipe_a_squadmate_with_a_fresh_schedule(
         for target in ("web:b", LEADER):
             refused = await schedule("web:a", **fresh, target_session=target)
             assert "error" in refused and LEADER in refused
-        # The leader may, and a member may not then turn it on a squadmate.
-        assert "created" in await schedule(LEADER, **fresh, target_session="web:a")
+        # The leader may, and a member may not then turn it on a squadmate. The
+        # owner approves the leader's fresh schedule on its card: it clears web:a.
+        assert "waiting for owner approval" in await schedule(
+            LEADER, **fresh, target_session="web:a"
+        )
+        answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
+        async with asyncio.timeout(5):
+            while not await app.cron_service.list_enabled():
+                await asyncio.sleep(0.01)
         stored = (await app.cron_service.list_enabled())[-1]
         assert stored.fresh and stored.wake_thread == "web:a"
         refused = await schedule(
@@ -282,9 +304,54 @@ async def test_only_the_leader_wipes_a_squads_sessions(
         assert await app.store.load("web:b") == said
         assert await app.store.load("web:spare") == said
         assert await app.store.channel(LEADER) == "web"
-        assert "error" not in await wipe(LEADER, "web:b")
-        assert await app.store.load("web:b") == []
-        assert "error" not in await wipe("web:other", "web:spare")
+        # Neither wipe is the leader's own, so the owner approves each on its card.
+        # web:other's stays open: answering a card resumes its thread's turn.
+        assert "waiting for owner approval" in await wipe("web:other", "web:spare")
+        assert "waiting for owner approval" in await wipe(LEADER, "web:b")
+        answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
+        await wiped(app, "web:b")
+
+
+@pytest.mark.parametrize("action", ["delete", "clear"])
+async def test_not_even_the_leader_wipes_a_guarded_member(
+    tmp_path: Path, sock_path: Path, action: str
+) -> None:
+    provider = FakeProvider([])
+    async with squad(tmp_path, sock_path, provider) as app:
+
+        async def wipe() -> str:
+            args = {"action": action, "thread_key": "web:b"}
+            return await use(app, provider, LEADER, "session", **args)
+
+        said = [{"role": "user", "content": "keep me"}]
+        await app.store.append("web:b", said)
+        assert await on_web(app, "/session guard b") == "session b is guarded"
+        refused = "error: web:b is guarded; only the owner can remove it."
+        assert await wipe() == refused
+        assert await app.store.load("web:b") == said
+
+        await on_web(app, "/session unguard b")
+        assert "waiting for owner approval" in await wipe()
+        answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
+        await wiped(app, "web:b")
+
+
+async def test_a_guarded_member_gets_an_unguard_as_mail_not_as_a_command(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(f"from session {LEADER}", [text_turn("read")])
+    provider.route("from chief]", [text_turn("noted")])  # the member's stop
+    async with squad(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/session guard b")
+        ticks = Ticks(app)
+        text = "/session unguard b"
+        sent = await use(app, provider, LEADER, "send_msg", to="web:b", text=text)
+        assert "error" not in sent
+        await ticks.wait("web:b")
+        [mail] = await mail_in(app, "web:b")
+        assert text in str(mail["content"])
+        assert await app.store.shielded("web:b")
 
 
 async def test_a_members_subagent_still_reaches_its_parent(

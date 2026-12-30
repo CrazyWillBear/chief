@@ -785,6 +785,20 @@ async def test_carded_call_parks_and_its_result_arrives_as_a_new_turn(
         ]
 
 
+async def test_an_approve_during_a_stop_is_refused_and_the_call_does_not_run(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([tool_turn("schedule", DAILY_CHECKIN), text_turn("asked")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await web_send(client, "remind me daily")
+        await next_reply(frames)
+        app.dispatcher._approvals.begin_stop()  # type: ignore[union-attr]
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 409
+        assert "was not taken" in resp.text
+        assert await app.cron_service.list_enabled() == []
+
+
 async def test_denied_parked_card_delivers_denied_and_reason_via_web(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -40,7 +40,7 @@ def gate(name: str, args: dict[str, Any], **kind: Any) -> Any:
 def scheduled(spec: str, command: str) -> Any:
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Any) -> Approval:
+    async def ask(context: ToolContext, question: Any, call: str) -> Approval:
         asked.append(question(1))
         return Approval.DENY
 

@@ -1,5 +1,6 @@
 """Squad git on a real repo, through the real sandbox."""
 
+import json
 import os
 import shlex
 import shutil
@@ -200,6 +201,77 @@ def test_uncommitted_work_is_kept_even_if_the_repo_hides_new_files(
     with pytest.raises(SquadError):  # git's own check, should one appear later
         boxed.remove(tree)
     assert folder.exists()
+
+
+def ignore(tree: Worktree, *patterns: str) -> Path:
+    """Have git ignore these in every checkout, with nothing to commit."""
+    exclude = Path(tree.repo) / ".git" / "info" / "exclude"
+    exclude.write_text("".join(f"{pattern}\n" for pattern in patterns))
+    return Path(tree.path)
+
+
+def write(folder: Path, *names: str) -> None:
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("x\n")
+
+
+def test_ignored_files_are_kept_and_named_quoted(
+    boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = ignore(tree, "build/", ".env", "*.log", ".venv/")
+    write(folder, "build/deep/out.bin", ".env", "a b/é.log", "a b/2.log", ".venv/x")
+    reason = boxed.keep_reason(tree) or ""
+    assert "git ignores" in reason
+    names = [".env", "a b/2.log", "a b/é.log", "build/"]  # no .venv/
+    assert "\n" + ", ".join(json.dumps(name) for name in names) + "\n" in reason
+
+
+def test_many_ignored_files_are_not_all_named(boxed: RepoGit, tree: Worktree) -> None:
+    write(ignore(tree, "*.log"), *(f"{number:03}.log" for number in range(300)))
+    reason = boxed.keep_reason(tree) or ""
+    assert "004.log" in reason
+    assert "005.log" not in reason
+    assert "and 295 more" in reason
+
+
+def test_a_name_that_only_partly_matches_the_rebuildable_list_counts(
+    boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = ignore(tree, "my.venv-notes/", "node_modules_old/", "x.pyc.bak")
+    write(folder, "my.venv-notes/a", "node_modules_old/b", "x.pyc.bak")
+    reason = boxed.keep_reason(tree) or ""
+    for path in ("my.venv-notes/", "node_modules_old/", "x.pyc.bak"):
+        assert json.dumps(path) in reason
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".venv/bin/python",
+        "web/node_modules/p/index.js",
+        "pkg/__pycache__/m.pyc",
+        ".DS_Store",
+        "x.pyc",
+        "my pkg/é.pyc",
+    ],
+)
+def test_ignored_files_that_can_be_rebuilt_do_not_count(
+    boxed: RepoGit, tree: Worktree, name: str
+) -> None:
+    patterns = (".venv/", "node_modules/", "__pycache__/", ".DS_Store", "*.pyc")
+    write(ignore(tree, *patterns), name)
+    assert boxed.keep_reason(tree) is None
+
+
+def test_a_rebuildable_folder_that_ignores_itself_does_not_count(
+    boxed: RepoGit, tree: Worktree
+) -> None:
+    # uv and pytest write such a .gitignore, and git then lists what is inside.
+    folder = Path(tree.path)
+    write(folder, ".venv/bin/python", ".venv/pyvenv.cfg")
+    (folder / ".venv" / ".gitignore").write_text("*\n")
+    assert boxed.keep_reason(tree) is None
 
 
 def test_a_missing_folder_is_a_reason_to_keep_the_branch(

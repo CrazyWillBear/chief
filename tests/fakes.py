@@ -12,7 +12,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+import pytest
 import yaml
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Adapter
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
@@ -110,6 +113,21 @@ def disk_settings(thread_key: str) -> dict[str, object]:
     if not path.exists():
         return {}
     return yaml.safe_load(path.read_bytes()) or {}
+
+
+#: Stored stream policies no code can read: a wrong value, a wrong shape, not JSON.
+bad_stream_policies = pytest.mark.parametrize(
+    "stored", ['{"results": "nonsense"}', "[1]", "{not json"]
+)
+
+
+async def store_stream_policy(engine: AsyncEngine, thread_key: str, raw: str) -> None:
+    """Write a thread's stream policy as raw text, past every check."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE sessions SET stream_policy = :raw WHERE thread_key = :key"),
+            {"raw": raw, "key": thread_key},
+        )
 
 
 def text_turn(text: str) -> list[ProviderEvent]:

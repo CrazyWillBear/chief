@@ -6,13 +6,13 @@ const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 /* the thread being dragged: dataTransfer can't be read in dragover */
 let dragged = null;
 
-/* a squad request: a refusal's text is shown, as is what a success has to say, and the
-   chats the server deleted, of those it may have (`gone`), leave the page: a delete
-   that kept a busy one is refused, yet the rest went. The sidebar then reloads, so it
-   shows what stayed. True when it went through */
+/* a squad request: a refusal's text is shown, as is what a success has to say; the
+   chats the server deleted, of those it may have (`gone`), leave the page. The sidebar
+   then reloads, so it shows what stayed. True when it went through */
 async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body, notice);
-  if (reason){ notice(reason, "bad"); gone = await unlisted(gone); }
+  if (reason) notice(reason, "bad");
+  gone = await unlisted(gone);  /* a guarded or busy one stayed */
   gone.forEach((tk) => forgetChat(tk));
   await loadSessions(); return !reason;
 }
@@ -73,22 +73,41 @@ navEl.addEventListener("dragend", () => {
   dragged = null; dragout.hidden = true; lightDrop(null);
 });
 
-/* the row menu: every move a drag makes, so a touch screen can make it too */
+/* the row menu: the guard, and every move a drag makes, so a touch screen can too */
 function openRowMenu(tk, anchor){
   const menu = el("rowmenu"), home = squadOf(state.squads, tk), moves = [];
-  if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
-  else {
-    for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
-    for (const s of state.sessions)
-      if (s.thread !== tk && !s.draft && !squadOf(state.squads, s.thread))
-        moves.push([`Join a new squad led by ${threadTitle(s.thread)}`,
-          {thread: s.thread}]);
+  const done = finishedOf(tk), s = sessionOf(tk) || done;
+  /* a finished chat is only read: it moves nowhere */
+  if (!done) {
+    if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
+    else {
+      for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
+      for (const x of state.sessions)
+        if (x.thread !== tk && !x.draft && !squadOf(state.squads, x.thread))
+          moves.push([`Join a new squad led by ${threadTitle(x.thread)}`,
+            {thread: x.thread}]);
+    }
   }
-  const items = moves.map(([label, to]) => {
+  const item = (label, act) => {
     const b = make("button", "", label); b.type = "button";
-    b.onclick = () => { menu.hidePopover(); doMove(tk, to); };
+    b.onclick = () => { menu.hidePopover(); act(); };
     return b;
-  });
+  };
+  const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
+  /* else nothing is stored for the server to guard; a verified chat stays guarded,
+     so only its unverify is offered, and only a chat on the owner's surfaces verifies */
+  if (s?.last || done) {
+    if (s.verified)
+      items.push(item("Unverify: its messages are no longer the lead's",
+        () => toggleVerify(tk, true)));
+    else {
+      items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
+        : "Guard: only you can delete or clear it", () => toggleShield(tk, s.shielded)));
+      if (s.verifiable)
+        items.push(item("Verify: its messages to others count as yours",
+          () => toggleVerify(tk, false)));
+    }
+  }
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();

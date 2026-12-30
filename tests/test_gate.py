@@ -12,13 +12,28 @@ import pytest
 from chief.adapters.base import Adapter
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
-from chief.approvals import Answer, Approval, ApprovalBroker, Settled
+from chief.approvals import (
+    Answer,
+    Approval,
+    ApprovalBroker,
+    MemoryLedger,
+    Settled,
+)
 from chief.audit import AuditLog
 from chief.card_frame import CallQuestion
 from chief.card_surface import CardSurface
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
-from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate import (
+    AskApproval,
+    GatedTools,
+    LeadRule,
+    Outright,
+    ParkApproval,
+    Settle,
+    WipeCard,
+    WipeRule,
+)
 from chief.gate_cards import Parked
 from chief.gate_held import held_notice, held_text
 from chief.gate_outcomes import (
@@ -107,7 +122,7 @@ def test_never_still_beats_core_approved() -> None:
 
 
 async def _no_blocking_card(
-    context: ToolContext, question: Callable[[int], str]
+    context: ToolContext, question: Callable[[int], str], call: str
 ) -> Approval:
     raise AssertionError("a parking gate never blocks on a card")
 
@@ -126,6 +141,9 @@ def make_gated(
     parks: bool = True,
     rules: CoreRules | None = None,
     approved: set[str] | None = None,
+    wipe_rule: WipeRule | None = None,
+    lead_rule: LeadRule | None = None,
+    outright: Outright | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -161,6 +179,7 @@ def make_gated(
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         questions.append(question(1))
         resolution = answer if isinstance(answer, Settled) else Answer(answer)
@@ -188,8 +207,148 @@ def make_gated(
         announce=announce if announced is not None else None,
         pre_tool=pre_tool,
         post_tool=post_tool,
+        wipe_rule=wipe_rule,
+        lead_rule=lead_rule,
+        outright=outright,
     )
     return gated, questions
+
+
+async def test_a_call_the_wipe_rule_names_is_carded_though_it_is_approved(
+    tmp_path: Path,
+) -> None:
+    async def names_echo(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        return WipeCard("test_wipe") if call.name == "echo" else None
+
+    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_echo)
+    result = await gated.dispatch(
+        ToolCall(id="1", name="echo", arguments={"text": "x"})
+    )
+    assert len(questions) == 1
+    assert result == pending_text(1)
+
+
+async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
+    tmp_path: Path,
+) -> None:
+    async def names_nothing(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        return None
+
+    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_nothing)
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
+    assert questions == []
+
+
+async def test_a_card_its_lead_rule_names_counts_always_once(tmp_path: Path) -> None:
+    seen: list[str] = []
+    promoted: list[str] = []
+
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "gray" else None
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        on_always=promoted.append,
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        lead_rule=judged_lead,
+    )
+    call = ToolCall(id="1", name="gray", arguments={})
+    await gated.dispatch(call)
+    await gated.dispatch(call)
+    assert len(questions) == 2 and ONCE_ONLY_NOTE in questions[0]
+    assert promoted == [] and len(seen) == 2
+
+
+async def test_an_approved_call_runs_without_a_card_whatever_its_lead_rule(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message"
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved={"gray"},
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        lead_rule=judged_lead,
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result == "ran:"
+    assert questions == [] and seen == []
+
+
+def _says(value: bool) -> Outright:
+    async def outright(call: ToolCall, context: ToolContext) -> bool:
+        return value
+
+    return outright
+
+
+async def _lead(call: ToolCall, context: ToolContext) -> str | None:
+    return "lead message"
+
+
+async def test_a_lead_call_outright_still_cards_when_the_hook_asks(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(Verdict.ASK),
+        lead_rule=_lead,
+        outright=_says(True),
+    )
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert len(questions) == 1 and ONCE_ONLY_NOTE in questions[0]
+
+
+async def test_a_lead_call_outright_is_cleared_when_the_hook_is_silent(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(None),
+        lead_rule=_lead,
+        outright=_says(True),
+    )
+    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
+    assert questions == []
+
+
+async def test_a_lead_call_is_carded_when_outright_says_no_and_the_hook_is_silent(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(None),
+        lead_rule=_lead,
+        outright=_says(False),
+    )
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert len(questions) == 1
+
+
+async def test_a_call_outright_clears_before_the_hooks_when_it_is_no_lead(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        outright=_says(True),
+    )
+    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
+    assert questions == [] and seen == []
 
 
 async def test_never_tool_is_denied_without_asking(tmp_path: Path) -> None:
@@ -252,6 +411,7 @@ async def test_carded_call_returns_exact_pending_text_and_does_not_run(
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         parked.append(settle)
         return Parked(3, held=False)
@@ -374,7 +534,9 @@ async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
     always: list[str] = []
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         asked.append(question(1))
         return answer
 
@@ -491,6 +653,7 @@ async def test_announce_failure_does_not_break_the_call(tmp_path: Path) -> None:
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         return Parked(1, held=False)
 
@@ -575,7 +738,9 @@ async def test_a_blocking_card_reaches_the_right_places_and_takes_one_answer(
     tapped, untapped = hub.listen(thread), hub.listen()
     ask = approval_asker(CardSurface(dispatcher, approvals))
 
-    task = asyncio.ensure_future(ask(ToolContext(thread, channel), _gray_card))
+    task = asyncio.ensure_future(
+        ask(ToolContext(thread, channel), _gray_card, "gray {}")
+    )
     assert await asyncio.wait_for(tapped.get(), 5) == {
         "type": "approval",
         "thread": thread,
@@ -718,6 +883,31 @@ async def test_withdrawn_parked_card_is_recorded_but_delivers_nothing(
     assert parked.outcomes.get("cli:t", 1) is not None
     assert parked.frames.get_nowait()["type"] == "approval"
     assert parked.frames.get_nowait()["verdict"] == "withdrawn"
+
+
+class _UnsavedAnswers(MemoryLedger):
+    async def answer(self, card_id: int, verdict: str) -> None:
+        raise OSError("disk full")
+
+
+async def test_an_answer_that_cannot_be_saved_does_not_run_the_call(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    approvals = ApprovalBroker(ledger=_UnsavedAnswers())
+    parked = _Parked(tmp_path, store, approvals=approvals)
+    await parked.call()
+    assert parked.approvals.answer(1, "yes") is True
+    _, _, text = await parked.wake()
+    assert text.startswith("unsaved #1") and "did not run" in text
+    assert "asked again" in text
+    assert parked.ran == []
+    assert parked.frames.get_nowait()["type"] == "approval"
+    assert parked.frames.get_nowait() == {
+        "type": "approval_resolved",
+        "thread": "cli:t",
+        "id": 1,
+        "verdict": "unsaved",
+    }
 
 
 async def test_subagent_parked_card_wakes_the_parent_thread(
@@ -863,6 +1053,36 @@ def _box(tmp_path: Path, **overrides: object) -> CoreRules:
 FLOOR_CALL = ToolCall(id="1", name="write_file", arguments={"path": "config.yaml"})
 
 
+# The gate takes no sender, so verifying a session cannot soften these three.
+
+
+async def test_a_verified_sessions_never_call_is_still_denied(tmp_path: Path) -> None:
+    gated, _ = make_gated(tmp_path, Approval.DENY, rules=_box(tmp_path))
+    call = ToolCall(id="1", name="rm_rf", arguments={})
+    assert await gated.dispatch(call) == never_denied("rm_rf")
+
+
+async def test_a_verified_sessions_floor_write_still_gets_a_card(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, rules=_box(tmp_path), approved={"*"}
+    )
+    assert await gated.dispatch(FLOOR_CALL) == pending_text(1)
+    assert "write_file" in questions[0]
+
+
+async def test_a_verified_sessions_always_ask_call_still_gets_a_card(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, rules=_box(tmp_path), approved={"*"}
+    )
+    call = ToolCall(id="1", name="vault_rotate", arguments={})
+    assert await gated.dispatch(call) == pending_text(1)
+    assert "vault_rotate" in questions[0]
+
+
 async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
     seen: list[str] = []
     gated, questions = make_gated(
@@ -877,7 +1097,7 @@ async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
     assert _outcomes(tmp_path) == ["core:allow"]
 
 
-async def test_owner_send_exa_and_housekeeping_run_without_card(
+async def test_owner_exa_and_housekeeping_run_without_card(
     tmp_path: Path,
 ) -> None:
     seen: list[str] = []
@@ -888,16 +1108,29 @@ async def test_owner_send_exa_and_housekeeping_run_without_card(
         pre_tool=fixed_decider(Verdict.DENY, seen),
     )
     for name, arguments in (
-        ("send_msg", {"to": "+15551234567"}),
         ("mcp_exa_search", {}),
-        ("schedule", {}),
-        ("squad", {"action": "escalate", "id": 1}),
         ("write_file", {"path": "notes.md"}),
     ):
         call = ToolCall(id="1", name=name, arguments=arguments)
         assert await gated.dispatch(call) == "ran:"
     assert questions == [] and seen == []
-    assert _outcomes(tmp_path) == ["core:allow"] * 5
+    assert _outcomes(tmp_path) == ["core:allow"] * 2
+
+
+async def test_a_send_to_the_owner_handle_is_not_outright_in_the_gate(
+    tmp_path: Path,
+) -> None:
+    # Whether it runs is for the outright callback, which judges a lead's message.
+    seen: list[str] = []
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    call = ToolCall(id="1", name="send_msg", arguments={"to": "+15551234567"})
+    assert await gated.dispatch(call) != "ran:"
+    assert seen == ["send_msg"]
 
 
 async def test_an_exa_named_tool_no_server_is_on_record_for_cards(
@@ -933,7 +1166,9 @@ async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
     promoted: list[str] = []
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         asked.append(question(1))
         return Approval.ALWAYS
 
@@ -1088,7 +1323,9 @@ async def test_a_blocking_card_shows_the_reason_and_its_denial_names_it(
 ) -> None:
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         asked.append(question(1))
         return Approval.DENY
 
@@ -1177,7 +1414,9 @@ class _Net:
         spec = ToolSpec(name="shell", description=".", parameters={})
         registry.register(Tool(spec, shell, wants_context=True))
 
-        async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        async def ask(
+            context: ToolContext, question: Callable[[int], str], call: str
+        ) -> Approval:
             self.questions.append(question(1))
             return answer
 
@@ -1186,6 +1425,7 @@ class _Net:
             question: Callable[[int], str],
             settle: Settle,
             notice: str,
+            call: str,
         ) -> Parked:
             self.questions.append(question(1))
             self.notices.append(notice)
@@ -1429,7 +1669,9 @@ class _Scoped:
             self.promoted.append(rule)
             policy.allow_always(rule)
 
-        async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        async def ask(
+            context: ToolContext, question: Callable[[int], str], call: str
+        ) -> Approval:
             self.questions.append(question(1))
             if moves_to is not None:
                 self.site[0] = moves_to
@@ -1440,6 +1682,7 @@ class _Scoped:
             question: Callable[[int], str],
             settle: Settle,
             notice: str,
+            call: str,
         ) -> Parked:
             number = len(self.questions) + 1
             self.questions.append(question(number))
@@ -1631,6 +1874,7 @@ async def test_a_card_that_always_needs_the_owner_is_never_held(tmp_path: Path) 
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         seen.append(notice)
         return Parked(1, held=False)

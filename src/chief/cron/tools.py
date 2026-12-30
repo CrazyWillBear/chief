@@ -19,6 +19,7 @@ from chief.wake_target import (
     Squads,
     delete_reply,
     retarget_reply,
+    shielded_error,
     unknown_session,
 )
 
@@ -39,7 +40,7 @@ _SPEC = ToolSpec(
         "schedule's wake to `target_session` (default this thread). "
         "A `prompt` schedule may set `fresh`=true to wipe its target session's "
         "transcript before every fire (a clean slate each run); fresh needs an "
-        "explicit `target_session` other than this thread."
+        "explicit `target_session` other than this thread, and not a guarded one."
     ),
     parameters={
         "type": "object",
@@ -116,7 +117,7 @@ async def _approve_command(
         )
 
     # ALWAYS has nothing to persist here — treat it as this one yes.
-    return await ask(context, question) is not Approval.DENY
+    return await ask(context, question, "schedule a command") is not Approval.DENY
 
 
 async def _create(
@@ -165,6 +166,8 @@ async def _create(
         context.thread_key, wake_thread, wipes=fresh
     ):
         return f"error: {problem}"
+    if fresh and await service.store.shielded(wake_thread):
+        return shielded_error(wake_thread)
     schedule_id = await service.create(
         description=description,
         spec=spec,
@@ -193,10 +196,6 @@ def register_cron_tools(
         squads: The squad rules on who may wake whom.
     """
 
-    async def _is_fresh(schedule_id: Any) -> bool:
-        rows = await service.list_enabled()
-        return any(row.id == schedule_id and row.fresh for row in rows)
-
     async def schedule(
         action: str,
         context: ToolContext | None = None,
@@ -221,7 +220,7 @@ def register_cron_tools(
                 target_session,
                 service.retarget,
                 squads,
-                wipes=await _is_fresh(schedule_id),
+                wipes=await service.is_fresh(schedule_id),
             )
         if action == "list":
             rows = await service.list_enabled()

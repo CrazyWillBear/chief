@@ -7,6 +7,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.agent.wipe import ShieldedError
 from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
@@ -150,13 +151,21 @@ class Seats:
                 return True
         return False
 
-    async def fill(self, seat: Seat, model: str | None, effort: str | None) -> None:
+    async def fill(
+        self,
+        seat: Seat,
+        model: str | None,
+        effort: str | None,
+        creator: str | None = None,
+    ) -> None:
         """Make sure a seat's session exists, once every check has passed.
 
         Args:
             seat: The seat from :meth:`find`.
             model: A new session's model.
             effort: A new session's reasoning effort.
+            creator: The agent thread creating the squad, if an agent is; a new
+                session records it as its maker.
 
         Raises:
             SquadError: If the model is unknown or the name was just taken.
@@ -172,15 +181,17 @@ class Seats:
         )
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
+        if created and creator is not None:
+            await self._manager.set_made_by(seat.thread_key, creator)
 
     async def delete(self, threads: Iterable[str]) -> Deletion:
-        """Delete sessions a squad made, except any that has become a leader.
+        """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
 
         Returns:
-            Which sessions went, and which could not be deleted.
+            Which sessions went, which could not be deleted, and which are guarded.
         """
         result = Deletion([], [])
         for thread_key in threads:
@@ -188,6 +199,9 @@ class Seats:
                 gone = await self._manager.delete(thread_key)
             except DeleteRefusedError:  # it began leading another squad just now
                 gone = False
+            except ShieldedError:  # even for the owner, who deletes one by hand
+                result.shielded.append(thread_key)
+                continue
             (result.sessions if gone else result.kept).append(thread_key)
         return result
 
