@@ -159,3 +159,68 @@ async def test_a_text_seen_mid_turn_is_read_when_the_owner_switches_chats(
     await page.unroute("**/sessions")
     await _settled(page)
     await expect(_row(page, "alpha")).not_to_have_class(UNREAD)
+
+
+async def _alpha_open(app: App, browser: Browser, base_url: str) -> Page:
+    """A page with alpha open and Main to switch to, its stream live and history in."""
+    await _seed(app, "web:alpha", "web:main")
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await expect(page.locator("#conn")).to_have_class("live")
+    await page.wait_for_function("held === null")
+    return page
+
+
+async def _read_by_leaving(page: Page, silent_ms: int = 0) -> list[str]:
+    """Click Main, ``silent_ms`` after the last frame; the chats that marks read."""
+    read: list[str] = (
+        await _row(page, "Main")
+        .locator(".open")
+        .evaluate(
+            """(open, silentMs) => { const post = postJSON, read = [];
+          postJSON = (url, body, ...rest) => {
+            if (url === "/read") read.push(body.thread);
+            return post(url, body, ...rest); };
+          lastFrame -= silentMs; open.click(); postJSON = post; return read; }""",
+            silent_ms,
+        )
+    )
+    return read
+
+
+async def test_leaving_a_chat_while_the_stream_is_down_does_not_mark_it_read(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _alpha_open(app, browser, base_url)
+    await page.context.set_offline(True)  # the reconnect attempts fail
+    app.hub.close()
+    await expect(page.locator("#conn")).to_have_class("down")
+    assert await _read_by_leaving(page) == ["web:main"]
+
+
+async def test_leaving_a_chat_while_its_history_loads_does_not_mark_it_read(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _alpha_open(app, browser, base_url)
+    await page.route("**/history?*", lambda route: None)  # never answered
+    await page.evaluate("() => { resync('web:alpha'); }")
+    assert await _read_by_leaving(page) == ["web:main"]
+
+
+async def test_leaving_a_chat_after_a_silent_stream_does_not_mark_it_read(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _alpha_open(app, browser, base_url)
+    assert await _read_by_leaving(page, silent_ms=60_000) == ["web:main"]
+
+
+async def test_leaving_a_chat_while_the_page_is_current_marks_it_read(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _alpha_open(app, browser, base_url)
+    assert await _read_by_leaving(page) == ["web:alpha", "web:main"]

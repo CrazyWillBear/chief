@@ -156,9 +156,9 @@ function setConn(cls, text){
 }
 
 /* a sleeping laptop leaves a socket that looks open and says nothing */
+const isStale = () => Date.now() - lastFrame > STALE_MS;
 function checkStale(){
-  if (es && !document.hidden && Date.now() - lastFrame > STALE_MS)
-    connect(state.current);
+  if (es && !document.hidden && isStale()) connect(state.current);
 }
 setInterval(checkStale, 5000);
 document.addEventListener("visibilitychange", checkStale);
