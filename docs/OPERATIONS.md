@@ -27,6 +27,10 @@ and the wizard, all run as chief → the `chief` command → the service → sta
 open the web UI. From a clone, run it directly to skip the bootstrap; chief's
 account has to be able to read the clone, so not one in a private home directory.
 
+The two scripts share the print functions in `bootstrap.sh`; `chief/install/look.py`
+gives the questions the same look. Colour and wrapping are for a real terminal only
+(`NO_COLOR` and `TERM=dumb` turn colour off), so a log keeps one message per line.
+
 `--non-interactive` is for scripts, and Linux only. It asks nothing, takes the
 defaults, and needs root or a sudo that wants no password; otherwise it stops and
 says so. On a Mac it always stops: chief's account needs your answers there.

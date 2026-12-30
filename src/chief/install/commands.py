@@ -6,6 +6,7 @@ The argument parser — the CLI's public surface — lives in :mod:`.cli`.
 import argparse
 import asyncio
 import getpass
+import logging
 import os
 import sys
 from collections.abc import Sequence
@@ -14,7 +15,7 @@ from pathlib import Path
 from chief.config import load_config
 from chief.handover import DESKTOP, running_job
 from chief.home import chief_home, code_dir, enter_home
-from chief.install.account_setup import setup_account
+from chief.install.account_setup import StepFailed, setup_account
 from chief.install.cli import AS_OWNER, FORWARDED, parse_args
 from chief.install.lifecycle import (
     uninstall,
@@ -22,6 +23,7 @@ from chief.install.lifecycle import (
     wait_for_health,
     web_url,
 )
+from chief.install.look import bullet, error, heading, note, ok
 from chief.install.posture import read_posture
 from chief.install.release import cut_release
 from chief.install.service import ServiceManager
@@ -106,16 +108,12 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         ensure_config()
         given = sys.stdin.read().splitlines() if args.env_stdin else []
         answers = dict(line.split("=", 1) for line in given if "=" in line)
-        result = run_wizard(
+        run_wizard(
             secrets_dir=Path("secrets"),
             config_path=DEFAULT_CONFIG,
             io=WizardIO(),
             interactive=not args.non_interactive,
             env={**os.environ, **answers},
-        )
-        print(
-            f"wizard done: password {result.password}, model auth "
-            f"{result.model_auth}, budget {result.budget}."
         )
         return 0
     if command == "account":
@@ -128,18 +126,22 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             tree=args.tree,
             report=args.report,
         )
-        print(f"account: chief runs as {setup.user}")
+        if setup.manual:
+            print(heading("Good to know for later"))
         for line in setup.manual:
-            print(f"  - {line}")
+            print(bullet(line))
+        print()
         return 0
     if command == "service-install":
         service = ServiceManager.detect()
         service.desktop = args.desktop
         started = service.install(launcher=args.launcher, start=not args.no_start)
         print(
-            "autostart service installed and started."
-            if started
-            else "autostart service installed, not started yet."
+            ok(
+                "autostart service installed and started"
+                if started
+                else "autostart service installed, not started yet"
+            )
         )
         return 0
     if command == "status":
@@ -196,7 +198,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             if args.desktop and running_job(chief_home()) != DESKTOP:
                 print("chief started in its desktop, but did not stay there.")
                 return 1
-            print(f"web UI is up: {url}")
+            print(ok(f"The web page is up: {url}"))
             return 0
         print(
             f"chief's web UI did not answer within {args.timeout:.0f}s: {url} "
@@ -228,6 +230,23 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     raise AssertionError(f"unhandled command: {command}")
 
 
+class _Asides(logging.Handler):
+    """Shows a library's or the config's warnings as asides."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        print(note(self.format(record), sys.stderr), file=sys.stderr)
+
+
+def _quiet_level(args: argparse.Namespace) -> int:
+    """Pick which log lines the terminal gets."""
+    # install.sh runs these two right after a plain await-health, which loaded the same
+    # config and gave its warnings already.
+    again = args.command == "web-url" or (
+        args.command == "await-health" and args.desktop
+    )
+    return logging.ERROR if again else logging.WARNING
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch one lifecycle command.
 
@@ -238,11 +257,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         The process exit code.
     """
     args = parse_args(argv)
+    logging.basicConfig(
+        level=_quiet_level(args), format="%(message)s", handlers=[_Asides()]
+    )
     try:
         # The rest run as chief. These run as the owner, who has no instance.
         if args.command not in AS_OWNER:
             enter_home()
         return _dispatch(args)
+    except StepFailed as exc:
+        print(f"\n{exc.shown}", file=sys.stderr)
+        return 1
     except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"\n{error(str(exc))}", file=sys.stderr)
         return 1
