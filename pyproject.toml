@@ -27,9 +27,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Wilcus-Industries/chief"
-Issues = "https://github.com/Wilcus-Industries/chief/issues"
-Packages = "https://github.com/Wilcus-Industries/chief-packages"
+Homepage = "https://github.com/CrazyWillBear/chief"
+Issues = "https://github.com/CrazyWillBear/chief/issues"
+Packages = "https://github.com/CrazyWillBear/chief-packages"
 
 [project.scripts]
 chief-cli = "chief.cli:main"

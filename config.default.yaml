@@ -132,7 +132,7 @@ quiet_hours: ""
 # document-driven (see the package-manager skill). packages_dir defaults to the
 # bundled `packages/` in the code checkout; relative paths are under ~/.chief.
 # packages_dir: /path/to/packages
-packages_repo: https://github.com/Wilcus-Industries/chief-packages
+packages_repo: https://github.com/CrazyWillBear/chief-packages
 
 # The host `shell` tool. It runs commands on the owner's machine (with no card
 # while sandboxed; unsandboxed, the gate asks until "always allow"ed). timeout_seconds is the DEFAULT bound
@@ -247,7 +247,7 @@ compaction:
 #   source: the repo updates come from (https://, ssh://, git@, file:// or an
 #     absolute path). Only its vX.Y.Z tags are used.
 update:
-  source: https://github.com/Wilcus-Industries/chief.git
+  source: https://github.com/CrazyWillBear/chief.git
   autonomy: clean-only
   schedule: ""
 
