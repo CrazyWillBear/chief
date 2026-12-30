@@ -198,9 +198,9 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
         # Researcher: write, carry on, notes. Writer: its parked first call only.
         assert first.models.count("v/one") == 3
         assert first.models.count("v/two") == 1
-        assert len(calls_with(first, MAIN_ASK)) == 3
+        assert len(calls_with(first, MAIN_ASK)) == 2  # its pause is not told
         assert len(calls_with(first, IS_LEAD)) == 7
-        assert len(first.calls) == 14  # the sessions above, and the owner chat's notice
+        assert len(first.calls) == 13  # the sessions above, and the owner chat's notice
         assert box.target.read_text() == "x"
         [outcome] = await results(app, RESEARCHER)
         assert outcome.startswith("approved #1: write_file")
