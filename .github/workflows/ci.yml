@@ -31,19 +31,18 @@ jobs:
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: pytest
-        run: uv run pytest
+      # Without a browser installed it skips the browser tests (cockpit-e2e.yml).
+      - name: scripts/check.sh
+        run: scripts/check.sh
         env:
           CHIEF_REQUIRE_SANDBOX: "1"
 
-      - name: ruff format
-        run: uv run ruff format --check .
-
-      - name: ruff
-        run: uv run ruff check .
-
-      - name: mypy
-        run: uv run mypy .
+      - name: logs of what failed
+        if: failure()
+        run: |
+          for log in /tmp/chief-check.*/*.log; do
+            [ -e "${log%.log}.ok" ] || { echo "== $log"; cat "$log"; }
+          done
 
       # Cheap static gate on the installer scripts (#154); the full run is the
       # opt-in installer-e2e workflow.

@@ -28,7 +28,8 @@ uv run ruff check .
 uv run mypy .
 ```
 
-CI runs the same four plus `shellcheck` on the installer scripts.
+`scripts/check.sh` runs all four at once. CI runs it too, plus `shellcheck` on the
+installer scripts.
 
 ## Conventions
 
