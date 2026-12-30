@@ -102,11 +102,15 @@ class SocketAdapter(Adapter):
     def _on_frame(self, line: bytes, writer: asyncio.StreamWriter) -> None:
         try:
             frame = json.loads(line)
-            thread = str(frame.get("thread") or "main")
-            text = str(frame["text"])
-        except (json.JSONDecodeError, KeyError):
+        except (ValueError, RecursionError):
+            # ValueError covers bad JSON and bad UTF-8; RecursionError a deep nest.
             logger.warning("dropping malformed socket frame: %r", line)
             return
+        if not isinstance(frame, dict) or "text" not in frame:
+            logger.warning("dropping malformed socket frame: %r", line)
+            return
+        thread = str(frame.get("thread") or "main")
+        text = str(frame["text"])
         thread_key = f"cli:{thread}"
         # Last connection to speak on a thread receives its replies.
         self._writers[thread_key] = writer

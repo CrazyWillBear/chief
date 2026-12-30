@@ -361,6 +361,49 @@ def test_owner_handles_take_one_string_a_list_or_nothing(
     assert load_config(path).imessage_owner_handles == handles
 
 
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        ("imessage:\n  owner_handles: [+15551234567]\n", "imessage.owner_handles"),
+        ("imessage:\n  owner_handles: +15551234567\n", "imessage.owner_handles"),
+        ("imessage:\n  owner_handles: ['+1', 15551234567]\n", "imessage.owner_handles"),
+        ("budget:\n  cap_usd: .nan\n", "budget.cap_usd"),
+        ("budget:\n  cap_usd: -5\n", "budget.cap_usd"),
+        ("max_concurrent_sessions: 0\n", "max_concurrent_sessions"),
+        ("max_concurrent_sessions: -1\n", "max_concurrent_sessions"),
+    ],
+)
+def test_a_value_that_would_misfire_is_refused_naming_key_value_and_fix(
+    tmp_path: Path, text: str, key: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+    with pytest.raises(ConfigError, match=rf"^{re.escape(key)}: .+ — "):
+        load_config(path)
+
+
+def test_a_config_that_is_not_a_mapping_is_refused_with_its_type(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("- a\n")
+    with pytest.raises(ConfigError, match="must be a mapping, got list"):
+        load_config(path)
+
+
+def test_a_bare_off_results_mode_reads_as_off(tmp_path: Path) -> None:
+    # The docs promise `results: off`; YAML 1.1 reads the bare word as False.
+    path = tmp_path / "config.yaml"
+    path.write_text("stream:\n  channel_defaults:\n    cli:\n      results: off\n")
+    assert load_config(path).stream_channel_defaults["cli"].results == "off"
+
+
+def test_a_quoted_off_switch_reads_as_off(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("stream:\n  channel_defaults:\n    cli:\n      deltas: 'off'\n")
+    assert load_config(path).stream_channel_defaults["cli"].deltas is False
+
+
 def test_zero_idle_seconds_means_off_not_invalid(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("compaction: {idle_global_s: 0, idle_default_s: 0}\n")
@@ -506,6 +549,14 @@ def test_merge_config_writes_any_string_back_as_itself(
     merge_config({"pkg": pkg}, path)
     assert load_raw(path) == {"web_port": 8130, "pkg": pkg}
     assert path.read_text().startswith("# top\nweb_port: 8130  # kept\n")
+
+
+@pytest.mark.parametrize("key", ["off", "no", "null", "9:30", "1.5", "yes"])
+def test_merge_config_writes_any_key_back_as_itself(tmp_path: Path, key: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("web_port: 8130\n")
+    merge_config({"pkg": {key: 1}}, path)
+    assert load_raw(path) == {"web_port": 8130, "pkg": {key: 1}}
 
 
 def test_merge_config_refuses_a_write_that_would_not_load(tmp_path: Path) -> None:

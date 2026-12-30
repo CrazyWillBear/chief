@@ -1208,3 +1208,28 @@ async def test_assets_are_served(web: WebParts) -> None:
     font = await client.get("/lato-bold.woff2")
     assert font.content.startswith(b"wOF2")
     assert "url(/lato-bold.woff2)" in css.text
+
+
+_SURROGATE_MULTIPART = (
+    b"--b\r\n"
+    b'Content-Disposition: form-data; name="password"\r\n\r\n'
+    b"\xed\xa0\x80\r\n--b--\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type"),
+    [
+        (b"password=%ED%A0%80", "application/x-www-form-urlencoded"),
+        (b"password=\xed\xa0\x80", "application/x-www-form-urlencoded"),
+        (_SURROGATE_MULTIPART, "multipart/form-data; boundary=b"),
+    ],
+)
+async def test_a_login_password_that_is_not_utf8_is_refused_not_a_500(
+    web: WebParts, body: bytes, content_type: str
+) -> None:
+    client, *_ = web
+    response = await client.post(
+        "/login", content=body, headers={"content-type": content_type}
+    )
+    assert response.status_code == 401

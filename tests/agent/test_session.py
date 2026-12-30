@@ -14,7 +14,7 @@ from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
-from chief.agent.session import Session
+from chief.agent.session import INTERRUPTED_RESULT, Session
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.turn_budget import BUDGET_STOP_TEXT
@@ -587,8 +587,7 @@ async def test_resume_repairs_a_dangling_tool_call_from_a_crash(
     repaired = {
         "role": "tool",
         "tool_call_id": "c1",
-        "content": "error: interrupted before this tool call finished "
-        "(process restarted)",
+        "content": f"{INTERRUPTED_RESULT} (process restarted)",
     }
     assert session._messages[-1] == repaired
     assert (await store.load("cli:t"))[-1] == repaired  # persisted, not just in memory
@@ -631,8 +630,7 @@ async def test_resume_repairs_a_parallel_call_crashed_mid_results(
     repaired = {
         "role": "tool",
         "tool_call_id": "c2",
-        "content": "error: interrupted before this tool call finished "
-        "(process restarted)",
+        "content": f"{INTERRUPTED_RESULT} (process restarted)",
     }
     assert session._messages[-1] == repaired
     assert (await store.load("cli:t"))[-1] == repaired  # persisted, not just in memory
@@ -1764,3 +1762,165 @@ async def test_a_failed_turns_end_is_announced_with_nothing_read(
         await session.run_outcome_turn(noop_delta, "system")
 
     assert seen == [set(), {"m-one"}, set()]
+
+
+def _blocking_work_registry(runs: list[str], started: asyncio.Event) -> ToolRegistry:
+    """A registry whose one tool records each run and then blocks forever."""
+
+    async def work() -> str:
+        runs.append("run")
+        started.set()
+        await asyncio.Event().wait()
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec(name="work", description="", parameters={}), work))
+    return registry
+
+
+def _answers(history: list[dict[str, Any]], call_id: str) -> list[dict[str, Any]]:
+    return [m for m in history if m["role"] == "tool" and m["tool_call_id"] == call_id]
+
+
+async def test_a_turn_cut_off_in_a_tool_is_answered_before_the_next_turn(
+    store: MessageStore,
+) -> None:
+    """A cancelled tool call must not reach the model unanswered, and the answer
+    must say the call may or may not have taken effect."""
+    runs: list[str] = []
+    started = asyncio.Event()
+    registry = _blocking_work_registry(runs, started)
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("fine")])
+    session = await make_manager(provider, store, registry=registry).get_or_create(
+        "cli:t", "cli"
+    )
+    turn = asyncio.create_task(session.run_turn("one", noop_delta, sender="owner"))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    sent = provider.calls[-1]
+    asked = {c["id"] for m in sent for c in m.get("tool_calls") or ()}
+    assert asked == {m["tool_call_id"] for m in sent if m["role"] == "tool"}
+    stored = await store.load("cli:t")
+    assert _answers(stored, "c1") == [
+        {"role": "tool", "tool_call_id": "c1", "content": INTERRUPTED_RESULT}
+    ]
+    assert stored == session._messages
+    assert runs == ["run"]
+
+
+async def test_a_call_cut_off_by_shutdown_is_answered_once_after_restart(
+    store: MessageStore,
+) -> None:
+    """Shutdown cancels the turn and the next boot answers the call once; the
+    call must not run again or get a second answer."""
+    runs: list[str] = []
+    started = asyncio.Event()
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("fine")])
+    session = await make_manager(
+        provider, store, registry=_blocking_work_registry(runs, started)
+    ).get_or_create("cli:t", "cli")
+    turn = asyncio.create_task(session.run_turn("one", noop_delta, sender="owner"))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+    restarted = await make_manager(
+        FakeProvider([text_turn("fine")]), store, registry=ToolRegistry()
+    ).get_or_create("cli:t", "cli")
+    await restarted.run_turn("two", noop_delta, sender="owner")
+
+    assert len(_answers(await store.load("cli:t"), "c1")) == 1
+    assert runs == ["run"]
+
+
+async def test_a_failed_tool_result_write_keeps_memory_and_store_in_step(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[str] = []
+
+    async def work() -> str:
+        runs.append("run")
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec(name="work", description="", parameters={}), work))
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("fine")])
+    session = await make_manager(provider, store, registry=registry).get_or_create(
+        "cli:t", "cli"
+    )
+    real_append = store.append
+
+    async def append(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        if messages[0]["role"] == "tool":
+            raise RuntimeError("database is locked")
+        await real_append(thread_key, messages)
+
+    monkeypatch.setattr(store, "append", append)
+    with pytest.raises(RuntimeError):
+        await session.run_turn("one", noop_delta, sender="owner")
+    assert session._messages == await store.load("cli:t")
+
+    monkeypatch.undo()
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    stored = await store.load("cli:t")
+    assert len(_answers(stored, "c1")) == 1
+    assert stored == session._messages
+    assert runs == ["run"]
+
+
+async def _cut_off_in_a_tool(store: MessageStore, provider: FakeProvider) -> Session:
+    """Run a turn whose tool call is cancelled mid-run, then return its session."""
+    started = asyncio.Event()
+    registry = _blocking_work_registry([], started)
+    session = await make_manager(provider, store, registry=registry).get_or_create(
+        "cli:t", "cli"
+    )
+    turn = asyncio.create_task(session.run_turn("one", noop_delta, sender="owner"))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    return session
+
+
+def _answer_follows_call(sent: list[dict[str, Any]], call_id: str) -> bool:
+    """Whether the message right after the call with ``call_id`` answers it."""
+    at = next(
+        i
+        for i, m in enumerate(sent)
+        if any(c["id"] == call_id for c in m.get("tool_calls") or ())
+    )
+    after = sent[at + 1]
+    return bool(after["role"] == "tool" and after["tool_call_id"] == call_id)
+
+
+async def test_a_message_saved_after_a_cut_off_call_comes_after_its_answer(
+    store: MessageStore,
+) -> None:
+    """The provider refuses a call whose answer is not right after it, so a
+    new user turn must not be saved ahead of the answer to a cut-off call."""
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("fine")])
+    session = await _cut_off_in_a_tool(store, provider)
+
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    assert _answer_follows_call(provider.calls[-1], "c1")
+
+
+async def test_an_outcome_after_a_cut_off_call_comes_after_its_answer(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("noted")])
+    session = await _cut_off_in_a_tool(store, provider)
+
+    session.queue_outcome(_pair())
+    await session.run_outcome_turn(noop_delta, "system")
+
+    assert _answer_follows_call(provider.calls[-1], "c1")
