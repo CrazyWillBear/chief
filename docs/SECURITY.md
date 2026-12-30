@@ -616,6 +616,11 @@ The file tools are held to the chat's own folder, and refuse a symlinked folder 
 which is why its row warns. Someone else's message is logged and published, never
 dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
 
+Such a chat makes only chats with other people: `session create` and `squad` refuse to
+make an owner's chat (web, cli or an owner handle) from it. A chat it does make gets its
+tool list by name, the default `texting` included, along with its other limits
+(`agent/seeding.py`).
+
 No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
 (the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
 

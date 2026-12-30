@@ -386,9 +386,13 @@ class SessionManager:
         self._on_listing()
         return True
 
+    def owner_only(self, channel: str, thread_key: str) -> bool:
+        """Tell whether a thread's surface reaches only the owner."""
+        return self._audience(channel, thread_key)
+
     def verifiable(self, channel: str, thread_key: str) -> bool:
         """Tell whether the owner may verify a thread: only on the owner's surfaces."""
-        return self._audience(channel, thread_key)
+        return self.owner_only(channel, thread_key)
 
     async def set_verified(self, thread_key: str, verified: bool) -> bool:
         """Verify or unverify a thread; verifying it guards it too.

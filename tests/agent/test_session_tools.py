@@ -1,6 +1,7 @@
 """The `session` native tool: the agent listing/creating/deleting its threads."""
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,13 @@ from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
-from chief.policy import DEFAULT_CHANNEL_DEFAULTS, RICH, Audience, StreamPolicy
+from chief.policy import (
+    DEFAULT_CHANNEL_DEFAULTS,
+    RICH,
+    Audience,
+    StreamPolicy,
+    owner_audience,
+)
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -213,6 +220,61 @@ async def test_create_copies_the_makers_tool_list(
         "on": ["web_fetch"],
         "off": {"shell": "owner"},
     }
+
+
+OWNER = "+15550001"
+SHARED = ToolContext(thread_key="+15559999", channel="imessage")
+
+
+async def make_shared_maker(
+    store: MessageStore, settings: str = ""
+) -> tuple[ToolRegistry, SessionManager]:
+    await store.ensure_session(SHARED.thread_key, SHARED.channel)
+    write_settings(SHARED.thread_key, settings)
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    return make_registry(store, owner_handles=(OWNER,), audience=audience)
+
+
+@pytest.mark.parametrize(
+    ("key", "channel"),
+    [("web:new", "web"), ("cli:new", "cli"), (OWNER, "imessage")],
+)
+async def test_a_chat_with_other_people_cannot_make_an_owner_chat(
+    store: MessageStore, key: str, channel: str
+) -> None:
+    registry, _ = await make_shared_maker(store, "tools: {on: [session]}\n")
+    result = await registry.dispatch(
+        call("create", thread_key=key, channel=channel), context=SHARED
+    )
+    assert result.startswith(f"error: '{key}' not made: ")
+    assert "other people" in result
+    assert await store.channel(key) is None
+    assert not session_dir(key).exists()
+
+
+async def test_a_chat_with_other_people_passes_on_the_default_tool_list(
+    store: MessageStore,
+) -> None:
+    registry, manager = await make_shared_maker(store)
+    await registry.dispatch(call("create", thread_key="+15558888"), context=SHARED)
+    assert await store.channel("+15558888") == "imessage"
+    sets = ToolSets(manager.files)
+    # The list is in the new chat's own file, so it holds however the chat is read.
+    for other_people in (True, False):
+        assert sets.chosen("+15558888", other_people=other_people) == ["texting"]
+    assert sets.admits("+15558888", "reply", other_people=True)
+    assert not sets.admits("+15558888", "shell", other_people=True)
+
+
+async def test_a_chat_with_other_people_passes_on_its_named_list_and_extras(
+    store: MessageStore,
+) -> None:
+    block = {"set": "research", "on": ["session"]}
+    registry, manager = await make_shared_maker(
+        store, "tools: {set: research, on: [session]}\n"
+    )
+    await registry.dispatch(call("create", thread_key="+15558888"), context=SHARED)
+    assert manager.files.tools("+15558888") == block
 
 
 async def test_create_copies_the_makers_hidden_mcp_tools(

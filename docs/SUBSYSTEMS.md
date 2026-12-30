@@ -380,9 +380,10 @@ chat, can be given back by a session that can. The target is told once, in one n
 A session made by `session create` or by a squad copies its maker's `ask` rules, `tools`
 block and hidden MCP globs (`limits_of`, `set_limits`): a maker whose file cannot be read,
 holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
-never written into). A `session` delete of a chat that has `ask` rules or owner-held
-tools, which a chat its maker makes again would lack, is carded (`agent/wipe_card.py`);
-a clear is not. Any delete withdraws the chat's open approval cards without a message
+never written into). A maker with other people in its chat makes only chats with other
+people, and its tool list, even the default, is written into the new chat's `set`.
+A `session` delete of a chat that has `ask` rules or owner-held tools, which a chat
+its maker makes again would lack, is carded (`agent/wipe_card.py`); a clear is not. Any delete withdraws the chat's open approval cards without a message
 and saves nothing from them (`approvals.drop`); an answer already in flight can still
 save its rule.
 `OfferScope` (`tools/registry.py`)
