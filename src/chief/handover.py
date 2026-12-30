@@ -30,13 +30,15 @@ DESKTOP_CLOSED = (
     "the Mac or over VNC."
 )
 
-#: Below the instance: the lock, holding the job that has it, and why chief last
-#: failed to start in its desktop.
+#: Below the instance: the lock, holding the job that has it; a file the desktop's job
+#: touches while it waits; and why chief last failed to start there.
 LOCK = Path("data/chief.lock")
+WAITING = Path("data/desktop_waiting")
 FAILURE = Path("data/desktop_failure")
 #: How long the first job keeps chief after such a failure.
 RETRY_SECONDS = 600.0
 _POLL_SECONDS = 0.5
+_WAITING_SECONDS = 5.0
 
 
 def desktop_closed() -> bool:
@@ -94,12 +96,20 @@ def note_desktop_failure(instance: Path, reason: str) -> None:
 
 
 def desktop_wants_chief(instance: Path) -> bool:
-    """Say whether chief should run in its desktop now, rather than here.
+    """Say whether chief waits in its desktop, loaded and ready to take over.
+
+    Its job running is not enough: that can be half a minute early on a busy Mac.
 
     Args:
         instance: The instance directory.
     """
-    return desktop_failure(instance) is None and desktop_job_runs()
+    try:
+        waited = time.time() - (instance / WAITING).stat().st_mtime
+    except FileNotFoundError:
+        return False
+    ready = waited < _WAITING_SECONDS and desktop_failure(instance) is None
+    # The file outlives a process that was killed.
+    return ready and desktop_job_runs()
 
 
 def running_job(instance: Path) -> str:
@@ -145,7 +155,10 @@ def take_turn(
             if not job:
                 raise
         else:
-            if job != BOOT or not desktop_wants_chief(instance):
+            failed = desktop_failure(instance) is not None
+            if job != BOOT or failed or not desktop_job_runs():
+                if job == DESKTOP:
+                    (instance / WAITING).unlink(missing_ok=True)
                 if waited:
                     restart()
                 lock.write(job)
@@ -153,4 +166,6 @@ def take_turn(
                 return lock
             lock.close()
         waited = True
+        if job == DESKTOP:
+            (instance / WAITING).touch()
         sleep(_POLL_SECONDS)

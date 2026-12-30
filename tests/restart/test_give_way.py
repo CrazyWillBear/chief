@@ -6,17 +6,24 @@ from pathlib import Path
 import pytest
 
 from chief import handover
+from chief.handover import WAITING
 from chief.restart import give_way
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
 
 
+def _desktop_waits(instance: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    (instance / "data").mkdir()
+    (instance / WAITING).touch()
+
+
 async def test_an_answer_goes_out_before_chief_moves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A turn ends before its answer is sent, and only then is its record gone."""
-    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    _desktop_waits(tmp_path, monkeypatch)
     restarts: list[bool] = []
     restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
     inflight = InflightLog(tmp_path)
@@ -38,7 +45,7 @@ async def test_an_answer_goes_out_before_chief_moves(
 async def test_a_turn_that_runs_too_long_is_cut_like_in_any_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    _desktop_waits(tmp_path, monkeypatch)
     monkeypatch.setattr(give_way, "DRAIN_TIMEOUT_SECONDS", 0.2)
     restarts: list[bool] = []
     restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)

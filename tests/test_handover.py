@@ -18,6 +18,7 @@ from chief.handover import (
     JOB_ENV,
     LOCK,
     RETRY_SECONDS,
+    WAITING,
     desktop_note,
     desktop_wants_chief,
     note_desktop_failure,
@@ -146,6 +147,7 @@ def test_a_desktop_that_just_failed_is_left_alone_for_a_while(
     """Or the two would swap for as long as it keeps failing."""
     (tmp_path / "data").mkdir()
     monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    (tmp_path / WAITING).touch()
     monkeypatch.setenv(JOB_ENV, BOOT)
     note_desktop_failure(tmp_path, "not the desktop's failure")
     assert desktop_wants_chief(tmp_path)
@@ -155,6 +157,25 @@ def test_a_desktop_that_just_failed_is_left_alone_for_a_while(
     long_ago = time.time() - RETRY_SECONDS - 1
     os.utime(tmp_path / FAILURE, (long_ago, long_ago))
     assert desktop_wants_chief(tmp_path)
+
+
+def test_a_desktop_still_loading_does_not_want_chief_yet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a busy Mac that took half a minute, with no chief at all."""
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    assert not desktop_wants_chief(tmp_path)
+    monkeypatch.setenv(JOB_ENV, DESKTOP)
+    held = acquire_instance_lock(tmp_path / LOCK)
+    wants: list[bool] = []
+
+    def pause(seconds: float) -> None:
+        wants.append(desktop_wants_chief(tmp_path))
+        held.close()
+
+    take_turn(tmp_path, lambda: None, sleep=pause).close()
+    assert wants == [True]
+    assert not desktop_wants_chief(tmp_path)  # it has its turn
 
 
 def test_the_model_hears_of_a_closed_desktop_only(

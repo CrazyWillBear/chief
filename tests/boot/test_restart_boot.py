@@ -138,6 +138,7 @@ async def test_chief_restarts_once_its_desktop_opens(
         await asyncio.sleep(0.3)
         assert not execs
         opened.append(True)
+        (home / handover.WAITING).touch()
         await asyncio.sleep(0.3)
         assert bool(execs) is (job == handover.BOOT)
     finally:
