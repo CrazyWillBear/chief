@@ -197,8 +197,12 @@ class Inbox:
         return bool(self._items or self._mail)
 
     def mail_from(self) -> frozenset[str]:
-        """The senders of the mail this turn has read so far, and its squads' keys."""
-        read = self._mail_read.values()
+        """The senders of the mail this turn has read so far, and its squads' keys.
+
+        Notes (``wake`` false) are left out: they start no turn, so they say
+        nothing about what did.
+        """
+        read = [row for row in self._mail_read.values() if row.wake is not False]
         squads = {row.squad_key for row in read if row.squad_key is not None}
         return frozenset({row.sender for row in read} | squads)
 
