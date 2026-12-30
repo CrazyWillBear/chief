@@ -296,11 +296,11 @@ async def test_an_owners_job_parked_on_an_approval_is_not_reported_after_it_fini
         assert await quiet_notices(app, LEAD) == []
 
 
-async def wait_for_body(app: App, thread: str, text: str, count: int = 1) -> None:
-    """Wait until ``count`` posts or mail in a thread contain ``text``."""
+async def leader_turn_ends(app: App) -> None:
+    """Wait until the leader's running turn has ended."""
 
     async def until() -> None:
-        while sum(text in body for _, body in await bodies(app, thread)) < count:
+        while (session := app.cleanup._manager.peek(LEAD)) is not None and session.busy:
             await asyncio.sleep(0.02)
 
     await asyncio.wait_for(until(), timeout=5)
@@ -356,14 +356,14 @@ async def test_a_proxys_job_reported_mid_turn_is_finished_once_and_stays_quiet(
         await app.dispatcher.handle(owner("web", PROXY, "GIVE-JOB"))
         # A is parked mid-turn, so the leader's first stop finds it working.
         await called(provider, "A-JOB-7")
-        await wait_for_body(app, PROXY, "stopped: members still working")
+        await leader_turn_ends(app)
         hold_a.set()
         await called(provider, "REPORT-7")
         # The leader hears the report and finishes while A is still parked.
         await leader_done_with_report(provider, app)
         hold_report.set()
         await settled(app)
-        finished = [b for _, b in await bodies(app, PROXY) if "stopped: finished" in b]
-        assert len(finished) == 1
+        stops = [b for _, b in await bodies(app, PROXY) if "stopped:" in b]
+        assert len(stops) == 1 and "stopped: finished" in stops[0]
         await clock.later(11)
         assert await quiet_notices(app, PROXY) == []
