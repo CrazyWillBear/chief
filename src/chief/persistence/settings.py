@@ -176,6 +176,43 @@ class SessionSettings:
                     row.verified = True
             await db.commit()
 
+    async def start_read_marks(self) -> None:
+        """Mark every chat that has no read mark as read up to now.
+
+        Run at boot, so chats from before the mark existed stay read while anything
+        written after this point is unread.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.read_to.is_(None))
+                .values(read_to=datetime.now(UTC))
+            )
+            await db.commit()
+
+    async def set_read_to(self, thread_key: str, at: float) -> bool:
+        """Move a chat's read mark forward to an epoch time; never back.
+
+        Args:
+            thread_key: The thread's key.
+            at: Epoch seconds the owner has read up to.
+
+        Returns:
+            True when the mark moved; False when the chat has no row or the mark is
+            already at or past ``at``.
+        """
+        moment = datetime.fromtimestamp(at, UTC)
+        async with self._factory() as db:
+            row = await db.get(SessionRow, thread_key)
+            if row is None:
+                return False
+            # SQLite drops the zone; the column holds UTC.
+            if row.read_to is not None and row.read_to.replace(tzinfo=UTC) >= moment:
+                return False
+            row.read_to = moment
+            await db.commit()
+            return True
+
     async def _row_value[T](
         self, thread_key: str, column: InstrumentedAttribute[T]
     ) -> T | None:
