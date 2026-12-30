@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from chief.approval_answers import Approval
+from chief.card_frame import CallQuestion
 from chief.config import AlwaysScope
 from chief.gate_cards import RuleNotSaved
 from chief.gate_outcomes import Outcome
@@ -588,7 +589,9 @@ async def test_a_broad_rule_does_not_skip_a_replys_card_with_others(
         settled=[],
     )
     await gated.dispatch(_REPLY)
-    assert len(questions) == 1
+    [question] = questions
+    assert isinstance(question, CallQuestion)
+    assert question.parts["to"] == CONTEXT.thread_key
 
 
 async def test_this_chats_always_clears_a_reply_with_others(tmp_path: Path) -> None:

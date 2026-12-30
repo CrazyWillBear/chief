@@ -16,8 +16,8 @@ class CallQuestion(str):
     """A card's text that also keeps the parts the web card shows.
 
     Attributes:
-        parts: The frame fields: ``tool``, ``title``, ``args``, ``note`` and
-            ``always``.
+        parts: The frame fields: ``tool``, ``title``, ``args``, ``note``,
+            ``always`` and, when set, ``to`` and ``here_only``.
     """
 
     parts: dict[str, object]
@@ -32,6 +32,7 @@ class CallQuestion(str):
         note: str = "",
         always: bool = False,
         here_only: bool = False,
+        to: str = "",
     ) -> Self:
         """Attach the card's parts to its text.
 
@@ -43,6 +44,7 @@ class CallQuestion(str):
             note: Anything else the owner should know.
             always: Whether "always" is on offer.
             here_only: Whether it is offered for the asking chat alone.
+            to: The chat a ``reply`` goes to, which the page names.
 
         Returns:
             The question.
@@ -62,6 +64,8 @@ class CallQuestion(str):
         }
         if here_only:
             question.parts["here_only"] = True
+        if to:
+            question.parts["to"] = to
         return question
 
 

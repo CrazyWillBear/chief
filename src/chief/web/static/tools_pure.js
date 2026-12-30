@@ -100,15 +100,22 @@ function cardAnswers(always, hereIn, hereOnly){
     (always && !(hereOnly && a === "always everywhere")));
 }
 
+/* the chat a reply goes to: its sidebar name, then its handle when that differs */
+function chatNamed(tk){
+  const title = threadTitle(tk);
+  return title === tk ? tk : `${title} (${tk})`;
+}
+
 /* an approval card split for display. The server sends the parts, with argument
    names exact; a card without them shows its whole question. */
 function cardParts({id, question, tool, title, args, note, always, here_in,
-  here_only}){
+  here_only, to}){
   if (!args)
     return {title: "Chief needs your OK", ref: `Request #${id}`,
       detail: [["", plainly(question)]], note: "", always: true};
   return {title: plainly(title), ref: `Request #${id}, ${plainly(tool)}`,
-    detail: unlabelled(args).map((pair) => pair.map(plainly)),
+    detail: [...(to ? [["to chat", chatNamed(to)]] : []), ...unlabelled(args)]
+      .map((pair) => pair.map(plainly)),
     note: plainly(note), always, hereIn: here_in && plainly(here_in),
     hereOnly: here_only};
 }

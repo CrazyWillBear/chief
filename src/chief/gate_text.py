@@ -253,6 +253,7 @@ def card_question(
         note=note,
         always=not (once_only or no_scope),
         here_only=here_only,
+        to=to,
     )
 
 
