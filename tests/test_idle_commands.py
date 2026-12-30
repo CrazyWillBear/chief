@@ -8,7 +8,12 @@ import pytest
 from chief.adapters.base import Message
 from chief.agent.idle_compact import IdleCompactService
 from chief.config import load_config
-from chief.idle_commands import IdleCompactCommand, format_duration, parse_duration
+from chief.idle_commands import (
+    IdleCompactCommand,
+    format_duration,
+    parse_duration,
+    save_compaction,
+)
 from chief.persistence.store import MessageStore
 from tests.agent.test_idle_compact import service_for
 
@@ -178,6 +183,17 @@ async def test_override_clears_every_threads_own_setting(
     assert reply.splitlines()[0] == "idle compact is now 2h globally"
     assert reply.splitlines()[-1] == "cleared session overrides: web:a, web:b"
     assert await store.idle_pins() == {}
+
+
+def test_save_compaction_writes_one_key_and_reports_a_failure(
+    config_dir: Path,
+) -> None:
+    assert save_compaction("idle_global_s", 60) is None
+    assert load_config(config_dir / "config.yaml").compaction_idle_global_s == 60
+    (config_dir / "config.yaml").write_text("compaction:\n  ratio: 5\n")  # invalid
+    error = save_compaction("idle_global_s", 90)
+    assert error is not None
+    assert error.startswith("could not save to config.yaml, nothing changed:")
 
 
 async def test_a_global_that_cannot_be_saved_changes_nothing(

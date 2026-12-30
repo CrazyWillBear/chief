@@ -146,6 +146,7 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
         config.default_model,
         resolver,
         ratio=config.compaction_ratio,
+        limit_tokens=config.compaction_limit_tokens,
         keep_chat=config.compaction_keep_chat,
         keep_recent=config.compaction_keep_recent,
         trim_tool_tokens=config.compaction_trim_tool_tokens,

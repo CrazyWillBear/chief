@@ -16,7 +16,8 @@ the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
 ``ask`` cards it here even when the lists approve it) and ``auto`` (the
 chat's own auto-mode setting, true or false; absent means it follows the global
 switch) and ``tools`` (which tools the chat is offered; see
-``chief.agent.tool_sets``). The thread key is
+``chief.agent.tool_sets``) and ``autocompact`` (the chat's own compaction limit in
+tokens, a whole number above 0; set by ``/autocompact``). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A settings file that cannot be used (YAML
@@ -53,10 +54,11 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 SETTINGS_MAX_CHARS = 8000
 # _invalid says what each may hold; _load reports any other value.
 KNOWN_KEYS = frozenset(
-    {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools"}
+    {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools", "autocompact"}
 )
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
+_AUTOCOMPACT_REASON = "'autocompact' must be a number of tokens above 0"
 _TOOLS_REASON = (
     "'tools' must map set to a name or names, on to tool names, off to {tool: who}"
 )
@@ -189,6 +191,13 @@ class SessionFiles:
     def effort(self, thread_key: str) -> str | None:
         """Return the thread's ``/effort`` level, or None for the model's default."""
         return self._string(thread_key, "effort")
+
+    def autocompact(self, thread_key: str) -> int | None:
+        """Return the chat's own compaction limit in tokens, or None for the default."""
+        value = self._settings(thread_key).get("autocompact")
+        if isinstance(value, int) and _invalid("autocompact", value) is None:
+            return value
+        return None
 
     def pinned(self, thread_key: str) -> bool:
         """Tell whether the thread is pinned in the web sidebar."""
@@ -787,6 +796,8 @@ def _invalid(key: str, value: object) -> str | None:
         return None if _valid_tools(value) else _TOOLS_REASON
     if key == "mcp":
         return None if _valid_mcp(value) else _MCP_REASON
+    if key == "autocompact":
+        return None if type(value) is int and value > 0 else _AUTOCOMPACT_REASON
     if key in ("pinned", "auto"):
         return None if isinstance(value, bool) else f"{key!r} must be true or false"
     if key in RULE_LISTS:

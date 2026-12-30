@@ -124,7 +124,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
   edits apply to existing threads on the next turn.
-- **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;
+- **Compaction** — the limit (`Limit`: the chat's own, else the default) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model
   writes under a token cap, and its retry ladder, is `compaction_note.py`,
@@ -170,7 +170,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override),
   `/model-global <model>` (the default for every thread), `/effort`, `/compact`,
-  `/idle-compact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
+  `/idle-compact`, `/autocompact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
   `/squad`, `/proxy`, `/session`, …). These run *before* a turn. Commands that take
   words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds

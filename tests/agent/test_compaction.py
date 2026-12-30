@@ -323,11 +323,91 @@ async def test_overhead_counts_toward_the_threshold_and_announces_the_run() -> N
     assert compacted is not None and started == [True]
 
 
-async def test_usage_reports_transcript_plus_overhead_against_the_threshold() -> None:
+async def test_usage_reports_transcript_plus_overhead_against_the_ratio() -> None:
     messages = chat(2)
     compactor = Compactor(FakeProvider([]), "m", FixedWindow(1000), ratio=0.5)
-    used, threshold, window = await compactor.usage(messages, overhead=7)
-    assert (used, threshold, window) == (estimate_tokens(messages) + 7, 500, 1000)
+    used, limit = await compactor.usage(messages, overhead=7)
+    assert used == estimate_tokens(messages) + 7
+    assert (limit.tokens, limit.window, limit.source, limit.asked) == (
+        500,
+        1000,
+        "ratio",
+        None,
+    )
+
+
+async def test_the_shipped_default_is_300k_when_no_ratio_or_number_is_set() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(10_000_000))
+    _, limit = await compactor.usage(chat(2))
+    assert (limit.tokens, limit.source, limit.asked) == (300_000, "default", 300_000)
+
+
+async def test_the_shipped_default_is_capped_at_80_percent_of_a_small_window() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(100_000))
+    _, limit = await compactor.usage(chat(2))
+    assert (limit.tokens, limit.safe) == (80_000, 80_000)
+
+
+async def test_a_ratio_other_than_the_shipped_one_still_decides() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(1_000_000), ratio=0.95)
+    _, limit = await compactor.usage(chat(2))
+    assert (limit.tokens, limit.source, limit.asked) == (950_000, "ratio", None)
+
+
+async def test_a_default_number_beats_the_ratio() -> None:
+    compactor = Compactor(
+        FakeProvider([]),
+        "m",
+        FixedWindow(1_000_000),
+        ratio=0.95,
+        limit_tokens=20_000,
+    )
+    _, limit = await compactor.usage(chat(2))
+    assert (limit.tokens, limit.source, limit.asked) == (20_000, "default", 20_000)
+
+
+async def test_a_chats_own_number_beats_the_default() -> None:
+    compactor = Compactor(
+        FakeProvider([]), "m", FixedWindow(1_000_000), limit_tokens=20_000
+    )
+    _, limit = await compactor.usage(chat(2), own_limit=30_000)
+    assert (limit.tokens, limit.source, limit.asked) == (30_000, "chat", 30_000)
+
+
+async def test_a_limit_above_80_percent_of_the_window_is_capped() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(100_000))
+    _, limit = await compactor.usage(chat(2), own_limit=500_000)
+    assert (limit.tokens, limit.asked, limit.safe) == (80_000, 500_000, 80_000)
+
+
+async def test_a_limit_below_the_floor_is_raised_to_it_in_thousands() -> None:
+    compactor = Compactor(
+        FakeProvider([]), "m", FixedWindow(10_000_000), note_max_tokens=10
+    )
+    _, limit = await compactor.usage(chat(20), own_limit=1)
+    assert limit.asked == 1
+    assert limit.tokens == limit.floor
+    assert limit.floor > 1 and limit.floor % 1000 == 0
+
+
+async def test_a_leading_note_is_not_counted_twice_in_the_floor() -> None:
+    # The old note is replaced by the new one, which note_max_tokens already sizes.
+    note = {"role": "system", "content": NOTE_PREFIX + "x" * 40_000}
+    compactor = Compactor(
+        FakeProvider([]), "m", FixedWindow(10_000_000), note_max_tokens=10
+    )
+    _, limit = await compactor.usage([note, *chat(2)], own_limit=1)
+    assert limit.floor < 5_000
+
+
+async def test_a_lower_own_limit_makes_the_next_compact_run() -> None:
+    messages = chat(20)
+    provider = FakeProvider([text_turn("note")])
+    compactor = Compactor(
+        provider, "m", FixedWindow(10_000_000), note_max_tokens=10, keep_recent=4
+    )
+    assert await compactor.compact(messages, system="s") is None
+    assert await compactor.compact(messages, system="s", own_limit=1) is not None
 
 
 async def test_session_learns_its_overhead_from_the_reported_prompt_size(
