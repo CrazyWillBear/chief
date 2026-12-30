@@ -82,10 +82,6 @@ function learnNames(rows){
   return changed;
 }
 
-/* the chats a reply does not store yet: a new chat keeps its place until its first turn */
-const unsavedChats = (sessions, rows) =>
-  sessions.filter((s) => s.count == null && !rows.some((x) => x.thread === s.thread));
-
 function threadTitle(tk){
   if (tk === "web:main") return "Main";
   if (tk === DRAFT) return "New chat";

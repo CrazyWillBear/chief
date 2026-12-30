@@ -299,19 +299,6 @@ def test_a_server_text_naming_a_chat_shows_its_label_wherever_it_names_it() -> N
     ]
 
 
-def test_a_refresh_keeps_every_chat_the_server_has_not_stored_yet() -> None:
-    assert call(
-        """(() => {
-        const sessions = [{thread: "web:a", count: 2}, {thread: "web:new"},
-                          {thread: DRAFT, draft: true}, {thread: "web:gone", count: 1},
-                          {thread: "web:stored"}];
-        return unsavedChats(sessions, [{thread: "web:a", count: 3},
-                                       {thread: "web:stored", count: 1}])
-          .map((s) => s.thread);
-    })()"""
-    ) == ["web:new", "web:(new chat)"]
-
-
 def test_the_sidebar_is_read_from_the_server_each_minute() -> None:
     main = read("main.js")
     assert "setInterval(loadSessions, 60000)" in main

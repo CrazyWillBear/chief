@@ -277,7 +277,9 @@ async function fetchSessions(){
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
   /* a new chat lives client-side until its first turn stores it. Only the server's
      rows carry a count, so one of those missing here was deleted or finished */
-  rows.unshift(...unsavedChats(state.sessions, rows));
+  const here = sessionOf(state.current);
+  if (here && here.count == null && !rows.some((x) => x.thread === here.thread))
+    rows.unshift(here);
   state.sessions = rows;
   /* the server's read marks: news makes a chat unread, unless the owner is looking at it.
      The open chat's dot stays as it was until its history shows: resync() clears it */
