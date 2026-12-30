@@ -1595,6 +1595,33 @@ async def test_a_read_stamp_on_chiefs_text_moves_the_owners_mark(
     assert at == pytest.approx(now - 60, abs=1e-3)
 
 
+async def test_a_mark_is_sent_again_only_once_it_moves_or_failed(
+    tmp_path: Path,
+) -> None:
+    """Each mark is a database write, and the poll runs every two seconds."""
+    harness = Harness(tmp_path)
+    now = time.time()
+    adapter = await _primed(harness)
+    harness.mark_fails = True
+    harness.store.add_message(
+        OWNER,
+        "reply",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    with pytest.raises(RuntimeError, match="read mark failed"):
+        await adapter.poll_once()
+    harness.mark_fails = False
+    for _ in range(3):
+        await _tick(adapter)
+    assert len(harness.marks) == 1
+    harness.store.add_message(OWNER, "thanks", date=_sent(now - 5))
+    await _tick(adapter)
+    assert len(harness.marks) == 2
+
+
 async def test_a_read_stamp_in_the_owners_copy_or_a_group_marks_nothing(
     tmp_path: Path,
 ) -> None:

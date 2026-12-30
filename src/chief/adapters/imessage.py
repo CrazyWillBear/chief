@@ -101,13 +101,14 @@ class IMessageAdapter(Adapter):
             stash: Stashes the owner's photos for a model to see.
             closed: Whether Messages can't run, with chief's desktop closed: nothing
                 is read, and texts to the owner are held for a chief that can.
-            mark_read: Moves a thread's read mark to an epoch time. Each poll calls it
-                for an owner's one-to-one thread whose recent texts the owner has
-                read; None to skip.
+            mark_read: Moves a thread's read mark to an epoch time. A poll calls it
+                once an owner has read further in their one-to-one thread;
+                None to skip.
         """
         self._on_message = on_message
         self._db_path = db_path
         self._mark_read = mark_read
+        self._marked: dict[str, float] = {}  # per owner handle, the last mark sent
         self._owner_handles = frozenset(owner_handles)
         self._self_handles = frozenset(self_handles)
         self._stash = stash  # the owner's photos, for a model to see
@@ -331,8 +332,11 @@ class IMessageAdapter(Adapter):
             # A one-to-one thread is keyed by its handle (see _message).
             read = await asyncio.to_thread(read_up_to, self._db_path, handle)
             marks = [at for at in (read, texted.get(handle)) if at is not None]
-            if marks:
-                await self._mark_read(handle, max(marks))
+            at = max(marks, default=0.0)
+            # A mark is a database write: a poll that finds nothing newer skips it.
+            if at > self._marked.get(handle, 0.0):
+                await self._mark_read(handle, at)
+                self._marked[handle] = at
 
     def _message(
         self, sender: str, text: str, group_chat: str | None, date: int
