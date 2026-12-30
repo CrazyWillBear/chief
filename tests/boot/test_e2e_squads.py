@@ -1011,7 +1011,10 @@ async def test_the_owner_adds_a_note_on_the_page(
         "A note on its own wakes nobody. To redirect work, write to the leader."
     )
     await note.fill("Tell sales <b>too</b>")
-    async with page.expect_request("**/squads/tasks") as sent:
+    async with (
+        page.expect_request("**/squads/tasks") as sent,
+        page.expect_response("**/squads/tasks"),
+    ):
         await dialog.get_by_role("button", name="Save").click()
     assert (await sent.value).post_data_json == {
         "squad": "crew",
@@ -1037,7 +1040,10 @@ async def test_the_owner_adds_a_note_on_the_page(
     await dialog.get_by_role("button", name="Edit").click()
     await expect(note).to_have_value("")
     await dialog.get_by_label("Status").select_option("done")
-    async with page.expect_request("**/squads/tasks") as sent:
+    async with (
+        page.expect_request("**/squads/tasks") as sent,
+        page.expect_response("**/squads/tasks"),
+    ):
         await dialog.get_by_role("button", name="Save").click()
     assert (await sent.value).post_data_json == {
         "squad": "crew",
