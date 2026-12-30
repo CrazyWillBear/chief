@@ -21,6 +21,7 @@ from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
+from chief.agent.text_owner import Unconfirmed
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
@@ -185,6 +186,7 @@ class Harness:
         self.owner_handles: tuple[str, ...] = (OWNER,)
         self.told: list[str] = []  # not over iMessage
         self.jxa_result = "sent"
+        self.stores_notices: list[bool] = []  # what the next ones say; then yes
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -198,7 +200,7 @@ class Harness:
 
         async def tell_owner(text: str) -> bool:
             self.told.append(text)
-            return True
+            return self.stores_notices.pop(0) if self.stores_notices else True
 
         return IMessageAdapter(
             on_message,
@@ -320,42 +322,64 @@ async def test_a_held_text_that_fails_holds_up_no_other(
     assert await HeldTexts(path).send_all(send, _give_up_none)
 
 
-async def test_a_text_messages_did_not_confirm_in_time_is_not_sent_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_a_held_text_messages_did_not_confirm_is_told_not_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """It may well have gone out: once too few beats every 30 seconds for a day."""
+    """It may be out: once too few beats every 30 seconds for a day."""
     monkeypatch.setattr(imessage, "_RETRY_SECONDS", 0.02)
     harness = Harness(tmp_path)
     harness.closed = True
     await harness.adapter().send(OWNER, "good morning")
     harness.closed = False
     harness.jxa_result = TIMED_OUT
+    harness.stores_notices = [False, True]
     adapter = harness.adapter()
     await adapter.start()
     await asyncio.sleep(0.3)
     await adapter.stop()
     assert len(harness.jxa_calls) == 1
-    assert "did not confirm" in caplog.text
+    first, second = harness.told  # again, as the first was not stored
+    assert first == second
+    assert "may not have gone out" in first and "good morning" in first
+    assert await HeldTexts(tmp_path / "state" / imessage.HELD).send_all(
+        adapter.send, _give_up_none
+    )
+
+
+async def test_an_unconfirmed_text_is_no_success_for_its_sender(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    harness.jxa_result = TIMED_OUT
+    with pytest.raises(Unconfirmed, match="may not have gone out"):
+        await harness.adapter().send(OWNER, "hi")
 
 
 @needs_node
 @pytest.mark.parametrize(
-    ("number", "outcome"), [(None, "sent"), (-1712, TIMED_OUT), (-1700, "raised")]
+    ("step", "number", "outcome"),
+    [
+        ("none", 0, "sent"),
+        ("send", -1712, TIMED_OUT),
+        ("send", -1700, "raised"),
+        # What an open "allow bash to control Messages" question gives: nothing was
+        # sent, so it is tried again.
+        ("accounts", -1712, "raised"),
+    ],
 )
 def test_the_script_tells_a_timeout_from_a_failure(
-    number: int | None, outcome: str
+    step: str, number: int, outcome: str
 ) -> None:
-    """-1712 is what macOS answers when an app takes an event but stays silent."""
+    """-1712 is what macOS answers when an app stays silent for two minutes."""
     said = run_js(
         f"""{SEND_TEXT_SCRIPT}
-        const number = {json.dumps(number)};
+        const at = (step) => {{
+          if (step === {json.dumps(step)})
+            throw Object.assign(new Error("no"), {{ errorNumber: {number} }});
+        }};
         const account = {{ id: () => "A", serviceType: () => "iMessage" }};
         global.Application = () => ({{
-          accounts: () => [account],
+          accounts: () => {{ at("accounts"); return [account]; }},
           participants: () => [{{ id: () => "A:+1" }}],
-          send: () => {{
-            if (number) throw Object.assign(new Error("no"), {{ errorNumber: number }});
-          }},
+          send: () => at("send"),
         }});
         let said;
         try {{ said = run(["+1", "hi"]); }} catch (e) {{ said = "raised"; }}

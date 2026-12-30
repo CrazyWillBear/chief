@@ -36,6 +36,7 @@ from chief.adapters.imessage_store import (
     target_guid,
 )
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
+from chief.agent.text_owner import Unconfirmed
 from chief.policy import owner_audience
 
 logger = logging.getLogger(__name__)
@@ -179,13 +180,15 @@ class IMessageAdapter(Adapter):
         Args:
             thread_key: Handle to send to.
             text: Message body.
+
+        Raises:
+            Unconfirmed: Messages took it but did not say in time that it is out.
         """
         if self._closed:
             self._held.add(thread_key, text)
             return
         if await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text)) == TIMED_OUT:
-            # Counted as sent: a second copy, or many, would be worse than none.
-            logger.warning("Messages did not confirm a text to %s in time", thread_key)
+            raise Unconfirmed
 
     async def _send_held(self) -> None:
         wait = _RETRY_SECONDS
@@ -207,9 +210,13 @@ class IMessageAdapter(Adapter):
             logger.warning("dropped a held text: %s isn't the owner's", thread_key)
 
     async def _give_up(self, held: HeldText) -> bool:
+        why = (
+            "was not confirmed by Messages, so it may not have gone out"
+            if held.unconfirmed
+            else "could not be sent for a day, so chief gave up on it"
+        )
         return await self._tell_owner(
-            f"This text to {held.thread_key} could not be sent for a day, so chief "
-            f"gave up on it:\n{held.text}"
+            f"This text to {held.thread_key} {why}:\n{held.text}"
         )
 
     async def _poll_loop(self) -> None:

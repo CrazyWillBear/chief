@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from chief.agent.text_owner import Unconfirmed
 from chief.config_history import write_private
 
 logger = logging.getLogger(__name__)
@@ -23,11 +24,13 @@ class HeldText:
         thread_key: Handle to send it to.
         text: The message, saying when chief wrote it.
         failing_since: Unix time it first failed to send, if it did.
+        unconfirmed: Whether it may be out already, so it is not sent again.
     """
 
     thread_key: str
     text: str
     failing_since: float | None = None
+    unconfirmed: bool = False
 
 
 class HeldTexts:
@@ -60,8 +63,8 @@ class HeldTexts:
 
         Args:
             send: Sends ``(thread_key, text)``.
-            give_up: Told of a text that failed for too long; the text is kept until
-                this says the owner knows.
+            give_up: Told of a text that failed for too long or was not confirmed;
+                the text is kept until this says the owner knows.
 
         Returns:
             Whether none is left.
@@ -70,14 +73,23 @@ class HeldTexts:
         held = self._load()
         while held:
             text = held.pop(0)
+            lost = text.unconfirmed
             try:
-                await send(text.thread_key, text.text)
+                if not lost:
+                    await send(text.thread_key, text.text)
+            except Unconfirmed:
+                logger.warning("a held text was not confirmed; not sending it again")
+                lost, text = True, replace(text, unconfirmed=True)
+                self._save([*left, text, *held])
             except Exception:
                 logger.exception("could not send a held text")
                 since = text.failing_since or time.time()
-                too_long = time.time() - since >= GIVE_UP_SECONDS
-                if not (too_long and await give_up(text)):
-                    left.append(replace(text, failing_since=since))
+                text = replace(text, failing_since=since)
+                lost = time.time() - since >= GIVE_UP_SECONDS
+                if not lost:
+                    left.append(text)
+            if lost and not await give_up(text):
+                left.append(text)
             self._save([*left, *held])
         return not left
 

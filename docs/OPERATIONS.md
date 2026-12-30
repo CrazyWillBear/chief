@@ -150,7 +150,8 @@ Until then:
 - texts chief sends are kept (`data/state/imessage_held.json`) and go out then, each
   with the time chief wrote it. One to a handle that is no longer yours is dropped. One
   that keeps failing is tried for a day, less and less often, and then shown in the web
-  chat instead. One that Messages took but never confirmed counts as sent.
+  chat instead. So is one that Messages took but never confirmed: it may be out already,
+  so it is not sent again.
 
 **After a restart**, a power cut or a macOS update:
 
