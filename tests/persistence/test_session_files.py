@@ -321,7 +321,7 @@ def test_a_hand_written_mcp_block_reads_back_through_a_fresh_store(
         "mcp: {bogus: []}",
     ],
 )
-def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
+def test_a_malformed_mcp_block_hides_every_mcp_tool_and_reports_one_problem(
     tmp_path: Path, block: str
 ) -> None:
     path = session_dir("cli:t", tmp_path)
@@ -329,12 +329,26 @@ def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
     (path / SETTINGS_FILE).write_text(f"model: opus\n{block}\n")
     files = SessionFiles(tmp_path)
     assert files.mcp("cli:t", "shown") == ()
-    assert files.mcp("cli:t", "hidden") == ()
+    assert files.mcp("cli:t", "hidden") == ("*",)
     assert files.model("cli:t") == "opus"
     problem = files.take_problem("cli:t")
     assert problem is not None
     assert SETTINGS_FILE in problem and "'mcp' must map shown/hidden" in problem
+    assert "every MCP tool is hidden until the file is fixed" in problem
     assert files.take_problem("cli:t") is None
+
+
+@pytest.mark.parametrize("text", ["model: 2026-13-45\n", "model: " + "[" * 5000 + "\n"])
+def test_yaml_that_cannot_be_built_makes_the_file_unusable(
+    tmp_path: Path, text: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text(text)
+    files = SessionFiles(tmp_path)
+    assert files.unusable("cli:t") is not None
+    assert files.blocked("cli:t") is not None
+    assert files.mcp("cli:t", "hidden") == ()
 
 
 def test_the_instructions_path_is_the_thread_directorys_file(tmp_path: Path) -> None:

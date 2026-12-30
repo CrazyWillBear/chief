@@ -74,6 +74,7 @@ _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
     "tools": "locked to reporting tools until the file is fixed",
+    "mcp": "every MCP tool is hidden until the file is fixed",
 }
 # Said with a file that cannot be used: its chat's calls ask, nothing is saved.
 _UNUSABLE_EFFECT = (
@@ -257,10 +258,17 @@ class SessionFiles:
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]
     ) -> tuple[str, ...]:
-        """Return one of the thread's MCP glob lists, or () when unset."""
-        block = self._settings(thread_key).get("mcp")
-        if not isinstance(block, dict) or not _valid_mcp(block):
+        """Return one of the thread's MCP glob lists, or () when unset.
+
+        A bad ``mcp`` block hides every MCP tool until it is fixed: a hide list that
+        cannot be read must not let any tool through.
+        """
+        settings = self._settings(thread_key)
+        if "mcp" not in settings:
             return ()
+        block = settings["mcp"]
+        if not isinstance(block, dict) or not _valid_mcp(block):
+            return ("*",) if which == "hidden" else ()
         return tuple(block.get(which, ()))
 
     def rules(self, thread_key: str, which: RuleList) -> tuple[str, ...]:
@@ -582,7 +590,8 @@ class SessionFiles:
             return self._unusable(thread_key, path, cap)
         try:
             raw = yaml.safe_load(data)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError, RecursionError):
+            # ValueError: a date YAML reads but cannot build, like 2026-13-45.
             return self._unusable(thread_key, path, "not valid YAML")
         if raw is not None and not isinstance(raw, dict):
             return self._unusable(thread_key, path, "not a mapping")
