@@ -150,6 +150,7 @@ async def test_turning_global_on_persists_it_and_warns(
     reply = await say(command, "global 2h")
     assert reply.splitlines()[0] == "idle compact is now 2h globally"
     assert "every idle thread" in reply and "group chats" in reply
+    assert "subagents" in reply
     assert service.global_s == 7200
     assert load_config(config_dir / "config.yaml").compaction_idle_global_s == 7200
 
