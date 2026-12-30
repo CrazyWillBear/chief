@@ -573,12 +573,10 @@ async def test_agent_reads_a_bundled_package_manifest(
     tmp_path: Path, sock_path: Path
 ) -> None:
     # Discovery is read-tool driven now: read_file is read_only, so it needs
-    # no approval, and it reaches the bundled manifests under packages/.
-    call = ToolCall(
-        id="c1",
-        name="read_file",
-        arguments={"path": "packages/build-imessage/manifest.yaml"},
-    )
+    # no approval, and it reaches the bundled manifests under packages/. The
+    # checkout is named absolutely: the test runs from a temp folder.
+    manifest = code_dir() / "packages/build-imessage/manifest.yaml"
+    call = ToolCall(id="c1", name="read_file", arguments={"path": str(manifest)})
     provider = FakeProvider(
         [[Completion(text="", tool_calls=(call,))], text_turn("read the manifest")]
     )
