@@ -172,7 +172,12 @@ Notes on specific keys:
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no
-  `base_url`, fails boot. The anthropic backend prices calls from a built-in
+  `base_url`, fails boot. A backend must end each stream with its finish
+  signal: `[DONE]` or a non-null `finish_reason` (openai), `message_stop` or a
+  non-null `stop_reason` (anthropic). A stream that closes without one is
+  refused as cut off and never stored. Ollama, LM Studio and vLLM are not
+  confirmed to send either, so a local server that sends neither is refused.
+  The anthropic backend prices calls from a built-in
   per-model table (`chief.provider.anthropic_wire.PRICES`); an unlisted model
   is budgeted at the table's top rate (with a one-time warning), never 0. It
   sends no `temperature` — newer Claude models fix their own sampling. A

@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
@@ -29,6 +30,7 @@ from chief.provider.base import (
     Completion,
     ProviderError,
     Sampling,
+    StreamCut,
     for_model,
 )
 from chief.provider.images import (
@@ -393,6 +395,49 @@ async def test_a_text_only_model_gets_the_photos_as_stubs(tmp_path: Path) -> Non
     )
     assert done.text == "described in words" and len(provider.calls) == 2
     assert STUB in provider.calls[1][0]["content"]
+
+
+class CutsWithImages:
+    """Cuts the stream before any text whenever the request carries images."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[dict[str, Any]]] = []
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[Any],
+        sampling: Sampling = DEFAULT_SAMPLING,
+    ) -> AsyncIterator[Any]:
+        self.calls.append(messages)
+        if any(isinstance(m.get("content"), list) for m in messages):
+            raise StreamCut("the model's reply was cut off before it finished")
+        yield Completion(text="described in words")
+
+
+async def test_a_cut_stream_is_never_resent_without_the_photos(
+    tmp_path: Path,
+) -> None:
+    # A cut reply may already have been billed; re-asking would pay twice.
+    path = tmp_path / "a.jpg"
+    path.write_bytes(JPEG)
+    provider = CutsWithImages()
+
+    async def nothing(text: str) -> None:
+        return None
+
+    with pytest.raises(StreamCut):
+        await stream_once(
+            provider,
+            "m",
+            [user_message("look", images=(str(path),))],
+            ToolRegistry(),
+            nothing,
+            None,
+        )
+    assert len(provider.calls) == 1
 
 
 async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(

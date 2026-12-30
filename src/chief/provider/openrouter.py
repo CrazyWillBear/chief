@@ -7,17 +7,20 @@ from typing import Any
 import httpx
 
 from chief.provider.base import (
+    CUT_OFF,
     DEFAULT_SAMPLING,
     Completion,
     ProviderError,
     ProviderEvent,
     ReasoningDelta,
     Sampling,
+    StreamCut,
     TextDelta,
     ToolCall,
     ToolSpec,
     Usage,
     parse_arguments,
+    parse_chunk,
 )
 from chief.provider.retry import stream_with_retry
 
@@ -140,9 +143,15 @@ class OpenRouterProvider:
                 data = line[len("data: ") :]
                 progressed[0] = True
                 if data == "[DONE]":
+                    acc.finished = True
                     break
-                for event in acc.feed(json.loads(data)):
+                chunk = parse_chunk(data, finished=acc.finished)
+                if chunk is None:
+                    break
+                for event in acc.feed(chunk):
                     yield event
+        if not acc.finished:
+            raise StreamCut(CUT_OFF)
         yield acc.completion()
 
 
@@ -154,6 +163,8 @@ class _StreamAccumulator:
         self._reasoning: list[str] = []
         self._calls: dict[int, dict[str, str]] = {}
         self._usage = Usage()
+        # Set by a non-null finish_reason or [DONE]; without one the reply is cut.
+        self.finished = False
 
     def feed(self, chunk: dict[str, Any]) -> list[ProviderEvent]:
         """Consume one parsed SSE chunk; return its new reasoning/text deltas."""
@@ -175,6 +186,12 @@ class _StreamAccumulator:
         choices = chunk.get("choices") or []
         if not choices:
             return []
+        if reason := choices[0].get("finish_reason"):
+            self.finished = True
+            if reason == "error":
+                raise ProviderError(
+                    "model stream error: the reply ended with finish_reason 'error'"
+                )
         delta = choices[0].get("delta") or {}
         for tc in delta.get("tool_calls") or []:
             slot = self._calls.setdefault(

@@ -6,7 +6,6 @@ dropped: the transcript is OpenAI-shaped, and a harness that strips thinking
 gives the API's preserved-thinking check nothing to reject.
 """
 
-import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -14,16 +13,19 @@ import httpx
 
 from chief.provider.anthropic_wire import cost_usd, to_anthropic_request
 from chief.provider.base import (
+    CUT_OFF,
     DEFAULT_SAMPLING,
     Completion,
     ProviderError,
     ProviderEvent,
     Sampling,
+    StreamCut,
     TextDelta,
     ToolCall,
     ToolSpec,
     Usage,
     parse_arguments,
+    parse_chunk,
 )
 from chief.provider.retry import stream_with_retry
 
@@ -108,9 +110,14 @@ class AnthropicProvider:
                 if not line.startswith("data: "):
                     continue
                 progressed[0] = True
-                delta_text = acc.feed(json.loads(line[len("data: ") :]))
+                event = parse_chunk(line[len("data: ") :], finished=acc.finished)
+                if event is None:
+                    break
+                delta_text = acc.feed(event)
                 if delta_text:
                     yield TextDelta(delta_text)
+        if not acc.finished:
+            raise StreamCut(CUT_OFF)
         yield acc.completion()
 
 
@@ -123,6 +130,8 @@ class _Accumulator:
         self._calls: dict[int, dict[str, str]] = {}
         self._input_tokens = 0
         self._output_tokens = 0
+        # Set by message_stop or a non-null stop_reason; without one the reply is cut.
+        self.finished = False
 
     def feed(self, event: dict[str, Any]) -> str:
         """Consume one stream event; return any new assistant text."""
@@ -138,6 +147,10 @@ class _Accumulator:
         elif kind == "message_delta":
             usage = event.get("usage") or {}
             self._output_tokens = int(usage.get("output_tokens", 0))
+            if (event.get("delta") or {}).get("stop_reason"):
+                self.finished = True
+        elif kind == "message_stop":
+            self.finished = True
         elif kind == "content_block_start":
             block = event.get("content_block") or {}
             if block.get("type") == "tool_use":
