@@ -74,6 +74,20 @@ def _timer(state: IdleState | None, limit: int) -> str:
     return f" — compacts in {format_duration(ceil(left / 60) * 60)}"
 
 
+def save_compaction(key: str, value: int) -> str | None:
+    """Write one ``compaction`` key to config.yaml.
+
+    Returns:
+        An error reply when config.yaml cannot be saved, in which case nothing
+        changed; otherwise None.
+    """
+    try:
+        merge_config({"compaction": {key: value}})
+    except (ConfigError, OSError) as error:
+        return f"could not save to config.yaml, nothing changed: {error}"
+    return None
+
+
 class IdleCompactCommand:
     """Reads and sets idle compaction, for one thread or for all."""
 
@@ -166,9 +180,7 @@ class IdleCompactCommand:
             An error reply when it cannot be saved, in which case nothing
             changed; otherwise None.
         """
-        try:
-            merge_config({"compaction": {"idle_global_s": seconds}})
-        except (ConfigError, OSError) as error:
-            return f"could not save to config.yaml, nothing changed: {error}"
+        if (error := save_compaction("idle_global_s", seconds)) is not None:
+            return error
         self._service.global_s = seconds
         return None
