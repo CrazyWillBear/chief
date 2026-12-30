@@ -3,8 +3,9 @@
 import re
 
 from chief.adapters.base import OWNER, Message
-from chief.agent.compaction import Limit
+from chief.agent.compaction import DEFAULT_LIMIT_TOKENS, DEFAULT_RATIO, Limit
 from chief.agent.manager import SessionManager
+from chief.config import load_config
 from chief.idle_commands import save_compaction
 
 USAGE = (
@@ -122,7 +123,11 @@ class AutocompactCommand:
             if tokens is None
             else f"This chat is now shortened at {_format(tokens)} tokens."
         )
-        return await self._confirm(message, lead)
+        measured = await self._usage(message)
+        if measured is None:
+            return NOT_CONFIGURED
+        _, limit = measured
+        return lead + _explain(limit.asked, limit)
 
     async def _default(self, words: list[str], message: Message) -> str:
         if not words:
@@ -146,14 +151,25 @@ class AutocompactCommand:
         if (error := save_compaction("limit_tokens", saved)) is not None:
             return error
         self._manager.set_default_autocompact(saved)
-        lead = (
-            f"Default limit is now {_format(tokens)} tokens."
-            if tokens
-            else "Default limit reset to the built-in default."
-        )
-        return await self._confirm(
-            message, f"{lead} {await self._own_count()}", new_default=saved
-        )
+        measured = await self._usage(message)
+        if measured is None:
+            return NOT_CONFIGURED
+        _, limit = measured
+        asked = tokens
+        if tokens is not None:
+            lead = f"Default limit is now {_format(tokens)} tokens."
+        elif (by_ratio := _ratio_tokens(limit)) is not None:
+            lead = (
+                f"Default limit now comes from compaction.ratio: {_format(by_ratio)} "
+                "tokens for this chat's window."
+            )
+        else:
+            asked = limit.asked if limit.source == "default" else None
+            lead = (
+                "Default limit is now the built-in "
+                f"{_format(DEFAULT_LIMIT_TOKENS)} tokens."
+            )
+        return f"{lead} {await self._own_count()}" + _explain(asked, limit)
 
     async def _own_count(self) -> str:
         rows = await self._manager.list_sessions()
@@ -161,26 +177,6 @@ class AutocompactCommand:
             self._manager.files.autocompact(row["thread"]) is not None for row in rows
         )
         return f"{own} of {len(rows)} chats keep their own."
-
-    async def _confirm(
-        self, message: Message, lead: str, new_default: int | None = None
-    ) -> str:
-        """Confirm a change, adding why the number it names is not the one used.
-
-        ``new_default`` is set when the reply is about the default. The note then
-        names the default, since this chat's own limit may hide it.
-        """
-        measured = await self._usage(message)
-        if measured is None:
-            return NOT_CONFIGURED
-        _, limit = measured
-        if new_default is None:
-            asked = limit.asked
-        elif new_default:
-            asked = new_default
-        else:  # cleared: the built-in default applies, unless a ratio decides
-            asked = limit.asked if limit.source == "default" else None
-        return lead + _explain(asked, limit)
 
     async def _usage(self, message: Message) -> tuple[int, Limit] | None:
         session = await self._manager.get_or_create(message.thread_key, message.channel)
@@ -192,3 +188,12 @@ def _too_small(limit: Limit) -> str:
         "error: the smallest limit that works for this chat is "
         f"{_format(limit.floor)}; nothing changed."
     )
+
+
+def _ratio_tokens(limit: Limit) -> int | None:
+    """The default ``compaction.ratio`` gives while no number is set, if it decides."""
+    if limit.source != "chat":
+        return limit.tokens if limit.source == "ratio" else None
+    # The chat's own number hides the default, so the ratio is read from config.yaml.
+    ratio = load_config().compaction_ratio
+    return None if ratio == DEFAULT_RATIO else int(ratio * limit.window)

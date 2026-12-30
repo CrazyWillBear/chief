@@ -244,14 +244,43 @@ async def test_default_clear_says_the_built_in_default_is_capped_on_a_small_wind
     assert "300k is above 80% of the window, so 160k is used." in reply
 
 
-async def test_default_clear_on_a_ratio_window_claims_no_built_in_cap(
-    store: MessageStore, home: Path
+@pytest.mark.parametrize("own", [False, True])
+async def test_default_clear_says_when_the_ratio_decides_from_then_on(
+    store: MessageStore, home: Path, own: bool
 ) -> None:
+    (home / "config.yaml").write_text("compaction:\n  ratio: 0.5\n")
     manager = manager_for(store, home, window=200_000, ratio=0.5)
+    if own:
+        await say(manager, "50k")
+    else:
+        await manager.get_or_create("web:a", "web")
 
     reply = await say(manager, "default clear")
 
-    assert "above 80%" not in reply
+    assert reply == (
+        "Default limit now comes from compaction.ratio: 100k tokens for this "
+        f"chat's window. {int(own)} of 1 chats keep their own."
+    )
+
+
+@pytest.mark.parametrize("own", [False, True])
+async def test_a_ratio_of_exactly_0_40_counts_as_not_chosen(
+    store: MessageStore, home: Path, own: bool
+) -> None:
+    (home / "config.yaml").write_text("compaction:\n  ratio: 0.40\n")
+    ratio = load_config(home / "config.yaml").compaction_ratio
+    manager = manager_for(store, home, ratio=ratio)
+    if own:
+        await say(manager, "50k")
+    else:
+        await manager.get_or_create("web:a", "web")
+
+    reply = await say(manager, "default clear")
+
+    assert reply == (
+        "Default limit is now the built-in 300k tokens. "
+        f"{int(own)} of 1 chats keep their own."
+    )
 
 
 async def test_default_clear_sets_the_default_back_to_the_built_in(
