@@ -102,8 +102,8 @@ def _no_set_auto(thread_key: str, value: bool | None) -> None:
     raise OSError("this install keeps no per-chat settings")
 
 
-def _no_exists(thread_key: str) -> bool:
-    return False
+def _no_with_auto() -> list[str]:
+    return []
 
 
 @dataclass(frozen=True)
@@ -115,12 +115,12 @@ class SessionFacts:
             has none and follows the global switch.
         set_auto: ``(thread_key, value)``: store the setting, or clear it with
             None. Raises OSError when the write fails.
-        exists: ``(thread_key)``: whether the chat has its folder yet.
+        with_auto: ``()``: every chat whose file holds an auto-mode setting.
     """
 
     auto: Callable[[str], bool | None] = _no_auto
     set_auto: Callable[[str, bool | None], None] = _no_set_auto
-    exists: Callable[[str], bool] = _no_exists
+    with_auto: Callable[[], list[str]] = _no_with_auto
 
 
 NO_SESSIONS = SessionFacts()

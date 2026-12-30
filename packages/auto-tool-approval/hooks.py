@@ -155,19 +155,22 @@ class Modes:
         self.sessions[thread_key] = value
         self.save()
 
+    def known(self) -> set[str]:
+        """The chats that may hold a setting: old pins and chats with a file setting."""
+        return self.sessions.keys() | set(self._chats.with_auto())
+
     def copy_pins(self) -> None:
         """Give each old pin to its chat's file, once.
 
-        A chat whose folder is gone takes no pin, so a new chat with that key
-        starts clean. A chat whose file cannot be written stays pending, and the
-        owner is told by the chat's file problems.
+        A pin is written even when the chat has no folder yet; boot removes that
+        folder again if no chat has the key. A chat whose file cannot be written
+        stays pending, and the owner is told by the chat's file problems.
         """
         pending = sorted(self.sessions.keys() - self.moved)
         for thread_key in pending:
             try:
-                if self._chats.exists(thread_key):
-                    if self._chats.auto(thread_key) is None:
-                        self._chats.set_auto(thread_key, self.sessions[thread_key])
+                if self._chats.auto(thread_key) is None:
+                    self._chats.set_auto(thread_key, self.sessions[thread_key])
             except OSError:
                 continue
             self.moved.add(thread_key)
@@ -372,11 +375,18 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     async def copy_choice(new_thread: str, maker_thread: str) -> None:
         # A new chat copies what its maker's setting gives now: a squad's current
         # setting, else the maker's own pin. With neither, it follows the global.
-        seat = await seat_of(maker_thread)
-        if seat is None:
-            choice = modes.pin(maker_thread)
+        # A squad that cannot be read starts the new chat off, not on the global.
+        choice: bool | None
+        try:
+            seat = await seat_of(maker_thread)
+        except Exception:
+            context.logger.exception("squad lookup failed; the new chat starts off")
+            choice = False
         else:
-            choice = modes.on(maker_thread, seat)
+            if seat is None:
+                choice = modes.pin(maker_thread)
+            else:
+                choice = modes.on(maker_thread, seat)
         if choice is None:
             return
         try:
@@ -426,7 +436,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
 
 def _pins(modes: Modes, on: bool) -> list[str]:
-    return sorted(t for t in modes.sessions.keys() | modes.moved if modes.pin(t) is on)
+    return sorted(t for t in modes.known() if modes.pin(t) is on)
 
 
 def _clear_chats(modes: Modes) -> tuple[list[str], list[str]]:
@@ -437,15 +447,15 @@ def _clear_chats(modes: Modes) -> tuple[list[str], list[str]]:
     """
     cleared: list[str] = []
     kept: list[str] = []
-    for thread_key in sorted(modes.sessions.keys() | modes.moved):
-        had = modes.pin(thread_key) is not None
+    for thread_key in sorted(modes.known()):
+        if modes.pin(thread_key) is None:
+            continue
         try:
             modes.set_chat(thread_key, None)
         except OSError:
             kept.append(thread_key)
         else:
-            if had:
-                cleared.append(thread_key)
+            cleared.append(thread_key)
     return cleared, kept
 
 

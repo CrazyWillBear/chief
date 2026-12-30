@@ -49,21 +49,16 @@ def load() -> ModuleType:
 hooks = load()
 
 
-def chats(root: Path, files: SessionFiles) -> SessionFacts:
-    """The chats as core shows them, on real files; a chat exists once it is set."""
-
-    def set_auto(thread_key: str, value: bool | None) -> None:
-        session_dir(thread_key, root).mkdir(parents=True, exist_ok=True)
-        files.set_auto(thread_key, value)
-
-    return SessionFacts(files.auto, set_auto, files.exists)
+def chats(files: SessionFiles) -> SessionFacts:
+    """The chats as core shows them, on real files."""
+    return SessionFacts(files.auto, files.set_auto, files.with_auto)
 
 
 def modes_at(tmp_path: Path, files: SessionFiles | None = None) -> Any:
     """Read the modes file back, as a fresh boot would."""
     root = tmp_path / "sessions"
     files = SessionFiles(root) if files is None else files
-    return hooks.Modes(tmp_path / "modes.json", chats(root, files))
+    return hooks.Modes(tmp_path / "modes.json", chats(files))
 
 
 def old_modes(tmp_path: Path, sessions: dict[str, bool]) -> None:
@@ -92,7 +87,7 @@ def wire(
         budget=Budget.__new__(Budget),  # never touched by this hook
         classifier=classifier,
         squads=squads,
-        sessions=chats(root, files),
+        sessions=chats(files),
     )
     registry = HookRegistry()
     hooks.register(context, PackageHookRegistrar(registry, "auto-tool-approval"))
@@ -788,15 +783,6 @@ async def test_an_old_pin_is_copied_into_its_chat_once_and_then_owned_by_it(
     assert not modes_at(tmp_path).on("web:a")
 
 
-async def test_a_pin_whose_chat_folder_is_gone_is_not_given_to_a_new_chat(
-    tmp_path: Path,
-) -> None:
-    old_modes(tmp_path, {"web:gone": True})
-    wire(tmp_path, [])
-    session_dir("web:gone", tmp_path / "sessions").mkdir(parents=True)  # a new chat
-    assert modes_at(tmp_path).pin("web:gone") is None
-
-
 async def test_a_pin_that_cannot_be_copied_is_off_until_a_later_boot(
     tmp_path: Path,
 ) -> None:
@@ -869,6 +855,39 @@ async def test_a_chat_made_by_a_squad_member_gets_the_squads_current_setting(
     await made(registry, "web:new", "web:a")  # outside the squad
     assert modes_at(tmp_path).pin("web:new") is False
     assert not modes_at(tmp_path).on("web:new")
+
+
+async def test_a_chat_set_by_hand_in_its_file_is_listed_and_cleared(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path / "sessions")
+    files.set_auto("web:hand", True)
+    registry, _ = wire(tmp_path, [], files=files)
+    assert await command(registry, "auto-mode", "on", "web:z") == (
+        "auto mode is now auto globally\nstill on auto: web:hand"
+    )
+    assert await command(registry, "auto-mode", "off override", "web:z") == (
+        "auto mode is now manual globally\ncleared session overrides: web:hand"
+    )
+    assert modes_at(tmp_path, files).pin("web:hand") is None
+
+
+def test_an_old_pin_for_a_chat_with_no_folder_is_kept(tmp_path: Path) -> None:
+    old_modes(tmp_path, {"web:gone": True})
+    wire(tmp_path, [])
+    assert modes_at(tmp_path).pin("web:gone") is True
+
+
+async def test_a_squad_that_cannot_be_read_starts_the_new_chat_off(
+    tmp_path: Path,
+) -> None:
+    async def broken(thread: str) -> SquadSeat | None:
+        raise RuntimeError("squads are down")
+
+    registry, _ = wire(tmp_path, [], squads=SquadFacts(broken))
+    await command(registry, "auto-mode", "on", "web:z")
+    await made(registry, "web:new", "web:maker")
+    assert modes_at(tmp_path).pin("web:new") is False
 
 
 async def test_a_chat_made_whose_setting_cannot_be_written_is_off_until_a_later_boot(

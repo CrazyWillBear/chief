@@ -723,8 +723,22 @@ def test_a_failed_auto_write_is_told_to_the_owner(tmp_path: Path) -> None:
     assert problem is not None and "auto mode could not be saved" in problem
 
 
-def test_exists_tells_whether_the_chat_has_its_folder(tmp_path: Path) -> None:
+def test_a_pin_for_a_chat_with_no_folder_creates_it(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
-    assert not files.exists("cli:t")
-    session_dir("cli:t", tmp_path).mkdir(parents=True)
-    assert files.exists("cli:t")
+    files.set_auto("cli:t", True)
+    assert files.auto("cli:t") is True
+    assert (session_dir("cli:t", tmp_path) / SETTINGS_FILE).is_file()
+
+
+def test_with_auto_lists_the_chats_that_have_their_own_setting(tmp_path: Path) -> None:
+    for key, text in [
+        ("cli:hand", "auto: true\n"),
+        ("cli:panel", "pinned: true\nauto: false\n"),
+        ("cli:plain", "pinned: true\n"),
+        ("cli:bad", "auto: sometimes\n"),
+    ]:
+        path = session_dir(key, tmp_path)
+        path.mkdir(parents=True)
+        (path / SETTINGS_FILE).write_text(text)
+    files = SessionFiles(tmp_path)
+    assert files.with_auto() == ["cli:hand", "cli:panel"]

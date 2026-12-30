@@ -178,9 +178,17 @@ class SessionFiles:
             )
             raise
 
-    def exists(self, thread_key: str) -> bool:
-        """Tell whether the chat has its folder yet."""
-        return session_dir(thread_key, self._root).exists()
+    def with_auto(self) -> list[str]:
+        """List the chats whose file holds an auto-mode setting of their own."""
+        root = SESSIONS_DIR if self._root is None else self._root
+        if root.is_symlink() or not root.is_dir():
+            return []
+        keys = [
+            urllib.parse.unquote(entry.name)
+            for entry in sorted(root.iterdir())
+            if entry.is_dir() and not entry.is_symlink()
+        ]
+        return [key for key in keys if self.auto(key) is not None]
 
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]

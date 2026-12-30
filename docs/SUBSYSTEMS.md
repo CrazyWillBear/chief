@@ -815,7 +815,9 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
   global switch.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
-  reads only `sessions`, so it does not see them and those chats follow the global switch.
+  reads only `sessions`: it shows the old pin again for a chat that had one, even if the
+  owner has changed it since, and every other chat, new ones included, follows its
+  global switch.
 
 ## Squads — `src/chief/squads/`
 

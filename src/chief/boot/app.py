@@ -149,7 +149,7 @@ async def _build_agent_core(
         default_model=lambda: manager.default_model,
         squads=SquadFacts(seat, instructions),
         sessions=SessionFacts(
-            auto=files.auto, set_auto=files.set_auto, exists=files.exists
+            auto=files.auto, set_auto=files.set_auto, with_auto=files.with_auto
         ),
     )
 
