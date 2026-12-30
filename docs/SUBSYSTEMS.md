@@ -879,7 +879,7 @@ and `Session X` for a session a proxy hears of.
 **A leader is noted what reaches its members.** When the owner's text is accepted into a
 member's thread (a new turn, or text joining a running one; not a slash command, nor a
 refused message), the dispatcher's owner-said hook, set in `boot/squads.py`, saves a note
-for the leader: `Note from chief: the owner wrote to …`, with the text cut at 2,000
+for the leader: `The owner wrote to …`, with the text cut at 2,000
 characters. A message from outside the squad to a member gives the leader one line, `… wrote
 to web:a, web:b: <start of the text>`, saved in the same batch as the copies; a blind copy is
 never named, and no note goes when the leader or a squadmate is involved. A note is peer mail
