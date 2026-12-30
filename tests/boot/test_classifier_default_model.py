@@ -1,5 +1,5 @@
 """The classifier and the tool screen follow a live change to the default model,
-unless the config pins them with ``default_classifier`` or ``screen_fallback``."""
+unless the config names another model for them."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +27,8 @@ from tests.fakes import FakeProvider, text_turn
         pytest.param(
             {"screen_fallback": "screen"}, "live", "screen", id="screen-pinned"
         ),
+        pytest.param({"classifier": "first"}, "first", "own", id="classifier"),
+        pytest.param({"classifier_backup": "b"}, "b", "b", id="backup-without-a-key"),
     ],
 )
 async def test_build_hooks_reads_the_live_default_unless_pinned(
@@ -40,6 +42,7 @@ async def test_build_hooks_reads_the_live_default_unless_pinned(
     monkeypatch.chdir(tmp_path)
     config = Config(
         models={"default": "boot", **models},
+        classifiers={"injection-screen": "own"} if "classifier" in models else {},
         classifiers_dir=code_dir() / "core-classifiers",
         db_path=tmp_path / "chief.db",
     )

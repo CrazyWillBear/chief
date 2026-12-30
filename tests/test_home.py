@@ -133,11 +133,12 @@ _OLDER, _CURRENT = "model: a\nolder\n", "model: a\ncurrent\n"
     [
         (_OLDER, _CURRENT, False),
         ("model: a\nedited\n", None, True),
-        # A package's install.sh rewrites ``model:``; that alone is not an edit.
+        # A ``model:`` of its own, or none, is not an edit of the prompt.
+        ("current\n", None, False),
         ("model: openai/gpt-4.1-nano\ncurrent\n", None, False),
         ("model: openai/gpt-4.1-nano\nolder\n", None, True),
     ],
-    ids=["older", "edited", "current-pinned", "older-pinned"],
+    ids=["older", "edited", "current-no-model", "current-pinned", "older-pinned"],
 )
 @pytest.mark.parametrize(
     ("source", "copy"),
@@ -170,6 +171,21 @@ def test_seeding_updates_only_an_unedited_copy(
     # Only a held package judge is reported: it decides on approvals.
     judge = source.startswith("packages/")
     assert kept == ([(copy, code / source)] if reported and judge else [])
+
+
+def test_a_pinned_copy_of_a_file_shipped_without_a_model_is_no_edit(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    head = "---\nname: j\n"
+    _commit(code, "packages/p/classifiers/j.md", f"{head}---\ncurrent\n")
+    _write(home / "classifiers/j.md", f"{head}model: haiku\n---\ncurrent\n")
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, packages=("p",), kept=kept) == []
+    assert kept == []
 
 
 def test_packages_not_listed_or_without_classifiers_seed_nothing(

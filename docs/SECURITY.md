@@ -349,9 +349,9 @@ The judge never refuses a call itself. What keeps it honest:
   subagent's brief is pinned
   atop its judge input and stands in for the owner's ask, since its
   `spawn_agent` call was itself judged.
-- A classifier failure is ASK (a card), never an allow. So is a classifier file
-  with no usable checks, such as an older ALLOW/DENY copy, and a call too long
-  to show the judge whole.
+- When neither the judge's model nor its backup answers, it is ASK (a card), never an
+  allow. So is a classifier file with no usable checks, such as an older ALLOW/DENY
+  copy, and a call too long to show the judge whole.
 - A reason is fixed text from the classifier file, which is on the floor, so
   nothing under judgment can word its own card.
 - Not caught: if an outsider's request gets past one session and that session
@@ -398,9 +398,9 @@ path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
 not by path. Put
 anything that must never run unasked in `gate.never`, or in `gate.always_ask`
-to be asked every time. TypeSafe, when configured, receives the owner's recent
-messages, the call's arguments, and the session name (an iMessage one can be a
-contact's handle).
+to be asked every time. The model that judges (TypeSafe, when that is `jev`)
+receives the owner's recent messages, the call's arguments, and the session name (an
+iMessage one can be a contact's handle).
 
 **Decision records** (`decision_records.py`). For a week chief keeps one file
 per judged call in `data/hooks/auto-tool-approval/records/`: time, session,
@@ -766,21 +766,30 @@ the owner's sender stays the raw handle — the screen is skipped only when ever
 line a judge or wake carries is the owner's or chief's own; any other member's
 line in the window sends the window to the screen.
 
-Order of resort, one `Screen` for both entry points:
+One `Screen` serves both entry points. The `injection-screen` classifier's first
+model looks, and its backup when that one errors, stalls or gives no usable answer
+(which models: [CONFIG.md](./CONFIG.md), "Who answers a classifier"). With nothing
+set, that is `jev` with a TypeSafe key, then the default model.
 
-1. **TypeSafe** (`typesafe_api_key`) — a Noul question; the answer is a 0-1
-   number, so the content under judgment cannot talk the screen into a chosen
-   reply (it can still try to push the score down). Text is chunked at ~60k
-   chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.85)
-   flags. Monitor judges ride in the **same request** (`judge_<id>` Choices),
-   so one event costs one call.
-2. **Fallback** — no key, or any TypeSafe error: the `injection-screen`
-   classifier on the `models.screen_fallback` role (point it at Haiku on the
-   `anthropic` backend). Never via TypeSafe. Weaker — a model that reads the
-   attacker's words and answers in words — so a fallback only.
-3. **Unavailable** — both failed. For a tool result this also covers a screen
-   that errored or ran out of its budget, and the hook runner's own timeout on
-   it.
+- **`jev`** (TypeSafe, needs `typesafe_api_key`) — a Noul question; the answer is a 0-1
+  number, so the content under judgment cannot talk the screen into a chosen
+  reply (it can still try to push the score down). Text is chunked at ~60k
+  chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.85)
+  flags. A flagged chunk counts even when `jev` fails on another; with none flagged, a
+  failed chunk sends the whole text to the backup. Monitor judges that are on `jev` too ride in the
+  **same request** (`judge_<id>` Choices), so one event costs one call.
+- **Any other model** — picks a label per chunk; one `INJECTION` flags. Weaker: it
+  reads the attacker's words and answers in words, so it can be talked round, and
+  it gives no score, so no threshold applies. The same holds for auto mode's checks
+  and monitor judges. Naming such a model is the owner's choice: `config.yaml` and
+  the classifier files are on the safety floor, and chief says at start when a
+  file's `model:` takes over from `jev`.
+- **Unavailable** — neither could look, `jev` without a key included. For a tool
+  result this also covers a screen that errored or ran out of its budget, and the
+  hook runner's own timeout on it.
+
+A first model that isn't `jev` gets half the base budget per turn, so a stalled one
+leaves the backup time to look.
 
 Chunks are screened in parallel (8 at a time). A tool screen's budget is 80% of
 `hooks.timeout_seconds` per wave of 8 chunks, capped at 4× that base, so a big
@@ -797,9 +806,11 @@ surface and on the web. Each withhold is a `screen_withheld` audit row.
 
 What leaves the box: monitor chat logs (the judge's window, up to 9 lines, and
 any wake lines it did not cover, up to 50 — the owner's own lines included, for
-context) and screened tool output go to TypeSafe (owner-accepted). The audit log gets a `screen` row per check — where, verdict,
-score, source — **never content**. The screen sits in front of, not instead of,
-the scope rule and the untrusted frame above; all three stay.
+context) and screened tool output go to the models above, TypeSafe for `jev`
+(owner-accepted). The audit log gets a `screen` row per check — where, verdict, score,
+source — and every classifier run a `classifier` row — which one, the model that
+answered, whether it was the backup — **never content**. The screen sits in front of,
+not instead of, the scope rule and the untrusted frame above; all three stay.
 
 ## Peer messages and subagents — `peers/`, `subagents/`
 

@@ -2,7 +2,8 @@
 
 Boot keeps an edited copy of a shipped file and says so once per shipped version
 (once, for a core file no longer shipped). It also names, once per install, the
-iMessage chats that now start on ``texting``. A notice goes into the primary thread's
+iMessage chats that now start on ``texting``, and says when the classifiers' models
+are not what they look like. A notice goes into the primary thread's
 history, which outlives a closed browser, and is sent live best effort.
 """
 
@@ -13,7 +14,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from chief.config.schema import TEXTING
+from chief.classifier_defs import ClassifierRegistry
+from chief.classifier_models import JEV, ClassifierModels
+from chief.config.schema import TEXTING, Config
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.policy import is_address
 
@@ -26,6 +29,9 @@ logger = logging.getLogger(__name__)
 MARKER_FILE = "stale-copies.json"
 #: The marker's entry for the texting notice; no instance path is named so.
 _TEXTING_TOLD = "chats-on-texting"
+#: And those for the two classifier notices, each with a hash of what was told.
+_JEV_KEYLESS_TOLD = "jev-without-a-key"
+_JEV_LEFT_TOLD = "classifiers-off-jev"
 
 
 async def report_stale_copies(
@@ -111,6 +117,83 @@ async def report_texting_chats(app: "App", data_dir: Path) -> None:
     )
     if await _tell(app, text):
         _write_marker(marker, {**told, _TEXTING_TOLD: "told"})
+
+
+async def report_classifier_models(app: "App", data_dir: Path) -> None:
+    """Tell the owner when ``jev`` can't answer, or a classifier's file leaves it.
+
+    Each is told once, again when what it says changes, and again after it stopped
+    applying for a start in between. The log says it at every start.
+
+    Args:
+        app: The running daemon, whose store and adapters carry the notice.
+        data_dir: Directory holding the marker.
+    """
+    marker = data_dir / MARKER_FILE
+    told = _read_marker(marker)
+    now = dict(told)
+    for key, text in (
+        (_JEV_KEYLESS_TOLD, _jev_without_a_key(app.config)),
+        (_JEV_LEFT_TOLD, _files_off_jev(app.config)),
+    ):
+        if text is None:
+            now.pop(key, None)
+            continue
+        logger.warning("%s", text)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        if told.get(key) != digest and await _tell(app, text):
+            now[key] = digest
+    if now != told:
+        _write_marker(marker, now)
+
+
+def _jev_without_a_key(config: Config) -> str | None:
+    """Name each place that asks for ``jev`` while there is no TypeSafe key."""
+    if config.typesafe_api_key:
+        return None
+    models = ClassifierModels(config.models, config.classifiers)
+    definitions = ClassifierRegistry(config.classifiers_dir).scan()
+    places = [f"`models.{role}`" for role, m in config.models.items() if m == JEV]
+    places += [f"`classifiers.{n}`" for n, m in config.classifiers.items() if m == JEV]
+    places += [f"the `model:` of `{d.name}`" for d in definitions if d.model == JEV]
+    if not places:
+        return None
+    text = (
+        f"There is no TypeSafe key, so `{JEV}` can't answer, but it is named in "
+        f"{', '.join(places)}. Where it is the first model, the backup answers."
+    )
+    # With no first model set and no key, the backup is the only one asked.
+    dead = [
+        f"`{d.name}`"
+        for d in definitions
+        if models.first(d) in (None, JEV) and models.backup(d.name) == JEV
+    ]
+    if dead:
+        text += (
+            f" Nothing can answer {', '.join(dead)}: a safety check among them stops "
+            "or asks about everything until you add a key or name another model."
+        )
+    return text
+
+
+def _files_off_jev(config: Config) -> str | None:
+    """Name the classifier files whose ``model:`` answers where ``jev`` would."""
+    if not config.typesafe_api_key:
+        return None
+    if config.models.get("classifier", JEV) != JEV:
+        return None
+    files = [
+        f"`{d.name}` ({d.model})"
+        for d in ClassifierRegistry(config.classifiers_dir).scan()
+        if d.model and d.model != JEV and d.name not in config.classifiers
+    ]
+    if not files:
+        return None
+    return (
+        "The `model:` line in a classifier's file now decides who answers it, so "
+        f"these no longer use `{JEV}`: {', '.join(files)}. To go back to it, "
+        f"delete that line or set `classifiers.<name>.model: {JEV}` in config.yaml."
+    )
 
 
 def _names_no_list(block: dict[str, object] | None) -> bool:

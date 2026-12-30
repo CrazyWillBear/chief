@@ -316,3 +316,80 @@ async def test_a_texting_notice_that_cannot_be_recorded_is_retried(
     assert web.sent == []
     await report_texting_chats(app, tmp_path)
     assert len(web.sent) == 1
+
+
+def _models_app(
+    store: MessageStore, web: CapturingAdapter, tmp_path: Path, **config: Any
+) -> App:
+    app = _app(store, web)
+    app.config = Config(classifiers_dir=tmp_path / "cls", **config)
+    return app
+
+
+def _classifier(tmp_path: Path, name: str, model: str = "") -> None:
+    root = tmp_path / "cls"
+    root.mkdir(exist_ok=True)
+    line = f"model: {model}\n" if model else ""
+    (root / f"{name}.md").write_text(
+        f"---\nname: {name}\ndescription: d\nlabels: [YES, NO]\n{line}---\nbody\n"
+    )
+
+
+JEV_FIRST = {"default": "m", "classifier": "jev"}
+
+
+async def test_jev_without_a_key_is_told_once_and_again_when_it_changes(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    for _ in range(2):
+        await _boot(_models_app(store, web, tmp_path, models=JEV_FIRST), tmp_path)
+    [(_, text)] = web.sent
+    assert "`models.classifier`" in text and "the backup answers" in text
+    assert "Nothing can answer" not in text
+
+    dead = {**JEV_FIRST, "classifier_backup": "jev"}
+    await _boot(_models_app(store, web, tmp_path, models=dead), tmp_path)
+    assert "Nothing can answer `wake-judge`" in web.sent[-1][1]
+
+    # A key settles it; losing the key later is news again.
+    keyed = _models_app(store, web, tmp_path, models=dead, typesafe_api_key="k")
+    await _boot(keyed, tmp_path)
+    assert len(web.sent) == 2
+    await _boot(_models_app(store, web, tmp_path, models=dead), tmp_path)
+    assert len(web.sent) == 3
+
+
+async def test_the_files_that_take_over_from_jev_are_named(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "mine", "haiku")
+    _classifier(tmp_path, "settled", "haiku")
+    _classifier(tmp_path, "plain")
+    _classifier(tmp_path, "same", "jev")
+    app = _models_app(
+        store, web, tmp_path, typesafe_api_key="k", classifiers={"settled": "jev"}
+    )
+    for _ in range(2):
+        await _boot(app, tmp_path)
+    [(_, text)] = web.sent
+    assert "`mine` (haiku)" in text
+    assert not any(f"`{name}`" in text for name in ("settled", "plain", "same"))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},  # no key, and nothing asks for jev
+        {"typesafe_api_key": "k", "models": {"default": "m", "classifier": "sonnet"}},
+    ],
+)
+async def test_no_classifier_notice_where_jev_was_never_expected(
+    tmp_path: Path, store: MessageStore, config: dict[str, Any]
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "mine", "haiku")
+    await _boot(_models_app(store, web, tmp_path, **config), tmp_path)
+    assert web.sent == []
