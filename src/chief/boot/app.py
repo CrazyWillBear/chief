@@ -83,7 +83,7 @@ from chief.peers.trust import (
 )
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
-from chief.persistence.session_files import sweep_orphans
+from chief.persistence.session_files import SessionFiles, sweep_orphans
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
@@ -173,6 +173,8 @@ async def _build_agent_core(
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
 
+    files = SessionFiles()
+
     def tools_factory(
         thread_key: str, channel: str, subagent: str | None = None
     ) -> ToolDispatcher:
@@ -195,6 +197,7 @@ async def _build_agent_core(
             # cli cards still block: cli has no tapback or reply.
             park=park if channel in (WEB_CHANNEL, IMESSAGE_CHANNEL) else None,
             on_always=gate.allow_always,
+            here=files,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
             post_tool=post_tool,
@@ -219,6 +222,7 @@ async def _build_agent_core(
         provider=provider,
         tools_factory=tools_factory,
         store=store,
+        files=files,
         default_model=config.default_model,
         system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
         skills_reader=skills.prompt_lines,
