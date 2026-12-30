@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 from tests.web.test_web import WebParts, build_app, login
 
+MCP_TOOL = "mcp_google_list_events"
+
 
 @pytest.fixture
 def panel(engine: AsyncEngine, tmp_path: Path) -> WebParts:
@@ -36,8 +38,12 @@ async def _tool(panel: WebParts, state: str, tool: str = "shell") -> int:
     return (await panel[0].post("/settings/tool", json=body)).status_code
 
 
+def _rows(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {row["name"]: row for row in body["tools"]}
+
+
 def _states(body: dict[str, Any]) -> dict[str, str]:
-    return {row["name"]: row["state"] for row in body["tools"]}
+    return {name: row["state"] for name, row in _rows(body).items()}
 
 
 async def test_the_panel_requires_sign_in(panel: WebParts) -> None:
@@ -50,8 +56,18 @@ async def test_the_panel_requires_sign_in(panel: WebParts) -> None:
 
 async def test_every_tool_is_on_until_the_owner_changes_it(panel: WebParts) -> None:
     await _signed_in(panel)
+    body = await _panel(panel)
 
-    assert _states(await _panel(panel)) == {"read_file": "on", "shell": "on"}
+    assert _states(body) == {"read_file": "on", "shell": "on", MCP_TOOL: "on"}
+    assert body["notices"] == []
+
+
+async def test_tools_are_grouped_by_their_mcp_server(panel: WebParts) -> None:
+    await _signed_in(panel)
+    rows = _rows(await _panel(panel))
+
+    assert rows[MCP_TOOL]["group"] == "google"
+    assert rows["shell"]["group"] == "Built in"
 
 
 async def test_an_unknown_chat_is_refused(panel: WebParts) -> None:
@@ -75,8 +91,7 @@ async def test_ask_then_off_then_on_writes_the_chat_file(panel: WebParts) -> Non
     assert _states(body)["shell"] == "off"
     assert files.rules("web:a", "ask") == ()
     assert files.tools("web:a") == {"off": {"shell": "owner"}}
-    holders = {row["name"]: row["holder"] for row in body["tools"]}
-    assert holders["shell"] == "owner"
+    assert _rows(body)["shell"]["holder"] == "owner"
 
     assert await _tool(panel, "on") == 200
     assert _states(await _panel(panel))["shell"] == "on"
@@ -88,9 +103,30 @@ async def test_the_owner_puts_back_a_tool_a_session_took(panel: WebParts) -> Non
     files = panel[4].files
     files.set_tools_off("web:a", {"shell": "cli:other"})
 
-    assert _states(await _panel(panel))["shell"] == "off"
+    body = await _panel(panel)
+    assert _states(body)["shell"] == "off"
+    assert _rows(body)["shell"]["holder"] == "cli:other"
     assert await _tool(panel, "on") == 200
     assert files.tools("web:a") is None
+
+
+async def test_a_tool_no_longer_registered_is_listed_and_can_be_changed(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    files = panel[4].files
+    files.set_tools_off("web:a", {"mcp_gone_tool": "owner"})
+    files.add_rule("web:a", "ask", "old_tool")
+
+    rows = _rows(await _panel(panel))
+
+    assert rows["mcp_gone_tool"]["state"] == "off"
+    assert rows["mcp_gone_tool"]["group"] == "MCP tools"
+    assert rows["old_tool"]["state"] == "ask"
+    assert await _tool(panel, "on", tool="mcp_gone_tool") == 200
+    assert await _tool(panel, "on", tool="old_tool") == 200
+    assert files.tools("web:a") is None
+    assert files.rules("web:a", "ask") == ()
 
 
 async def test_a_bad_tool_name_or_state_is_refused(panel: WebParts) -> None:
@@ -100,7 +136,21 @@ async def test_a_bad_tool_name_or_state_is_refused(panel: WebParts) -> None:
     assert await _tool(panel, "maybe") == 400
 
 
-async def test_a_bad_tools_block_shows_the_tools_the_agent_cannot_use_as_off(
+async def test_a_reporting_tool_is_always_on_and_cannot_be_changed(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    panel[4].files.set_tools_off("web:a", {"send_msg": "owner"})
+
+    body = await _panel(panel)
+
+    assert _states(body)["send_msg"] == "on"
+    assert _rows(body)["send_msg"]["fixed"] is True
+    assert await _tool(panel, "off", tool="send_msg") == 400
+    assert panel[4].files.tools("web:a") == {"off": {"send_msg": "owner"}}
+
+
+async def test_a_bad_tools_block_shows_every_tool_off_and_cannot_change_them(
     panel: WebParts, tmp_path: Path
 ) -> None:
     await _signed_in(panel)
@@ -108,7 +158,73 @@ async def test_a_bad_tools_block_shows_the_tools_the_agent_cannot_use_as_off(
     path.parent.mkdir(parents=True)
     path.write_text("tools: [not, a, block]\n")
 
-    assert _states(await _panel(panel)) == {"read_file": "off", "shell": "off"}
+    body = await _panel(panel)
+
+    assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
+    assert any("reporting" in notice for notice in body["notices"])
+    assert await _tool(panel, "on") == 409
+    assert path.read_text() == "tools: [not, a, block]\n"
+
+
+async def test_a_chat_with_a_tool_set_shows_the_other_tools_off(
+    panel: WebParts, tmp_path: Path
+) -> None:
+    await _signed_in(panel)
+    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text("tools: {set: research, on: [read_file]}\n")
+
+    body = await _panel(panel)
+
+    assert _states(body) == {"read_file": "on", "shell": "off", MCP_TOOL: "off"}
+    assert any("tool set" in notice for notice in body["notices"])
+    assert _rows(body)["shell"]["editable"] is False
+    assert await _tool(panel, "off", tool="read_file") == 409
+
+
+async def test_an_unusable_settings_file_asks_every_call_and_cannot_change(
+    panel: WebParts, tmp_path: Path
+) -> None:
+    await _signed_in(panel)
+    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text("ask: 5\n")
+
+    body = await _panel(panel)
+
+    assert _states(body) == {"read_file": "ask", "shell": "ask", MCP_TOOL: "ask"}
+    assert body["notices"]
+    assert _rows(body)["shell"]["editable"] is False
+    assert await _tool(panel, "off") == 409
+    assert path.read_text() == "ask: 5\n"
+
+
+async def test_an_mcp_tool_hidden_in_this_chat_shows_off_with_a_note(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    panel[4].mcp.registered.add(MCP_TOOL)
+    panel[4].mcp.set_hidden("web:a", ("mcp_*",))
+
+    row = _rows(await _panel(panel))[MCP_TOOL]
+
+    assert row["state"] == "off"
+    assert row["note"]
+    assert row["editable"] is False
+    assert await _tool(panel, "on", tool=MCP_TOOL) == 409
+
+
+async def test_an_opt_in_mcp_tool_not_shown_here_shows_off_with_a_note(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    panel[4].mcp.opt_in.add(MCP_TOOL)
+
+    row = _rows(await _panel(panel))[MCP_TOOL]
+
+    assert row["state"] == "off"
+    assert row["note"]
+    assert row["editable"] is False
 
 
 async def test_a_change_counts_as_the_owner_typing_in_the_chat(
@@ -137,11 +253,10 @@ async def test_a_chat_whose_tools_block_is_bad_is_not_changed(
     )
 
     assert response.status_code == 409
-    assert "not saved" in response.text
     assert path.read_text() == "tools: [not, a, block]\n"
 
 
-async def test_always_here_rules_are_listed_and_one_can_be_removed(
+async def test_always_here_rules_are_listed_and_one_can_be_forgotten(
     panel: WebParts,
 ) -> None:
     await _signed_in(panel)
@@ -151,7 +266,7 @@ async def test_always_here_rules_are_listed_and_one_can_be_removed(
 
     assert (await _panel(panel))["always_here"] == ["shell: git push", "read_file"]
 
-    body = {"thread": "web:a", "rule": "shell: git push"}
+    body = {"thread": "web:a", "rule": "shell: git push", "list": "allow"}
     assert (await panel[0].post("/settings/forget", json=body)).status_code == 200
     assert (await _panel(panel))["always_here"] == ["read_file"]
 
@@ -168,6 +283,19 @@ async def test_ask_rules_with_arguments_are_listed_apart_from_tool_states(
 
     assert _states(body)["shell"] == "ask"
     assert body["ask_rules"] == ['send_msg(to="bob")']
+
+
+async def test_an_ask_rule_with_arguments_can_be_forgotten(panel: WebParts) -> None:
+    await _signed_in(panel)
+    panel[4].files.add_rule("web:a", "ask", 'send_msg(to="bob")')
+
+    async def forget(which: object) -> int:
+        body = {"thread": "web:a", "rule": 'send_msg(to="bob")', "list": which}
+        return (await panel[0].post("/settings/forget", json=body)).status_code
+
+    assert await forget("nope") == 400
+    assert await forget("ask") == 200
+    assert (await _panel(panel))["ask_rules"] == []
 
 
 async def test_auto_mode_is_set_per_chat_or_back_to_the_default(

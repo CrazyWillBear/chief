@@ -9,7 +9,7 @@ next door in ``chief.boot.app`` and ``chief.boot.tools``; MCP boot is in
 
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -208,6 +208,7 @@ def build_adapters(
     broker: OAuthBroker,
     squad_routes: list[Route],
     statuses: SessionStatuses,
+    tool_servers: Mapping[str, str],
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -221,6 +222,7 @@ def build_adapters(
         broker: OAuth broker for the web UI's MCP logins.
         squad_routes: The web sidebar's squad routes.
         statuses: Each chat's status, for the sidebar.
+        tool_servers: The MCP server each MCP tool belongs to, by tool name.
         shell_problem: Why the shell is unsandboxed (None = sandboxed).
 
     Returns:
@@ -278,6 +280,7 @@ def build_adapters(
                 core.manager,
                 ToolSets(core.manager.files),
                 lambda: [spec.name for spec in core.registry.specs()],
+                tool_servers,
             ),
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)

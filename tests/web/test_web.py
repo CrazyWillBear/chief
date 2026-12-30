@@ -74,7 +74,11 @@ def _palette() -> list[str]:
 
 
 def _tool_names() -> list[str]:
-    return ["read_file", "shell"]
+    return ["read_file", "shell", "mcp_google_list_events"]
+
+
+def _tool_servers() -> dict[str, str]:
+    return {"mcp_google_list_events": "google"}
 
 
 WebParts = tuple[
@@ -136,7 +140,7 @@ def build_app(
         statuses,
         oauth,
         settings_routes=build_settings_routes(
-            manager, ToolSets(manager.files), _tool_names
+            manager, ToolSets(manager.files), _tool_names, _tool_servers()
         ),
     )
     client = httpx.AsyncClient(

@@ -40,6 +40,39 @@ __all__ = [
 ]
 
 
+def mcp_hidden(name: str, registered: set[str], hidden: tuple[str, ...]) -> bool:
+    """Whether a session's hide globs drop this tool; a native tool never is.
+
+    Args:
+        name: The tool's name.
+        registered: Registered names of every MCP tool.
+        hidden: The session's hide globs, which win over opt-in ones.
+    """
+    return name in registered and matches(name, hidden)
+
+
+def mcp_offered(
+    name: str,
+    *,
+    opt_in: set[str],
+    registered: set[str],
+    shown: tuple[str, ...],
+    hidden: tuple[str, ...],
+) -> bool:
+    """Whether a session with these MCP globs is offered a tool.
+
+    Args:
+        name: The tool's name.
+        opt_in: Registered names of ``opt_in`` servers' tools.
+        registered: Registered names of every MCP tool.
+        shown: The session's opt-in globs.
+        hidden: The session's hide globs.
+    """
+    if mcp_hidden(name, registered, hidden):
+        return False
+    return name not in opt_in or matches(name, shown)
+
+
 class McpVisibility(FilteredDispatcher):
     """A session's tools minus the MCP tools it may not see.
 
@@ -87,9 +120,13 @@ class McpVisibility(FilteredDispatcher):
         Returns:
             Whether the session sees it.
         """
-        if self._is_hidden(name):
-            return False
-        return name not in self._opt_in or matches(name, self._shown())
+        return mcp_offered(
+            name,
+            opt_in=self._opt_in,
+            registered=self._registered,
+            shown=self._shown(),
+            hidden=self._hidden(),
+        )
 
     async def dispatch(self, call: ToolCall, context: ToolContext | None = None) -> str:
         """Run an admitted call; a hidden tool is refused as unavailable.
@@ -107,7 +144,7 @@ class McpVisibility(FilteredDispatcher):
         return await super().dispatch(call, context)
 
     def _is_hidden(self, name: str) -> bool:
-        return name in self._registered and matches(name, self._hidden())
+        return mcp_hidden(name, self._registered, self._hidden())
 
 
 class McpManager:

@@ -38,17 +38,19 @@ class ToolSets:
             thread_key: The session.
             name: The tool's name.
         """
+        if name in REPORTING_TOOLS:
+            return True
         block = self._files.tools(thread_key)
         if block is None:
             return True
         if block is LOCKED_TOOLS:
-            return name in REPORTING_TOOLS
+            return False
         if name in self.off(thread_key):
             return False
         if "set" not in block:
             return True
         on = block.get("on")
-        return name in REPORTING_TOOLS or (isinstance(on, list) and name in on)
+        return isinstance(on, list) and name in on
 
     def off(self, thread_key: str) -> dict[str, str]:
         """Return the tools taken from a session, each with who took it.

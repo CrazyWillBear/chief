@@ -1,5 +1,6 @@
 """The settings panel's pure helpers (``settings_pure.js``), run under node.
-Skipped without node."""
+Skipped without node. They use ``threadTitle`` and the tool words, so the
+helpers they lean on load first."""
 
 from typing import Any
 
@@ -11,16 +12,36 @@ pytestmark = needs_node
 
 def call(expr: str) -> Any:
     program = f"process.stdout.write(JSON.stringify({expr}));"
-    return run_js(read("settings_pure.js") + program)
+    source = "".join(
+        read(name) for name in ("buffers_pure.js", "tools_pure.js", "settings_pure.js")
+    )
+    return run_js(source + program)
 
 
-def test_an_mcp_tool_is_grouped_apart_from_the_built_in_ones() -> None:
-    assert call('toolGroup("mcp_google_list_events")') == "MCP tools"
-    assert call('toolGroup("shell")') == "Built in"
+def test_a_tool_is_titled_from_its_words_not_its_raw_name() -> None:
+    assert call('toolTitle("read_file")') == "Read a file"
+    assert call('toolTitle("mcp_google_list_events")') == "Used google list events"
 
 
-def test_the_filter_matches_any_part_of_a_name_whatever_the_case() -> None:
+def test_built_in_tools_group_first_then_each_server_by_name() -> None:
+    tools = [
+        {"group": "google"},
+        {"group": "Built in"},
+        {"group": "MCP tools"},
+        {"group": "Built in"},
+    ]
+    assert call(f"groupOrder({tools})") == ["Built in", "google", "MCP tools"]
+
+
+def test_the_filter_matches_a_title_or_a_raw_name_whatever_the_case() -> None:
     assert call('matchesFilter("read_file", "FILE")') is True
     assert call('matchesFilter("read_file", "  read ")') is True
+    assert call('matchesFilter("read_file", "a file")') is True
     assert call('matchesFilter("shell", "file")') is False
     assert call('matchesFilter("shell", "")') is True
+
+
+def test_a_tool_taken_by_another_chat_names_that_chat() -> None:
+    assert call('takenBy("web:notes")') == "Taken by notes"
+    assert call('takenBy("owner")') == ""
+    assert call('takenBy("")') == ""

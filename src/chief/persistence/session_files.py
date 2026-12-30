@@ -63,8 +63,8 @@ LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
 RULE_LISTS = frozenset({"allow", "ask"})
-# Keys written only through their own method (add_rule, set_auto, set_tools_off),
-# which check what they write; set() refuses them.
+# Keys written only through their own method (add_rule, set_auto, set_tool,
+# set_tools_off), which check what they write; set() refuses them.
 OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools"})
 # The holder of a tool the owner switched off in the settings panel; no session
 # may give it back, and no session may be named this (see session action=tools).
@@ -401,8 +401,7 @@ class SessionFiles:
         Raises:
             OSError: If the file cannot be saved.
         """
-        for key, value in limits.items():
-            self._store(thread_key, key, value)
+        self._store_many(thread_key, limits)
 
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
@@ -422,18 +421,60 @@ class SessionFiles:
             raise ValueError(f"unknown setting {key!r}")
         self._store(thread_key, key, value)
 
+    def set_tool(
+        self, thread_key: str, tool: str, state: Literal["on", "ask", "off"]
+    ) -> None:
+        """Set one tool to On, Ask me each time or Off, in one write.
+
+        Off is the owner's ``tools`` entry; Ask is the tool's bare name in ``ask``.
+
+        Args:
+            thread_key: The chat.
+            tool: The tool's name.
+            state: ``"on"``, ``"ask"`` or ``"off"``.
+
+        Raises:
+            OSError: The chat's ``tools`` or ``ask`` value is bad, or the write
+                failed; the old file and the cache are kept.
+        """
+        self._extendable(thread_key, "tools")
+        self._extendable(thread_key, "ask")
+        block = dict(self.tools(thread_key) or {})
+        holders = block.get("off")
+        off = dict(holders) if isinstance(holders, dict) else {}
+        off.pop(tool, None)
+        asked = list(self.rules(thread_key, "ask"))
+        if state == "off":
+            off[tool] = OWNER_HOLDER
+        if state == "ask" and tool not in asked:
+            asked.append(tool)
+        if state != "ask":
+            asked = [rule for rule in asked if rule != tool]
+        if off:
+            block["off"] = off
+        else:
+            block.pop("off", None)
+        self._store_many(thread_key, {"tools": block or None, "ask": asked or None})
+
     def _store(self, thread_key: str, key: str, value: object | None) -> None:
         """Write one key of the thread's file; see ``set``."""
+        self._store_many(thread_key, {key: value})
+
+    def _store_many(
+        self, thread_key: str, changes: Mapping[str, object | None]
+    ) -> None:
+        """Write several keys of the thread's file in one write; see ``set``."""
         folder = session_dir(thread_key, self._root)
         path = folder / SETTINGS_FILE
         loaded = self._loaded(thread_key)
         if loaded.unusable is not None:
             raise OSError(f"{path}: {loaded.unusable}; not saved, fix the file first")
         settings = dict(loaded.settings)
-        if value is None:
-            settings.pop(key, None)
-        else:
-            settings[key] = value
+        for key, value in changes.items():
+            if value is None:
+                settings.pop(key, None)
+            else:
+                settings[key] = value
         if settings or path.exists():
             text = yaml.safe_dump(settings, sort_keys=True)
             if len(text) > SETTINGS_MAX_CHARS:

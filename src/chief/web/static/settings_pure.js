@@ -1,8 +1,22 @@
-/* The tools-and-rules panel's pure helpers: how a tool is grouped and filtered. */
-function toolGroup(name){
-  return name.startsWith("mcp_") ? "MCP tools" : "Built in";
+/* The tools-and-rules panel's pure helpers: a tool's plain title, the order its
+   groups show in, the filter, and who took a tool. Run under node with
+   buffers_pure.js and tools_pure.js. */
+const toolTitle = (name) => capital(doneLabel(name, 1));
+
+/* Built in first, then each MCP server by name */
+function groupOrder(tools){
+  const groups = [...new Set(tools.map((tool) => tool.group))];
+  return groups.sort((a, b) =>
+    a === "Built in" ? -1 : b === "Built in" ? 1 : a.localeCompare(b));
 }
 
+/* the filter matches a tool's title or its raw name, in any case */
 function matchesFilter(name, filter){
-  return name.toLowerCase().includes(filter.trim().toLowerCase());
+  const text = filter.trim().toLowerCase();
+  return [name, toolTitle(name)].some((part) => part.toLowerCase().includes(text));
+}
+
+/* who took a tool, for an Off row that a session other than the owner took */
+function takenBy(holder){
+  return holder && holder !== "owner" ? `Taken by ${threadTitle(holder)}` : "";
 }

@@ -40,6 +40,12 @@ def test_an_off_name_is_refused_even_when_it_is_on(tmp_path: Path) -> None:
     assert not sets.admits("cli:t", "web_fetch")
 
 
+def test_a_reporting_tool_is_offered_even_when_it_is_off(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    sets.set_off("cli:t", {"send_msg": "owner"})
+    assert sets.admits("cli:t", "send_msg")
+
+
 def test_a_bad_tools_setting_offers_only_the_reporting_tools(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {off: 3}\n")
     assert all(sets.admits("cli:t", name) for name in REPORTING_TOOLS)

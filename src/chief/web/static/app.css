@@ -250,7 +250,13 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .set-group h3,#tools-panel h3{font-size:.95rem; margin:.8rem 0 .2rem;}
 .set-row{display:flex; flex-wrap:wrap; justify-content:space-between;
   align-items:center; gap:.4rem .8rem; padding:.35rem 0;}
-.set-name{font-family:var(--mono, monospace); overflow-wrap:anywhere;}
+.set-name{overflow-wrap:anywhere;}
+.set-words{display:flex; flex-direction:column; flex:1 1 12rem; min-width:0;}
+.set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
+  overflow-wrap:anywhere;}
+.set-note,.set-fixed{color:var(--muted); font-size:.85rem;}
+#tools-panel .set-notice{color:var(--muted); font-size:.9rem; line-height:1.4;
+  margin:.4rem 0;}
 .set-states{display:flex; flex-wrap:wrap; gap:.3rem;}
 .set-state{cursor:pointer; padding:.25rem .6rem; border:2px solid var(--line);
   border-radius:12px; font-size:.85rem;}
