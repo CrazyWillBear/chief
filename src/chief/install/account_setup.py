@@ -34,16 +34,19 @@ from chief.install.account_ask import (
     ask_password,
     unusable_reason,
 )
-from chief.install.account_steps import record_steps
 from chief.install.browser import browser_steps
 from chief.install.identity import (
     account_home,
-    chief_account,
-    record_path,
     sudo_reason,
     tree_owner,
 )
 from chief.install.old_install import old_command_steps, old_service_steps
+from chief.install.record import (
+    chief_account,
+    record_path,
+    record_steps,
+    record_text,
+)
 from chief.install.session import (
     SessionPlan,
     desktop_removal_steps,
@@ -333,8 +336,12 @@ def _build(
     # Sealed before anything else runs: a failure further on leaves a record that
     # a second run, or an uninstall, can go by.
     record.write_text(
-        f"mode={answers.choice}\nuser={plan.user}\nuid={_uid(plan.user)}\n"
-        + (f"auto_login={'yes' if auto_login else 'no'}\n" if port is not None else "")
+        record_text(
+            answers.choice,
+            plan.user,
+            _uid(plan.user),
+            auto_login if port is not None else None,
+        )
     )
     run_steps(seal, io, execute)
     run_steps(rest, io, execute)

@@ -12,13 +12,10 @@ must land in chief's home (its git identity).
 from dataclasses import dataclass
 from pathlib import Path
 
-from chief.install.identity import record_path
-
 __all__ = [
     "Step",
     "create_steps",
     "group_steps",
-    "record_steps",
     "remove_steps",
 ]
 
@@ -209,31 +206,5 @@ def remove_steps(
             ungroup,
             run_as="root",
             fallback=f"nothing, if the {group} group is gone already",
-        ),
-    )
-
-
-def record_steps(platform: str, source: Path) -> tuple[Step, ...]:
-    """Plan the steps that seal the account record as root.
-
-    Args:
-        platform: ``sys.platform`` value.
-        source: The owner-written file holding the record's contents.
-
-    Returns:
-        The steps, in order.
-    """
-    dest = record_path(platform)
-    return (
-        Step(
-            "make a root-owned home for the account record",
-            ("install", "-d", "-o", "root", "-m", "0755", str(dest.parent)),
-            run_as="root",
-        ),
-        Step(
-            # install(1) swaps the file in rather than writing through a link.
-            "seal the account record where chief cannot rewrite it",
-            ("install", "-o", "root", "-m", "0644", str(source), str(dest)),
-            run_as="root",
         ),
     )

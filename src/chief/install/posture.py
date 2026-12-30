@@ -13,7 +13,7 @@ from chief.adapters.imessage import PROBLEM
 from chief.handover import BOOT, DESKTOP_CLOSED, STATE, running_job
 from chief.home import chief_home
 from chief.install import units
-from chief.install.identity import auto_login_wanted, record_path
+from chief.install.record import auto_login_wanted, record_path
 from chief.install.session import auto_login_user, disk_encrypted
 from chief.install.units import Runner, default_runner, mac_wants_desktop
 
