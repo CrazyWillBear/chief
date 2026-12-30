@@ -77,14 +77,15 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
    already durable.
 10. At the end of each poll, `_check_read()` moves each owner's read mark to the newest
     point they have read. `poll_once` notes each one-to-one text the owner sent (its
-    send time, in `texted`). `_check_read` takes the later of that and what
+    send time, in `_texted`). `_check_read` takes the later of that and what
     `read_up_to` (`imessage_store.py`) finds: the newest of the last `READ_SCAN_LIMIT`
     sends to the owner's chat that carry a `date_read` stamp. `mark_chat_read` then
     moves the mark there (see [Read marks](SUBSYSTEMS.md#read-marks)). A text held while
     the desktop was closed keeps the mark where it is until that text has gone out, and
     nothing dated before it went out moves the mark then. The check runs after
-    the rows are queued, so a failure here never holds a message back; a poll that
-    fails before this step leaves that poll's text marks unset.
+    the rows are queued, and also when a store could not be read. A mark that fails is
+    logged, holds back neither a message nor another handle's mark, and is tried again
+    on the next poll: a text stays in `_texted` until its mark is saved.
 
 Chief has its own Apple ID, so its chat with the owner is an ordinary
 conversation: the owner's texts are inbound rows from an `owner_handles` handle,

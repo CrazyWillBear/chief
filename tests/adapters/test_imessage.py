@@ -198,7 +198,7 @@ class Harness:
         self.jxa_result = "sent"
         self.stores_notices: list[bool] = []  # what the next ones say; then yes
         self.marks: list[tuple[str, float]] = []  # each read mark the adapter sent
-        self.mark_fails = False  # a mark that raises: texts must still flow
+        self.failing_marks: set[str] = set()  # handles whose mark raises
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -215,7 +215,7 @@ class Harness:
             return self.stores_notices.pop(0) if self.stores_notices else True
 
         async def mark_read(thread: str, at: float) -> None:
-            if self.mark_fails:
+            if thread in self.failing_marks:
                 raise RuntimeError("read mark failed")
             self.marks.append((thread, at))
 
@@ -1602,7 +1602,7 @@ async def test_a_mark_is_sent_again_only_once_it_moves_or_failed(
     harness = Harness(tmp_path)
     now = time.time()
     adapter = await _primed(harness)
-    harness.mark_fails = True
+    harness.failing_marks = {OWNER}
     harness.store.add_message(
         OWNER,
         "reply",
@@ -1611,9 +1611,9 @@ async def test_a_mark_is_sent_again_only_once_it_moves_or_failed(
         date=_sent(now - 60),
         date_read=_sent(now - 30),
     )
-    with pytest.raises(RuntimeError, match="read mark failed"):
-        await adapter.poll_once()
-    harness.mark_fails = False
+    await adapter.poll_once()
+    assert harness.marks == []
+    harness.failing_marks.clear()
     for _ in range(3):
         await _tick(adapter)
     assert len(harness.marks) == 1
@@ -1745,17 +1745,43 @@ async def test_only_the_owners_one_to_one_text_marks_their_chat(tmp_path: Path) 
     assert harness.marks == []
 
 
-async def test_a_failed_read_mark_still_delivers_the_owners_text(
+@pytest.mark.parametrize("failing", [0, 1])
+async def test_a_failed_read_mark_is_kept_and_holds_up_nothing(
+    tmp_path: Path, failing: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    handles = (OWNER, "owner@example.com")
+    harness = Harness(tmp_path)
+    harness.owner_handles = handles
+    harness.failing_marks = {handles[failing]}
+    adapter = await _primed(harness)
+    now = time.time()
+    for handle in handles:
+        harness.store.add_message(handle, "hi chief", date=_sent(now - 5))
+    await _tick(adapter)
+    assert [m.text for m in harness.delivered] == ["hi chief", "hi chief"]
+    assert [thread for thread, _ in harness.marks] == [handles[1 - failing]]
+    assert "read mark failed" in caplog.text
+
+    harness.failing_marks.clear()
+    await _tick(adapter)  # the text is behind the cursor by now
+    thread, at = harness.marks[-1]
+    assert thread == handles[failing]
+    assert at == pytest.approx(now - 5, abs=1e-3)
+
+
+async def test_the_owners_text_marks_their_chat_when_their_own_store_is_unreadable(
     tmp_path: Path,
 ) -> None:
-    harness = Harness(tmp_path)
-    harness.mark_fails = True
+    harness, owner = _dual(tmp_path)
     adapter = await _primed(harness)
     harness.store.add_message(OWNER, "hi chief", date=_sent(time.time() - 5))
-    with pytest.raises(RuntimeError, match="read mark failed"):
+    with sqlite3.connect(owner.path) as conn:
+        conn.execute("DROP TABLE message")
+    with pytest.raises(sqlite3.Error):
         await adapter.poll_once()
     await adapter.drain()
     assert [m.text for m in harness.delivered] == ["hi chief"]
+    assert [thread for thread, _ in harness.marks] == [OWNER]
 
 
 QUESTION = "approve tool call gray({})? (#1)"
