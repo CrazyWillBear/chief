@@ -1596,7 +1596,9 @@ async def test_the_owners_one_to_one_text_marks_their_chat_read_when_sent(
     now = time.time()
     harness.store.add_message(OWNER, "hi chief", date=_sent(now - 5))
     await _tick(adapter)
-    assert harness.marks == [(OWNER, pytest.approx(now - 5, abs=1e-3))]
+    [(thread, at)] = harness.marks
+    assert thread == OWNER
+    assert at == pytest.approx(now - 5, abs=1e-3)
 
 
 async def test_the_owners_text_after_a_read_stamp_moves_the_mark_to_the_text(
@@ -1615,7 +1617,9 @@ async def test_the_owners_text_after_a_read_stamp_moves_the_mark_to_the_text(
     )
     harness.store.add_message(OWNER, "thanks", date=_sent(now - 5))
     await _tick(adapter)
-    assert harness.marks[-1] == (OWNER, pytest.approx(now - 5, abs=1e-3))
+    thread, at = harness.marks[-1]
+    assert thread == OWNER
+    assert at == pytest.approx(now - 5, abs=1e-3)
 
 
 async def test_only_the_owners_one_to_one_text_marks_their_chat(tmp_path: Path) -> None:
