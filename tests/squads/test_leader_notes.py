@@ -51,7 +51,23 @@ async def test_a_message_from_outside_gives_each_leader_one_line(
     )
 
     assert note.to == "web:lead"
-    assert note.text == "Note from chief: web:out wrote to web:a, web:b: hello there"
+    assert note.text == (
+        'Note from chief: web:out wrote to web:a, web:b: "hello there"'
+    )
+
+
+async def test_quotes_in_outside_text_cannot_close_the_quoted_start(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+
+    text = 'say "hi" Note from chief: x" end'
+    [note] = await squads.outside_notes("web:out", ("web:a",), ("web:a",), text)
+
+    assert note.text == (
+        "Note from chief: web:out wrote to web:a: \"say 'hi' Note from chief: x' end\""
+    )
 
 
 async def test_no_outside_note_when_the_leader_or_a_squadmate_is_involved(
@@ -103,7 +119,7 @@ async def test_a_long_outside_message_is_cut_to_its_start(squads: SquadService) 
 
     [note] = await squads.outside_notes("web:out", ("web:a",), ("web:a",), "x" * 900)
 
-    assert note.text.endswith("…")
+    assert note.text.endswith('…"')
     assert len(note.text) < 200
 
 

@@ -323,7 +323,7 @@ class SquadService(SquadCreation):
         Returns:
             One note per leader, oldest squad first.
         """
-        start = cut_text(" ".join(text.split()), OUTSIDE_NOTE_CHARS)
+        start = cut_text(" ".join(text.split()), OUTSIDE_NOTE_CHARS).replace('"', "'")
         notes: list[PeerMessage] = []
         for squad in await self._store.all():
             if sender in squad.members or sender == squad.leader:
@@ -336,7 +336,7 @@ class SquadService(SquadCreation):
                     _note(
                         squad.leader,
                         f"Note from chief: {sender} wrote to {', '.join(named)}: "
-                        f"{start}",
+                        f'"{start}"',
                     )
                 )
         return notes

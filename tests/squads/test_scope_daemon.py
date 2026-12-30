@@ -145,7 +145,13 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
         sent = len(web.sent)
         await app.dispatcher.handle(owner("web", "web:a", "HOLD-ME"))
         assert [text for _, text in web.sent[sent:]] == [STOPPED_TEXT]
-        assert not [call for call in provider.calls if "HOLD-ME" in str(call)]
+        # A leader's turn may read the note, which quotes HOLD-ME; the member may not.
+        member_calls = [
+            call
+            for call in provider.calls
+            if "HOLD-ME" in str(call) and "Note from chief" not in str(call)
+        ]
+        assert not member_calls
 
         await on_web(app, "/squad resume site")
         await settled(app, "web:a", "answered")
@@ -515,6 +521,6 @@ async def test_the_owners_phone_asks_a_member_by_name_and_texts_the_answer(
         await app.dispatcher.handle(owner("web", LEADER, "check in"))
         await ticks.wait(LEADER, 1)
         assert any(
-            "wrote to web:a: What is the status?" in text
+            'wrote to web:a: "What is the status?"' in text
             for text in await user_texts(app, LEADER)
         )
