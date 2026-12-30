@@ -193,15 +193,7 @@ def setup_account(
     if platform == "darwin" and not needs_desktop and recorded is not None:
         # An earlier install may have set it up, for answers that were yes then.
         session = SessionPlan(desktop_removal_steps(recorded))
-    old = (
-        *old_service,
-        *old_command_steps(home),
-        *(
-            old_command_steps(account_home(answers.user), answers.user)
-            if answers.choice == EXISTING
-            else ()
-        ),
-    )
+    old = (*old_service, *old_command_steps(home))
     take_tree = tree_owner(tree)[0] != answers.user
     if take_tree and (closed := _closed_parent(tree)):
         # Before the tree changes hands, not after.

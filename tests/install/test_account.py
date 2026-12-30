@@ -341,6 +341,8 @@ def test_a_rerun_keeps_the_account_and_the_tree(
     io, _ = _io("n", "", "", "")
     setup = _setup(tmp_path, io, runner, interactive=interactive)
     assert setup.user == "chief"
+    # Its own older `chief` may still be what its service starts: not yet.
+    assert not any(f"{tmp_path}/chief/.local/bin" in c for c in runner.ran)
     assert not any("useradd" in c or " -R " in c for c in runner.ran)
 
 

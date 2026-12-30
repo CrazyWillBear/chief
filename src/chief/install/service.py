@@ -27,6 +27,7 @@ from chief.install.identity import (
     recorded_account,
     tree_owner,
 )
+from chief.install.old_install import old_command_steps
 from chief.install.units import (
     LAUNCHD_DAEMON,
     LAUNCHD_LABEL,
@@ -151,13 +152,17 @@ class ServiceManager:
                 # Not `start`: a rerun must pick up the new definition.
                 self._checked("systemctl", "restart", SYSTEMD_UNIT_NAME)
             return start
-        if not start or (self.desktop and not self.logged_in()):
+        if not start:
+            return False
+        if self.desktop and not self.logged_in():
+            self._drop_the_old_command()
             return False
         # Bootstrap of an already-loaded label errors: bootout first (a failure
         # there just means "not loaded").
         self._bootout()
         self._bootstrap_retrying()
         self._root("launchctl", "kickstart", self._job)
+        self._drop_the_old_command()
         return True
 
     def uninstall(self) -> None:
@@ -235,6 +240,12 @@ class ServiceManager:
         elif not self.desktop:
             self._root("launchctl", "bootout", f"gui/{self.uid}/{LAUNCHD_LABEL}")
             self._checked("rm", "-f", str(self._agent_path), as_chief=True)
+
+    def _drop_the_old_command(self) -> None:
+        """Remove the `chief` an older install put in chief's own home."""
+        # Only now: launchd ran it until the job was loaded from the new definition.
+        for step in old_command_steps(self.home, self.user):
+            self.runner(step.command())
 
     def _bootstrap(self) -> bool:
         argv = ("launchctl", "bootstrap", self._domain, str(self.definition_path))

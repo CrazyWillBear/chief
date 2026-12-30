@@ -122,7 +122,7 @@ def test_a_mac_that_needs_no_desktop_gets_a_system_job(daemon_plist: Path) -> No
     job = plistlib.loads(runner.placed[str(daemon_plist)].encode())
     assert job["UserName"] == "chief"
     assert f"sudo launchctl bootstrap system {daemon_plist}" in runner.ran
-    assert runner.ran[-1] == "sudo launchctl kickstart system/com.chief.daemon"
+    assert "sudo launchctl kickstart system/com.chief.daemon" in runner.ran
     # An earlier install that wanted the desktop left a job in chief's login.
     agent = "/h/chief/Library/LaunchAgents/com.chief.daemon.plist"
     assert f"sudo -u chief rm -f {agent}" in runner.ran
@@ -142,7 +142,27 @@ def test_a_mac_that_needs_the_desktop_waits_for_chiefs_first_login() -> None:
 def test_a_mac_whose_chief_is_logged_in_starts_there() -> None:
     runner = FakeRunner()
     assert _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER)
-    assert runner.ran[-1] == f"sudo launchctl kickstart gui/{UID}/com.chief.daemon"
+    assert f"sudo launchctl kickstart gui/{UID}/com.chief.daemon" in runner.ran
+
+
+@pytest.mark.parametrize(
+    ("start", "logged_in", "removed"),
+    [(True, True, True), (True, False, True), (False, True, False)],
+    ids=["reloaded", "read at the next login", "still loaded"],
+)
+def test_chiefs_older_command_goes_once_no_job_starts_it(
+    start: bool, logged_in: bool, removed: bool
+) -> None:
+    """A job of an older install runs it until launchd reads the new definition."""
+    runner = CopyingRunner(
+        fails={} if logged_in else {f"print gui/{UID}": "no such domain"}
+    )
+    _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER, start=start)
+    old = [i for i, c in enumerate(runner.ran) if "/h/chief/.local/bin/chief" in c]
+    assert bool(old) is removed
+    if removed:
+        assert old == [len(runner.ran) - 1]
+        assert runner.ran[-1].startswith("sudo -H -u chief sh -c")
 
 
 def test_wanting_the_desktop_later_removes_the_system_job(daemon_plist: Path) -> None:
@@ -242,14 +262,14 @@ def test_a_mac_reinstall_waits_for_bootout_before_bootstrapping() -> None:
     prints = [i for i, c in enumerate(runner.calls) if JOB in c]
     boot = next(i for i, c in enumerate(runner.calls) if "bootstrap" in c)
     assert len(prints) == 3 and boot > prints[-1]
-    assert "kickstart" in runner.calls[-1]
+    assert "kickstart" in runner.calls[-2]
 
 
 def test_a_mac_reinstall_retries_a_transient_bootstrap_failure() -> None:
     runner = ScriptedRunner({JOB: [113], "bootstrap": [5, 5, 0]})
     _manager("darwin", runner).install(launcher=LAUNCHER)
     assert sum("bootstrap" in c for c in runner.calls) == 3
-    assert "kickstart" in runner.calls[-1]
+    assert "kickstart" in runner.calls[-2]
 
 
 def test_a_mac_reinstall_still_fails_loud_when_bootstrap_never_works() -> None:
