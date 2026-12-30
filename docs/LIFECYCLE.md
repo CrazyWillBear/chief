@@ -423,9 +423,12 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
   send for `result.notice`.
 - **On the owner's own iMessage threads** the model's deltas, interim answers and
   final text go to the cockpit only, marked `unsent`; its `text_owner` calls
-  (`agent/text_owner.py`) are sent as they run. What chief itself writes still
-  goes out: `result.notice`, errors, command answers, and a `result.text` that is
-  `from_host` (a budget refusal or stop, the iteration-cap error).
+  (`agent/text_owner.py`) are sent as they run. A text the owner got (its result
+  is `TEXTED`) shows in the cockpit as a chief message where its tool step stood,
+  live (a `text` frame) and from history; a failed one stays a tool step. What
+  chief itself writes still goes out: `result.notice`, errors, command answers,
+  and a `result.text` that is `from_host` (a budget refusal or stop, the
+  iteration-cap error).
 - iMessage passes handle and text to JXA as **argv, never spliced into the
   script**.
 - Socket writes to the writer stored for that thread; with no live connection the
