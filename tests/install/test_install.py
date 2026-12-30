@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -637,8 +638,13 @@ def test_install_sh_without_a_terminal_stops_when_sudo_wants_a_password(
     result = _install_sh(tmp_path)
     assert result.returncode == 1
     assert "in a terminal" in result.stderr
-    # Nothing was set up: sudo was only asked whether it needs a password.
-    assert (tmp_path / "calls").read_text() == "sudo\n"
+    # Nothing was set up: sudo was only asked whether it needs a password, and on a
+    # Mac, which always needs a terminal, not even that.
+    calls = tmp_path / "calls"
+    if sys.platform == "darwin":
+        assert not calls.exists()
+    else:
+        assert calls.read_text() == "sudo\n"
 
 
 class _Page(BaseHTTPRequestHandler):

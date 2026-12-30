@@ -71,6 +71,7 @@ async def test_boot_fails_loud_without_a_safe_git(
 ) -> None:
     bindir, marker = await _plant(tmp_path, "git", "uv")
     monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setattr(safebin, "_developer_dir", lambda: None)  # a Mac's own git
     with pytest.raises(safebin.NoSafeBinary, match="git"):
         safebin.pin(("git",))
     with pytest.raises(SystemExit):
