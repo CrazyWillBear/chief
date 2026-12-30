@@ -379,6 +379,17 @@ class Dispatcher:
         if (resumed := self._held.pop(thread_key, None)) is not None:
             resumed.set()
 
+    async def after_resume(self, thread_key: str) -> None:
+        """Wait until the boot resume holding a thread has finished with it.
+
+        Returns at once when no resume holds the thread.
+
+        Args:
+            thread_key: The thread whose resume to wait for.
+        """
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
+
     def resolve_approval(self, message: Message) -> bool:
         """Consume a message as an approval answer if it answers a pending card.
 
@@ -615,8 +626,7 @@ class Dispatcher:
             pair: The synthetic assistant message and the tool result.
         """
         # Behind the boot's replays of this thread, as any new message is.
-        if (resuming := self._held.get(thread_key)) is not None:
-            await resuming.wait()
+        await self.after_resume(thread_key)
         # A deleted thread must not come back: its outcome has nowhere to go.
         if await self._manager.channel(thread_key) is None:
             return
