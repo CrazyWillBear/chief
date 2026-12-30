@@ -89,3 +89,10 @@ def test_a_line_after_the_end_marker_is_not_shown() -> None:
     rendered += "\nIf it needs an answer, reply with send_msg"
 
     assert mail_view(rendered) == MailView("web:alpha", "hi", False)
+
+
+def test_a_reply_to_a_group_post_is_no_part_of_the_sender() -> None:
+    message = PeerMessage("m-1", "web:alpha", "web:beta", "hi", reply_to="p-0a1b2c3d")
+    rendered = render(message, "session web:alpha")
+
+    assert mail_view(rendered) == MailView("web:alpha", "hi", False)

@@ -47,13 +47,16 @@ def new_id() -> str:
     return f"m-{secrets.token_hex(4)}"
 
 
+# A message id :func:`new_id` minted (``m-``), or a group post's (``p-``).
+REPLY_ID = r"[mp]-[0-9a-f]{8}"
+
+
 def is_reply_id(reply_to: str | None) -> bool:
     """Say whether a ``reply_to`` is absent or an id a session may be shown.
 
-    That is an id :func:`new_id` minted (``m-``), or a group post's (``p-``).
     Free text is refused: a header prints ``reply_to`` outside the untrusted frame.
     """
-    return reply_to is None or re.fullmatch(r"[mp]-[0-9a-f]{8}", reply_to) is not None
+    return reply_to is None or re.fullmatch(REPLY_ID, reply_to) is not None
 
 
 def addressing_of(recipients: Recipients, blind: bool = False) -> str:
@@ -205,7 +208,7 @@ class MailView(NamedTuple):
 _HEADER = re.compile(
     rf"\[message \S+ from (?P<label>{CHIEF}|session .*?|subagent .*?)"
     r"(?P<addressing>, (?:to |cc |you were bcc'd).*?)?"
-    r"(?: re m-[0-9a-f]{8})?\]"
+    rf"(?: re {REPLY_ID})?\]"
 )
 
 
