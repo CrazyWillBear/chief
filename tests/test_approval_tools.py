@@ -14,6 +14,7 @@ from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import ToolCall
 from chief.provider.images import SYNTHETIC_KEY
+from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolRegistry
 
 
@@ -138,3 +139,12 @@ async def test_a_held_call_reads_as_waiting_on_the_leader() -> None:
     card = await approvals.park("web:a", lambda n: "ok?", send)
     card.notice = "call: gray"
     assert await ask(registry, 1, "web:a") == held_still_pending(1)
+
+
+async def test_a_subagent_reads_its_parent_threads_card_result() -> None:
+    registry, approvals, outcomes = _result_registry()
+    outcomes.record("cli:t", 7, "approved #7: ran")
+    run = ToolContext("cli:t", "cli", subagent="sub:cli:t:abc")
+    call = ToolCall(id="1", name=APPROVAL_RESULT, arguments={"card": 7})
+
+    assert await SubagentScope(registry).dispatch(call, run) == "approved #7: ran"

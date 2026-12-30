@@ -260,6 +260,7 @@ def build_adapters(
             dispatcher.handle,
             dispatcher.try_inject,
             dispatcher.send_now,
+            dispatcher.routable,
             core.monitors,
             store,
             commands.palette,

@@ -183,7 +183,7 @@ def register_withdraw_tool(registry: ToolRegistry, approvals: ApprovalBroker) ->
         approvals: Broker holding the open cards.
     """
 
-    # A subagent's context carries its parent's thread, so it withdraws there.
+    # A subagent's call carries no thread (SubagentScope), so it can't withdraw here.
     async def withdraw_approval(card_id: int, context: ToolContext) -> str:
         if not approvals.withdraw(card_id, context.thread_key):
             return f"error: no pending approval #{card_id} in this thread"
