@@ -8,6 +8,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.config.schema import ToolProfile
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 from chief.policy import owner_audience
 from tests.web.test_web import WebParts, build_app, login
@@ -226,6 +227,30 @@ async def test_a_chat_with_other_people_is_offered_texting_and_nothing_else(
 
     assert turned_on.status_code == 200
     assert _states((await _get(parts, STRANGER)).json())["shell"] == "on"
+
+
+async def test_a_steerable_list_carries_a_warning_only_for_a_chat_with_other_people(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles={"files": ToolProfile(allow=("read_file",))},
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    async def options(thread: str) -> dict[str, dict[str, Any]]:
+        body = (await _get(parts, thread)).json()
+        return {option["value"]: option for option in body["lists"]["options"]}
+
+    others = await options(STRANGER)
+    assert others["files"]["warn"] == ["reading files in its own folder"]
+    assert "warn" not in others["texting"]
+    owners = await options("web:a")
+    assert "files" in owners
+    assert not any("warn" in option for option in owners.values())
 
 
 async def test_choosing_a_tool_list_writes_the_set_and_refuses_an_unknown_one(

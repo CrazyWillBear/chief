@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -15,6 +16,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.config.schema import ToolProfile
 from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
@@ -100,6 +102,7 @@ def build_app(
     send_now: SendNow = send_now,
     files: SessionFiles | None = None,
     audience: Audience = lambda _channel, _thread: True,
+    profiles: Mapping[str, ToolProfile] | None = None,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it."""
     hub = ObserverHub()
@@ -142,7 +145,7 @@ def build_app(
         oauth,
         settings_routes=build_settings_routes(
             manager,
-            ToolSets(manager.files),
+            ToolSets(manager.files, profiles),
             _tool_names,
             _tool_servers(),
             audience,

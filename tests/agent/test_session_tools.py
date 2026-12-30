@@ -200,6 +200,21 @@ async def test_create_copies_the_makers_ask_rules_and_tools(
     assert ToolSets(manager.files).off("cli:new") == {"shell": "owner"}
 
 
+async def test_create_copies_the_makers_tool_list(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    write_settings(
+        "cli:self", "tools:\n  set: texting\n  on: [web_fetch]\n  off: {shell: owner}\n"
+    )
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert manager.files.tools("cli:new") == {
+        "set": "texting",
+        "on": ["web_fetch"],
+        "off": {"shell": "owner"},
+    }
+
+
 async def test_create_copies_the_makers_hidden_mcp_tools(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
