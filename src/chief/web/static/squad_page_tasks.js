@@ -10,14 +10,25 @@ let taskNumber = null;   /* the task on the dialog; null for a new one */
 let taskSnap = null;     /* the task as its form opened: a save sends only what changed */
 let taskOpen = 0;  /* counts the dialog's opens: a late save closes only its own */
 
-/* a column for each status that holds a task; none for an empty board */
+/* a column for each status that holds a task; none for an empty board. Done folds
+   shut, and stays as the owner left it across refreshes. */
 function paintTasks(tasks){
   const shown = COLUMNS.filter(([status]) => tasks.some((t) => t.status === status));
+  const doneOpen = !!el("sp-columns").querySelector(":scope > details")?.open;
   setItems(el("sp-columns"), shown.map(([status, label]) => {
-    const col = make("section", "col"), list = make("ul", "sp-list");
-    col.dataset.status = status;
-    list.append(...tasks.filter((t) => t.status === status).map(taskCard));
-    col.append(make("h4", null, label), list); return col;
+    const held = tasks.filter((t) => t.status === status);
+    const list = make("ul", "sp-list");
+    list.append(...held.map(taskCard));
+    if (status !== "done"){
+      const col = make("section", "col");
+      col.dataset.status = status;
+      col.append(make("h4", null, label), list); return col;
+    }
+    const col = make("details", "col"), summary = make("summary");
+    col.open = doneOpen; col.dataset.status = status;
+    summary.dataset.key = "done-column";  /* setItems keeps focus on it */
+    summary.append(make("h4", null, `${label} (${held.length})`));
+    col.append(summary, list); return col;
   }));
 }
 

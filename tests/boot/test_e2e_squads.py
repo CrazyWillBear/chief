@@ -1094,6 +1094,7 @@ async def test_the_owner_adds_a_note_on_the_page(
     dialog = page.locator("#task-dialog")
     note, notes = dialog.get_by_label("Note"), dialog.locator("#task-notes li")
 
+    await page.locator("#sp-columns summary").click()  # Done folds shut at first
     await card.get_by_role("button").click()
     await expect(dialog.locator("#task-result")).to_have_text("shipped")
     await expect(notes).to_have_text(["member alpha, just nowshipped"])
