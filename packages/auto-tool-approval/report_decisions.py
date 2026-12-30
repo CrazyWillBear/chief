@@ -21,7 +21,13 @@ from chief.tools.shell.sandbox import SANDBOXED_ENV
 
 # How the gate's audit outcome ends for a card this package asked for.
 CARD = "hook:auto-tool-approval:ask+card:"
-ANSWERS = {"once": "approved", "always": "approved", "deny": "refused"}
+ANSWERS = {
+    "once": "approved",
+    "always": "approved",
+    "here": "approved",
+    "everywhere": "approved",
+    "deny": "refused",
+}
 NO_ANSWER = "no answer"
 # A call that ran counts as close when a score is this near its threshold.
 NEAR = 0.1

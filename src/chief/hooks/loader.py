@@ -16,7 +16,13 @@ from typing import Any
 from chief.budget import Budget
 from chief.classifiers import Classifier
 from chief.home import code_dir
-from chief.hooks.context import NO_SQUADS, HookContext, SquadFacts
+from chief.hooks.context import (
+    NO_SESSIONS,
+    NO_SQUADS,
+    HookContext,
+    SessionFacts,
+    SquadFacts,
+)
 from chief.hooks.registrar import PackageHookRegistrar
 from chief.hooks.registry import HookRegistry
 from chief.pkg import HookSpec, PackageLibrary, is_safe_package_name
@@ -38,6 +44,7 @@ def load_hooks(
     data_root: Path,
     classifier: Classifier,
     squads: SquadFacts = NO_SQUADS,
+    sessions: SessionFacts = NO_SESSIONS,
 ) -> None:
     """Register the hooks of every installed, non-disabled package.
 
@@ -55,6 +62,7 @@ def load_hooks(
         data_root: Parent of each package's private data dir.
         classifier: Classifier handed to each package's context.
         squads: Squad facts handed to each package's context.
+        sessions: Per-chat setting facts handed to each package's context.
     """
     for pkg in library.scan():
         if pkg.name not in installed or pkg.name in disabled or pkg.hooks is None:
@@ -96,6 +104,7 @@ def load_hooks(
                     data_root,
                     classifier,
                     squads,
+                    sessions,
                 ),
             )
         except Exception:
@@ -140,6 +149,7 @@ def _context(
     data_root: Path,
     classifier: Classifier,
     squads: SquadFacts,
+    sessions: SessionFacts,
 ) -> HookContext:
     data_dir = data_root / name
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -152,4 +162,5 @@ def _context(
         budget=budget,
         classifier=classifier,
         squads=squads,
+        sessions=sessions,
     )

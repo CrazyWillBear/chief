@@ -415,6 +415,15 @@ class ApprovalBroker:
             return False
         return self._settle(card_id, Settled.WITHDRAWN)
 
+    def drop(self, thread_key: str) -> None:
+        """Withdraw every open card of a thread that is gone; nothing is saved.
+
+        Args:
+            thread_key: The deleted thread.
+        """
+        for card in [c for c in self._cards.values() if c.thread_key == thread_key]:
+            self._settle(card.id, Settled.WITHDRAWN)
+
     def pending(self, thread_key: str) -> list[Card]:
         """List the open cards the owner answers in a thread.
 

@@ -9,15 +9,18 @@ class Approval(Enum):
 
     DENY = "deny"
     ONCE = "once"  # approve this one call
-    ALWAYS = "always"  # approve and stop asking about this tool (#187)
+    HERE = "here"  # approve and stop asking about this tool in this chat
+    EVERYWHERE = "everywhere"  # ... in every chat, saved to the config
 
 
-# "always" must be checked before the plain yes-set so it wins.
-_ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
+# "always everywhere" is checked before "always" so the longer phrase wins.
+_EVERYWHERE_ANSWERS = frozenset({"always everywhere"})
+_ALWAYS_ANSWERS = frozenset({"always", "always allow", "always here", "a", "aa"})
 _YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
 DENY_ANSWERS = frozenset({"no", "n", "deny"})
+_NUMBERED_WORDS = _EVERYWHERE_ANSWERS | _ALWAYS_ANSWERS | _YES_ANSWERS | DENY_ANSWERS
 
-_NUMBERED = re.compile(r"^\s*([a-z]+)\s+#?(\d+)\s*$", re.IGNORECASE)
+_NUMBERED = re.compile(r"^\s*([a-z]+(?: [a-z]+)?)\s+#?(\d+)\s*$", re.IGNORECASE)
 
 
 def parse_answer(text: str) -> Approval:
@@ -27,18 +30,20 @@ def parse_answer(text: str) -> Approval:
         text: The owner's reply to the card.
 
     Returns:
-        ``ALWAYS`` or ``ONCE`` for a clear yes, otherwise ``DENY``.
+        ``EVERYWHERE``, ``HERE`` or ``ONCE`` for a clear yes, otherwise ``DENY``.
     """
     answer = text.strip().lower()
+    if answer in _EVERYWHERE_ANSWERS:
+        return Approval.EVERYWHERE
     if answer in _ALWAYS_ANSWERS:
-        return Approval.ALWAYS
+        return Approval.HERE
     if answer in _YES_ANSWERS:
         return Approval.ONCE
     return Approval.DENY
 
 
 def parse_numbered(text: str) -> tuple[Approval, int] | None:
-    """Read ``yes N`` / ``no N`` / ``always N`` (``#N`` too) as a card answer.
+    """Read ``yes N`` / ``no N`` / ``always N`` / ``always everywhere N`` as an answer.
 
     Args:
         text: An inbound message.
@@ -49,7 +54,7 @@ def parse_numbered(text: str) -> tuple[Approval, int] | None:
     match = _NUMBERED.match(text)
     if match is None:
         return None
-    word = match[1].lower()
-    if word not in _ALWAYS_ANSWERS | _YES_ANSWERS | DENY_ANSWERS:
+    word = " ".join(match[1].lower().split())
+    if word not in _NUMBERED_WORDS:
         return None
     return parse_answer(word), int(match[2])

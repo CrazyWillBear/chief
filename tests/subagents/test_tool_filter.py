@@ -6,9 +6,11 @@ from chief.config import ToolProfile
 from chief.provider.base import ToolCall, ToolSpec
 from chief.subagents.tool_filter import (
     FilteredTools,
+    SubagentScope,
     ToolFilterError,
     resolve_tool_filter,
 )
+from chief.tools import OfferScope, Tool, ToolRegistry
 
 
 def spec(name: str, read_only: bool = False) -> ToolSpec:
@@ -109,3 +111,16 @@ async def test_a_subagent_is_never_offered_or_allowed_its_sessions_own_tools(
     refused = await subagent.dispatch(ToolCall(id="1", name=name, arguments={}))
     assert "not allowed" in refused
     assert inner.ran == []
+
+
+async def test_a_subagent_never_gets_a_tool_its_parent_lacks() -> None:
+    async def run() -> str:
+        return "ran"
+
+    registry = ToolRegistry()
+    for name in ("read_file", "shell"):
+        registry.register(Tool(spec=spec(name), handler=run))
+    subagent = SubagentScope(OfferScope(registry, {}, lambda name: name == "read_file"))
+    assert [s.name for s in subagent.specs()] == ["read_file"]
+    refused = await subagent.dispatch(ToolCall(id="1", name="shell", arguments={}))
+    assert refused == "error: tool 'shell' is not available here"

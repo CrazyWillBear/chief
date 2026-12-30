@@ -574,6 +574,7 @@ async def test_an_outcome_a_restart_fires_before_is_answered_after_the_reboot(
     dispatcher, _ = make_dispatcher(
         provider, store, InflightLog(tmp_path), restart=_PendingRestart()
     )
+    await store.ensure_session("cli:t", "cli")
     outcome = outcome_pair(1, Outcome("approved", "approved #1: shell ls: done"))
     with pytest.raises(_Exec):
         await dispatcher.deliver_outcome("cli", "cli:t", outcome)

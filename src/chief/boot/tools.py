@@ -11,12 +11,14 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
 from chief.agent.squad_link import SquadLink
+from chief.agent.tool_sets import ToolSets
 from chief.approval_tools import (
     CardOutcomes,
     register_approval_result_tool,
@@ -30,9 +32,11 @@ from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
 from chief.home import code_dir
+from chief.hooks.pretool import SessionMadeHook
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
+from chief.peers.envelope import PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
@@ -108,6 +112,16 @@ def network_rules(config: Config) -> NetworkRules:
     )
 
 
+async def _tell_tools_changed(
+    router: PeerRouter, hearer: str, by: str, body: str
+) -> None:
+    """Leave a session the note that its tools changed, from the session that did it.
+
+    The note is read at the session's next turn; it wakes nothing.
+    """
+    await router.leave_note(PeerMessage(new_id(), by, hearer, body))
+
+
 def register_native_tools(
     registry: ToolRegistry,
     *,
@@ -134,6 +148,7 @@ def register_native_tools(
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
     network: NetworkRules | None = None,
+    on_made: SessionMadeHook | None = None,
 ) -> None:
     """Register the always-on native tool set onto a registry at boot.
 
@@ -169,6 +184,7 @@ def register_native_tools(
             ``session list``.
         network: Which ``shell`` calls to hold for a network grant; None holds
             none.
+        on_made: Told which chat made each new one, for the packages' hooks.
         channel_defaults: What a partial ``session`` stream policy fills from.
     """
     register_session_tools(
@@ -178,6 +194,12 @@ def register_native_tools(
         primary=primary,
         model_aliases=model_aliases,
         ask=ask,
+        on_made=on_made,
+        audit=audit,
+        on_tools_changed=(
+            None if router is None else partial(_tell_tools_changed, router)
+        ),
+        tool_sets=ToolSets(manager.files),
         channel_defaults=channel_defaults,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)

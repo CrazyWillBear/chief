@@ -3,7 +3,7 @@
 import pytest
 
 from chief.provider.base import ToolCall, ToolSpec
-from chief.tools import NeedsNetwork, Tool, ToolRegistry
+from chief.tools import NeedsNetwork, OfferScope, Tool, ToolRegistry
 
 ECHO_SPEC = ToolSpec(
     name="echo",
@@ -82,3 +82,43 @@ async def test_dispatch_keeps_a_needs_network_result() -> None:
     )
     assert isinstance(result, NeedsNetwork)
     assert result == "t" and result.cwd == "/w"
+
+
+async def test_offer_scope_hides_a_tool_outside_the_session_set() -> None:
+    ran: list[str] = []
+
+    async def shell(command: str) -> str:
+        ran.append(command)
+        return "ran"
+
+    registry = make_registry()
+    registry.register(
+        Tool(
+            spec=ToolSpec(name="shell", description=".", parameters={}),
+            handler=shell,
+        )
+    )
+    scoped = OfferScope(registry, {}, lambda name: name == "echo")
+    assert [s.name for s in scoped.specs()] == ["echo"]
+    refused = await scoped.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": "ls"})
+    )
+    assert refused == "error: tool 'shell' is not available here"
+    assert ran == []
+
+
+async def test_offer_scope_needs_the_set_and_the_offer() -> None:
+    registry = make_registry()
+    scoped = OfferScope(registry, {"echo": lambda: False}, lambda name: name == "echo")
+    assert scoped.specs() == []
+
+
+async def test_offer_scope_asks_its_set_at_each_call() -> None:
+    registry = make_registry()
+    admitted = {"echo": True}
+    scoped = OfferScope(registry, {}, lambda name: admitted[name])
+    assert [s.name for s in scoped.specs()] == ["echo"]
+    admitted["echo"] = False
+    assert scoped.specs() == []
+    refused = await scoped.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert refused == "error: tool 'echo' is not available here"

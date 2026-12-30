@@ -94,6 +94,45 @@ class SquadFacts:
 NO_SQUADS = SquadFacts()
 
 
+def _no_auto(thread_key: str) -> bool | None:
+    return None
+
+
+def _no_set_auto(thread_key: str, value: bool | None) -> None:
+    raise OSError("this install keeps no per-chat settings")
+
+
+def _no_with_auto() -> list[str]:
+    return []
+
+
+def _no_unusable(thread_key: str) -> str | None:
+    return None
+
+
+@dataclass(frozen=True)
+class SessionFacts:
+    """What core tells packages about each chat's own settings; by default, none.
+
+    Attributes:
+        auto: ``(thread_key)``: the chat's own auto-mode setting, or None when it
+            has none and follows the global switch.
+        set_auto: ``(thread_key, value)``: store the setting, or clear it with
+            None. Raises OSError when the write fails.
+        with_auto: ``()``: every chat whose file holds an auto-mode setting.
+        unusable: ``(thread_key)``: why the chat's settings file cannot be
+            used (its calls ask until it is fixed), or None.
+    """
+
+    auto: Callable[[str], bool | None] = _no_auto
+    set_auto: Callable[[str, bool | None], None] = _no_set_auto
+    with_auto: Callable[[], list[str]] = _no_with_auto
+    unusable: Callable[[str], str | None] = _no_unusable
+
+
+NO_SESSIONS = SessionFacts()
+
+
 @dataclass(frozen=True)
 class HookContext:
     """Immutable per-package handle passed to a package's ``register``.
@@ -113,6 +152,7 @@ class HookContext:
     budget: Budget
     classifier: Classifier
     squads: SquadFacts = NO_SQUADS
+    sessions: SessionFacts = NO_SESSIONS
 
 
 @dataclass(frozen=True)

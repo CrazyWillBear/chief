@@ -111,6 +111,22 @@ class SessionSettings:
         """
         await self._set_row_value(thread_key, SessionRow.made_by, creator)
 
+    async def mark_owner_typed(self, thread_key: str) -> None:
+        """Record that the owner typed in a session, a command included.
+
+        Args:
+            thread_key: The session's key; a thread with no row is ignored.
+        """
+        await self._set_row_value(thread_key, SessionRow.owner_typed, True)
+
+    async def made_by(self, thread_key: str) -> str | None:
+        """Return the agent thread that created a session, or None.
+
+        Args:
+            thread_key: The session's key.
+        """
+        return await self._row_value(thread_key, SessionRow.made_by)
+
     async def made_unasked(self, thread_key: str, creator: str) -> bool:
         """Tell whether this agent made a session and the owner never typed in it.
 

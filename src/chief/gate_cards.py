@@ -22,6 +22,7 @@ from chief.gate_outcomes import (
 )
 from chief.gate_policy import GatePolicy
 from chief.gate_text import (
+    RULE_UNSAVED,
     card_denied,
     card_question,
     leader_call_text,
@@ -29,6 +30,7 @@ from chief.gate_text import (
     pending_text,
 )
 from chief.hooks.posttool import PostTool
+from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
@@ -51,7 +53,12 @@ class Parked(NamedTuple):
 ParkApproval = Callable[
     [ToolContext, Callable[[int], str], Settle, str, str], Awaitable[Parked]
 ]
+_ALWAYS_ANSWERS = (Approval.HERE, Approval.EVERYWHERE)
 AllowAlways = Callable[[str], None]
+
+
+class RuleNotSaved(Exception):
+    """An "always" rule could not be written where it belongs."""
 
 
 @dataclass(frozen=True)
@@ -85,12 +92,14 @@ class CardFlow:
         context: The session's thread, channel and subagent identity.
         ask: Raises a card and blocks for the answer.
         park: Raises a card without waiting; None blocks on ``ask``.
-        on_always: Saves one rule.
+        on_always: Saves one rule for every chat (the config).
         post_tool: Screens the result of a call that ran after its parked card.
         record: Writes a call's outcome to the audit log.
         run: Runs a call the owner approved.
         run_networked: Runs one with network, in the given directory.
         scope_value: Reads a hook-scoped call's current value.
+        here: The session store "always" saves this chat's rule to; None if the
+            chat has none, so such a rule cannot be saved.
     """
 
     policy: GatePolicy
@@ -103,6 +112,7 @@ class CardFlow:
     run: Callable[[ToolCall], Awaitable[str]]
     run_networked: Callable[[ToolCall, str], Awaitable[str]]
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
+    here: SessionFiles | None = None
 
     async def raise_card(self, carded: Carded) -> str:
         """Card a call: park it, or block for the answer and finish it.
@@ -149,25 +159,37 @@ class CardFlow:
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
         call = carded.call
+        subagent = self.context.subagent is not None
         if carded.network is not None:
             command = call.arguments.get("command", "")
             saves = tuple(self.policy.shell_rules(command) or ())
+            if carded.rule is not None:
+                saves = ()  # a once-only card offers no "always"
             return partial(
                 network_card_question,
                 call,
                 carded.network,
                 saves=saves,
                 reason=carded.reason,
+                subagent=subagent,
             )
         if carded.rule is not None:
-            return partial(card_question, call, once_only=True, reason=carded.reason)
+            return partial(
+                card_question,
+                call,
+                once_only=True,
+                reason=carded.reason,
+                subagent=subagent,
+            )
         saved = self.policy.rule_for(call, carded.scope)
         return partial(
             card_question,
             call,
             saves=saved,
             no_scope=saved is None,
+            unnamed_copy=saved is None and self.policy.copy_unnamed(call),
             reason=carded.reason,
+            subagent=subagent,
         )
 
     async def _moved(self, carded: Carded) -> Carded | None:
@@ -204,21 +226,44 @@ class CardFlow:
     async def _approved(self, carded: Carded, answer: Approval) -> str:
         """Run a call its card approved; "always" saves its rules first.
 
-        An owner-only card saves none, and neither does a command that can't be
-        read or a hook-scoped call with no value.
+        A once-only card saves nothing, and neither does a command that can't be
+        read or a hook-scoped call with no value. A rule that cannot be saved
+        still lets the call run once, and the result says so.
         """
+        notice = "" if self._save(carded, answer) else RULE_UNSAVED
         call = carded.call
-        always = answer is Approval.ALWAYS
         if carded.network is not None:
-            if always:
-                command = call.arguments.get("command", "")
-                for rule in self.policy.shell_rules(command) or ():
+            return notice + await self.run_networked(call, carded.network)
+        return notice + await self.run(call)
+
+    def _save(self, carded: Carded, answer: Approval) -> bool:
+        """Save the rules an "always" answer names; False if one could not be saved."""
+        try:
+            for rule in self._rules_to_save(carded, answer):
+                if answer is Approval.HERE:
+                    self._save_here(rule)
+                else:
                     self.on_always(rule)
-            return await self.run_networked(call, carded.network)
-        if always and carded.rule is None:
-            if (saved := self.policy.rule_for(call, carded.scope)) is not None:
-                self.on_always(saved)
-        return await self.run(call)
+        except (OSError, RuleNotSaved):
+            self.record(carded.call, "rule:unsaved")
+            return False
+        return True
+
+    def _rules_to_save(self, carded: Carded, answer: Approval) -> list[str]:
+        """The rules an answer saves: only an "always" on a repeatable card."""
+        if carded.rule is not None or answer not in _ALWAYS_ANSWERS:
+            return []
+        call = carded.call
+        if carded.network is not None:
+            return self.policy.shell_rules(call.arguments.get("command", "")) or []
+        saved = self.policy.rule_for(call, carded.scope)
+        return [] if saved is None else [saved]
+
+    def _save_here(self, rule: str) -> None:
+        """Add a rule to the call's own chat's "allow" list."""
+        if self.here is None:
+            raise RuleNotSaved("this chat has no settings to save to")
+        self.here.add_rule(self.context.thread_key, "allow", rule)
 
     def _record(self, carded: Carded, state: str) -> None:
         kind = "" if carded.network is None else "network:"

@@ -4,10 +4,11 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
-from chief.agent.seeding import create_seeded
+from chief.agent.seeding import create_made
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.agent.wipe import ShieldedError
+from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
@@ -75,6 +76,7 @@ class Seats:
         wake: Wake,
         proxies: Callable[[], Awaitable[Mapping[str, str]]],
         finished: Callable[[], Awaitable[set[str]]],
+        on_made: SessionMadeHook | None = None,
     ) -> None:
         """Bind to the sessions.
 
@@ -86,6 +88,7 @@ class Seats:
             wake: Runs the held input of a session leaving a stopped squad.
             proxies: Maps each session that has a proxy to it.
             finished: Lists the sessions that have finished, which take no role.
+            on_made: Runs for each session an agent's squad creates.
         """
         self._manager = manager
         self._audience = audience
@@ -94,6 +97,7 @@ class Seats:
         self._wake = wake
         self._proxies = proxies
         self._finished = finished
+        self._on_made = on_made
 
     async def find(
         self,
@@ -189,18 +193,23 @@ class Seats:
             SquadError: If the model is unknown or the name was just taken.
         """
         self._check_model(model)
-        created = await create_seeded(
-            self._manager,
-            self._aliases,
-            seat.thread_key,
-            seat.channel,
-            model=model,
-            effort=effort,
-        )
+        try:
+            created = await create_made(
+                self._manager,
+                self._aliases,
+                seat.thread_key,
+                seat.channel,
+                creator,
+                self._on_made,
+                model=model,
+                effort=effort,
+            )
+        except OSError as error:
+            raise SquadError(
+                f"{short_name(seat.thread_key)} not made: {error}"
+            ) from error
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
-        if created and creator is not None:
-            await self._manager.set_made_by(seat.thread_key, creator)
 
     async def delete(self, threads: Iterable[str]) -> Deletion:
         """Delete sessions a squad made, except a guarded one or a new leader.

@@ -35,11 +35,25 @@ from chief.gate_cards import (
     ParkApproval,
     Settle,
 )
-from chief.gate_policy import Decision, GatePolicy
-from chief.gate_text import announce_text, hook_denied, never_denied
+from chief.gate_policy import (
+    ASK_HERE,
+    SHELL_PREFIX,
+    Decision,
+    GatePolicy,
+    recipient_rules,
+    shell_rule_matches,
+    shell_words_unreadable,
+)
+from chief.gate_text import (
+    announce_text,
+    hook_denied,
+    never_denied,
+    unusable_text,
+)
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
+from chief.persistence.session_files import RuleList, SessionFiles
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
 
@@ -99,6 +113,7 @@ class GatedTools:
         outright: Outright | None = None,
         wipe_rule: WipeRule | None = None,
         lead_rule: LeadRule | None = None,
+        here: SessionFiles | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -123,6 +138,8 @@ class GatedTools:
                 owner-only call does; None names none.
             lead_rule: Names a call whose hook-asked card counts "always" as
                 once and saves nothing; None names none.
+            here: The session store whose ``allow`` and ``ask`` rules apply to
+                this chat; None means the chat has none.
         """
         self._registry = registry
         self._policy = policy
@@ -134,6 +151,7 @@ class GatedTools:
         self._outright = outright
         self._wipe_rule = wipe_rule
         self._lead_rule = lead_rule
+        self._here = here
         self._cards = CardFlow(
             policy=policy,
             context=context,
@@ -145,6 +163,7 @@ class GatedTools:
             run=partial(self._run, owner=True),
             run_networked=self._run_networked,
             scope_value=self._scope_value,
+            here=here,
         )
 
     def specs(self) -> list[ToolSpec]:
@@ -187,9 +206,20 @@ class GatedTools:
             return await self._cards.raise_card(
                 Carded(call, rule=wipe.rule, reason=wipe.reason)
             )
+        if reason := self._blocked_here():
+            return await self._cards.raise_card(
+                Carded(call, rule=ASK_HERE, reason=unusable_text(reason))
+            )
+        scope = await self._scope_value(call)
+        rule = self._policy.rule_for(call, scope)
+        # An "ask" rule for this chat cards the call even when the lists approve it.
+        if reason := self._asked_here(call, rule):
+            carded = Carded(call, scope=scope, reason=reason, rule=ASK_HERE)
+            return await self._cards.raise_card(carded)
         # A lead message is judged by the hooks first; outright only clears it
         # once they stay silent. Any other call is cleared before them.
         lead = await self._lead_rule(call, self._context) if self._lead_rule else None
+        judged = lead is not None
         if rules.allowed_outright(call) or (
             lead is None and await self._is_outright(call)
         ):
@@ -198,13 +228,18 @@ class GatedTools:
             return await self._clear(call, "list:approved")
         if call.name in self._read_only():
             return await self._clear(call, "read_only")
-        scope = await self._scope_value(call)
         if saved := self._policy.saved_rule(call, scope):
             return await self._clear(call, f"rule:{saved}")
+        # A judged (lead) call never skips the hooks on an "allow" rule of this chat;
+        # once they abstain, that rule clears it.
+        if not judged and self._here_allows(rule):
+            return await self._clear(call, f"here:{rule}")
         hooked = await self._ask_hooks(call)
         if hooked is None:
-            if lead is not None and await self._is_outright(call):
+            if judged and await self._is_outright(call):
                 return await self._clear(call, "core:allow")
+            if self._here_allows(rule):
+                return await self._clear(call, f"here:{rule}")
             # The card already shows the call; a second line would double it.
             return await self._cards.raise_card(Carded(call, scope=scope))
         package, ruling = hooked
@@ -220,6 +255,52 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call)
+
+    def _here_allows(self, rule: str | None) -> bool:
+        """Whether this chat's "allow" rules name ``rule``."""
+        return rule is not None and rule in self._here_rules("allow")
+
+    async def _run_by_rule(self, call: ToolCall, cwd: str) -> str:
+        """Run a networked call that a saved rule grants, without a card."""
+        self._record(call, "network:rule")
+        await self._announce_call(call, denied=False)
+        return await self._run_networked(call, cwd)
+
+    def _blocked_here(self) -> str | None:
+        """Why every call in this chat asks, when its settings cannot be used."""
+        if self._here is None:
+            return None
+        return self._here.blocked(self._context.thread_key)
+
+    def _here_rules(self, which: RuleList) -> frozenset[str]:
+        """This chat's ``allow`` or ``ask`` rules; none without a session store."""
+        if self._here is None:
+            return frozenset()
+        return frozenset(self._here.rules(self._context.thread_key, which))
+
+    def _asked_here(self, call: ToolCall, rule: str | None) -> str | None:
+        """Why this chat's "ask" rules card the call, if they do.
+
+        A send is named by each recipient's rule, so a rule for one recipient
+        cards any send that copies it. A scoped call whose value can't be read
+        has no rule to name, so any of its "ask" rules cards it.
+        """
+        asked = self._here_rules("ask")
+        names = (call.name, rule, *recipient_rules(call))
+        if name := next((n for n in names if n and n in asked), None):
+            return f"This chat always asks for {name}."
+        entry = self._policy.always_scope.get(call.name)
+        if (
+            rule is None
+            and entry is not None
+            and entry.hook
+            and any(a.startswith(f"{call.name}(") for a in asked)
+        ):
+            return (
+                f"This chat asks for {call.name}(…), and this call's value can't "
+                "be read, so none can be checked."
+            )
+        return None
 
     async def _is_outright(self, call: ToolCall) -> bool:
         """Whether the app's outright rule clears this call without a card."""
@@ -251,11 +332,14 @@ class GatedTools:
         return await self._registry.dispatch(call, context)
 
     async def _gate_network(self, call: ToolCall, cwd: str) -> str:
-        """Decide a network grant: saved rules, the hooks, else a card."""
-        if self._policy.shell_allowed(call.arguments.get("command", "")):
-            self._record(call, "network:rule")
-            await self._announce_call(call, denied=False)
-            return await self._run_networked(call, cwd)
+        """Decide a network grant: this chat's ask, saved rules, the hooks, a card."""
+        command = call.arguments.get("command", "")
+        if reason := self._asked_shell(command):
+            carded = Carded(call, network=cwd, reason=reason, rule=ASK_HERE)
+            return await self._cards.raise_card(carded)
+        here = self._here_rules("allow")
+        if self._policy.shell_allowed(command, here):
+            return await self._run_by_rule(call, cwd)
         hooked = await self._ask_hooks(call)
         package, ruling = hooked or (None, Ruling(Verdict.ASK))
         verdict = ruling.verdict
@@ -268,6 +352,25 @@ class GatedTools:
             return await self._run_networked(call, cwd)
         carded = Carded(call, via=package, network=cwd, reason=ruling.reason)
         return await self._cards.raise_card(carded)
+
+    def _asked_shell(self, command: str) -> str | None:
+        """Why this chat's "ask" shell rules card a command for the network, if so.
+
+        A command that can't be read has no words to match, so any shell "ask" rule
+        cards it: the card cannot be skipped by a hook either. Otherwise a rule
+        cards the command when its words appear in it, in order.
+        """
+        rules = sorted(a for a in self._here_rules("ask") if a.startswith(SHELL_PREFIX))
+        if not rules:
+            return None
+        if self._policy.shell_rules(command) is None or shell_words_unreadable(command):
+            return (
+                "This chat asks for shell: rules, and this command can't be "
+                "read, so none can be checked."
+            )
+        if part := next((r for r in rules if shell_rule_matches(r, command)), None):
+            return f"This chat always asks for {part}."
+        return None
 
     async def _scope_value(self, call: ToolCall) -> str | None:
         """Read a hook-scoped tool's value; None for any other or a failure."""

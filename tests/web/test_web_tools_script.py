@@ -34,3 +34,28 @@ def test_a_step_hint_is_its_telling_argument_on_one_line() -> None:
     assert call('callHint({timeout: 5, command: "ls \\n -la"})') == "ls -la"
     assert call('callHint({other: "x"})') == "x"
     assert call("callHint({n: 1})") == ""
+
+
+def test_always_answers_show_only_when_a_rule_can_be_saved() -> None:
+    assert call("cardAnswers(true).map((a) => a[0])") == [
+        "yes",
+        "always",
+        "always everywhere",
+        "no",
+    ]
+    assert call("cardAnswers(true).map((a) => a[1])") == [
+        "Allow",
+        "Always here",
+        "Always everywhere",
+        "Don\u2019t allow",
+    ]
+    assert call("cardAnswers(false).map((a) => a[0])") == ["yes", "no"]
+
+
+def test_a_member_tagged_card_says_its_always_saves_to_the_member() -> None:
+    assert call('cardAnswers(true, "member a").map((a) => a[1])') == [
+        "Allow",
+        "Always in member a",
+        "Always everywhere",
+        "Don\u2019t allow",
+    ]

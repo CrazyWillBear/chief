@@ -1238,7 +1238,7 @@ class CardHarness(Harness):
     ("kind", "target", "verdict"),
     [
         (2001, "p:0/C1", Approval.ONCE),
-        (2000, "bp:C1", Approval.ALWAYS),
+        (2000, "bp:C1", Approval.HERE),
         (2002, "p:0/C1", Approval.DENY),
     ],
 )
@@ -1284,7 +1284,7 @@ async def test_threaded_reply_text_denies_with_reason(
 
 @pytest.mark.parametrize(
     ("text", "verdict"),
-    [("yes", Approval.ONCE), ("always", Approval.ALWAYS), ("yes 1", Approval.ONCE)],
+    [("yes", Approval.ONCE), ("always", Approval.HERE), ("yes 1", Approval.ONCE)],
 )
 async def test_threaded_reply_yes_and_always_approve(
     tmp_path: Path, store: MessageStore, text: str, verdict: Approval

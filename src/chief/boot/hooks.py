@@ -13,7 +13,7 @@ from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config, load_raw
 from chief.home import chief_home, code_dir
-from chief.hooks.context import NO_SQUADS, SquadFacts
+from chief.hooks.context import NO_SESSIONS, NO_SQUADS, SessionFacts, SquadFacts
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
@@ -43,6 +43,7 @@ def build_hooks(
     *,
     default_model: Callable[[], str],
     squads: SquadFacts = NO_SQUADS,
+    sessions: SessionFacts = NO_SESSIONS,
 ) -> tuple[HookRegistry, Classifier, Screen]:
     """Build the hook registry, the classifier, and the tool screen.
 
@@ -59,6 +60,8 @@ def build_hooks(
         audit: Log the screen records its verdicts to, if any.
         default_model: Reads the live default model on each call.
         squads: What package hooks may read about squads.
+        sessions: What package hooks may read and write about each chat's own
+            settings.
 
     Returns:
         The registry with every installed package's hooks, the shared
@@ -107,6 +110,7 @@ def build_hooks(
         data_root=Path("data/hooks"),
         classifier=classifier,
         squads=squads,
+        sessions=sessions,
     )
     # Core registers under a package name like anyone else; accessors sort by it.
     # Git runs in the checkout; the cached verdict is instance data.

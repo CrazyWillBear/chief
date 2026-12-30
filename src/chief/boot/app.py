@@ -27,6 +27,7 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
+from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
@@ -64,9 +65,9 @@ from chief.gate_surface import (
     owner_notifier,
 )
 from chief.home import chief_home
-from chief.hooks.context import SquadFacts, SquadSeat
+from chief.hooks.context import SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
-from chief.hooks.pretool import tool_decider
+from chief.hooks.pretool import made_session, tool_decider
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
@@ -82,7 +83,7 @@ from chief.peers.trust import (
 )
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
-from chief.persistence.session_files import sweep_orphans
+from chief.persistence.session_files import SessionFiles, sweep_orphans
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
@@ -91,10 +92,8 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
-from chief.squads.finish_tool import FINISH
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
-from chief.squads.task_tool import SQUAD_TASK
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
@@ -139,6 +138,8 @@ async def _build_agent_core(
         rows = await store.read_mail(thread_key, LEAD, limit)
         return [mail_message(row) for row in rows]
 
+    files = SessionFiles()
+    tool_sets = ToolSets(files)
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -146,6 +147,12 @@ async def _build_agent_core(
         gate.audit,
         default_model=lambda: manager.default_model,
         squads=SquadFacts(seat, instructions),
+        sessions=SessionFacts(
+            auto=files.auto,
+            set_auto=files.set_auto,
+            with_auto=files.with_auto,
+            unusable=files.unusable,
+        ),
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -183,10 +190,12 @@ async def _build_agent_core(
             SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
         }
+        # A subagent takes its parent's offers too, then its own narrower filter.
+        offered = OfferScope(
+            registry, offers, admits=partial(tool_sets.admits, thread_key)
+        )
         gated = GatedTools(
-            registry=(
-                SubagentScope(registry) if subagent else OfferScope(registry, offers)
-            ),
+            registry=SubagentScope(offered) if subagent else offered,
             policy=gate.policy,
             audit=gate.audit,
             context=context,
@@ -194,6 +203,7 @@ async def _build_agent_core(
             # cli cards still block: cli has no tapback or reply.
             park=park if channel in (WEB_CHANNEL, IMESSAGE_CHANNEL) else None,
             on_always=gate.allow_always,
+            here=files,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
             post_tool=post_tool,
@@ -218,6 +228,7 @@ async def _build_agent_core(
         provider=provider,
         tools_factory=tools_factory,
         store=store,
+        files=files,
         default_model=config.default_model,
         system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
         skills_reader=skills.prompt_lines,
@@ -260,6 +271,7 @@ async def _build_agent_core(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
     manager.set_on_wipe(monitors.forget_wake)
+    manager.set_on_delete(gate.approvals.drop)
 
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
@@ -356,9 +368,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
+    made = made_session(core.hooks, config.hooks_timeout_seconds, logger)
     register_native_tools(
         core.registry,
         manager=core.manager,
+        on_made=made,
         monitor_service=core.monitors,
         cron_service=core.cron,
         restart_request=core.restart.request,
@@ -412,6 +426,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         blocked,
         RepoGit(sandbox.wrapper),
         shell_service,
+        made,
     )
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)

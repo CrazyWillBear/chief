@@ -210,16 +210,38 @@ async def test_the_open_tab_stays_when_switching_to_another_squad(
 
 
 async def test_nothing_on_the_page_runs_past_the_edge_at_320px(
-    live: tuple[App, str], browser: Browser, provider: FakeProvider
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
 ) -> None:
+    """A member's card, with a long member name and path, at phone width: its four
+    buttons are all there, and nothing runs past the edge."""
     app, base_url = live
-    long_path = "/".join(["a-folder-with-a-very-long-name"] * 4) + "/probe.txt"
-    page = await _card_on_beta(
-        app, provider, browser, base_url, width=320, path=long_path
+    member = "a-member-with-a-very-long-name-for-the-phone"
+    long_path = tmp_path.joinpath(*["a-folder-with-a-very-long-name"] * 4, "probe.txt")
+    await _seed(app, "web:beta", f"web:{member}")
+    await _crew(app, member=(f"web:{member}", False))
+    provider.route("Your role: leader", [text_turn("noted")] * 5)
+    provider.route(
+        "MEMBER-WRITE",
+        [
+            tool_turn("write_file", {"path": str(long_path), "content": "hi"}),
+            text_turn("ok"),
+        ],
     )
+    page = await signed_in(browser, base_url, width=320)
     await page.locator("#menu").click()
     await _open_crew(page)
-    await expect(page.locator("#sp-cards")).to_contain_text("probe.txt")
+    await page.locator("#sp-post").fill(f"@{member} MEMBER-WRITE")
+    await page.locator("#sp-post-form button").click()
+    card = page.locator("#sp-cards .approval")
+    await expect(card).to_contain_text("probe.txt")
+    await expect(card.locator("button")).to_have_text(
+        [
+            "Allow",
+            f"Always in member {member}",
+            "Always everywhere",
+            "Don\u2019t allow",
+        ]
+    )
 
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert await page.evaluate(SPILLING) == []

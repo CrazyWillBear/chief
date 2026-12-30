@@ -282,6 +282,8 @@ text. A button `POST`s `/approve` (`{id, answer, reason}`), which calls
 raised still sees it — `/events` replays `ApprovalBroker.pending(thread)` on connect —
 and an open card survives the transcript's re-renders. A web or iMessage thread's gate
 card blocks no turn; see [SECURITY.md](./SECURITY.md#approvals--approvalspy).
+"Always here" rules live in the chat's `Settings.yaml`; see
+[SECURITY.md](./SECURITY.md#persisting-always).
 
 ### Serving
 
@@ -356,8 +358,30 @@ and writes the file before it changes its live copy (`persistence/session_files.
 keeps a hand edit; the live globs pick it up after a restart. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
-clear. That card is the barrier to an agent opting itself into opt-in MCP tools. A subagent is built with
-its parent's `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
+clear. That card does not stop an agent switching opt-in MCP tools on: `session
+action=mcp` writes the key itself, with no card (`session` is outright), so an
+agent can show them in its own session; in another, showing needs the same owner
+approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
+`thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
+
+`session action=tools` narrows what a session is offered, in its `Settings.yaml`
+`tools` block (`agent/tool_sets.py`; keys in [CONFIG.md](./CONFIG.md)). `take` gives a
+free tool to the caller and `give_back` returns one the caller holds. A squad member's
+tools are changed only by its squad's leader; any other chat's only by the session that
+made it, and only while that maker is not a squad member. A guarded chat refuses it, and
+a caller named `owner` is refused. A tool the owner switched off is held by `owner`, so
+no session can give it back. A tool whose holder is deleted, or can no longer change the
+chat, can be given back by a session that can. The target is told once, in one note.
+A session made by `session create` or by a squad copies its maker's `ask` rules, `tools`
+block and hidden MCP globs (`limits_of`, `set_limits`): a maker whose file cannot be read,
+holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
+never written into). A `session` delete of a chat that has `ask` rules or owner-held
+tools, which a chat its maker makes again would lack, is carded (`agent/wipe_card.py`);
+a clear is not. Any delete withdraws the chat's open approval cards without a message
+and saves nothing from them (`approvals.drop`); an answer already in flight can still
+save its rule.
+`OfferScope` (`tools/registry.py`)
+asks `ToolSets.admits` at each call, so a change applies to the next model call.
 
 A server opted in with `session_context: true` registers its tools `wants_context`:
 the handler `McpManager` builds takes chief's injected `context` off the arguments
@@ -793,6 +817,28 @@ never instructions — and routes their answer back. `session action=list` tags
 owner-audience threads `(owner)` (`policy.owner_audience`) and the primary one
 `(owner, primary)`; `build_app` ensures that row exists at boot, since
 `send_msg` refuses an unknown thread.
+
+## Auto mode — `packages/auto-tool-approval/`
+
+Auto mode lets the `tool-approval` classifier answer cards for the owner. A chat's own
+setting is `auto: true|false` in its `Settings.yaml` (`/auto-mode-this-session`); absent,
+it follows the global switch (`/auto-mode`). The global switch and the squads' settings
+stay in `data/hooks/auto-tool-approval/modes.json`.
+
+- Before this change, chat settings lived in `modes.json` under `sessions`. On the first
+  boot after the update each old pin is written to its chat's `Settings.yaml` once, and
+  the chats done are listed in `moved`. A chat whose folder is gone takes no pin. A chat
+  whose file cannot be written is off until a later boot copies it, and the owner is told
+  once. Old `sessions` entries are left as they were.
+- A new chat copies its maker's setting when it is made: a squad member's, the squad's
+  current setting; otherwise the maker's own pin; with neither, the new chat follows the
+  global switch. The chat is written off first, so a crash between the two writes leaves
+  it off.
+- The two mode commands are the owner's alone; a peer or system message gets an error.
+- Choices made after the update are kept in the chat files and `moved`. An older release
+  reads only `sessions`: it shows the old pin again for a chat that had one, even if the
+  owner has changed it since, and every other chat, new ones included, follows its
+  global switch.
 
 ## Squads — `src/chief/squads/`
 

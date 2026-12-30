@@ -6,7 +6,7 @@ import json
 from asyncio import Future, new_event_loop
 from typing import Any
 
-from chief.agent.mcp_hide import hide_question
+from chief.agent.mcp_hide import glob_question
 from chief.approvals import Approval, Card
 from chief.card_frame import card_frame, tagged
 from chief.cron.tools import _approve_command
@@ -54,7 +54,7 @@ def test_a_card_shows_the_call_as_it_is_and_what_always_saves() -> None:
         "title": "Run this command?",
         "ref": "Request #3, shell",
         "detail": [["", "git push"]],
-        "note": "“Always allow” will cover 'shell(git *)'.",
+        "note": "Either always answer will cover 'shell(git *)'.",
         "always": True,
     }
 
@@ -86,7 +86,7 @@ def test_the_network_and_hide_cards_show_their_parts() -> None:
     assert network["title"] == "Allow network access?"
     assert network["detail"] == [["command", "curl x"], ["folder", "/tmp"]]
     assert "'shell: curl'" in network["note"] and network["always"]
-    hidden = card(hide_question("web:a", ("mcp_x_*",), 3))
+    hidden = card(glob_question("web:a", ("mcp_x_*",), 3, "hide"))
     assert hidden["detail"][0] == ["session", "web:a"]
     assert "mcp_x_*" in hidden["detail"][1][1] and not hidden["always"]
 
@@ -125,5 +125,6 @@ def test_an_unfamiliar_card_is_shown_whole() -> None:
 def test_a_members_card_names_the_member_and_shows_the_call_unchanged() -> None:
     question = card_question(ToolCall("c", "shell", {"command": "git push"}), 3)
     assert card(tagged(question, "member a")) == card(question) | {
-        "title": "Member a: Run this command?"
+        "title": "Member a: Run this command?",
+        "hereIn": "member a",
     }

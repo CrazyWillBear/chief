@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import overload
 
 from chief.hooks.posttool import PostToolHook
-from chief.hooks.pretool import CoversHook, KeepsCardsHook, PreToolHook
+from chief.hooks.pretool import CoversHook, KeepsCardsHook, PreToolHook, SessionMadeHook
 from chief.hooks.registry import (
     CommandHook,
     HookRegistry,
@@ -157,6 +157,18 @@ class PackageHookRegistrar:
             ``fn`` unchanged, so this works as a decorator.
         """
         self._registry.register_keeps_cards(self._package, fn)
+        return fn
+
+    def session_made(self, fn: SessionMadeHook) -> SessionMadeHook:
+        """Register a ``session_made`` hook under this package.
+
+        Args:
+            fn: The hook callable.
+
+        Returns:
+            ``fn`` unchanged, so this works as a decorator.
+        """
+        self._registry.register_session_made(self._package, fn)
         return fn
 
     def scope(self, fn: ScopeHook) -> ScopeHook:

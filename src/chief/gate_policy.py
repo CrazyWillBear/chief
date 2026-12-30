@@ -1,6 +1,8 @@
 """The gate's code-enforced lists: which tools are never, approved or asked."""
 
 import json
+import re
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -10,6 +12,11 @@ from chief.gate_rules import CoreRules
 from chief.provider.base import ToolCall
 from chief.recipients import recipients_of
 from chief.tools.shell.network import command_parts, part_key
+
+# The rule a card carries when this chat's "ask" rule raised it: once only, no "always".
+ASK_HERE = "here:ask"
+# The start of a shell rule: one per part of a command that wants the network.
+SHELL_PREFIX = "shell: "
 
 
 class Decision(Enum):
@@ -54,6 +61,78 @@ def _names_every_recipient(call: ToolCall, entry: AlwaysScope) -> bool:
     if recipients.bcc:
         named.add("bcc")
     return named <= set(entry.args)
+
+
+def recipient_rules(call: ToolCall) -> list[str]:
+    """Name each session a send reaches, as an "ask" rule for one would.
+
+    The "ask" side of :func:`_names_every_recipient`: a rule for one recipient
+    cards every send that reaches it, in ``to``, ``cc`` or ``bcc``.
+
+    Args:
+        call: The call.
+
+    Returns:
+        ``send_msg(to="<thread>")`` for each session; none for another tool or
+        a malformed send.
+    """
+    recipients = recipients_of(call.arguments) if call.name == "send_msg" else None
+    if recipients is None:
+        return []
+    return [f"{call.name}(to={_rendered(key)})" for key in recipients.threads]
+
+
+# The words a shell reads as one name. A quote, a path separator, an operator or
+# ``=`` ends one, so ``sh -c 'cd x && git push'`` reads as its words.
+_SHELL_WORD = re.compile(r"[A-Za-z0-9_.-]+")
+# Characters a shell expands or globs, so the words it runs are not in the text.
+_EXPANDS = re.compile(r"[${*?[]")
+# Text whose glob characters stay as they are: a quoted string, where only ``$``
+# still expands, and a link, which matches no file.
+_NOT_A_GLOB = re.compile(r"""'[^']*'|"[^"]*"|\w+://[^\s;&|()<>]*""")
+
+
+def shell_words_unreadable(command: str) -> bool:
+    """Say whether a command expands or globs, so no rule can name its words."""
+    text = _NOT_A_GLOB.sub(lambda m: "$" if "$" in m[0] else "", command)
+    return _EXPANDS.search(text) is not None
+
+
+def _command_words(command: str) -> list[list[str]]:
+    """Return the command's words as written, and with quotes and escapes removed.
+
+    ``git pu''sh`` and ``"gi"t push`` run ``git push``, so both readings count.
+    """
+    command = command.replace("\\\n", "")  # a line continuation joins its words
+    readings = [command]
+    try:
+        readings.append(" ".join(shlex.split(command)))
+    except ValueError:
+        pass
+    return [_SHELL_WORD.findall(text.lower()) for text in readings]
+
+
+def shell_rule_matches(rule: str, command: str) -> bool:
+    """Say whether a shell "ask" rule's words appear in order in a command.
+
+    Read loosely on purpose, so a rule also cards a command that wraps its
+    program (``sh -c``, ``timeout``, a path to it), splits it with quotes, or
+    changes its case. It may card more than the command runs, which only ever asks.
+
+    Args:
+        rule: A ``shell: …`` rule.
+        command: The command line.
+
+    Returns:
+        True when each of the rule's words comes after the one before it, in the
+        command as written or with its quotes removed.
+    """
+    wanted = _SHELL_WORD.findall(rule.removeprefix(SHELL_PREFIX).lower())
+    for words in _command_words(command):
+        have = iter(words)
+        if all(word in have for word in wanted):
+            return True
+    return False
 
 
 @dataclass
@@ -117,6 +196,23 @@ class GatePolicy:
         )
         return f"{call.name}({pairs})"
 
+    def copy_unnamed(self, call: ToolCall) -> bool:
+        """Say whether a scoped send's rule would leave out a copy the send has.
+
+        Args:
+            call: The call.
+
+        Returns:
+            True for a send under an argument scope that does not name every
+            recipient it goes to; such a rule saves nothing.
+        """
+        entry = self.always_scope.get(call.name)
+        return (
+            entry is not None
+            and not entry.hook
+            and not _names_every_recipient(call, entry)
+        )
+
     def saved_rule(self, call: ToolCall, scope: str | None) -> str | None:
         """Find the scoped rule that already allows a call.
 
@@ -144,19 +240,24 @@ class GatePolicy:
         parts = command_parts(command)
         if not parts:
             return None
-        return list(dict.fromkeys(f"shell: {part_key(words)}" for words in parts))
+        return list(
+            dict.fromkeys(f"{SHELL_PREFIX}{part_key(words)}" for words in parts)
+        )
 
-    def shell_allowed(self, command: str) -> bool:
+    def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
         """Say whether saved rules give a command the network.
 
         Args:
             command: The command line.
+            here: The chat's own "allow" rules, which count as saved here.
 
         Returns:
-            True when every part has its rule.
+            True when every part has its rule, saved or from this chat.
         """
         rules = self.shell_rules(command)
-        return rules is not None and all(rule in self.approved for rule in rules)
+        return rules is not None and all(
+            rule in self.approved or rule in here for rule in rules
+        )
 
     def allow_always(self, rule: str) -> None:
         """Add a rule to the approved set for the rest of the process.

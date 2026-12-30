@@ -51,6 +51,7 @@ from chief.gate_surface import approval_asker, approval_parker, channel_announce
 from chief.gate_text import (
     NO_SCOPE_NOTE,
     ONCE_ONLY_NOTE,
+    UNNAMED_COPY_NOTE,
     announce_text,
     card_denied,
     card_question,
@@ -64,6 +65,7 @@ from chief.hooks.pretool import PreTool, Ruling, Turn, Verdict, run_pre_tool
 from chief.hooks.registry import HookRegistry
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
@@ -151,6 +153,9 @@ def make_gated(
     wipe_rule: WipeRule | None = None,
     lead_rule: LeadRule | None = None,
     outright: Outright | None = None,
+    here: SessionFiles | None = None,
+    context: ToolContext = CONTEXT,
+    always_scope: dict[str, AlwaysScope] | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -205,9 +210,10 @@ def make_gated(
             never=frozenset({"rm_rf"}),
             approved={"echo"} if approved is None else approved,
             rules=rules or CoreRules(),
+            always_scope=always_scope or {},
         ),
         audit=AuditLog(tmp_path / "audit.jsonl"),
-        context=CONTEXT,
+        context=context,
         ask=ask or _no_blocking_card,
         park=(park or answer_at_once) if parks else None,
         on_always=on_always,  # type: ignore[arg-type]
@@ -217,6 +223,7 @@ def make_gated(
         wipe_rule=wipe_rule,
         lead_rule=lead_rule,
         outright=outright,
+        here=here,
     )
     return gated, questions
 
@@ -255,7 +262,7 @@ async def test_a_card_its_lead_rule_names_counts_always_once(tmp_path: Path) -> 
 
     gated, questions = make_gated(
         tmp_path,
-        Approval.ALWAYS,
+        Approval.HERE,
         on_always=promoted.append,
         pre_tool=fixed_decider(Verdict.ASK, seen),
         lead_rule=judged_lead,
@@ -402,7 +409,7 @@ async def test_gray_tool_asks_and_runs_on_yes(tmp_path: Path) -> None:
     gated, questions = make_gated(tmp_path, Approval.ONCE, settled=settled)
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
-    assert questions == ["approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"]
+    assert questions == [NUMBERED_CARD]
     assert settled == [
         pending_approved(1, ToolCall(id="1", name="gray", arguments={}), "ran:")
     ]
@@ -488,7 +495,7 @@ async def test_settle_always_persists_and_runs(tmp_path: Path) -> None:
     promoted: list[str] = []
     settled: list[Outcome] = []
     gated, _ = make_gated(
-        tmp_path, Approval.ALWAYS, on_always=promoted.append, settled=settled
+        tmp_path, Approval.EVERYWHERE, on_always=promoted.append, settled=settled
     )
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
@@ -529,7 +536,7 @@ async def test_expired_and_withdrawn_settle(tmp_path: Path) -> None:
     ("answer", "result", "kept"),
     [
         (Approval.ONCE, "ran:hi", []),
-        (Approval.ALWAYS, "ran:hi", ["gray"]),
+        (Approval.EVERYWHERE, "ran:hi", ["gray"]),
         (Approval.DENY, card_denied("gray"), []),
     ],
 )
@@ -553,9 +560,7 @@ async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
     call = ToolCall(id="1", name="gray", arguments={"text": "hi"})
 
     assert await gated.dispatch(call) == result
-    assert asked == [
-        "approve tool call gray({'text': 'hi'}) (#1)? yes 1 / always 1 / no 1"
-    ]
+    assert asked == [HI_CARD]
     assert always == kept
     [entry] = (tmp_path / "audit.jsonl").read_text().splitlines()
     assert json.loads(entry)["outcome"] == f"card:{answer.value}"
@@ -564,7 +569,7 @@ async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
 async def test_unknown_tool_errors_without_card(tmp_path: Path) -> None:
     """A phantom tool name never raises a card and never persists (audit C2)."""
     promoted: list[str] = []
-    gated, questions = make_gated(tmp_path, Approval.ALWAYS, on_always=promoted.append)
+    gated, questions = make_gated(tmp_path, Approval.HERE, on_always=promoted.append)
     result = await gated.dispatch(
         ToolCall(id="1", name="phantom", arguments={"query": "x"})
     )
@@ -721,7 +726,13 @@ _GRAY_PARTS = {
     "note": "",
     "always": True,
 }
-NUMBERED_CARD = "approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"
+TAPBACK = "❤️ is “always”: only in the chat that asked"
+ANSWERS_1 = (
+    "yes 1 / always 1 (only in the chat that asked) / always everywhere 1 / no 1 "
+    "(❤️ is “always”: only in the chat that asked)"
+)
+NUMBERED_CARD = "approve tool call gray({}) (#1)? " + ANSWERS_1
+HI_CARD = "approve tool call gray({'text': 'hi'}) (#1)? " + ANSWERS_1
 
 
 @pytest.mark.parametrize(
@@ -757,13 +768,13 @@ async def test_a_blocking_card_reaches_the_right_places_and_takes_one_answer(
     }
     assert approvals.resolve(thread, "always 1") is True
     assert approvals.resolve(thread, "no 1") is False  # the first answer stands
-    assert await task is Approval.ALWAYS
+    assert await task is Approval.HERE
     assert adapter.sent == sent
     assert tapped.get_nowait() == {
         "type": "approval_resolved",
         "thread": thread,
         "id": 1,
-        "verdict": "always",
+        "verdict": "here",
     }
     assert untapped.empty()
 
@@ -845,9 +856,7 @@ async def test_approved_parked_card_runs_original_args_and_delivers_the_result(
         "type": "approval",
         "thread": "cli:t",
         "id": 1,
-        "question": (
-            "approve tool call gray({'text': 'hi'}) (#1)? yes 1 / always 1 / no 1"
-        ),
+        "question": HI_CARD,
         **_GRAY_PARTS | {"args": [("text", "hi")]},
     }
     assert parked.frames.get_nowait() == {
@@ -1177,11 +1186,11 @@ async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
         context: ToolContext, question: Callable[[int], str], call: str
     ) -> Approval:
         asked.append(question(1))
-        return Approval.ALWAYS
+        return Approval.HERE
 
     gated, questions = make_gated(
         tmp_path,
-        Approval.ALWAYS,
+        Approval.HERE,
         rules=_box(tmp_path),
         on_always=promoted.append,
         ask=ask,
@@ -1191,7 +1200,7 @@ async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
     await gated.dispatch(FLOOR_CALL)
     assert len(questions if parks else asked) == 2
     assert promoted == []
-    assert _outcomes(tmp_path)[-1] == "floor+card:always"
+    assert _outcomes(tmp_path)[-1] == "floor+card:here"
 
 
 async def test_always_ask_cards_with_star_and_hook_allow_and_always_counts_once(
@@ -1201,7 +1210,7 @@ async def test_always_ask_cards_with_star_and_hook_allow_and_always_counts_once(
     promoted: list[str] = []
     gated, questions = make_gated(
         tmp_path,
-        Approval.ALWAYS,
+        Approval.HERE,
         rules=_box(tmp_path),
         approved={"*"},
         on_always=promoted.append,
@@ -1212,7 +1221,7 @@ async def test_always_ask_cards_with_star_and_hook_allow_and_always_counts_once(
     await gated.dispatch(call)
     assert len(questions) == 2 and ONCE_ONLY_NOTE in questions[1]
     assert seen == [] and promoted == []
-    assert _outcomes(tmp_path)[-1] == "always_ask+card:always"
+    assert _outcomes(tmp_path)[-1] == "always_ask+card:here"
 
 
 async def test_never_beats_a_package_allow(tmp_path: Path) -> None:
@@ -1402,6 +1411,8 @@ class _Net:
         never: frozenset[str] = frozenset(),
         pre_tool: PreTool | None = None,
         parks: bool = True,
+        here: SessionFiles | None = None,
+        lead_rule: LeadRule | None = None,
     ) -> None:
         self.command = _SHELL
         self.runs: list[str | None] = []
@@ -1454,6 +1465,8 @@ class _Net:
             park=park if parks else None,
             on_always=on_always,
             pre_tool=pre_tool,
+            here=here,
+            lead_rule=lead_rule,
         )
 
     def outcomes(self) -> list[str]:
@@ -1479,7 +1492,7 @@ async def test_an_approved_shell_still_cards_for_network(tmp_path: Path) -> None
 async def test_always_on_a_network_card_saves_the_commands_rule(
     tmp_path: Path, parks: bool
 ) -> None:
-    net = _Net(tmp_path, Approval.ALWAYS, parks=parks)
+    net = _Net(tmp_path, Approval.EVERYWHERE, parks=parks)
     result = await net.gate.dispatch(_SHELL)
     assert "net:/w" in (net.settled[0].text if parks else result)
     assert net.promoted == ["shell: curl x"]
@@ -1611,29 +1624,48 @@ def test_card_question_shows_the_rule_always_would_save() -> None:
     call = _call("t", item="A")
     asked = f"approve tool call t({call.arguments})? "
     assert card_question(call, saves='t(item="A")') == (
-        asked + "yes / always (saves 't(item=\"A\")') / no"
+        asked + "yes / always (only in the chat that asked; saves 't(item=\"A\")') / "
+        "always everywhere (saves 't(item=\"A\")') / no (" + TAPBACK + ")"
     )
-    assert card_question(call, saves="t") == asked + "yes / always / no"
+    assert card_question(call, saves="t") == (
+        asked
+        + "yes / always (only in the chat that asked) / always everywhere / no ("
+        + TAPBACK
+        + ")"
+    )
     assert card_question(call, no_scope=True) == asked + f"yes / no ({NO_SCOPE_NOTE})"
 
 
 def test_network_card_question_shows_the_rules_always_would_save() -> None:
     assert network_card_question(
         _SHELL, "/w", saves=("shell: cd r", "shell: git push")
-    ).endswith("in /w? yes / always (saves 'shell: cd r', 'shell: git push') / no")
+    ).endswith(
+        "in /w? yes / always (only in the chat that asked; "
+        "saves 'shell: cd r', 'shell: git push') / "
+        "always everywhere / no (" + TAPBACK + ")"
+    )
 
 
 def test_every_card_lists_its_answers_in_the_typed_numbered_form() -> None:
     call = _call("t", item="A")
     full = card_question(call, 3)
-    assert full.endswith("? yes 3 / always 3 / no 3")
+    assert full.endswith(
+        "? yes 3 / always 3 (only in the chat that asked) / "
+        "always everywhere 3 / no 3 (" + TAPBACK + ")"
+    )
     once = card_question(call, 3, once_only=True)
     assert "yes 3 / no 3" in once and "always 3" not in once and "❤️" in once
     saved = card_question(call, 3, saves='t(item="A")')
-    assert saved.endswith("? yes 3 / always 3 (saves 't(item=\"A\")') / no 3")
+    assert saved.endswith(
+        "? yes 3 / always 3 (only in the chat that asked; saves 't(item=\"A\")') / "
+        "always everywhere 3 (saves 't(item=\"A\")') / no 3 (" + TAPBACK + ")"
+    )
     assert "always" not in network_card_question(_SHELL, "/w", 3, saves=())
     scoped = network_card_question(_SHELL, "/w", 3, saves=("shell: git push",))
-    assert scoped.endswith("yes 3 / always 3 (saves 'shell: git push') / no 3")
+    assert scoped.endswith(
+        "yes 3 / always 3 (only in the chat that asked; saves 'shell: git push') / "
+        "always everywhere 3 / no 3 (" + TAPBACK + ")"
+    )
 
 
 class _Scoped:
@@ -1645,7 +1677,7 @@ class _Scoped:
         *,
         scope: dict[str, AlwaysScope],
         site: list[str | Exception] | None = None,
-        answer: Approval = Approval.ALWAYS,
+        answer: Approval = Approval.EVERYWHERE,
         parks: bool = True,
         moves_to: str | None = None,
         pre_tool: PreTool | None = None,
@@ -1718,7 +1750,7 @@ class _Scoped:
             scope=scope_reader(hooks, 1, logging.getLogger(__name__)),
         )
 
-    async def settle(self, verdict: Approval = Approval.ALWAYS) -> Outcome:
+    async def settle(self, verdict: Approval = Approval.EVERYWHERE) -> Outcome:
         number, settle = self.held.pop(0)
         return await settle(number, Answer(verdict))
 
@@ -1738,7 +1770,7 @@ async def test_always_on_an_arg_scoped_tool_covers_only_those_values(
     await box.gate.dispatch(_call("t", item="A"))
     await box.settle()
     assert box.promoted == ['t(item="A")']
-    assert "always 1 (saves 't(item=\"A\")')" in box.questions[0]
+    assert "always everywhere 1 (saves 't(item=\"A\")')" in box.questions[0]
     assert await box.gate.dispatch(_call("t", item="A")) == "ok"
     assert box.outcomes()[-1] == 'rule:t(item="A")'
     assert await box.gate.dispatch(_call("t", item="B")) == pending_text(2)
@@ -1778,6 +1810,8 @@ async def test_always_on_a_send_with_a_copy_saves_no_rule(tmp_path: Path) -> Non
     assert box.promoted == []
     await box.gate.dispatch(_call("send_msg", to="web:a", bcc=["web:b"]))
     assert len(box.questions) == 2 and box.ran == ["send_msg"]
+    assert UNNAMED_COPY_NOTE in box.questions[0]
+    assert NO_SCOPE_NOTE not in box.questions[0]
 
 
 async def test_a_hook_scoped_rule_follows_the_hooks_value(tmp_path: Path) -> None:
@@ -1838,7 +1872,7 @@ async def test_a_failing_scope_hook_cards_and_always_saves_nothing(
 
 
 def _network_net(tmp_path: Path, command: str, **kwargs: object) -> _Net:
-    net = _Net(tmp_path, Approval.ALWAYS, **kwargs)  # type: ignore[arg-type]
+    net = _Net(tmp_path, Approval.EVERYWHERE, **kwargs)  # type: ignore[arg-type]
     net.command = ToolCall(id="1", name="shell", arguments={"command": command})
     return net
 
@@ -1849,7 +1883,10 @@ async def test_always_on_a_network_card_saves_a_rule_per_part(
     net = _network_net(tmp_path, "git push origin x")
     await net.gate.dispatch(net.command)
     assert net.promoted == ["shell: git push"]
-    assert "always 1 (saves 'shell: git push')" in net.questions[0]
+    assert (
+        "always 1 (only in the chat that asked; saves 'shell: git push')"
+        in net.questions[0]
+    )
     again = _call("shell", command="git push origin y")
     assert await net.gate.dispatch(again) == "net:/w"
     assert len(net.questions) == 1

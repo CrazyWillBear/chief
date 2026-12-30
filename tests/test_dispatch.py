@@ -445,6 +445,34 @@ async def test_tapped_client_sees_another_channels_command_answer(
     ]
 
 
+async def test_an_owner_command_in_a_chat_counts_as_the_owner_typing_there(
+    store: MessageStore,
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store), hub=ObserverHub())
+    dispatcher.set_commands(_StubCommands())
+    dispatcher.register(RecordingAdapter())
+    await store.ensure_session("cli:t", "cli")
+    await store.set_made_by("cli:t", "cli:agent")
+    assert await store.made_unasked("cli:t", "cli:agent")
+    await dispatcher.handle(owner_message("/help"))
+    assert not await store.made_unasked("cli:t", "cli:agent")
+
+
+async def test_an_answer_to_a_card_does_not_count_as_the_owner_typing_there(
+    store: MessageStore,
+) -> None:
+    approvals = ApprovalBroker()
+    dispatcher = Dispatcher(
+        make_manager(FakeProvider([]), store), hub=ObserverHub(), approvals=approvals
+    )
+    await store.ensure_session("cli:t", "cli")
+    await store.set_made_by("cli:t", "cli:agent")
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+    await dispatcher.handle(owner_message("yes 1"))
+    assert card.future.result() == Answer(Approval.ONCE)
+    assert await store.made_unasked("cli:t", "cli:agent")
+
+
 class _WebAdapter(RecordingAdapter):
     name = "web"
 
@@ -615,6 +643,7 @@ def _outcome() -> list[dict[str, Any]]:
 async def test_deliver_outcome_stores_the_pair_before_firing_a_pending_restart(
     store: MessageStore,
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     provider = FakeProvider([text_turn("never")])
     dispatcher = Dispatcher(make_manager(provider, store), restart=_PendingRestart())
     dispatcher.register(RecordingAdapter())
@@ -630,6 +659,7 @@ async def test_deliver_outcome_stores_the_pair_before_firing_a_pending_restart(
 async def test_deliver_outcome_waits_behind_a_thread_held_for_its_resume(
     store: MessageStore,
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     adapter = RecordingAdapter()
     provider = FakeProvider([text_turn("noted")])
     dispatcher = Dispatcher(
@@ -654,6 +684,7 @@ async def test_deliver_outcome_waits_behind_a_thread_held_for_its_resume(
 async def test_deliver_outcome_runs_a_turn_with_no_user_message(
     store: MessageStore,
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     adapter = RecordingAdapter()
     provider = FakeProvider([text_turn("noted")])
     dispatcher = Dispatcher(
@@ -689,6 +720,7 @@ def make_inflight_dispatcher(
 async def test_a_restart_requested_during_an_outcome_turn_fires(
     store: MessageStore,
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     fired: list[bool] = []
     controller = RestartController(lambda: fired.append(True))
     dispatcher = Dispatcher(
@@ -705,6 +737,7 @@ async def test_a_restart_requested_during_an_outcome_turn_fires(
 async def test_a_recorded_outcome_is_replayed_after_a_restart(
     store: MessageStore, tmp_path: Path
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     first, _ = make_inflight_dispatcher(
         FakeProvider([]), store, InflightLog(tmp_path), restart=_PendingRestart()
     )
@@ -728,6 +761,7 @@ async def test_a_recorded_outcome_is_replayed_after_a_restart(
 async def test_a_finished_outcome_leaves_no_record(
     store: MessageStore, tmp_path: Path
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     dispatcher, _ = make_inflight_dispatcher(
         FakeProvider([text_turn("noted")]), store, InflightLog(tmp_path)
     )
@@ -766,6 +800,7 @@ async def test_a_failed_send_still_fires_the_pending_restart_once(
     caplog: pytest.LogCaptureFixture,
     run: Callable[[Dispatcher], Awaitable[None]],
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     logged_at_exec: list[bool] = []
     controller = RestartController(
         lambda: logged_at_exec.append("send failed" in caplog.text)
@@ -835,6 +870,7 @@ async def test_a_failed_turn_leaves_the_restart_to_a_caller_that_fires_it(
 async def test_a_failed_outcome_turn_ends_its_record(
     store: MessageStore, tmp_path: Path
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     dispatcher, _ = make_inflight_dispatcher(
         FakeProvider([text_turn("noted")]), store, InflightLog(tmp_path)
     )
@@ -849,6 +885,7 @@ async def test_a_failed_outcome_turn_ends_its_record(
 async def test_a_failed_replayed_outcome_ends_its_record(
     store: MessageStore, tmp_path: Path
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     first, _ = make_inflight_dispatcher(
         FakeProvider([]), store, InflightLog(tmp_path), restart=_PendingRestart()
     )
@@ -882,6 +919,7 @@ async def test_a_recorded_outcome_whose_pair_never_got_stored_runs_no_turn(
 async def test_deliver_outcome_ticks_the_tool_frame_with_the_cockpit_label(
     store: MessageStore,
 ) -> None:
+    await store.ensure_session("cli:t", "cli")
     hub = ObserverHub()
     queue = hub.listen("cli:t")
     dispatcher = Dispatcher(
@@ -999,6 +1037,16 @@ async def test_wake_owed_does_not_recreate_a_deleted_thread(
     await dispatcher.wake_owed("cli", "cli:gone")
 
     assert provider.calls == []
+    assert await store.channel("cli:gone") is None
+
+
+async def test_a_card_outcome_does_not_recreate_a_deleted_thread(
+    store: MessageStore,
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store))
+
+    await dispatcher.deliver_outcome("cli", "cli:gone", [])
+
     assert await store.channel("cli:gone") is None
 
 

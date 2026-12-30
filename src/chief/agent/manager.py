@@ -137,6 +137,7 @@ class SessionManager:
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
         self._on_clear: list[Callable[[str], None]] = []
+        self._on_delete: list[Callable[[str], None]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
         self._on_busy: Callable[[str], None] = lambda thread_key: None
@@ -345,6 +346,14 @@ class SessionManager:
         """Record which agent thread created a session."""
         await self._store.set_made_by(thread_key, creator)
 
+    async def mark_owner_typed(self, thread_key: str) -> None:
+        """Record that the owner typed in a session."""
+        await self._store.mark_owner_typed(thread_key)
+
+    async def made_by(self, thread_key: str) -> str | None:
+        """Return the agent thread that created a session, or None."""
+        return await self._store.made_by(thread_key)
+
     async def made_unasked(self, thread_key: str, creator: str) -> bool:
         """Tell whether this agent made a session and the owner never typed in it."""
         return await self._store.made_unasked(thread_key, creator)
@@ -496,6 +505,17 @@ class SessionManager:
         """
         self._on_clear.append(callback)
 
+    def set_on_delete(self, callback: Callable[[str], None]) -> None:
+        """Add a callback run after each successful delete, not a clear.
+
+        A deleted chat is gone, so whatever waits on it (its open approval cards)
+        is dropped rather than answered.
+
+        Args:
+            callback: Called with the deleted thread key.
+        """
+        self._on_delete.append(callback)
+
     def set_on_activity(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a session's turn or tool call moves on.
 
@@ -550,6 +570,11 @@ class SessionManager:
     def squads(self) -> SquadLink:
         """The squad rules; read per use, as the service is attached late."""
         return self._squads
+
+    @property
+    def files(self) -> SessionFiles:
+        """The per-chat settings store; shared, so a bad file is reported once."""
+        return self._files
 
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
@@ -659,6 +684,8 @@ class SessionManager:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
+                for callback in self._on_delete:
+                    callback(thread_key)
             return deleted
 
     async def _wipe(

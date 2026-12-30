@@ -6,6 +6,7 @@ session instructions reader (cap, marker, one notice).
 
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -14,6 +15,7 @@ import yaml
 
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
+    LOCKED_TOOLS,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
     SETTINGS_MAX_CHARS,
@@ -106,6 +108,25 @@ def test_clearing_with_no_file_creates_no_directory(tmp_path: Path) -> None:
 def test_set_refuses_an_unknown_key(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         SessionFiles(tmp_path).set("cli:t", "bogus", "x")
+
+
+def test_add_rule_refuses_a_file_chief_could_not_read_back(tmp_path: Path) -> None:
+    # A file over the cap cannot be used on load, which would make every call in
+    # the chat ask, so the write is refused before anything changes.
+    files = SessionFiles(tmp_path)
+    files.add_rule("cli:t", "allow", "shell: git")
+    with pytest.raises(OSError):
+        files.add_rule("cli:t", "allow", "x" * SETTINGS_MAX_CHARS)
+    assert files.rules("cli:t", "allow") == ("shell: git",)
+    assert SessionFiles(tmp_path).rules("cli:t", "allow") == ("shell: git",)
+
+
+def test_set_refuses_a_gate_rule_list(tmp_path: Path) -> None:
+    # Rules change only through add_rule, which the gate's own card answers use.
+    files = SessionFiles(tmp_path)
+    with pytest.raises(ValueError):
+        files.set("cli:t", "allow", ["shell: rm"])
+    assert files.rules("cli:t", "allow") == ()
 
 
 def test_a_failed_write_leaves_the_old_file_and_no_temp(
@@ -254,6 +275,30 @@ def test_mcp_lists_are_set_and_cleared_one_at_a_time(tmp_path: Path) -> None:
     assert files.mcp("cli:t", "hidden") == ()
 
 
+def test_allow_and_ask_rules_are_added_once_per_chat(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    files.add_rule("cli:t", "allow", "shell: git push")
+    files.add_rule("cli:t", "allow", "shell: git push")
+    files.add_rule("cli:t", "ask", "shell")
+    assert files.rules("cli:t", "allow") == ("shell: git push",)
+    assert files.rules("cli:t", "ask") == ("shell",)
+    assert files.rules("cli:other", "allow") == ()
+    assert yaml.safe_load(path.read_bytes()) == {
+        "allow": ["shell: git push"],
+        "ask": ["shell"],
+    }
+
+
+def test_a_hand_written_rule_that_is_not_a_list_is_ignored(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"allow: shell\n")
+    files = SessionFiles(tmp_path)
+    assert files.rules("cli:t", "allow") == ()
+    assert files.take_problem("cli:t")
+
+
 def test_a_hand_written_mcp_block_reads_back_through_a_fresh_store(
     tmp_path: Path,
 ) -> None:
@@ -276,7 +321,7 @@ def test_a_hand_written_mcp_block_reads_back_through_a_fresh_store(
         "mcp: {bogus: []}",
     ],
 )
-def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
+def test_a_malformed_mcp_block_hides_every_mcp_tool_and_reports_one_problem(
     tmp_path: Path, block: str
 ) -> None:
     path = session_dir("cli:t", tmp_path)
@@ -284,12 +329,26 @@ def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
     (path / SETTINGS_FILE).write_text(f"model: opus\n{block}\n")
     files = SessionFiles(tmp_path)
     assert files.mcp("cli:t", "shown") == ()
-    assert files.mcp("cli:t", "hidden") == ()
+    assert files.mcp("cli:t", "hidden") == ("*",)
     assert files.model("cli:t") == "opus"
     problem = files.take_problem("cli:t")
     assert problem is not None
     assert SETTINGS_FILE in problem and "'mcp' must map shown/hidden" in problem
+    assert "every MCP tool is hidden until the file is fixed" in problem
     assert files.take_problem("cli:t") is None
+
+
+@pytest.mark.parametrize("text", ["model: 2026-13-45\n", "model: " + "[" * 5000 + "\n"])
+def test_yaml_that_cannot_be_built_makes_the_file_unusable(
+    tmp_path: Path, text: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text(text)
+    files = SessionFiles(tmp_path)
+    assert files.unusable("cli:t") is not None
+    assert files.blocked("cli:t") is not None
+    assert files.mcp("cli:t", "hidden") == ()
 
 
 def test_the_instructions_path_is_the_thread_directorys_file(tmp_path: Path) -> None:
@@ -647,3 +706,250 @@ def test_a_bad_pin_is_ignored_with_one_problem(tmp_path: Path) -> None:
     problem = files.take_problem("web:t")
     assert problem is not None and "'pinned' must be true or false" in problem
     assert files.take_problem("web:t") is None
+
+
+def test_auto_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.auto("cli:t") is None
+    files.set_auto("cli:t", True)
+    assert files.auto("cli:t") is True
+    files.set_auto("cli:t", False)
+    assert files.auto("cli:t") is False
+    files.set_auto("cli:t", None)
+    assert files.auto("cli:t") is None
+
+
+def test_a_bad_auto_is_off_with_one_problem(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("auto: sometimes\n")
+    files = SessionFiles(tmp_path)
+    assert files.auto("cli:t") is False
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert "'auto' must be true or false" in problem
+    assert "auto mode is off for this chat until it is fixed" in problem
+
+
+def test_a_failed_auto_write_is_told_to_the_owner(tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    session_dir("cli:t", tmp_path).symlink_to(tmp_path / "elsewhere")
+    files = SessionFiles(tmp_path)
+    with pytest.raises(OSError, match="symlink"):
+        files.set_auto("cli:t", True)
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "auto mode could not be saved" in problem
+
+
+def test_a_pin_for_a_chat_with_no_folder_creates_it(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_auto("cli:t", True)
+    assert files.auto("cli:t") is True
+    assert (session_dir("cli:t", tmp_path) / SETTINGS_FILE).is_file()
+
+
+def test_with_auto_lists_the_chats_that_have_their_own_setting(tmp_path: Path) -> None:
+    for key, text in [
+        ("cli:hand", "auto: true\n"),
+        ("cli:panel", "pinned: true\nauto: false\n"),
+        ("cli:plain", "pinned: true\n"),
+        ("cli:bad", "auto: sometimes\n"),
+    ]:
+        path = session_dir(key, tmp_path)
+        path.mkdir(parents=True)
+        (path / SETTINGS_FILE).write_text(text)
+    files = SessionFiles(tmp_path)
+    # A bad setting is off, so the chat still has its own setting.
+    assert files.with_auto() == ["cli:bad", "cli:hand", "cli:panel"]
+
+
+def _write_settings(root: Path, text: str) -> Path:
+    path = session_dir("cli:t", root)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / SETTINGS_FILE).write_text(text)
+    return path / SETTINGS_FILE
+
+
+def test_set_tools_off_round_trips_and_clears_when_no_name_is_off(
+    tmp_path: Path,
+) -> None:
+    SessionFiles(tmp_path).set_tools_off("cli:t", {"shell": "cli:lead"})
+    assert SessionFiles(tmp_path).tools("cli:t") == {"off": {"shell": "cli:lead"}}
+    files = SessionFiles(tmp_path)
+    files.set_tools_off("cli:t", {})
+    assert files.tools("cli:t") is None
+    text = (session_dir("cli:t", tmp_path) / SETTINGS_FILE).read_text()
+    assert yaml.safe_load(text) == {}
+
+
+def test_a_bad_tools_value_locks_the_thread_until_it_is_fixed(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "tools: {off: 3}\n")
+    files = SessionFiles(tmp_path)
+    assert files.tools("cli:t") is LOCKED_TOOLS
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'tools'" in problem
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        files.set_tools_off("cli:t", {"shell": "cli:lead"})
+    assert path.read_text() == "tools: {off: 3}\n"
+
+
+def test_a_write_of_another_key_keeps_a_bad_tools_value(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "tools: {off: 3}\n")
+    SessionFiles(tmp_path).set("cli:t", "pinned", True)
+    assert yaml.safe_load(path.read_text()) == {"pinned": True, "tools": {"off": 3}}
+
+
+@pytest.mark.parametrize("key", ["auto", "tools"])
+def test_set_refuses_a_key_with_its_own_writer(tmp_path: Path, key: str) -> None:
+    # auto and tools change only through set_auto and set_tools_off, which check.
+    files = SessionFiles(tmp_path)
+    with pytest.raises(ValueError):
+        files.set("cli:t", key, True)
+    assert files.tools("cli:t") is None and files.auto("cli:t") is None
+
+
+def test_a_typo_asks_every_call_and_keeps_the_file_whole(tmp_path: Path) -> None:
+    path = _write_settings(
+        tmp_path, "auto: true\ntools: {off: {shell: cli:lead}}\nbogus: [\n"
+    )
+    files = SessionFiles(tmp_path)
+    assert files.unusable("cli:t") == "not valid YAML"
+    assert files.blocked("cli:t") == "not valid YAML"
+    assert files.model("cli:t") is None and files.tools("cli:t") is None
+    assert files.auto("cli:t") is False
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert "every call in this chat asks the owner" in problem
+    assert "auto mode is off" in problem and "nothing is saved" in problem
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        files.set("cli:t", "pinned", True)
+    assert path.read_text().endswith("bogus: [\n")
+
+
+def test_an_oversize_file_asks_every_call_and_refuses_a_write(tmp_path: Path) -> None:
+    padding = "#" * SETTINGS_MAX_CHARS
+    text = f"model: opus\n{padding}\n"
+    path = _write_settings(tmp_path, text)
+    files = SessionFiles(tmp_path)
+    assert files.blocked("cli:t") == f"over the {SETTINGS_MAX_CHARS}-char cap"
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        files.set("cli:t", "pinned", True)
+    assert path.read_text() == text
+
+
+def test_an_unreadable_settings_file_asks_every_call(tmp_path: Path) -> None:
+    # A directory where the file should be can be neither read nor parsed.
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).mkdir(parents=True)
+    files = SessionFiles(tmp_path)
+    assert files.blocked("cli:t") is not None
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        files.set("cli:t", "pinned", True)
+
+
+def test_a_missing_settings_file_is_usable_with_defaults(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.blocked("cli:t") is None and files.unusable("cli:t") is None
+    assert files.auto("cli:t") is None and files.tools("cli:t") is None
+
+
+def test_a_bad_ask_asks_every_call_and_says_so(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "ask: shell\n")
+    files = SessionFiles(tmp_path)
+    assert files.blocked("cli:t") == "'ask' must be a list of rule strings"
+    assert files.unusable("cli:t") is None and files.rules("cli:t", "ask") == ()
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert "every call in this chat asks until it is fixed" in problem
+
+
+def test_a_bad_auto_is_off_and_is_kept_on_a_write(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "auto: maybe\n")
+    files = SessionFiles(tmp_path)
+    assert files.auto("cli:t") is False
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert "auto mode is off for this chat until it is fixed" in problem
+    files.set("cli:t", "pinned", True)
+    assert yaml.safe_load(path.read_text()) == {"auto": "maybe", "pinned": True}
+
+
+def test_an_empty_tools_line_is_a_bad_block_not_an_unset_one(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools:\n")
+    assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS
+
+
+def test_an_unquoted_rule_reads_as_the_string_it_was_meant_to_be(
+    tmp_path: Path,
+) -> None:
+    _write_settings(tmp_path, "ask:\n  - shell: git push\n")
+    files = SessionFiles(tmp_path)
+    assert files.rules("cli:t", "ask") == ("shell: git push",)
+    assert files.blocked("cli:t") is None
+
+
+def test_a_bad_known_key_is_kept_on_a_write_of_another(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "allow: shell\n")
+    SessionFiles(tmp_path).set("cli:t", "pinned", True)
+    assert yaml.safe_load(path.read_text()) == {"allow": "shell", "pinned": True}
+
+
+def test_a_symlinked_session_folder_asks_every_call_and_is_not_written(
+    tmp_path: Path,
+) -> None:
+    root, _ = _linked_folder(tmp_path)
+    files = SessionFiles(root)
+    reason = files.blocked("cli:t")
+    assert reason is not None and "symlink" in reason
+    assert files.auto("cli:t") is False
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        files.set("cli:t", "pinned", True)
+
+
+def test_the_owner_can_hold_a_tool_it_switched_off(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_off("cli:t", {"shell": "owner"})
+    assert files.tools("cli:t") == {"off": {"shell": "owner"}}
+
+
+def test_a_file_naming_owner_as_a_holder_keeps_its_tools(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools: {off: {shell: owner}}\n")
+    assert SessionFiles(tmp_path).tools("cli:t") == {"off": {"shell": "owner"}}
+
+
+@pytest.mark.parametrize(
+    ("text", "read", "expected"),
+    [
+        ('model: ""\n', lambda f: f.model("cli:t"), None),
+        ('effort: ""\n', lambda f: f.effort("cli:t"), None),
+        ("pinned: 'yes'\n", lambda f: f.pinned("cli:t"), False),
+        ("auto: maybe\n", lambda f: f.auto("cli:t"), False),
+        ("mcp:\n  shown: 3\n", lambda f: f.mcp("cli:t", "shown"), ()),
+        ("allow: shell\n", lambda f: f.rules("cli:t", "allow"), ()),
+        ("tools: {off: 3}\n", lambda f: f.tools("cli:t"), LOCKED_TOOLS),
+    ],
+)
+def test_a_bad_value_is_never_read_back_as_itself(
+    tmp_path: Path, text: str, read: Callable[[SessionFiles], object], expected: object
+) -> None:
+    _write_settings(tmp_path, text)
+    assert read(SessionFiles(tmp_path)) == expected
+
+
+def test_add_rule_refuses_to_extend_a_bad_rule_list(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "allow: shell\n")
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        SessionFiles(tmp_path).add_rule("cli:t", "allow", "shell: git")
+    assert path.read_text() == "allow: shell\n"
+
+
+def test_set_mcp_refuses_to_extend_a_bad_mcp_block(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "mcp:\n  shown: 3\n")
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        SessionFiles(tmp_path).set_mcp("cli:t", "hidden", ("mcp_x_*",))
+    assert path.read_text() == "mcp:\n  shown: 3\n"
+
+
+def test_a_plain_write_replaces_a_bad_value_of_its_own_key(tmp_path: Path) -> None:
+    _write_settings(tmp_path, 'model: ""\n')
+    SessionFiles(tmp_path).set("cli:t", "model", "opus")
+    assert SessionFiles(tmp_path).model("cli:t") == "opus"

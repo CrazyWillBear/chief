@@ -2,6 +2,7 @@
 
 import json
 from functools import partial
+from typing import Literal
 
 from chief.approvals import Approval
 from chief.card_frame import CallQuestion
@@ -52,38 +53,52 @@ def unmatched_note(globs: tuple[str, ...], names: set[str], kind: str) -> str:
     )
 
 
-def hide_question(target: str, globs: tuple[str, ...], card_id: int) -> str:
-    """The approval-card text for a thread's new hide list.
+# Each glob action's wording: its gerund for the card text, its card title.
+_ACTIONS = {"hide": ("hiding", "Hide"), "show": ("showing", "Show")}
+GlobAction = Literal["hide", "show"]
+
+
+def glob_question(
+    target: str, globs: tuple[str, ...], card_id: int, action: GlobAction
+) -> str:
+    """The approval-card text for a thread's new hide or show list.
 
     Args:
         target: The thread whose list changes.
-        globs: Its new hide globs.
+        globs: Its new globs.
         card_id: The card's number.
+        action: Which list changes.
 
     Returns:
         The card question.
     """
+    doing, title = _ACTIONS[action]
     # json.dumps escapes newlines, so no glob can forge its own answer line.
     return CallQuestion(
-        f"approve hiding MCP tools in session {json.dumps(target)} (#{card_id})? "
-        f"new hide list: {json.dumps(list(globs))}\n"
+        f"approve {doing} MCP tools in session {json.dumps(target)} (#{card_id})? "
+        f"new {action} list: {json.dumps(list(globs))}\n"
         f"{numbered_answers(card_id, (YES, NO))}",
         tool="session",
-        title="Hide these tools?",
-        args={"session": target, "new hide list": list(globs)},
+        title=f"{title} these tools?",
+        args={"session": target, f"new {action} list": list(globs)},
     )
 
 
-async def approve_hide(
-    ask: AskApproval | None, context: ToolContext, target: str, globs: tuple[str, ...]
+async def approve_glob_change(
+    ask: AskApproval | None,
+    context: ToolContext,
+    target: str,
+    globs: tuple[str, ...],
+    action: GlobAction,
 ) -> bool:
-    """Ask the owner to approve a thread's new hide list.
+    """Ask the owner to approve a thread's new hide or show list.
 
     Args:
         ask: The shared approval-card path, if wired.
         context: The calling session's context.
         target: The thread whose list changes.
-        globs: Its new hide globs.
+        globs: Its new globs.
+        action: Which list changes.
 
     Returns:
         Whether the owner approved.
@@ -96,8 +111,8 @@ async def approve_hide(
     return (
         await ask(
             context,
-            partial(hide_question, target, globs),
-            "change which tools a session hides",
+            partial(glob_question, target, globs, action=action),
+            f"change which tools a session {action}s",
         )
         is not Approval.DENY
     )

@@ -151,7 +151,10 @@ class OfferScope(FilteredDispatcher):
     """Shows and runs some tools only while the session may be offered them."""
 
     def __init__(
-        self, inner: ToolDispatcher, offers: Mapping[str, Callable[[], bool]]
+        self,
+        inner: ToolDispatcher,
+        offers: Mapping[str, Callable[[], bool]],
+        admits: Callable[[str], bool] | None = None,
     ) -> None:
         """Wrap a session's tools.
 
@@ -159,9 +162,12 @@ class OfferScope(FilteredDispatcher):
             inner: The tools being filtered.
             offers: Maps a tool's name to whether the session is offered it now;
                 a tool not named always is.
+            admits: Asked each time whether the session's tool set holds a name;
+                None holds every tool.
         """
         super().__init__(inner)
         self._offers = offers
+        self._admits = admits
 
     def allowed(self, name: str) -> bool:
         """Whether a tool is shown and runnable now.
@@ -169,7 +175,8 @@ class OfferScope(FilteredDispatcher):
         Args:
             name: The tool's name.
         """
-        return name not in self._offers or self._offers[name]()
+        in_set = self._admits is None or self._admits(name)
+        return in_set and (name not in self._offers or self._offers[name]())
 
 
 class ToolRegistry:

@@ -20,6 +20,8 @@ is recomputed and never saved. Neither ever sits in the system message.
   decides that thread's calls now, so core can say when to expect cards
 - ``keeps_cards`` ``(thread_key) -> bool`` — whether the owner turned the package's
   ``pre_tool`` hook off for that very thread, so core asks before a squad takes it in
+- ``session_made`` ``(new_thread, maker_thread)`` — told once an agent has made
+  a new thread, so a package can give the new thread a choice it copied
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)
 
@@ -41,7 +43,12 @@ from typing import Any, NamedTuple
 
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import FailClosed, PostToolHook
-from chief.hooks.pretool import CoversHook, KeepsCardsHook, PreToolHook
+from chief.hooks.pretool import (
+    CoversHook,
+    KeepsCardsHook,
+    PreToolHook,
+    SessionMadeHook,
+)
 from chief.hooks.scope import ScopeHook
 
 PreTurnHook = Callable[[TurnContext], Awaitable[str | None]]
@@ -73,6 +80,7 @@ class HookRegistry:
         self._pre_tool: list[tuple[str, PreToolHook]] = []
         self._covers: list[tuple[str, CoversHook]] = []
         self._keeps_cards: list[tuple[str, KeepsCardsHook]] = []
+        self._session_made: list[tuple[str, SessionMadeHook]] = []
         self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
@@ -168,6 +176,15 @@ class HookRegistry:
         """
         self._keeps_cards.append((package, fn))
 
+    def register_session_made(self, package: str, fn: SessionMadeHook) -> None:
+        """Register a ``session_made`` hook.
+
+        Args:
+            package: Name of the contributing package.
+            fn: The hook callable.
+        """
+        self._session_made.append((package, fn))
+
     def register_scope(self, package: str, fn: ScopeHook) -> None:
         """Register a package's one ``scope`` hook; the last one wins.
 
@@ -210,6 +227,10 @@ class HookRegistry:
     def covers(self) -> list[tuple[str, CoversHook]]:
         """Return the ``covers`` hooks as ``(package, hook)``, by package name."""
         return sorted(self._covers, key=lambda entry: entry[0])
+
+    def session_made(self) -> list[tuple[str, SessionMadeHook]]:
+        """Return the ``session_made`` hooks as ``(package, hook)``, by package name."""
+        return sorted(self._session_made, key=lambda entry: entry[0])
 
     def keeps_cards(self) -> list[tuple[str, KeepsCardsHook]]:
         """Return the ``keeps_cards`` hooks as ``(package, hook)``, by package name."""

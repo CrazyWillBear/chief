@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
@@ -11,6 +12,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.wipe_card import (
     EVERY_RUN_REASON,
     EVERY_RUN_RULE,
+    LIMITS_REASON,
     WIPE_RULE,
     session_wipe_rule,
 )
@@ -24,6 +26,7 @@ from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_text import pending_text
 from chief.persistence.db import make_session_factory
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext, ToolRegistry
@@ -87,6 +90,151 @@ async def test_the_owner_typing_in_a_session_makes_its_wipe_a_card(
     rule = session_wipe_rule(manager, no_fresh_schedules)
     wipe = session_call("delete", "web:mine")
     assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE)
+
+
+def write_settings(thread: str, text: str) -> None:
+    session_dir(thread).mkdir(parents=True, exist_ok=True)
+    (session_dir(thread) / SETTINGS_FILE).write_text(text)
+
+
+async def made_by_agent(
+    store: MessageStore, manager: SessionManager, thread: str
+) -> None:
+    await store.ensure_session(thread, "web")
+    await manager.set_made_by(thread, "web:agent")
+
+
+async def test_deleting_a_session_with_limits_the_agent_lacks_is_carded(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", "ask:\n  - web_fetch\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE, LIMITS_REASON
+    )
+    assert await rule(session_call("clear", "web:mine"), AGENT) is None
+
+
+async def test_limits_the_agent_has_too_get_no_card(store: MessageStore) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:agent", "ask:\n  - web_fetch\n")
+    write_settings("web:mine", "ask:\n  - web_fetch\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) is None
+
+
+async def test_owner_held_tools_the_agent_lacks_are_carded(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:held")
+    write_settings("web:held", "tools:\n  off:\n    shell: owner\n")
+    await made_by_agent(store, manager, "web:quiet")
+    for thread in ("web:held",):
+        wipe = session_call("delete", thread)
+        assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "tools:\n  set: research\n",
+        "mcp:\n  hidden:\n    - 'github_*'\n",
+        "ask: web_fetch\n",
+    ],
+    ids=["tools-set", "mcp-hidden", "bad-ask"],
+)
+async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
+    store: MessageStore, settings: str
+) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:limited")
+    write_settings("web:limited", settings)
+    wipe = session_call("delete", "web:limited")
+    assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+@pytest.mark.parametrize(
+    ("chat", "agent", "carded"),
+    [
+        # `on` narrows only with `set`; the agent's `on` must not offer more.
+        (
+            "tools:\n  set: research\n  on:\n    - shell\n    - web_fetch\n",
+            "tools:\n  set: research\n  on:\n    - shell\n",
+            False,
+        ),
+        (
+            "tools:\n  set: research\n  on:\n    - shell\n",
+            "tools:\n  set: research\n  on:\n    - shell\n    - web_fetch\n",
+            True,
+        ),
+        (
+            "tools:\n  set: research\n",
+            "tools:\n  set: research\n  on:\n    - shell\n",
+            True,
+        ),
+        ("tools:\n  on:\n    - shell\n", None, False),
+    ],
+    ids=["agent-narrower", "agent-wider-on", "agent-on-only", "on-without-set"],
+)
+async def test_the_chat_offer_is_carded_when_the_agent_would_offer_more(
+    store: MessageStore, chat: str, agent: str | None, carded: bool
+) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:offer")
+    write_settings("web:offer", chat)
+    if agent is not None:
+        write_settings("web:agent", agent)
+    result = await rule(session_call("delete", "web:offer"), AGENT)
+    assert (result == WipeCard(WIPE_RULE, LIMITS_REASON)) is carded
+
+
+async def test_a_limit_the_agent_also_has_is_not_carded(store: MessageStore) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:same")
+    write_settings("web:agent", "mcp:\n  hidden:\n    - 'github_*'\n")
+    write_settings("web:same", "mcp:\n  hidden:\n    - 'github_*'\n")
+    assert await rule(session_call("delete", "web:same"), AGENT) is None
+
+
+async def test_auto_mode_off_gets_no_card_when_the_agent_made_it_unasked(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:temp")
+    write_settings("web:temp", "auto: false\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:temp"), AGENT) is None
+
+
+async def test_the_owner_commanding_a_chat_makes_its_delete_a_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:temp")
+    write_settings("web:temp", "auto: false\n")
+    await manager.mark_owner_typed("web:temp")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:temp"), AGENT) == WipeCard(WIPE_RULE)
+
+
+async def test_a_session_whose_limits_cannot_be_read_is_carded(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", "ask: [\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE, LIMITS_REASON
+    )
 
 
 async def test_a_session_nobody_recorded_as_made_is_carded(
