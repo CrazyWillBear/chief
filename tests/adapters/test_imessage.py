@@ -66,7 +66,8 @@ CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
 CREATE TABLE message (
     ROWID INTEGER PRIMARY KEY, handle_id INTEGER, text TEXT,
     is_from_me INTEGER DEFAULT 0, associated_message_type INTEGER DEFAULT 0,
-    attributedBody BLOB, date INTEGER DEFAULT 0, guid TEXT UNIQUE NOT NULL,
+    attributedBody BLOB, date INTEGER DEFAULT 0, date_read INTEGER DEFAULT 0,
+    guid TEXT UNIQUE NOT NULL,
     associated_message_guid TEXT, thread_originator_guid TEXT
 );
 CREATE TABLE chat (
@@ -96,6 +97,7 @@ class FakeStore:
         chat: str | None = None,
         body: bytes | None = None,
         date: int | None = 0,
+        date_read: int = 0,
         guid: str | None = None,
         target: str | None = None,
         origin: str | None = None,
@@ -106,7 +108,8 @@ class FakeStore:
         attributedBody — where modern macOS can store the only copy, with
         ``text`` left empty. ``date`` is the row's timestamp (ns since
         2001-01-01), read for when the message was sent; ``None`` leaves the
-        column NULL. ``guid`` defaults to a fresh one per row; pass the same
+        column NULL. ``date_read`` is when the other side read it, 0 for not
+        yet. ``guid`` defaults to a fresh one per row; pass the same
         value into two stores to model the one message both accounts
         received. ``target``
         is the guid a tapback reacts to (``p:0/<GUID>`` or ``bp:<GUID>``);
@@ -124,9 +127,9 @@ class FakeStore:
             )
             msg_id = conn.execute(
                 "INSERT INTO message (handle_id, text, is_from_me, "
-                "associated_message_type, attributedBody, date, guid, "
+                "associated_message_type, attributedBody, date, date_read, guid, "
                 "associated_message_guid, thread_originator_guid) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     handle_id,
                     text or None,
@@ -134,6 +137,7 @@ class FakeStore:
                     tapback,
                     body,
                     date,
+                    date_read,
                     guid or f"{self.path.name}-{uuid4()}",
                     target,
                     origin,
@@ -193,6 +197,8 @@ class Harness:
         self.told: list[str] = []  # not over iMessage
         self.jxa_result = "sent"
         self.stores_notices: list[bool] = []  # what the next ones say; then yes
+        self.marks: list[tuple[str, float]] = []  # each read mark the adapter sent
+        self.failing_marks: set[str] = set()  # handles whose mark raises
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -208,11 +214,17 @@ class Harness:
             self.told.append(text)
             return self.stores_notices.pop(0) if self.stores_notices else True
 
+        async def mark_read(thread: str, at: float) -> None:
+            if thread in self.failing_marks:
+                raise RuntimeError("read mark failed")
+            self.marks.append((thread, at))
+
         return IMessageAdapter(
             on_message,
             db_path=self.store.path,
             cursor_path=self.cursor_path,
             owner_handles=self.owner_handles,
+            mark_read=mark_read,
             run_jxa=run_jxa,
             restart=self.restart,
             resolve_approval=self.resolve_approval,
@@ -1489,6 +1501,287 @@ def test_own_text_reads_only_chiefs_messages(tmp_path: Path) -> None:
     assert imessage_store.own_text(store.path, "mine") == "I’ll take the edi too"
     assert imessage_store.own_text(store.path, "theirs") is None
     assert imessage_store.own_text(store.path, "missing") is None
+
+
+def test_read_up_to_is_the_send_time_of_chiefs_newest_read_text(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    now = time.time()
+    store.add_message(
+        OWNER,
+        "read",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 300),
+        date_read=_sent(now - 299),
+    )
+    store.add_message(
+        OWNER,
+        "read later",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 200),
+        date_read=_sent(now - 199),
+    )
+    store.add_message(OWNER, "unread", from_me=1, chat=OWNER, date=_sent(now - 100))
+    mark = imessage_store.read_up_to(store.path, OWNER)
+    assert mark == pytest.approx(now - 200, abs=1e-3)
+
+
+def test_read_up_to_ignores_the_owners_own_texts(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    now = time.time()
+    store.add_message(
+        OWNER, "theirs", chat=OWNER, date=_sent(now - 300), date_read=_sent(now - 299)
+    )
+    assert imessage_store.read_up_to(store.path, OWNER) is None
+
+
+def test_read_up_to_ignores_a_group_chat_under_the_owners_handle(
+    tmp_path: Path,
+) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    now = time.time()
+    with sqlite3.connect(store.path) as conn:  # a style-43 chat, not the 1:1 one
+        conn.execute(
+            "INSERT INTO chat (style, room_name, chat_identifier) VALUES (43, 'r', ?)",
+            (OWNER,),
+        )
+    store.add_message(
+        OWNER,
+        "group",
+        from_me=1,
+        group=True,
+        chat=OWNER,
+        date=_sent(now - 200),
+        date_read=_sent(now - 199),
+    )
+    assert imessage_store.read_up_to(store.path, OWNER) is None
+
+
+def test_read_up_to_looks_only_at_the_newest_twenty_sends(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    now = time.time()
+    store.add_message(
+        OWNER,
+        "read long ago",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 1000),
+        date_read=_sent(now - 999),
+    )
+    for i in range(20):
+        store.add_message(
+            OWNER, f"unread {i}", from_me=1, chat=OWNER, date=_sent(now - 100 + i)
+        )
+    assert imessage_store.read_up_to(store.path, OWNER) is None
+
+
+async def test_a_read_stamp_on_chiefs_text_moves_the_owners_mark(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    now = time.time()
+    harness.store.add_message(
+        OWNER,
+        "reply",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    await _tick(await _primed(harness))
+    thread, at = harness.marks[-1]
+    assert thread == OWNER
+    assert at == pytest.approx(now - 60, abs=1e-3)
+
+
+async def test_a_mark_is_sent_again_only_once_it_moves_or_failed(
+    tmp_path: Path,
+) -> None:
+    """Each mark is a database write, and the poll runs every two seconds."""
+    harness = Harness(tmp_path)
+    now = time.time()
+    adapter = await _primed(harness)
+    harness.failing_marks = {OWNER}
+    harness.store.add_message(
+        OWNER,
+        "reply",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    await adapter.poll_once()
+    assert harness.marks == []
+    harness.failing_marks.clear()
+    for _ in range(3):
+        await _tick(adapter)
+    assert len(harness.marks) == 1
+    harness.store.add_message(OWNER, "thanks", date=_sent(now - 5))
+    await _tick(adapter)
+    assert len(harness.marks) == 2
+
+
+async def test_nothing_from_before_a_held_text_went_out_marks_the_chat_read(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "the backup failed")
+    harness.closed = False
+    adapter = await _primed(harness)
+    harness.store.add_message(OWNER, "good morning", date=_sent(time.time()))
+    await _tick(adapter)
+    assert harness.marks == []  # the text is still waiting
+
+    harness.store.add_message(OWNER, "you there?", date=_sent(time.time()))
+    await adapter._send_held()
+    await _tick(adapter)
+    assert harness.marks == []  # written before the text went out
+
+    read = time.time()
+    harness.store.add_message(
+        OWNER,
+        "the backup failed",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(read),
+        date_read=_sent(read),
+    )
+    await _tick(adapter)
+    [(thread, at)] = harness.marks
+    assert thread == OWNER
+    assert at == pytest.approx(read, abs=1e-3)
+    assert len(harness.delivered) == 2
+
+
+async def test_a_text_held_for_one_owner_handle_leaves_the_others_mark_free(
+    tmp_path: Path,
+) -> None:
+    other = "owner@example.com"
+    harness = Harness(tmp_path)
+    harness.owner_handles = (OWNER, other)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "the backup failed")
+    harness.closed = False
+    adapter = await _primed(harness)
+    harness.store.add_message(OWNER, "good morning")
+    harness.store.add_message(other, "good morning")
+    await _tick(adapter)
+    assert [thread for thread, _ in harness.marks] == [other]
+
+
+async def test_a_read_stamp_in_the_owners_copy_or_a_group_marks_nothing(
+    tmp_path: Path,
+) -> None:
+    harness, owner = _dual(tmp_path)
+    now = time.time()
+    owner.add_message(
+        OWNER,
+        "reply",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    harness.store.add_message(
+        OWNER,
+        "group reply",
+        from_me=1,
+        group=True,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    await _tick(await _primed(harness))
+    assert harness.marks == []
+
+
+async def test_the_owners_one_to_one_text_marks_their_chat_read_when_sent(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    adapter = await _primed(harness)
+    now = time.time()
+    harness.store.add_message(OWNER, "hi chief", date=_sent(now - 5))
+    await _tick(adapter)
+    [(thread, at)] = harness.marks
+    assert thread == OWNER
+    assert at == pytest.approx(now - 5, abs=1e-3)
+
+
+async def test_the_owners_text_after_a_read_stamp_moves_the_mark_to_the_text(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    adapter = await _primed(harness)
+    now = time.time()
+    harness.store.add_message(
+        OWNER,
+        "reply",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    harness.store.add_message(OWNER, "thanks", date=_sent(now - 5))
+    await _tick(adapter)
+    thread, at = harness.marks[-1]
+    assert thread == OWNER
+    assert at == pytest.approx(now - 5, abs=1e-3)
+
+
+async def test_only_the_owners_one_to_one_text_marks_their_chat(tmp_path: Path) -> None:
+    harness, owner = _dual(tmp_path)
+    adapter = await _primed(harness)
+    now = time.time()
+    harness.store.add_message(
+        OWNER, "in a group", group=True, chat="chat-1", date=_sent(now - 5)
+    )
+    harness.store.add_message("+15557776666", "a stranger")
+    harness.store.add_message(OWNER, "loved a message", tapback=2000)
+    owner.add_message(OWNER, "from the owner's copy")
+    await _tick(adapter)
+    assert harness.marks == []
+
+
+@pytest.mark.parametrize("failing", [0, 1])
+async def test_a_failed_read_mark_is_kept_and_holds_up_nothing(
+    tmp_path: Path, failing: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    handles = (OWNER, "owner@example.com")
+    harness = Harness(tmp_path)
+    harness.owner_handles = handles
+    harness.failing_marks = {handles[failing]}
+    adapter = await _primed(harness)
+    now = time.time()
+    for handle in handles:
+        harness.store.add_message(handle, "hi chief", date=_sent(now - 5))
+    await _tick(adapter)
+    assert [m.text for m in harness.delivered] == ["hi chief", "hi chief"]
+    assert [thread for thread, _ in harness.marks] == [handles[1 - failing]]
+    assert "read mark failed" in caplog.text
+
+    harness.failing_marks.clear()
+    await _tick(adapter)  # the text is behind the cursor by now
+    thread, at = harness.marks[-1]
+    assert thread == handles[failing]
+    assert at == pytest.approx(now - 5, abs=1e-3)
+
+
+async def test_the_owners_text_marks_their_chat_when_their_own_store_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    harness, owner = _dual(tmp_path)
+    adapter = await _primed(harness)
+    harness.store.add_message(OWNER, "hi chief", date=_sent(time.time() - 5))
+    with sqlite3.connect(owner.path) as conn:
+        conn.execute("DROP TABLE message")
+    with pytest.raises(sqlite3.Error):
+        await adapter.poll_once()
+    await adapter.drain()
+    assert [m.text for m in harness.delivered] == ["hi chief"]
+    assert [thread for thread, _ in harness.marks] == [OWNER]
 
 
 QUESTION = "approve tool call gray({})? (#1)"

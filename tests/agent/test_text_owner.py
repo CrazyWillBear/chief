@@ -1,5 +1,7 @@
 """``text_owner``: texts the owner from their own iMessage thread, nowhere else."""
 
+import time
+
 import pytest
 
 from chief.agent.text_owner import (
@@ -9,7 +11,7 @@ from chief.agent.text_owner import (
     register_text_owner_tool,
 )
 from chief.provider.base import ToolCall
-from chief.tools import ToolContext, ToolRegistry
+from chief.tools import SentText, ToolContext, ToolRegistry
 
 OWNER = "+1555"
 
@@ -38,6 +40,20 @@ async def test_it_texts_the_owner_on_their_own_thread() -> None:
     result = await _registry(sent).dispatch(_call("hi"), ToolContext(OWNER, "imessage"))
     assert result == TEXTED
     assert sent == [(OWNER, "hi")]
+
+
+async def test_a_text_that_went_out_says_when_its_send_began() -> None:
+    sending: list[float] = []
+
+    async def send(thread: str, text: str) -> None:
+        sending.append(time.time())
+
+    registry = ToolRegistry()
+    register_text_owner_tool(registry, lambda channel, thread: True, send)
+    before = time.time()
+    result = await registry.dispatch(_call("hi"), ToolContext(OWNER, "imessage"))
+    assert isinstance(result, SentText)
+    assert before <= result.at <= sending[0]
 
 
 @pytest.mark.parametrize(
@@ -77,6 +93,7 @@ async def test_an_unconfirmed_text_counts_but_chief_hears_of_the_doubt() -> None
         _call("hi"), ToolContext(OWNER, "imessage")
     )
     assert result.startswith(TEXTED) and "Do not send it again" in result
+    assert not isinstance(result, SentText)
 
 
 def test_it_is_not_read_only() -> None:

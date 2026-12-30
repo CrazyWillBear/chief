@@ -39,4 +39,5 @@ async def build_persistence(
     own = partial(owner_thread, owner_handles=config.imessage_owner_handles)
     store = MessageStore(factory, own)
     await store.start_owner_threads()
+    await store.start_read_marks()
     return engine, factory, store

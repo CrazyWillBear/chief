@@ -58,6 +58,29 @@ class NeedsNetwork(str):
         return result
 
 
+class SentText(str):
+    """The result of a call that sent the owner a text.
+
+    ``at`` is when the send began, in epoch seconds.
+    """
+
+    at: float
+
+    def __new__(cls, text: str, at: float) -> "SentText":
+        """Build the result.
+
+        Args:
+            text: What the model is told.
+            at: When the send began, in epoch seconds.
+
+        Returns:
+            The marked string.
+        """
+        result = super().__new__(cls, text)
+        result.at = at
+        return result
+
+
 @dataclass(frozen=True)
 class Tool:
     """A registered native tool: its spec plus the coroutine that runs it.

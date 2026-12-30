@@ -1,11 +1,12 @@
-"""The dashboard's live surface: the SSE stream and the card-answer route.
+"""The dashboard's live surface: the SSE stream, the card-answer and read-mark routes.
 
-``/events`` and ``/approve`` share the hub and the approvals broker and belong
-together.
+``/events``, ``/approve`` and ``/read`` share the hub and belong together: the
+last two send their change to every open tab through it.
 """
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Callable
 
 from starlette.requests import Request
@@ -15,33 +16,61 @@ from starlette.routing import Route
 from chief.approvals import ApprovalBroker, refusal_text
 from chief.card_frame import card_frame
 from chief.hub import Frame, ObserverHub
+from chief.persistence.store import MessageStore
+from chief.web.view import has_news
 
 # The client treats a stream silent for longer than this as dead and reconnects
 # (``STALE_MS`` in ``stream.js`` must stay well above it).
 HEARTBEAT_SECONDS = 15.0
 
 
+async def mark_chat_read(
+    store: MessageStore, hub: ObserverHub, thread: str, at: float
+) -> None:
+    """Move a chat's read mark forward to ``at``, and tell every open tab.
+
+    Args:
+        store: Holds the read marks.
+        hub: Sends the ``read`` frame to every observer, when the mark of a chat with
+            news moved.
+        thread: The chat the owner has read.
+        at: Epoch seconds the owner has read up to.
+    """
+    # Each frame makes every tab refetch its list, so none for a chat with no dot.
+    unread = has_news((await store.unseen()).get(thread, []))
+    if await store.set_read_to(thread, at) and unread:
+        hub.broadcast({"type": "read", "thread": thread})
+
+
 def build_live_routes(
     hub: ObserverHub,
     approvals: ApprovalBroker,
     busy: Callable[[str], bool],
+    store: MessageStore,
 ) -> list[Route]:
-    """Build the ``/approve`` and ``/events`` routes.
+    """Build the ``/approve``, ``/events`` and ``/read`` routes.
 
     ``/approve`` answers one card by its number, with an optional deny reason; a
     second, too-late or unknown answer is a no-op reported as 409. ``/events``
     streams hub frames over SSE and replays the thread's open cards to a
     late-joining watcher. A watched thread's stream opens with a ``status`` frame
     saying whether a turn is running, repeated whenever the stream goes quiet.
+    ``/read`` marks the posted thread read up to now.
 
     Args:
         hub: Fans frames out to watchers.
         approvals: Broker holding the cards awaiting an answer.
         busy: Tells whether a thread has a turn running.
+        store: Holds the read marks ``/read`` moves.
 
     Returns:
-        The two routes.
+        The three routes.
     """
+
+    async def read(request: Request) -> Response:
+        body = await request.json()
+        await mark_chat_read(store, hub, str(body.get("thread") or ""), time.time())
+        return PlainTextResponse("", status_code=200)
 
     # First answer wins, whether it lands here or on the origin channel.
     async def approve(request: Request) -> Response:
@@ -89,4 +118,5 @@ def build_live_routes(
     return [
         Route("/approve", approve, methods=["POST"]),
         Route("/events", events),
+        Route("/read", read, methods=["POST"]),
     ]

@@ -33,7 +33,7 @@ from chief.hooks.posttool import PostTool
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
 from chief.recipients import REPLY
-from chief.tools import ToolContext
+from chief.tools import SentText, ToolContext
 
 # Raises a card (context, question by card number, call) and blocks for the answer.
 AskApproval = Callable[[ToolContext, Callable[[int], str], str], Awaitable[Approval]]
@@ -229,9 +229,11 @@ class CardFlow:
             # The owner approved this call already, so they are asked again directly.
             return scope_changed(card_id, call, await self._parked(park, moved, ""))
         result = await self._approved(carded, resolution.verdict)
+        # Read before the screen, which returns a plain string.
+        sent_at = result.at if isinstance(result, SentText) else None
         if self.post_tool is not None:
             result = await self.post_tool(call, result)
-        return pending_approved(card_id, call, result)
+        return pending_approved(card_id, call, result, sent_at)
 
     async def _approved(self, carded: Carded, answer: Approval) -> str:
         """Run a call its card approved; "always" saves its rules first.
@@ -244,7 +246,9 @@ class CardFlow:
         call = carded.call
         if carded.network is not None:
             return notice + await self.run_networked(call, carded.network)
-        return notice + await self.run(call)
+        result = await self.run(call)
+        # As it is without a notice: joining would drop a sent text's time.
+        return notice + result if notice else result
 
     def _save(self, carded: Carded, answer: Approval) -> bool:
         """Save the rules an "always" answer names; False if one could not be saved."""

@@ -13,6 +13,7 @@ reads. It can also poll the owner's store, read-only, for monitors.
 import asyncio
 import logging
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -32,6 +33,7 @@ from chief.adapters.imessage_store import (
     TAPBACK_ANSWERS,
     has_guid,
     own_text,
+    read_up_to,
     sent_at,
     target_guid,
 )
@@ -73,6 +75,7 @@ class IMessageAdapter(Adapter):
         track: Track | None = None,
         stash: ImageStash | None = None,
         closed: bool = False,
+        mark_read: Callable[[str, float], Awaitable[None]] | None = None,
     ) -> None:
         """Wire the adapter to its stores; nothing is read until :meth:`start`.
 
@@ -99,8 +102,21 @@ class IMessageAdapter(Adapter):
             stash: Stashes the owner's photos for a model to see.
             closed: Whether Messages can't run, with chief's desktop closed: nothing
                 is read, and texts to the owner are held for a chief that can.
+            mark_read: Moves a thread's read mark to an epoch time. A poll calls it
+                once an owner has read further in their one-to-one thread;
+                None to skip.
         """
         self._on_message = on_message
+        self._db_path = db_path
+        self._mark_read = mark_read
+        # Per owner handle: the last mark saved, and the newest text they sent whose
+        # mark is still to be saved (the cursor is past it, so no poll reads it again).
+        self._marked: dict[str, float] = {}
+        self._texted: dict[str, float] = {}
+        # Per owner handle, when the last held text's send began.
+        # ponytail: lost on restart, so an older read can then hide that text; keep
+        # it beside the held texts if that ever shows.
+        self._held_out: dict[str, float] = {}
         self._owner_handles = frozenset(owner_handles)
         self._self_handles = frozenset(self_handles)
         self._stash = stash  # the owner's photos, for a model to see
@@ -211,6 +227,7 @@ class IMessageAdapter(Adapter):
         # Nothing is auto-sent to anyone else (docs/SECURITY.md), and whose handle it
         # is may have changed since it was written.
         if self._is_owner(thread_key):
+            self._held_out[thread_key] = time.time()
             await self.send(thread_key, text)
         else:
             logger.warning("dropped a held text: %s isn't the owner's", thread_key)
@@ -248,8 +265,15 @@ class IMessageAdapter(Adapter):
     async def poll_once(self) -> None:
         """Enqueue new rows onto their thread's worker without awaiting a turn.
 
-        A slow or hung turn therefore cannot stall the poll loop.
+        A slow or hung turn therefore cannot stall the poll loop. Then the owner's
+        read marks move, also when a store could not be read.
         """
+        try:
+            await self._queue_new_rows()
+        finally:
+            await self._check_read()
+
+    async def _queue_new_rows(self) -> None:
         # The cursor is persisted at READ, before the turn runs: a crash drops
         # that row rather than answering it twice (at-most-once); graceful
         # restarts drain instead.
@@ -272,6 +296,10 @@ class IMessageAdapter(Adapter):
                     if card and self._resolve_approval is not None:
                         self._resolve_approval(replace(reaction, replying_to=card))
                     continue
+                if store.mine and group_chat is None and sender in self._owner_handles:
+                    # Writing to chief means the owner has read the chat up to here.
+                    newest = max(self._texted.get(sender, 0.0), sent_at(date))
+                    self._texted[sender] = newest
                 labelled = Labelled(text)
                 if self._stash is not None:
                     owner = sender in self._owner_handles
@@ -304,6 +332,41 @@ class IMessageAdapter(Adapter):
                 ):
                     continue  # taken by the thread's running turn
                 self._fifo.put(message)
+
+    async def _check_read(self) -> None:
+        """Move each owner's read mark to the newest point they have read.
+
+        That is the newest chief text they read on the phone, or their own text to
+        chief when later. Only chief's own store is read: the owner's copy is not
+        chief's to inspect. A mark that fails is tried again on the next poll.
+        """
+        if self._mark_read is None:
+            return
+        for handle in self._owner_handles:
+            try:
+                await self._move_mark(self._mark_read, handle)
+            except Exception:
+                logger.exception("imessage: could not move the read mark of %s", handle)
+
+    async def _move_mark(
+        self, mark_read: Callable[[str, float], Awaitable[None]], handle: str
+    ) -> None:
+        # A one-to-one thread is keyed by its handle (see _message).
+        read = await asyncio.to_thread(read_up_to, self._db_path, handle)
+        at = max(read or 0.0, self._texted.get(handle, 0.0))
+        # A mark is a database write: a poll that finds nothing newer skips it.
+        if at > self._marked.get(handle, 0.0):
+            if not self._saw_held(handle, at):
+                return
+            await mark_read(handle, at)
+            self._marked[handle] = at
+        self._texted.pop(handle, None)
+
+    def _saw_held(self, handle: str, at: float) -> bool:
+        """Whether every held text to a handle was on its way out by ``at``."""
+        # The page dates a held text from when it was held: a mark between that and
+        # its send would hide a text that never reached the phone.
+        return at >= self._held_out.get(handle, 0.0) and not self._held.waiting(handle)
 
     def _message(
         self, sender: str, text: str, group_chat: str | None, date: int

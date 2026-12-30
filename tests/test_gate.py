@@ -69,7 +69,7 @@ from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
 from chief.restart.controller import RestartController
-from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
+from chief.tools import NeedsNetwork, SentText, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.network import command_parts, part_key
 from tests.fakes import FakeProvider
 
@@ -534,6 +534,25 @@ async def test_settled_result_passes_post_tool(tmp_path: Path) -> None:
     gated, _ = make_gated(tmp_path, Approval.ONCE, post_tool=screen, settled=settled)
     await gated.dispatch(ToolCall(id="1", name="gray", arguments={"text": "x"}))
     assert settled[0].text.endswith("returned:\nscreened gray:ran:x")
+
+
+async def test_a_text_sent_from_a_card_keeps_its_time_through_a_screen(
+    tmp_path: Path,
+) -> None:
+    async def send(text: str) -> str:
+        return SentText(text, 12.5)
+
+    async def screen(call: ToolCall, result: str) -> str:
+        return f"screened {result}"
+
+    settled: list[Outcome] = []
+    gated, _ = make_gated(tmp_path, Approval.ONCE, post_tool=screen, settled=settled)
+    [gray] = [s for s in gated.specs() if s.name == "gray"]
+    assert isinstance(gated._registry, ToolRegistry)
+    gated._registry.register(Tool(spec=gray, handler=send), replace=True)
+    await gated.dispatch(ToolCall(id="1", name="gray", arguments={"text": "x"}))
+    assert settled[0].text.endswith("returned:\nscreened x")
+    assert settled[0].sent_at == 12.5
 
 
 async def test_expired_and_withdrawn_settle(tmp_path: Path) -> None:

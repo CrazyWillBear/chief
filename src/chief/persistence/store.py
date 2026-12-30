@@ -15,7 +15,7 @@ from chief.persistence.models import (
     SessionRow,
 )
 from chief.provider.base import SENDER_KEY
-from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY
+from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
 
 
 class MessageStore(MailStore):
@@ -49,6 +49,8 @@ class MessageStore(MailStore):
                         stream_policy=stream_policy,
                         shielded=owner,
                         verified=owner,
+                        # The epoch: a new chat is unread from its first message.
+                        read_to=datetime.fromtimestamp(0, UTC),
                     )
                 )
                 await db.commit()
@@ -313,3 +315,30 @@ class MessageStore(MailStore):
                 .order_by(MessageRow.id)
             )
             return [dict(row.message) for row in rows]
+
+    async def unseen(self) -> dict[str, list[dict[str, Any]]]:
+        """Each chat's messages newer than its read mark, oldest first.
+
+        The result of a text to the owner counts from when it was sent, not stored.
+
+        Returns:
+            Thread key to its unread wire messages; chats with none are absent.
+        """
+        async with self._factory() as db:
+            # A NULL mark compares false, so a chat with no mark has nothing unseen.
+            rows = await db.execute(
+                select(MessageRow.thread_key, MessageRow.message, SessionRow.read_to)
+                .join(SessionRow, SessionRow.thread_key == MessageRow.thread_key)
+                .where(MessageRow.created_at > SessionRow.read_to)
+                .order_by(MessageRow.id)
+            )
+            unseen: dict[str, list[dict[str, Any]]] = {}
+            for thread_key, message, read_to in rows:
+                sent = message.get(SENT_AT_KEY)
+                # SQLite drops the zone; the column holds UTC.
+                if sent is not None and (
+                    datetime.fromtimestamp(sent, UTC) <= read_to.replace(tzinfo=UTC)
+                ):
+                    continue
+                unseen.setdefault(thread_key, []).append(dict(message))
+            return unseen

@@ -5,12 +5,13 @@ would end with no text is reminded (:mod:`chief.agent.reply_reminder`), and the
 dispatcher sends none of the turn's own words.
 """
 
+import time
 from collections.abc import Awaitable, Callable
 
 from chief.agent.reply_reminder import Reply, reminder
 from chief.policy import Audience
 from chief.provider.base import ToolSpec
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools import SentText, Tool, ToolContext, ToolRegistry
 
 IMESSAGE_CHANNEL = "imessage"
 TEXT_OWNER = "text_owner"
@@ -90,11 +91,13 @@ def register_text_owner_tool(
             return "error: text_owner only works in the owner's own iMessage thread"
         if not text.strip():
             return "error: text_owner needs some text"
+        # Here, not at the call: that one can wait on a card, and the owner read on.
+        at = time.time()
         try:
             await send(context.thread_key, text)
         except Unconfirmed as doubt:
             # No error: the loop would say that nothing went out.
             return f"{TEXTED}, but {doubt}"
-        return TEXTED
+        return SentText(TEXTED, at)
 
     registry.register(Tool(_SPEC, text_owner, wants_context=True))

@@ -24,7 +24,7 @@ from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.provider.base import Completion, Provider, ProviderError, ToolCall, Usage
-from chief.tools import ToolDispatcher
+from chief.tools import SentText, ToolDispatcher
 
 # Fires as each requested tool call fires, so an observer can emit a name-only
 # tool tick to a watching client (#263). Independent of on_commit (which
@@ -270,6 +270,7 @@ async def _dispatch_calls(
             await on_tool(call)
         key = (call.name, json.dumps(call.arguments, sort_keys=True))
         seen_calls[key] = seen_calls.get(key, 0) + 1
+        sent_at = None
         if seen_calls[key] > REPEAT_LIMIT:
             result = (
                 f"error: this exact {call.name} call already ran "
@@ -290,9 +291,11 @@ async def _dispatch_calls(
             finally:
                 CURRENT_TURN.reset(token)
             owed.ran(call.name, result)
+            if isinstance(result, SentText):
+                sent_at = result.at  # read now: a screen returns a plain string
             if post_tool is not None:
                 result = await post_tool(call, result)
-        message = tool_message(call.id, result)
+        message = tool_message(call.id, result, sent_at)
         turn.messages.append(message)
         if on_commit is not None:
             await on_commit(message)
