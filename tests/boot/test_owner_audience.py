@@ -7,7 +7,6 @@ on the owner's primary surface, and only the owner can answer them.
 """
 
 import asyncio
-import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,12 +30,6 @@ OWNER_HANDLE = "+15550000001"
 Frame = dict[str, Any]
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 @asynccontextmanager
 async def running(
     tmp_path: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
@@ -48,7 +41,7 @@ async def running(
         sock_path,
         imessage_owner_handles=(OWNER_HANDLE,),
         web_password="hunter2",
-        web_port=_free_port(),
+        web_port=0,  # the kernel picks one: no test dials it
         **overrides,
     )
     app, streams = await boot(config, provider)
