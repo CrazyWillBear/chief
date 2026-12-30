@@ -200,6 +200,27 @@ async def test_create_copies_the_makers_ask_rules_and_tools(
     assert ToolSets(manager.files).off("cli:new") == {"shell": "owner"}
 
 
+async def test_create_copies_the_makers_hidden_mcp_tools(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    write_settings("cli:self", "mcp:\n  hidden:\n    - 'fs_*'\n  shown:\n    - 'db_*'\n")
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert manager.files.mcp("cli:new", "hidden") == ("fs_*",)
+    assert manager.files.mcp("cli:new", "shown") == ()
+
+
+async def test_create_is_refused_when_a_limit_key_is_empty_in_the_makers_file(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    write_settings("cli:self", "ask:\n")
+    result = await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert result.startswith("error:") and "cli:self" in result
+    assert "fix the file" in result
+    assert await manager.channel("cli:new") is None
+
+
 async def test_create_is_refused_when_the_makers_limits_cannot_be_copied(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

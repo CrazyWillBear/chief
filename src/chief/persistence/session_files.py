@@ -342,19 +342,33 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def limits_of(self, source: str) -> dict[str, object]:
-        """Return the ``ask`` rules and ``tools`` block of ``source``, as set.
+        """Return the limits a made chat copies from ``source``, as set.
+
+        These are the ``ask`` rules, the ``tools`` block and the hidden MCP globs;
+        a key present but bad is refused, since a copy would lose it.
 
         Raises:
-            OSError: If ``source``'s file cannot be used.
+            OSError: If ``source``'s file cannot be used, or holds a bad limit.
         """
         loaded = self._loaded(source)
+        path = session_dir(source, self._root) / SETTINGS_FILE
         if loaded.unusable is not None:
             raise OSError(f"{source}'s settings: {loaded.unusable}; not copied")
-        return {
-            key: loaded.settings[key]
-            for key in ("ask", "tools")
-            if loaded.settings.get(key) is not None
-        }
+        limits: dict[str, object] = {}
+        for key in ("ask", "tools", "mcp"):
+            if key not in loaded.settings:
+                continue
+            value = loaded.settings[key]
+            if reason := _invalid(key, value):
+                raise OSError(
+                    f"{source}'s settings ({path}): {reason}; not copied, "
+                    "fix the file first"
+                )
+            if key == "mcp" and isinstance(value, dict):
+                value = {"hidden": value["hidden"]} if value.get("hidden") else None
+            if value is not None:
+                limits[key] = value
+        return limits
 
     def set_limits(self, thread_key: str, limits: dict[str, object]) -> None:
         """Write limits from :meth:`limits_of` into a thread's file.
