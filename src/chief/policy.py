@@ -173,18 +173,22 @@ Audience = Callable[[str, str], bool]
 GROUP_THREAD = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 
 
-# A phone number (a short code included), an email address, or a group's id in
-# either form Messages uses.
-_ADDRESS = re.compile(r"\+?\d{3,}|[^@\s:]+@[^@\s:]+|chat\d+", re.IGNORECASE)
+# A phone number (a short code included), an email address, a business in Messages,
+# or a group's `chat` id. The digit counts keep out chat names like `365` and `chat2`.
+_ADDRESS = re.compile(r"\+?\d{5,}|[^@\s:]+@[^@\s:]+|urn:.+|chat\d{9,}", re.IGNORECASE)
+# Without its dashes, a date would pass for a phone number.
+_DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
 _PHONE_PUNCTUATION = re.compile(r"[\s().-]")
 
 
 def is_address(thread_key: str) -> bool:
-    """Tell whether a thread key is a phone number, an email or a group id.
+    """Tell whether a thread key is a phone number, email, business or group id.
 
     Args:
         thread_key: The thread key.
     """
+    if _DATE.fullmatch(thread_key):
+        return False
     bare = _PHONE_PUNCTUATION.sub("", thread_key)
     return bool(_ADDRESS.fullmatch(bare) or GROUP_THREAD.match(thread_key))
 

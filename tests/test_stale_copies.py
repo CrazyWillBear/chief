@@ -259,7 +259,7 @@ async def test_a_named_imessage_chat_now_on_texting_is_told_of_once(
 ) -> None:
     web = CapturingAdapter("web")
     app = _app(store, web)
-    for key in ("research", "taxes", "+15558888", "a@example.com", "chat1234567"):
+    for key in ("research", "taxes", "+15558888", "a@example.com", "chat1234567890"):
         await store.ensure_session(key, "imessage")
     await store.ensure_session("web:notes", "web")
     SessionFiles().set_tools_list("taxes", ["full"])
@@ -271,7 +271,7 @@ async def test_a_named_imessage_chat_now_on_texting_is_told_of_once(
     [(thread, text)] = web.sent
     assert thread == "web:main"
     assert "`research`" in text and "`texting`" in text
-    for other in ("taxes", "+15558888", "a@example.com", "chat1234567", "web:notes"):
+    for other in ("taxes", "+15558888", "a@example.com", "chat1234567890", "web:notes"):
         assert other not in text
     assert await store.channel("research") == "imessage"
     assert SessionFiles().tools("research") is None
