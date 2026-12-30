@@ -23,6 +23,7 @@ from chief.tools.shell.sandbox import SANDBOXED_ENV
 CARD = "hook:auto-tool-approval:ask+card:"
 ANSWERS = {
     "once": "approved",
+    "always": "approved",
     "here": "approved",
     "everywhere": "approved",
     "deny": "refused",

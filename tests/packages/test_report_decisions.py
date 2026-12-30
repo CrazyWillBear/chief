@@ -66,8 +66,11 @@ def test_the_report_counts_cards_answers_failures_and_near_misses(
     approved = judged("/a", 0.9)
     answered("/a", ASK + "pending")
     answered("/a", ASK + "once")
+    # Records from before the gate wrote "here" and "everywhere" say "always".
     always = judged("/b", 0.3, subagent="sub-1")
-    answered("/b", "network:" + ASK + "here", subagent="sub-1")
+    answered("/b", "network:" + ASK + "always", subagent="sub-1")
+    here = judged("/i", 0.3)
+    answered("/i", ASK + "here")
     everywhere = judged("/h", 0.9)
     answered("/h", ASK + "everywhere")
     refused = judged("/c", 0.5)
@@ -83,9 +86,9 @@ def test_the_report_counts_cards_answers_failures_and_near_misses(
 
     out = capsys.readouterr().out
     for line in (
-        "calls judged: 8",
-        "cards raised: 6",
-        "  approved (likely needless): 3",
+        "calls judged: 9",
+        "cards raised: 7",
+        "  approved (likely needless): 4",
         "  refused: 1",
         "  no answer: 2",
         "failures: 1",
@@ -94,7 +97,7 @@ def test_the_report_counts_cards_answers_failures_and_near_misses(
         assert f"\n{line}\n" in out
     title = "approved (likely needless)"
     assert approved in section(out, title) and always in section(out, title)
-    assert everywhere in section(out, title)
+    assert here in section(out, title) and everywhere in section(out, title)
     assert refused in section(out, "refused")
     assert unanswered in section(out, "no answer")
     assert failed in section(out, "no answer")
