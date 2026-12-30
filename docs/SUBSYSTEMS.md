@@ -1119,9 +1119,10 @@ resume` is refused while the spend is at or over it. While the squad is at its l
 removing a member asks the owner first: once out, its calls no longer count toward the
 squad. The owner notice is recorded through `Dispatcher.post_notice`, which waits for
 the primary's running turn (a turn parked on a card holds the thread's lock), so the
-notice follows that turn. Only when the thread still holds an unanswered tool call is it
-sent live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not
-retried. The monthly budget still counts every call once, member or not.
+notice follows that turn. Only when the thread still holds an unanswered tool call, or
+ends on a message no turn has answered, is it sent live but not recorded
+(`Dispatcher.send_notice`); a failed send is logged, not retried. The monthly budget
+still counts every call once, member or not.
 
 ### The group chat
 
