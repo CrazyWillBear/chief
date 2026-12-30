@@ -20,7 +20,6 @@ from typing import Any
 from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
-from chief.tools.shell.frame import format_shell_result
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.network import NetworkRules, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
@@ -240,7 +239,7 @@ async def _run_offline(
     # Read before the command runs, so its own ``cd`` can't move a rerun.
     cwd = await service.cwd(thread_key) if service.offline else None
     result = await service.run(thread_key, command, timeout=timeout)
-    formatted = format_shell_result(result)
+    formatted = _format_shell_result(result)
     if cwd is not None and network.failed(result):
         return NeedsNetwork(formatted, cwd=cwd)
     return formatted
@@ -285,10 +284,37 @@ def register_shell_tool(
             )
         except Exception as exc:  # shell spawn failed — surface, don't crash the loop
             return f"error: shell unavailable: {exc}"
-        return format_shell_result(result)
+        return _format_shell_result(result)
 
     home = str(chief_home())
     spec = replace(
         _SHELL_SPEC, description=_SHELL_SPEC.description.replace("{home}", home)
     )
     registry.register(Tool(spec, shell, wants_context=True))
+
+
+def _format_shell_result(result: dict[str, Any]) -> str:
+    """Render a shell result dict as the model-visible string the tool returns.
+
+    Args:
+        result: A shell result dict (``stdout``, ``stderr``, ``exit_code``,
+            ``truncated``).
+
+    Returns:
+        stdout first, then ``[stderr]`` / ``[exit code N]`` / ``[output
+        truncated]`` sections only when they carry signal.
+    """
+    stdout = str(result.get("stdout", ""))
+    stderr = str(result.get("stderr", ""))
+    exit_code = int(result.get("exit_code", 0))
+    truncated = bool(result.get("truncated", False))
+    segments: list[str] = []
+    if stdout:
+        segments.append(stdout)
+    if stderr:
+        segments.append(f"[stderr]\n{stderr}")
+    if exit_code != 0:
+        segments.append(f"[exit code {exit_code}]")
+    if truncated:
+        segments.append("[output truncated]")
+    return "\n".join(segments) if segments else "(no output)"

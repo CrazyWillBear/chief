@@ -8,7 +8,7 @@ here and quoted by the tool description so the two can't drift.
 import platform
 from pathlib import Path
 
-from chief.tools.shell.frame import resolve_shell
+from chief.tools.shell.host import resolve_shell
 
 #: The host shell's invariants, single-sourced so the tool description and the
 #: system prompt can't drift: the owner's real machine; chain steps in one command.
