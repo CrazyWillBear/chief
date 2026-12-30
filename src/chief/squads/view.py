@@ -209,6 +209,16 @@ class SquadView(HeldSquads):
             return None
         return SquadSeat(squad.key, squad.name, squad.leader, squad.origin)
 
+    async def squad_keys_of(self, *thread_keys: str) -> list[str]:
+        """List the keys of the squads these threads lead or are in, each once.
+
+        Args:
+            thread_keys: The threads, in the order to look.
+        """
+        squads = await self._store.all()
+        found = (squad_of(squads, thread_key) for thread_key in thread_keys)
+        return list(dict.fromkeys(squad.key for squad in found if squad is not None))
+
     async def worktree(self, thread_key: str) -> Path | None:
         """Find the worktree a member works in.
 

@@ -750,6 +750,13 @@ one turn and a wake that finds nothing runs none. Each message stays its own
 transcript message, with its own header and arrival stamp; only the one that
 opens the turn lacks `INJECTED_KEY`.
 
+**The owner's direct log.** `PeerRouter.send` saves its `squad_direct_log` rows in
+the same transaction as its copies, naming every `to`, `cc` and `bcc`. A send that
+touches no squad writes none. Otherwise it writes one row per squad that the sender
+or any recipient belongs to, with the same `message_id`, so the owner's Direct
+messages tab shows it once per squad. `messaged` reads this table, and a clear keeps
+it; deleting a squad drops its rows (`squad_key`).
+
 A message is read when it is stored in the receiver's transcript:
 `MessageStore.append` sets the row's `delivered_at` in that same commit (matched
 by the message's `MAIL_ID_KEY`), so a crash neither loses nor repeats it. Exactly
@@ -864,9 +871,11 @@ member has unread mail, or while its squad is stopped. A session with no squad b
 proxy (`hearer_of`) sends its stop to the proxy instead, and nothing once the proxy is off.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
-answered, `subagents still running`. A leader is not finished while a member is at work: its
-stop says `members still working`. It is not the final report, which is `finished` or
-`error` and comes when that work clears. The notice says `Member X` for a squad member
+answered, `subagents still running`. A leader is not finished while a member is at
+work (in a turn, with mail unread, with subagents running, or with a card open, held
+or not): its stop says `members still working`. The check is `busy` (`stall.py`),
+which the stall reminder also uses. It is not the final report, which is `finished`
+or `error` and comes when that work clears. The notice says `Member X` for a squad member
 and `Session X` for a session a proxy hears of.
 
 **A leader is noted what reaches its members.** When the owner's text is accepted into a
@@ -920,7 +929,8 @@ attached after the tools are registered).
   session. Monitor, schedule and mail wakes run a member's turns as before.
 - `message_problem(caller, target, answering=False)`: any session may message a member;
   a member messages outside its squad only when `answering` (the target has messaged
-  it). `PeerRouter.send` applies it. A finished session reaches nobody and nobody
+  it, per the `squad_direct_log` table, which a clear keeps). `PeerRouter.send` applies
+  it. A finished session reaches nobody and nobody
   reaches it.
 - `reach_problem(caller, target, wipes=False)`: the narrower rule for everything else:
   a member reaches only its own squad, an outside session reaches a squad only through

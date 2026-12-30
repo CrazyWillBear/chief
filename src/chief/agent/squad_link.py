@@ -68,6 +68,10 @@ class SquadLink(Protocol):
         """Look up the squad a thread leads or belongs to."""
         ...
 
+    async def squad_keys_of(self, *thread_keys: str) -> list[str]:
+        """List the keys of the squads these threads lead or are in, each once."""
+        ...
+
     async def worktree(self, thread_key: str) -> Path | None:
         """Find the git worktree a squad's member works in, if it has one."""
         ...
@@ -185,6 +189,10 @@ class NoSquads:
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Return no squad."""
         return None
+
+    async def squad_keys_of(self, *thread_keys: str) -> list[str]:
+        """Return no squad."""
+        return []
 
     async def worktree(self, thread_key: str) -> Path | None:
         """Return no worktree."""

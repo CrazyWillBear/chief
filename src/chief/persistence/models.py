@@ -73,6 +73,24 @@ class MessageRow(_Stamped, Base):
     message: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
+class DirectRow(Base):
+    """The owner's log of one send: every copy's recipients, kept past a clear."""
+
+    __tablename__ = "squad_direct_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # The send's shared id, which every copy's id starts with.
+    message_id: Mapped[str] = mapped_column(String)
+    sender: Mapped[str] = mapped_column(String, index=True)
+    # {"to": [...], "cc": [...], "bcc": [...]}, as the send named them.
+    recipients: Mapped[dict[str, list[str]]] = mapped_column(JSON)
+    text: Mapped[str] = mapped_column(String)
+    created_at: Mapped[float] = mapped_column(Float)
+    # One row per squad a sender or recipient belongs to; a squad's delete drops its
+    # rows.
+    squad_key: Mapped[str] = mapped_column(String, index=True)
+
+
 class PeerMessageRow(Base):
     """A message to a session from another session or one of its subagents."""
 

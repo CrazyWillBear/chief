@@ -32,6 +32,7 @@ from chief.periodic import Periodic
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
+from chief.squads.stall import busy
 from chief.squads.text import CHIEF, cut_text
 from chief.subagents.pool import SubagentPool
 
@@ -73,10 +74,17 @@ def _noun(squad_key: str | None) -> str:
     return "Member" if squad_key is not None else "Session"
 
 
-async def _members_working(manager: SessionManager, squad: Squad) -> bool:
-    """Whether a squad's member is at work: in a turn, or with mail still to read."""
+async def _members_working(
+    manager: SessionManager,
+    has_subagents: Callable[[str], bool],
+    cards: Callable[[str], Sequence[Card]],
+    squad: Squad,
+) -> bool:
+    """Whether a squad's member is at work: busy, or with mail still to read."""
     for member in squad.members:
-        if manager.in_turn(member) or await manager.has_unread_mail(member):
+        if busy(manager, has_subagents, cards, member, held=True):
+            return True
+        if await manager.has_unread_mail(member):
             return True
     return False
 
@@ -92,6 +100,7 @@ class StopNotices:
         router: PeerRouter,
         pool: SubagentPool,
         outcomes: CardOutcomes,
+        cards: Callable[[str], Sequence[Card]],
     ) -> None:
         """Wire the notices to the services they read and send through.
 
@@ -102,6 +111,7 @@ class StopNotices:
             router: Saves each notice as mail and wakes the leader.
             pool: Lists a member's live subagents.
             outcomes: Lists a member's parked cards that have no outcome yet.
+            cards: Lists a member's open cards, as the stall reminder does.
         """
         self._squads = squads
         self._store = store
@@ -109,6 +119,7 @@ class StopNotices:
         self._router = router
         self._pool = pool
         self._outcomes = outcomes
+        self._cards = cards
 
     async def stopped(self, thread_key: str, text: str, failed: bool) -> None:
         """Send the session's hearer a notice if this stop owes one, and tell asks.
@@ -129,7 +140,9 @@ class StopNotices:
         if (
             squad is not None
             and squad.leader == thread_key
-            and await _members_working(self._manager, squad)
+            and await _members_working(
+                self._manager, self._subagents_live, self._cards, squad
+            )
         ):
             open_items.append("members still working")
         if await self._manager.has_unread_mail(thread_key):
@@ -213,9 +226,12 @@ class StopNotices:
         # Read now: a held call the leader has escalated is waiting on the owner.
         items = card_items(self._outcomes.waiting(thread_key))
         # Ending ones too: until its result is saved, unread mail can't show it.
-        if self._pool.live(thread_key, ending=True):
+        if self._subagents_live(thread_key):
             items.append("subagents still running")
         return items
+
+    def _subagents_live(self, thread_key: str) -> bool:
+        return bool(self._pool.live(thread_key, ending=True))
 
 
 class QuietNotices(Periodic):
@@ -290,7 +306,9 @@ class QuietNotices(Periodic):
                 waits = (
                     squad is not None
                     and squad.leader == member
-                    and await _members_working(self._manager, squad)
+                    and await _members_working(
+                        self._manager, self._has_subagents, self._cards, squad
+                    )
                 )
                 await self._check(member, hearer, key, waits, now)
 

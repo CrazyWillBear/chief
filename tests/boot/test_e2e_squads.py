@@ -882,6 +882,57 @@ async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     await expect(dialog).to_be_hidden()
 
 
+async def test_a_send_reaches_the_open_direct_tab_with_every_recipient(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A member's send shows on the open Direct messages tab, which stays open."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma", "web:delta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).add_member(crew.id, "web:gamma", made=False)
+    await _squads(app).add_member(crew.id, "web:delta", made=False)
+    provider.route("Your role: leader", [text_turn("noted")] * 5)
+    provider.route(
+        "PING-DM",
+        [
+            tool_turn(
+                "send_msg",
+                {
+                    "to": "web:beta",
+                    "cc": ["web:gamma"],
+                    "bcc": ["web:delta"],
+                    "text": "ship it",
+                },
+                "dm-1",
+            ),
+            text_turn("ok"),
+        ],
+    )
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Direct messages")
+    await expect(page.locator("#sp-direct-empty")).to_have_text(
+        "No direct messages yet."
+    )
+    # The owner's post goes in with the Direct messages tab open, as the form does;
+    # nothing re-reads the page, so the send lands on the open tab by itself.
+    await page.evaluate(
+        "() => postJSON('/squads/post', {squad: 'crew', text: '@alpha PING-DM'})"
+    )
+    await expect(page.locator("#sp-direct li")).to_have_count(1)
+    entry = page.locator("#sp-direct li")
+    await expect(entry.locator(".meta")).to_contain_text("alpha, just now")
+    await expect(entry.locator(".meta")).to_contain_text("to beta")
+    await expect(entry.locator(".meta")).to_contain_text("cc gamma")
+    await expect(entry.locator(".meta")).to_contain_text("bcc delta")
+    await expect(entry).to_contain_text("ship it")
+    await expect(page.locator("#sp-direct-empty")).to_be_hidden()
+    await expect(page.locator("#sp-tab-direct")).to_have_attribute(
+        "aria-selected", "true"
+    )
+
+
 async def test_the_page_lists_a_squads_finished_sessions_to_read(
     live: tuple[App, str], browser: Browser
 ) -> None:
@@ -1011,7 +1062,10 @@ async def test_the_owner_adds_a_note_on_the_page(
         "A note on its own wakes nobody. To redirect work, write to the leader."
     )
     await note.fill("Tell sales <b>too</b>")
-    async with page.expect_request("**/squads/tasks") as sent:
+    async with (
+        page.expect_request("**/squads/tasks") as sent,
+        page.expect_response("**/squads/tasks"),
+    ):
         await dialog.get_by_role("button", name="Save").click()
     assert (await sent.value).post_data_json == {
         "squad": "crew",
@@ -1022,7 +1076,8 @@ async def test_the_owner_adds_a_note_on_the_page(
     assert provider.calls == []
 
     await page.evaluate("() => refreshPage()")
-    await expect(card).to_contain_text("shipped")
+    # The card already says "shipped", so wait for the read that holds the note.
+    await page.wait_for_function("() => pageView.tasks[0].notes.length === 2")
     await card.get_by_role("button").click()
     await expect(notes).to_have_text(
         ["member alpha, just nowshipped", "the owner, just nowTell sales <b>too</b>"]
@@ -1037,7 +1092,10 @@ async def test_the_owner_adds_a_note_on_the_page(
     await dialog.get_by_role("button", name="Edit").click()
     await expect(note).to_have_value("")
     await dialog.get_by_label("Status").select_option("done")
-    async with page.expect_request("**/squads/tasks") as sent:
+    async with (
+        page.expect_request("**/squads/tasks") as sent,
+        page.expect_response("**/squads/tasks"),
+    ):
         await dialog.get_by_role("button", name="Save").click()
     assert (await sent.value).post_data_json == {
         "squad": "crew",
@@ -1137,13 +1195,13 @@ async def _expect_blank_page(page: Page) -> None:
     """The page shows nothing of any squad, and nothing on it can be changed."""
     for field in ("#sp-post", "#sp-repo", "#sp-landing", "#sp-limit"):
         await expect(page.locator(field)).to_have_value("")
-    for section in ("#sp-members", "#sp-columns", "#sp-posts"):
+    for section in ("#sp-members", "#sp-columns", "#sp-posts", "#sp-direct"):
         await expect(page.locator(section)).to_be_empty()
-    for part in ("#sp-finished", "#sp-older", "#sp-proxy-form"):
+    for part in ("#sp-finished", "#sp-older", "#sp-direct-older", "#sp-proxy-form"):
         await expect(page.locator(part)).to_be_hidden()
-    await expect(page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-older)")).to_have_count(
-        0
-    )
+    await expect(
+        page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-older):not(#sp-direct-older)")
+    ).to_have_count(0)
 
 
 async def _expect_docs_page(page: Page) -> None:

@@ -223,9 +223,21 @@ def build_squads(
         wake,
         worktrees,
     )
-    notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
+
+    def open_cards(thread_key: str) -> list[Card]:
+        # Parked cards wait for an outcome after they close; asked ones only while open.
+        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
+        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
+        return [cards[number] for number in sorted(cards)]
+
+    def has_subagents(thread_key: str) -> bool:
+        return bool(pool.live(thread_key, ending=True))
+
+    notices = StopNotices(
+        squads, store, core.manager, router, pool, outcomes, open_cards
+    )
 
     def card_changed(key: str) -> None:
         seen(key, {"type": "squads"})
@@ -281,12 +293,6 @@ def build_squads(
         await core.cron.delete_waking(thread_key)
         await core.monitors.delete_waking(thread_key)
 
-    def open_cards(thread_key: str) -> list[Card]:
-        # Parked cards wait for an outcome after they close; asked ones only while open.
-        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
-        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
-        return [cards[number] for number in sorted(cards)]
-
     unread = core.manager.has_unread_mail
     finishing = Finishing(service, squads, router, open_cards, unread, tidy)
     register_finish_tool(core.registry, finishing)
@@ -296,7 +302,7 @@ def build_squads(
         router,
         core.manager,
         open_cards,
-        lambda key: bool(pool.live(key, ending=True)),
+        has_subagents,
     )
     quiet = (
         QuietNotices(
@@ -305,7 +311,7 @@ def build_squads(
             router,
             core.manager,
             open_cards,
-            lambda key: bool(pool.live(key, ending=True)),
+            has_subagents,
             config.squads_quiet_minutes * 60,
         )
         if config.squads_quiet_minutes

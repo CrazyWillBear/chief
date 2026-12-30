@@ -1,6 +1,7 @@
 """tell_on_stop: a session that asks to be told once when another next stops (#475)."""
 
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import cast
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
+from chief.approvals import Card
 from chief.peers.envelope import new_id
 from chief.peers.router import PeerRouter
 from chief.persistence.db import init_schema
@@ -108,6 +110,7 @@ def _notices(
         cast(PeerRouter, outbox),
         cast(SubagentPool, subagents),
         cast(CardOutcomes, outcomes),
+        cast(Callable[[str], Sequence[Card]], outcomes.waiting),
     )
 
 

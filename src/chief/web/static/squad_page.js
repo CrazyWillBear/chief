@@ -30,11 +30,12 @@ function openPage(name){
 /* empties every section and locks the controls, so nothing of the last squad can show
    on, or be saved to, the next one */
 function clearPage(){
-  for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-cards", "sp-paused"])
+  for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-direct", "sp-cards",
+    "sp-paused"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
-    el("sp-older"), spForm.proxy])
+    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), spForm.proxy])
     box.hidden = true;
   setSettings("", "", "");  /* before the reset, which goes back to these */
   Object.values(spForm).forEach((f) => f.reset());
@@ -119,6 +120,7 @@ function paintPage(view){
   paintWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
+  if (sectionChanged("direct", [view.direct, view.direct_older])) paintDirect(view);
   const names = view.members.map((m) => m.name);
   if (sectionChanged("posts", [view.posts, numbers, view.older, names]))
     paintPosts(view, numbers);
@@ -227,6 +229,25 @@ el("sp-tabs").onkeydown = (e) => {
   showTab(tab.dataset.tab); tab.focus();
 };
 
+/* the owner's direct log, oldest first; an empty log says so */
+function paintDirect(view){
+  setItems(el("sp-direct"), view.direct.map(directItem));
+  el("sp-direct-empty").hidden = view.direct.length > 0;
+  el("sp-direct-older").hidden = !view.direct_older;
+}
+
+/* one send the owner's log keeps: who sent it, when, who got each copy, and its text */
+function directItem(d){
+  const li = make("li", "post"), body = make("div", "md");
+  const addressed = [["to", d.to], ["cc", d.cc], ["bcc", d.bcc]]
+    .filter(([, threads]) => threads.length)
+    .map(([label, threads]) => `${label} ${threads.map(threadTitle).join(", ")}`);
+  li.append(make("p", "meta",
+    `${threadTitle(d.from)}, ${agoText(d.at)}, ${addressed.join("; ")}`), body);
+  setMarkdown(body, d.text);
+  return li;
+}
+
 function paintFinished(threads){
   const box = el("sp-finished"), [summary, list] = box.children;
   box.hidden = !threads.length;
@@ -269,7 +290,10 @@ el("sp-stop").onclick = () => {
   if (v) sendSquad(v.stopped ? "/squads/resume" : "/squads/stop", {squad: v.name});
 };
 offerNames(el("sp-post"));
-el("sp-older").onclick = () => { pagePosts += POST_STEP; refreshPage(); };
+/* reads POST_STEP more of the newest rows, for the posts and the direct log alike */
+function showOlder(){ pagePosts += POST_STEP; refreshPage(); }
+el("sp-older").onclick = showOlder;
+el("sp-direct-older").onclick = showOlder;
 spForm.post.onsubmit = (e) => {
   e.preventDefault();
   savePage(spForm.post, "/squads/post", {squad: state.page, text: el("sp-post").value});
