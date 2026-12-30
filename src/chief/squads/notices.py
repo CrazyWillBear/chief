@@ -160,11 +160,21 @@ class QuietNotices(Periodic):
         self._has_subagents = has_subagents
         self._quiet_seconds = quiet_seconds
         self._clock = clock
+        # Per member: the output last notified of, and the transcript last read
+        # with the newest message it had then.
+        self._told: dict[str, float] = {}
+        self._transcripts: dict[str, tuple[float | None, Activity]] = {}
 
     async def tick(self) -> None:
         """Check every member of every squad once."""
         now = self._clock()
-        for squad in await self._squads.all():
+        squads = await self._squads.all()
+        members = {member for squad in squads for member in squad.members}
+        self._told = {m: seen for m, seen in self._told.items() if m in members}
+        self._transcripts = {
+            m: read for m, read in self._transcripts.items() if m in members
+        }
+        for squad in squads:
             for member in squad.members:
                 await self._check(squad, member, now)
 
@@ -184,12 +194,21 @@ class QuietNotices(Periodic):
         # A turn still waiting for a free member slot has not begun.
         if session is not None and session.busy and not activity.running:
             return
-        heard = await self._store.heard_from(member, squad.leader)
-        if activity.worked is None or (heard is not None and heard >= activity.worked):
-            return
+        if activity.running:
+            # Its last output is the mark: one notice per quiet spell.
+            if self._told.get(member) == activity.seen:
+                return
+        else:
+            # Stopped: its leader has heard of the work since it began (our own
+            # notices count, as "<member> (...)" mail), so there is nothing new.
+            heard = await self._store.heard_from(member, squad.leader)
+            if activity.worked is None or (
+                heard is not None and heard >= activity.worked
+            ):
+                return
         cards = self._cards(member)
         # The leader was told of a call this member waits on; it knows.
-        if any(card.told_leader is not None for card in cards):
+        if any(card.told_leader == squad.leader for card in cards):
             return
         if activity.running:
             doing = (
@@ -211,16 +230,26 @@ class QuietNotices(Periodic):
             "(Automatic notice. Nothing more is sent until it acts again.)"
         )
         await send_notice(self._router, self._manager, squad, f"{member} (quiet)", body)
+        self._told[member] = activity.seen
 
     def _due(self, seen: float, now: float) -> bool:
         """Tell whether output last at ``seen`` leaves a member due a notice."""
         return self._quiet_seconds <= now - seen <= QUIET_CUTOFF_SECONDS
 
     async def _activity(self, member: str, session: Session | None) -> Activity:
-        """Read a member's activity from its live session, else its transcript."""
-        if session is None:
-            return await read_activity(self._store, member)
-        return await session.activity()
+        """Read a member's activity from its live session, else its transcript.
+
+        A transcript is read again only once it has grown since the last read.
+        """
+        if session is not None:
+            return await session.activity()
+        newest = await self._store.last_message_at(member)
+        known = self._transcripts.get(member)
+        if known is not None and known[0] == newest:
+            return known[1]
+        activity = await read_activity(self._store, member)
+        self._transcripts[member] = (newest, activity)
+        return activity
 
 
 async def send_notice(

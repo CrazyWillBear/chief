@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import OWNER, SYSTEM, Message
-from chief.agent.activity import Activity
+from chief.agent.activity import Activity, read_activity
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
 from chief.peers.envelope import PeerMessage, mail_row, new_id
@@ -203,14 +203,18 @@ async def test_a_member_still_producing_output_gets_no_notice(scene: Scene) -> N
     assert scene.outbox.sent == []
 
 
-async def test_a_leader_told_since_the_last_output_gets_no_notice(
+async def test_a_member_that_told_its_leader_and_then_hangs_gets_one_notice(
     scene: Scene,
 ) -> None:
+    # "Starting now" is its last output; the leader hearing it is not a report.
     scene.session.running = True
     scene.session.seen = scene.session.worked = scene.now - 11 * MIN
-    await scene.mail(A, LEAD, scene.now - 5 * MIN)
+    await scene.mail(A, LEAD, scene.now - 11 * MIN)
     await scene.tick()
-    assert scene.outbox.sent == []
+    [sent] = scene.outbox.sent
+    assert "has been quiet for 11 minutes: waiting on the model." in sent.text
+    await scene.tick()
+    assert len(scene.outbox.sent) == 1
 
 
 async def test_a_member_that_acts_again_and_goes_quiet_is_reported_again(
@@ -222,6 +226,19 @@ async def test_a_member_that_acts_again_and_goes_quiet_is_reported_again(
     await scene.tick()
     # It output and worked again after the notice.
     scene.session.seen = scene.session.worked = scene.now + 1 * MIN
+    await scene.tick(after=12 * MIN)
+    assert len(scene.outbox.sent) == 2
+
+
+async def test_a_member_that_streams_output_after_a_notice_is_reported_again(
+    scene: Scene,
+) -> None:
+    scene.session.running = True
+    scene.session.current_tool = "shell"
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    # Output without a tool moves its last output, not its work: quiet again.
+    scene.session.seen = scene.now + 1 * MIN
     await scene.tick(after=12 * MIN)
     assert len(scene.outbox.sent) == 2
 
@@ -309,6 +326,20 @@ async def test_an_approval_the_leader_was_told_of_is_not_repeated(
     scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     assert scene.outbox.sent == []
+
+
+async def test_a_card_told_of_an_earlier_leader_does_not_silence_the_new_one(
+    scene: Scene,
+) -> None:
+    card = _card(A, 1)
+    card.told_leader = "web:old-lead"
+    scene.cards.append(card)
+    scene.session.running = True
+    scene.session.current_tool = "shell"
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    [sent] = scene.outbox.sent
+    assert "running shell; waiting for approval #1." in sent.text
 
 
 async def test_an_approval_the_leader_was_not_told_of_is_named(scene: Scene) -> None:
@@ -480,3 +511,33 @@ async def test_after_a_restart_a_quiet_tool_call_is_reported_from_the_transcript
     await restarted.store.append(A, [_mail_opener(LEAD), _calls("shell"), TOOL_RESULT])
     await restarted.tick(after=11 * MIN)
     assert len(restarted.outbox.sent) == 1
+
+
+async def test_a_transcript_is_read_again_only_when_it_has_grown(
+    restarted: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[str] = []
+
+    async def counting(store: MessageStore, thread: str) -> Activity:
+        reads.append(thread)
+        return await read_activity(store, thread)
+
+    monkeypatch.setattr("chief.squads.notices.read_activity", counting)
+    await restarted.store.append(A, [_mail_opener(LEAD), _calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=11 * MIN)
+    await restarted.tick(after=12 * MIN)
+    assert reads == [A]
+    await restarted.store.append(A, [_calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=13 * MIN)
+    assert reads == [A, A]
+
+
+async def test_a_member_that_left_its_squad_is_dropped_from_the_quiet_check(
+    restarted: Scene, squad_store: SquadStore
+) -> None:
+    await restarted.store.append(A, [_mail_opener(LEAD), _calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=11 * MIN)
+    await squad_store.remove(A)
+    await restarted.tick(after=12 * MIN)
+    assert A not in restarted.notices._transcripts
+    assert A not in restarted.notices._told
