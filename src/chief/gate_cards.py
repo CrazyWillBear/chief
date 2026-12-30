@@ -187,6 +187,7 @@ class CardFlow:
             call,
             saves=saved,
             no_scope=saved is None,
+            unnamed_copy=saved is None and self.policy.copy_unnamed(call),
             reason=carded.reason,
             subagent=subagent,
         )

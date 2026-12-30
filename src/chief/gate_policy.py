@@ -122,6 +122,23 @@ class GatePolicy:
         )
         return f"{call.name}({pairs})"
 
+    def copy_unnamed(self, call: ToolCall) -> bool:
+        """Say whether a scoped send's rule would leave out a copy the send has.
+
+        Args:
+            call: The call.
+
+        Returns:
+            True for a send under an argument scope that does not name every
+            recipient it goes to; such a rule saves nothing.
+        """
+        entry = self.always_scope.get(call.name)
+        return (
+            entry is not None
+            and not entry.hook
+            and not _names_every_recipient(call, entry)
+        )
+
     def saved_rule(self, call: ToolCall, scope: str | None) -> str | None:
         """Find the scoped rule that already allows a call.
 

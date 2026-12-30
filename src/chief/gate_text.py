@@ -31,6 +31,10 @@ DENIED_SUFFIX = " — denied by the gate"
 
 ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
 NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
+UNNAMED_COPY_NOTE = (
+    '"always" counts as once: the rule it saves names only "to", '
+    "and this send has a copy"
+)
 # The web card has no Always button for these, so it says only what it can do.
 ONCE_WEB_NOTE = "This can only be allowed once at a time."
 # On a card that can save a rule, the phone (which shows only the text) is told
@@ -164,6 +168,7 @@ def card_question(
     once_only: bool = False,
     saves: str | None = None,
     no_scope: bool = False,
+    unnamed_copy: bool = False,
     reason: str = "",
     subagent: bool = False,
 ) -> CallQuestion:
@@ -176,6 +181,8 @@ def card_question(
         saves: The rule "always" records; shown when narrower than the tool.
         no_scope: Whether the call is scoped by a hook that gave no value, so
             "always" records nothing.
+        unnamed_copy: Whether a send's scoped rule would leave out its copies,
+            so "always" records nothing.
         reason: Why a hook asked for the card, if it said.
         subagent: Whether a subagent of this chat made the call.
 
@@ -186,7 +193,9 @@ def card_question(
     where = SUBAGENT_WHERE if subagent else ""
     note = ""
     if once_only or no_scope:
-        reason_text = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
+        reason_text = ONCE_ONLY_NOTE
+        if not once_only:
+            reason_text = UNNAMED_COPY_NOTE if unnamed_copy else NO_SCOPE_NOTE
         answers = f"{numbered_answers(card_id, (YES, NO))} ({reason_text})"
         note = ONCE_WEB_NOTE
     else:

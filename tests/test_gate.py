@@ -51,6 +51,7 @@ from chief.gate_surface import approval_asker, approval_parker, channel_announce
 from chief.gate_text import (
     NO_SCOPE_NOTE,
     ONCE_ONLY_NOTE,
+    UNNAMED_COPY_NOTE,
     announce_text,
     card_denied,
     card_question,
@@ -1807,6 +1808,8 @@ async def test_always_on_a_send_with_a_copy_saves_no_rule(tmp_path: Path) -> Non
     assert box.promoted == []
     await box.gate.dispatch(_call("send_msg", to="web:a", bcc=["web:b"]))
     assert len(box.questions) == 2 and box.ran == ["send_msg"]
+    assert UNNAMED_COPY_NOTE in box.questions[0]
+    assert NO_SCOPE_NOTE not in box.questions[0]
 
 
 async def test_a_hook_scoped_rule_follows_the_hooks_value(tmp_path: Path) -> None:
