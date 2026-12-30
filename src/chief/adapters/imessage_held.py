@@ -1,4 +1,4 @@
-"""Texts chief sent while its desktop was closed, kept until Messages can send them."""
+"""Owner texts chief sent while its desktop was closed, kept until Messages can send."""
 
 import json
 import logging
