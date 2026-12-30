@@ -192,7 +192,7 @@ class Harness:
         self.jxa_result = "sent"
         self.stores_notices: list[bool] = []  # what the next ones say; then yes
         self.marks: list[tuple[str, float]] = []  # each read mark the adapter sent
-        self.mark_fails = False  # a mark that raises: the poll logs it, texts still flow
+        self.mark_fails = False  # a mark that raises: texts must still flow
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -1632,7 +1632,9 @@ async def test_only_the_owners_one_to_one_text_marks_their_chat(tmp_path: Path) 
     assert harness.marks == []
 
 
-async def test_a_failed_read_mark_still_delivers_the_owners_text(tmp_path: Path) -> None:
+async def test_a_failed_read_mark_still_delivers_the_owners_text(
+    tmp_path: Path,
+) -> None:
     harness = Harness(tmp_path)
     harness.mark_fails = True
     adapter = await _primed(harness)
