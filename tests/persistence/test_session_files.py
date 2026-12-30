@@ -8,7 +8,7 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 import pytest
@@ -873,6 +873,19 @@ def test_set_tool_writes_an_extra_on_top_of_a_list(tmp_path: Path) -> None:
     assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
     files.set_tool("cli:t", "shell", "off")
     assert files.tools("cli:t") == {"set": "texting", "off": {"shell": OWNER_HOLDER}}
+
+
+@pytest.mark.parametrize("first", ["on", "off", None])
+def test_set_tool_ask_keeps_a_tool_on_top_of_a_list(
+    tmp_path: Path, first: Literal["on", "off"] | None
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    if first is not None:
+        files.set_tool("cli:t", "shell", first)
+    files.set_tool("cli:t", "shell", "ask")
+    assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
+    assert files.rules("cli:t", "ask") == ("shell",)
 
 
 def test_a_tools_set_must_name_a_list(tmp_path: Path) -> None:

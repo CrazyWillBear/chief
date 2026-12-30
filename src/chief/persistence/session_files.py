@@ -460,8 +460,8 @@ class SessionFiles:
             thread_key: The chat.
             tool: The tool's name.
             state: ``"on"``, ``"ask"`` or ``"off"``.
-            extra: Whether "on" adds the tool on top of a list even when the chat
-                names none, as a chat with other people's default list needs.
+            extra: Whether "on" and "ask" add the tool on top of a list even when
+                the chat names none, as a chat with other people's default list needs.
 
         Raises:
             OSError: The chat's ``tools`` or ``ask`` value is bad, or the write
@@ -489,7 +489,7 @@ class SessionFiles:
             extras = (
                 [name for name in on if name != tool] if isinstance(on, list) else []
             )
-            if state == "on":
+            if state != "off":
                 extras.append(tool)
             if extras:
                 block["on"] = extras

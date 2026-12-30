@@ -187,6 +187,22 @@ async def test_a_chat_with_a_tool_list_shows_the_rest_off_until_the_owner_adds_t
     assert _states(await _panel(panel))["shell"] == "on"
 
 
+@pytest.mark.parametrize("before", [[], ["on"]], ids=["unlisted", "on"])
+async def test_ask_offers_a_tool_the_chats_list_lacks(
+    engine: AsyncEngine, tmp_path: Path, before: list[str]
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    for state in [*before, "ask"]:
+        body = {"thread": STRANGER, "tool": "shell", "state": state}
+        assert (await parts[0].post("/settings/tool", json=body)).status_code == 200
+
+    assert _states((await _get(parts, STRANGER)).json())["shell"] == "ask"
+
+
 async def test_the_tool_list_select_offers_everything_then_the_named_lists(
     panel: WebParts,
 ) -> None:
