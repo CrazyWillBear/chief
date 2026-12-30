@@ -75,6 +75,12 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
 9. That worker calls `dispatcher.handle(m, fire_restart=False)`, then
    `restart.fire_if_requested()` *after* the turn — safe, because the cursor is
    already durable.
+10. At the end of each poll, `_check_read()` reads chief's own `chat.db` for each owner
+    handle: `read_up_to` (`imessage_store.py`) finds the newest of the last
+    `READ_SCAN_LIMIT` sends to the owner's one-to-one chat that carry a `date_read`
+    stamp, and `mark_chat_read` moves the owner's read mark to that send's time
+    (see [Read marks](SUBSYSTEMS.md#read-marks)). It runs after the rows are queued,
+    so a failure here never holds a message back.
 
 Chief has its own Apple ID, so its chat with the owner is an ordinary
 conversation: the owner's texts are inbound rows from an `owner_handles` handle,
