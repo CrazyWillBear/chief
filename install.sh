@@ -195,9 +195,10 @@ first_login() {
 # Chief runs inside its own desktop, so its web UI answering proves that desktop is
 # open, and not a view of yours.
 await_desktop() {
-  as_chief await-health --timeout 300 && return
-  miss "chief's desktop isn't open yet, still waiting"
-  echo "  If the window shows your own desktop, close it. To open it again:"
+  local answer
+  answer=$(as_chief await-health --timeout 300) && { echo "$answer"; return; }
+  echo "  Still waiting for chief's desktop. If macOS is asking its setup questions there,"
+  echo "  go on with them. If the window shows your own desktop, or is gone, open it again:"
   echo "    launchctl kickstart gui/$(id -u)/com.chief.window"
   as_chief await-health --timeout 3300
 }
