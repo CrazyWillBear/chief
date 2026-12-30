@@ -177,6 +177,7 @@ class SessionManager:
                 compactor=self._compactor,
                 restart_gate=self._restart_gate,
                 origin_channel=origin,
+                owner_only=self._audience(origin or channel, thread_key),
                 soul_reader=self._soul_reader,
                 instructions_reader=self._instructions_reader,
                 skills_reader=self._skills_reader,

@@ -257,6 +257,7 @@ async def test_a_saved_hook_message_is_compacted_like_any_turn(
         history=[],
         turn_semaphore=asyncio.Semaphore(1),
         hooks=hooks,
+        owner_only=True,
         compactor=Compactor(
             provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
         ),

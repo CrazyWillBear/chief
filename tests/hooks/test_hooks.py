@@ -3,6 +3,8 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from chief.hooks import (
     Veto,
     assemble_system,
     render_block,
+    run_context_hooks,
     run_post_tool,
 )
 from chief.hooks.context import NO_SQUADS, SquadFacts, SquadSeat, TurnResult
@@ -37,6 +40,7 @@ from chief.hooks.runner import (
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary, validate
+from chief.policy import Audience, owner_audience
 from chief.provider.anthropic_wire import to_anthropic_request
 from chief.provider.base import SECTION_TAGS, ToolCall, for_model
 from chief.screen import SCREEN_WITHHELD
@@ -55,6 +59,7 @@ def make_manager(
     hooks: HookRegistry | None = None,
     tools: ToolRegistry | None = None,
     skills_reader: Callable[[], str] | None = None,
+    audience: Audience | None = None,
 ) -> SessionManager:
     return SessionManager(
         provider=provider,
@@ -68,6 +73,7 @@ def make_manager(
         skills_reader=skills_reader or (lambda: ""),
         hooks=hooks,
         hooks_timeout_seconds=0.05,
+        audience=audience,
     )
 
 
@@ -812,6 +818,59 @@ async def test_a_pre_turn_hook_is_told_who_said_what(store: MessageStore) -> Non
     for sender, text in (("owner", "hi"), ("system", "wake")):
         await dispatcher.handle(Message("cli", sender, "cli:t", text))
     assert seen == [("owner", "hi"), ("system", "wake")]
+
+
+@pytest.mark.parametrize(
+    ("thread", "ran"),
+    [("+15550009999", ["pre", "start"]), ("+15551234567", [])],
+    ids=["owner", "others"],
+)
+async def test_context_hooks_run_only_in_the_owners_own_chat(
+    store: MessageStore, thread: str, ran: list[str]
+) -> None:
+    hooks = HookRegistry()
+    called: list[str] = []
+
+    async def pre(_turn: TurnContext) -> str:
+        called.append("pre")
+        return "PRIVATE"
+
+    async def start(_turn: TurnContext) -> str:
+        called.append("start")
+        return "PRIVATE"
+
+    hooks.register_pre_turn("pkg", pre)
+    hooks.register_session_start("pkg", start)
+    # The second reply is for the owner thread's reminder to text them.
+    provider = FakeProvider([text_turn("ok"), text_turn("ok")])
+    manager = make_manager(
+        provider,
+        store,
+        hooks,
+        skills_reader=lambda: "- a: b",
+        audience=partial(owner_audience, owner_handles=("+15550009999",)),
+    )
+    session = await manager.get_or_create(thread, "imessage")
+    # The owner typing there changes nothing: the others read the answer.
+    await session.run_turn("hi", noop_delta, sender="owner")
+
+    assert sorted(called) == ran
+    assert ("PRIVATE" in str(provider.calls[0])) is bool(ran)
+    assert ("PRIVATE" in str(await store.load(thread))) is bool(ran)
+    assert "- a: b" in provider.calls[0][0]["content"]
+
+
+async def test_a_turn_not_said_to_be_the_owners_gets_no_context_hook() -> None:
+    async def context(_turn: TurnContext) -> str:
+        return "PRIVATE"
+
+    async def run(turn: TurnContext) -> list[tuple[str, str]]:
+        logger = logging.getLogger("test")
+        return await run_context_hooks([("pkg", context)], turn, 5.0, logger)
+
+    unset = TurnContext("hi", [], "owner", "cli:t", "cli")
+    assert await run(unset) == []
+    assert await run(replace(unset, owner_only=True)) == [("pkg", "PRIVATE")]
 
 
 # --- Step 4: manifest field + boot loader ---------------------------------

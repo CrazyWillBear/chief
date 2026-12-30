@@ -30,7 +30,8 @@ async def run_context_hooks(
     """Run each context hook under a timeout, collecting non-empty text.
 
     A hook that raises or exceeds the timeout is logged and dropped; the other
-    contributions are unaffected. Used for both pre_turn and session_start.
+    contributions are unaffected. Used for both pre_turn and session_start. No
+    hook runs in a chat that is not the owner's alone (``turn.owner_only``).
 
     Args:
         entries: The ``(package, hook)`` pairs to run.
@@ -41,6 +42,18 @@ async def run_context_hooks(
     Returns:
         ``(package, text)`` for each hook that returned text.
     """
+    if not turn.owner_only:
+        return []
+    return await _collect(entries, turn, timeout, logger)
+
+
+async def _collect(
+    entries: list[ContextEntry],
+    turn: TurnContext,
+    timeout: float,
+    logger: logging.Logger,
+) -> list[tuple[str, str]]:
+    """Run each entry under the timeout, dropping one that fails."""
     contributions: list[tuple[str, str]] = []
     for name, fn in entries:
         try:
@@ -198,7 +211,8 @@ async def assemble_system(
     )
     for tag, intro, reader in sections:
         # A raising reader is dropped by the runner, so it can't crash the turn.
-        found = await run_context_hooks([(tag, _sync(reader))], turn, timeout, logger)
+        # Core's own sections, not hooks: every chat gets them.
+        found = await _collect([(tag, _sync(reader))], turn, timeout, logger)
         body = found[0][1].strip() if found else ""
         if body:
             system += f"\n\n{render_section(tag, intro, body)}"

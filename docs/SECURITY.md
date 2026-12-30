@@ -616,6 +616,9 @@ The file tools are held to the chat's own folder, and refuse a symlinked folder 
 which is why its row warns. Someone else's message is logged and published, never
 dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
 
+No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
+(the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
+
 ## Strangers — `strangers.py`
 
 The stranger policy is binary and lives in the dispatcher: sender is not

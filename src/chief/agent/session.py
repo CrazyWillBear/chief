@@ -134,6 +134,7 @@ class Session:
         compactor: Compactor | None = None,
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
+        owner_only: bool = False,
         soul_reader: Callable[[], str] | None = None,
         instructions_reader: Callable[[], str] | None = None,
         skills_reader: Callable[[], str] | None = None,
@@ -177,6 +178,8 @@ class Session:
             compactor: Compacts long transcripts, if any.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from.
+            owner_only: Whether nobody but the owner reads the thread; without it
+                no context hook runs.
             soul_reader: Returns the soul text, read fresh each turn. Defaults
                 to ``data/memory/Soul.md``.
             instructions_reader: Returns the instructions text, read fresh each
@@ -254,6 +257,7 @@ class Session:
         self._compactor = compactor
         self._gate: RestartGate = restart_gate or NullGate()
         self._origin_channel = origin_channel
+        self._owner_only = owner_only
         self._read_soul = soul_reader or partial(read_owner_file, SOUL_PATH)
         self._read_instructions = instructions_reader or partial(
             read_owner_file, INSTRUCTIONS_PATH
@@ -850,6 +854,7 @@ class Session:
             thread_key=self.thread_key,
             channel=self._origin_channel,
             is_group=is_group,
+            owner_only=self._owner_only,
         )
 
     async def _assemble_system(self, turn: TurnContext) -> str:
