@@ -17,6 +17,7 @@ config itself, which the self-edit skill otherwise teaches it to do.
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 
 from chief.card_frame import CallQuestion
 from chief.provider.base import ToolCall
@@ -95,6 +96,23 @@ def call_text(call: ToolCall, limit: int = ANNOUNCE_ARG_LIMIT) -> str:
     if len(arguments) > limit:
         arguments = arguments[:limit] + "…"
     return f"{call.name} {arguments}"
+
+
+def leader_call_text(call: ToolCall, limit: int = ANNOUNCE_ARG_LIMIT) -> str:
+    """Name a call for a member's leader: its blind copies are counted, not named.
+
+    Args:
+        call: The tool call.
+        limit: How many characters of arguments to show.
+
+    Returns:
+        :func:`call_text`, with the ``bcc`` names left out and "and blind copies"
+        after them when there are any.
+    """
+    if not call.arguments.get("bcc"):
+        return call_text(call, limit)
+    shown = {name: value for name, value in call.arguments.items() if name != "bcc"}
+    return f"{call_text(replace(call, arguments=shown), limit)} and blind copies"
 
 
 def pending_text(card_id: int, reason: str = "") -> str:
