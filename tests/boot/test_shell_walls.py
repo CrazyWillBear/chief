@@ -15,6 +15,7 @@ from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
+from chief.handover import STATE
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
@@ -264,3 +265,9 @@ def test_prepare_hidden_makes_the_decision_records_folder_private(
     assert stat.S_IMODE(records.stat().st_mode) == 0o700
     assert prepare_hidden(tmp_path / "new") == (tmp_path / "new" / DECISIONS_DIR,)
     assert (tmp_path / "new" / DECISIONS_DIR).is_dir()
+
+
+def test_the_handover_files_are_walled_wherever_the_database_is(tmp_path: Path) -> None:
+    config = Config(db_path=Path("elsewhere/chief.db"))
+    paths = prepare_read_only(config, tmp_path)
+    assert {tmp_path / "elsewhere/state", tmp_path / STATE} <= set(paths)

@@ -12,9 +12,10 @@ from uuid import uuid4
 
 import pytest
 
-from chief.adapters import imessage, imessage_store
+from chief.adapters import imessage, imessage_held, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
-from chief.adapters.imessage import IMessageAdapter
+from chief.adapters.imessage import PROBLEM, IMessageAdapter
+from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
@@ -152,6 +153,14 @@ class FakeStore:
                 )
 
 
+async def _tell_nobody(text: str) -> None:
+    raise AssertionError(text)
+
+
+async def _give_up_none(held: HeldText) -> None:
+    raise AssertionError(held)
+
+
 class Harness:
     def __init__(self, tmp_path: Path) -> None:
         self.store = FakeStore(tmp_path / "chat.db")
@@ -169,6 +178,9 @@ class Harness:
         # The owner's own chat.db, polled alongside chief's.
         self.owner_store: FakeStore | None = None
         self.self_handles: tuple[str, ...] = ()
+        self.closed = False
+        self.owner_handles: tuple[str, ...] = (OWNER,)
+        self.told: list[str] = []  # not over iMessage
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -180,18 +192,164 @@ class Harness:
             self.jxa_calls.append((script, argv))
             return "sent"
 
+        async def tell_owner(text: str) -> None:
+            self.told.append(text)
+
         return IMessageAdapter(
             on_message,
             db_path=self.store.path,
             cursor_path=self.cursor_path,
-            owner_handles=(OWNER,),
+            owner_handles=self.owner_handles,
             run_jxa=run_jxa,
             restart=self.restart,
             resolve_approval=self.resolve_approval,
             inject=self.inject,
             owner_db_path=(None if self.owner_store is None else self.owner_store.path),
             self_handles=self.self_handles,
+            closed=self.closed,
+            state=self.cursor_path.parent / "state",
+            tell_owner=tell_owner,
         )
+
+
+async def test_with_the_desktop_closed_texts_wait_both_ways(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    first = harness.adapter()
+    await first.start()
+    await first.stop()
+    harness.closed = True
+    closed = harness.adapter()
+    await closed.start()
+    harness.store.add_message(OWNER, "are you there?")
+    await closed.send(OWNER, "good morning")
+    await closed.send(OWNER, "the backup failed")
+    await closed.stop()
+    assert (harness.delivered, harness.jxa_calls) == ([], [])
+    harness.closed = False
+    adapter = harness.adapter()
+    await adapter.start()
+    for _ in range(250):
+        if harness.delivered and len(harness.jxa_calls) == 2:
+            break
+        await asyncio.sleep(0.02)
+    await adapter.stop()
+    assert [m.text for m in harness.delivered] == ["are you there?"]
+    # Each says when chief wrote it: a reminder may come hours late.
+    sent = [argv[1].split("] ") for _, argv in harness.jxa_calls]
+    assert [text for _, text in sent] == ["good morning", "the backup failed"]
+    assert all(when.startswith("[") for when, _ in sent)
+    again = harness.adapter()
+    await again.start()
+    await asyncio.sleep(0.05)
+    await again.stop()
+    assert len(harness.jxa_calls) == 2
+
+
+async def test_a_damaged_file_does_not_stop_later_texts(tmp_path: Path) -> None:
+    (tmp_path / "held.json").write_text("")  # as a power cut can leave it
+    held = HeldTexts(tmp_path / "held.json")
+    held.add(OWNER, "later")
+    sent: list[str] = []
+
+    async def send(thread: str, text: str) -> None:
+        sent.append(text)
+
+    await held.send_all(send, _give_up_none)
+    assert len(sent) == 1
+    assert (tmp_path / "held.unreadable").exists()
+
+
+async def test_unreadable_messages_turn_only_imessage_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Mac update can take Full Disk Access away: the web page and the browser
+    must stay. Losing the whole channel is said, never a silent no-op."""
+    monkeypatch.setattr(imessage, "_RETRY_SECONDS", 0.02)
+    harness = Harness(tmp_path)
+    away = harness.store.path.rename(tmp_path / "away.db")
+    adapter = harness.adapter()
+    await adapter.start()
+    problem = tmp_path / "state" / PROBLEM
+    assert "unable to open database file" in problem.read_text()
+    away.rename(harness.store.path)
+    for _ in range(250):
+        if not problem.exists():
+            break
+        await asyncio.sleep(0.02)
+    harness.store.add_message(OWNER, "back again")
+    await adapter.poll_once()
+    await adapter.drain()
+    await adapter.stop()
+    assert [m.text for m in harness.delivered] == ["back again"]
+
+
+async def test_a_held_text_that_fails_holds_up_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "held.json"
+    for text in ("one", "bad", "two"):
+        HeldTexts(path).add(OWNER, text)
+    sent: list[str] = []
+    lost: list[HeldText] = []
+
+    async def send(thread: str, text: str) -> None:
+        if text.endswith("bad"):
+            raise RuntimeError("Messages says no")
+        sent.append(text.split("] ")[1])
+
+    async def give_up(held: HeldText) -> None:
+        lost.append(held)
+
+    for _ in range(2):
+        assert not await HeldTexts(path).send_all(send, give_up)
+        assert (sent, lost) == (["one", "two"], [])
+    monkeypatch.setattr(imessage_held, "GIVE_UP_SECONDS", 0.0)
+    assert await HeldTexts(path).send_all(send, give_up)
+    assert [held.text.split("] ")[1] for held in lost] == ["bad"]
+    assert await HeldTexts(path).send_all(send, _give_up_none)
+
+
+async def test_the_owner_hears_elsewhere_of_a_text_that_never_went_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imessage_held, "GIVE_UP_SECONDS", 0.0)
+    harness = Harness(tmp_path)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "the backup failed")
+    harness.closed = False
+    adapter = harness.adapter()
+
+    async def refuse(thread: str, text: str) -> None:
+        raise RuntimeError("not signed in")
+
+    monkeypatch.setattr(adapter, "send", refuse)
+    await adapter.start()
+    for _ in range(250):
+        if harness.told:
+            break
+        await asyncio.sleep(0.02)
+    await adapter.stop()
+    assert len(harness.told) == 1 and "the backup failed" in harness.told[0]
+
+
+async def test_a_held_text_goes_only_to_who_is_the_owner_now(tmp_path: Path) -> None:
+    """The handle may have been removed while the desktop was closed."""
+    harness = Harness(tmp_path)
+    harness.closed = True
+    closed = harness.adapter()
+    await closed.send(OWNER, "private")
+    await closed.send("+15550002222", "for the new phone")
+    harness.closed = False
+    harness.owner_handles = ("+15550002222",)
+    adapter = harness.adapter()
+    await adapter.start()
+    for _ in range(250):
+        if harness.jxa_calls:
+            break
+        await asyncio.sleep(0.02)
+    await adapter.stop()
+    assert [argv[0] for _, argv in harness.jxa_calls] == ["+15550002222"]
+    assert harness.told == []
 
 
 async def test_first_boot_starts_at_head_no_replay(tmp_path: Path) -> None:
@@ -722,6 +880,8 @@ async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
         db_path=texts.path,
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
+        state=tmp_path / "state",
+        tell_owner=_tell_nobody,
         inject=dispatcher.try_inject,
         track=dispatcher.track,
     )
@@ -1157,17 +1317,6 @@ async def test_an_unreadable_owner_store_costs_that_store_not_the_daemon(
     await adapter.poll_once()
     await adapter.drain()
     assert [m.text for m in harness.delivered] == ["hi chief"]
-
-
-async def test_chiefs_own_unreadable_store_still_fails_loudly(
-    tmp_path: Path,
-) -> None:
-    """Degrading is only right for the store chief merely reaches into. Losing
-    its own is the whole channel, and must not boot to a silent no-op."""
-    harness = Harness(tmp_path)
-    harness.store.path.write_bytes(b"not a database at all")
-    with pytest.raises(sqlite3.DatabaseError):
-        await harness.adapter().start()
 
 
 async def test_one_store_when_no_owner_store_is_configured(tmp_path: Path) -> None:

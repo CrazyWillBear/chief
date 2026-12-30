@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from chief.config import load_config
+from chief.handover import DESKTOP, running_job
 from chief.home import chief_home, code_dir, instance_id
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
 from chief.install.account_setup import StepRunner, default_step_runner, run_steps
@@ -67,6 +68,24 @@ def wait_for_health(url: str, *, timeout: float, interval: float = 0.25) -> bool
             pass
         time.sleep(max(0.0, min(interval, deadline - time.monotonic())))
     return False
+
+
+def wait_for_desktop(*, timeout: float, interval: float = 1.0) -> bool:
+    """Wait until chief has moved into its own desktop.
+
+    Args:
+        timeout: Seconds to keep trying.
+        interval: Seconds between looks.
+
+    Returns:
+        Whether it runs there.
+    """
+    deadline = time.monotonic() + timeout
+    while running_job(chief_home()) != DESKTOP:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(interval)
+    return True
 
 
 def uninstall(

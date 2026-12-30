@@ -212,7 +212,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   (ask, show, run), `identity.py` (which account is chief's, and the boot refusal),
   `session.py` (a Mac's desktop login), `window.py` (the window to that desktop at the
   owner's login), `browser.py` (Chrome and its virtual screen),
-  `service.py` + `units.py` (systemd, launchd), `command.sh` (the `chief`
+  `service.py` + `units.py` (systemd, launchd), `src/chief/handover.py` +
+  `src/chief/restart/give_way.py` (how a Mac's two jobs take turns), `command.sh` (the `chief`
   command, root's) + `launcher.sh` (what it runs as chief), `old_install.py` (what a
   chief that ran as the owner left), `posture.py` (the boot check, surfaced by `chief status` and
   `web/status_routes.py`).

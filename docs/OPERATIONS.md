@@ -137,10 +137,19 @@ its own Messages history. Delete `~/.chief` and `~chief/.chief.new` once you are
 ### Chief's desktop, on a Mac
 
 iMessage and a visible browser need a **real desktop session**, and nothing can open
-one for another account from a script. A chief that uses neither runs as a
-system-level service and starts at once, with no login. Otherwise all of chief runs
-inside its own desktop, and is off until that is open: no texts, no schedules, no web
-page.
+one for another account from a script. So chief starts with the Mac, with no login, and
+does everything but those two: the web page, schedules, monitors, other tools. Once its
+desktop opens, chief moves there within seconds, and iMessage and the browser work.
+
+Until then:
+
+- a call to the browser fails with "Chief can't use a browser or iMessage until chief's
+  desktop is logged in, at the Mac or over VNC", and `chief status` and the web sidebar
+  say the same;
+- texts people send to chief are read when its desktop opens;
+- texts chief sends are kept (`data/state/imessage_held.json`) and go out then, each
+  with the time chief wrote it. One to a handle that is no longer yours is dropped. One
+  that keeps failing is tried for a day, and then shown in the web chat instead.
 
 **After a restart**, a power cut or a macOS update:
 
@@ -149,12 +158,12 @@ page.
 2. Choose **Log in as yourself: "chief"**, not "Ask for permission", and click Connect.
    macOS asks this every time.
 3. Close the window. Chief, iMessage and the browser keep working in the background.
-   Don't log out in it: that ends chief.
+   Don't log out in it: chief then goes on without those two.
 
 **The first time**, the installer opens that window. Type chief's login password there
 and tick "Remember password", so your own keychain keeps it. Then skip the setup
 questions macOS asks a new account, sign in to Messages with chief's Apple ID, and
-allow what macOS asks about. Chief starts, and the installer opens the web UI. Give
+allow what macOS asks about. Chief moves there, and the installer opens the web UI. Give
 `/bin/bash` Full Disk Access (iMessage needs it) from **your own** desktop: it counts
 for every account, and your admin password then never goes into chief's desktop.
 
@@ -174,7 +183,7 @@ says so. To open the window yourself:
 #### Automatic login instead
 
 For a Mac nobody logs in to, answer yes when the installer asks whether macOS should log
-chief in by itself. Chief then comes back alone after a restart, and:
+chief in by itself. iMessage and the browser then come back alone after a restart, and:
 
 - Its desktop is on the Mac's **own screen**, open to whoever sits there. Switch to your
   own account: chief keeps working behind it. Lock Screen does nothing on a desktop in
@@ -202,11 +211,11 @@ stays on, and so does a right to unlock the disk while chief's account exists.
 
 ### The boot check
 
-A Mac chief that needs its desktop goes quiet without it, and an OS update can turn
+A Mac chief has no iMessage and no browser without its desktop, and an OS update can turn
 automatic login off without a word. So the state is reported rather than inferred from
-chief going quiet. `read_posture()` (`install/posture.py`) probes the encryption
+missing texts. `read_posture()` (`install/posture.py`) probes the encryption
 setting, the automatic-login setting and whether a GUI domain exists for the uid. A
-closed desktop is a problem; missing automatic login is one only if the owner asked for
+closed desktop is a problem, and so is an open one chief isn't in, or Messages it can't read; missing automatic login is one only if the owner asked for
 it, which the account record keeps (`auto_login=yes`). It surfaces in exactly two places, both required and neither a push
 channel: `chief status`, and the web sidebar (polling `/posture` every 10s,
 red when not `ok`).
@@ -313,10 +322,11 @@ restore.
 
 Chief's service is `chief.service` on Linux, a **system-level** systemd unit
 (`/etc/systemd/system`) that runs as chief. On a Mac it is the launchd job
-`com.chief.daemon`: system-level too (`/Library/LaunchDaemons`), unless chief uses
-iMessage or a browser. Then it is an agent in chief's own login
-(`~/Library/LaunchAgents` in its home) and starts when chief's desktop does.
-Running the installer again with other answers moves it. Each runs in the instance
+`com.chief.daemon`, system-level too (`/Library/LaunchDaemons`). If chief uses iMessage
+or a browser, a second job with the same name is in chief's own login
+(`~/Library/LaunchAgents` in its home) and starts when chief's desktop does ("Two jobs,
+one chief" below). Running the installer again with other answers adds or removes it.
+Each runs in the instance
 dir and sets `CHIEF_HOME` to it, and an explicit `PATH` so chief can reach `uv`;
 the launchd job names `data/chief.log` there in `CHIEF_LOG`, which the launcher opens
 as chief, and the systemd one logs to `journalctl -u chief`. Only root may start or
@@ -333,6 +343,34 @@ open database file`.
 
 launchd uses `KeepAlive={"SuccessfulExit": False}` — restart on crash, but let
 `chief stop` actually stop it.
+
+### Two jobs, one chief
+
+`CHIEF_JOB` in each job's plist says which one it is: `boot` or `desktop`
+(`chief/handover.py`). Whichever holds the lock `data/chief.lock` runs chief, and the
+file names it. The other one waits as a small idle process, and logs a line every
+minute once that wait should have ended.
+
+- **The desktop opens:** its job starts, waits for the lock and says so
+  (`data/state/desktop_waiting`). The running chief looks for that every 2 seconds,
+  and then does an ordinary restart: turns get 30 seconds to end and send their answer,
+  and a longer one is resumed. The restarted process asks launchd, sees the desktop's
+  job running, and waits, so the lock is free for that one. The move comes after what a
+  restart would cut for good: an update, or an approved call or scheduled command, for
+  which it waits 10 minutes at most.
+- **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
+  takes over in a second or two, without iMessage and the browser.
+- **After a wait** a job loads its code again, since an update may have replaced it. The
+  lock is taken before the update check, so waiting is no failed boot of a release, and
+  nothing is handed over before a new release has come up.
+- **The desktop's job hangs before chief starts there:** `boot` leaves it the free lock
+  for 20 seconds, then runs chief itself. It hands over once the other is ready.
+- **Chief can't read its Messages** (say `/bin/bash` lost Full Disk Access): it runs in
+  its desktop with only iMessage off, says why in `chief status` and the sidebar, and
+  tries again every 30 seconds.
+
+An MCP server that opens windows says so with `needs_desktop: true` in `config.yaml`; it
+is not started while the desktop is closed.
 
 ### Restarting a Mac's job by hand: `kickstart -k`, never stop-then-start
 
@@ -367,11 +405,13 @@ taken only from `update.source` (the official repo by default).
 4. **Dirty guard** on tracked files only; untracked files never count. An
    uncommitted rewrite of `uv.lock` is discarded first: it is `uv run` churn,
    not an edit.
-5. `git merge --ff-only <commit>`. A checkout carrying local commits cannot
-   fast-forward: nothing moves, return 1.
-6. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
-   sync again, return 1.
-7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
+5. Write the marker (the commit to go back to), before anything moves: an update
+   that is killed halfway is reverted by the next boot like any broken release.
+6. `git merge --ff-only <commit>`. A checkout carrying local commits cannot
+   fast-forward: nothing moves, the marker goes back to what it was, return 1.
+7. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
+   sync again, put the marker back, return 1.
+8. Note in the marker that the switch is over, and print `updated to vX.Y.Z`.
    Exit `0` updated or nothing to do, `1` refused or failed.
 
 The daemon runs only a `uv` the shell cannot change (`docs/SECURITY.md`); with

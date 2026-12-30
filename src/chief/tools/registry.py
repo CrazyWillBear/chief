@@ -185,6 +185,7 @@ class ToolRegistry:
     def __init__(self) -> None:
         """Start with no tools registered."""
         self._tools: dict[str, Tool] = {}
+        self._off: dict[str, str] = {}
 
     def register(self, tool: Tool, *, replace: bool = False) -> None:
         """Add a tool to the registry.
@@ -201,6 +202,15 @@ class ToolRegistry:
         if not replace and tool.spec.name in self._tools:
             raise ValueError(f"duplicate tool name: {tool.spec.name}")
         self._tools[tool.spec.name] = tool
+
+    def turn_off(self, prefix: str, reason: str) -> None:
+        """Say why a group of tools is not there, to a model that calls one.
+
+        Args:
+            prefix: What their names start with.
+            reason: What the call returns as its error.
+        """
+        self._off[prefix] = reason
 
     def specs(self) -> list[ToolSpec]:
         """Return every registered tool spec, for the provider call."""
@@ -219,6 +229,9 @@ class ToolRegistry:
         """
         tool = self._tools.get(call.name)
         if tool is None:
+            for prefix, reason in self._off.items():
+                if call.name.startswith(prefix):
+                    return f"error: {reason}"
             names = ", ".join(sorted(self._tools)) or "(none)"
             return (
                 f"error: unknown tool '{call.name}'. Your native tools are: "

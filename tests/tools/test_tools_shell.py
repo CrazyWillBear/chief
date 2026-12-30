@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from chief.handover import JOB_ENVS
 from chief.provider.base import ToolCall
 from chief.tools import NeedsNetwork, ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
@@ -155,6 +156,17 @@ async def test_chiefs_own_virtualenv_is_not_inherited(
     monkeypatch.setenv("VIRTUAL_ENV", "/chief/.venv")
     result = await shell.run("venv-check", 'echo "[$VIRTUAL_ENV]"')
     assert result["stdout"] == "[]"
+    await shell.aclose()
+
+
+async def test_which_of_chiefs_two_jobs_this_is_is_not_inherited(
+    shell: ShellService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another chief started there, as by its tests, would wait for a turn."""
+    for name in JOB_ENVS:
+        monkeypatch.setenv(name, "boot")
+    result = await shell.run("job-check", f"env | grep -E '{'|'.join(JOB_ENVS)}'")
+    assert result["stdout"] == ""
     await shell.aclose()
 
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 # (tests/test_early_boot.py).
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
+from chief.handover import take_turn
 from chief.home import code_dir, enter_home, seed_instance
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
@@ -23,7 +24,7 @@ from chief.install.update_guard import (
     note_failure,
     old_layout_note,
 )
-from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+from chief.instance_lock import AlreadyRunning
 from chief.jsonlog import JsonFormatter
 from chief.persistence.state_dir import adopt_old_records
 from chief.restart.controller import restart_daemon
@@ -230,6 +231,14 @@ async def amain() -> None:
     except safebin.NoSafeBinary as exc:
         logger.error("refusing to start: %s", exc)
         raise SystemExit(1) from None
+    # One daemon per instance: a stray second one would double-poll chat.db and
+    # answer every iMessage twice. Held for the whole process, and taken before the
+    # update check: a job still waiting its turn is no failed boot of a release.
+    try:
+        _lock = take_turn(instance_dir, restart_daemon)  # noqa: F841
+    except AlreadyRunning:
+        logger.error("another chief instance is already running — refusing to start")
+        raise SystemExit(1) from None
     # Before the app is imported: a release too broken to import it still counts.
     check_pending(instance_dir, code_dir(), sync=sync_deps, restart=restart_daemon)
     # After the update check: a release that refuses by mistake is still reverted.
@@ -253,9 +262,6 @@ async def amain() -> None:
         for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()
-        # One daemon per data dir: a stray second instance would double-poll
-        # chat.db and answer every iMessage twice. Held for the whole process.
-        _lock = acquire_instance_lock(config.db_path.parent / "chief.lock")
         bring_back_records(config, code_dir())
         app = await build_app(config)
         # Before anything can park a card: the ones the last process left open.
@@ -265,9 +271,6 @@ async def amain() -> None:
         plan = resume_plan(app.inflight.take_interrupted() if app.inflight else [])
         app.dispatcher.hold(list(plan))
         await app.start()
-    except AlreadyRunning:
-        logger.error("another chief instance is already running — refusing to start")
-        raise SystemExit(1) from None
     except Exception as exc:
         note_failure(code_dir(), f"{type(exc).__name__}: {exc}")
         raise
@@ -298,7 +301,12 @@ async def amain() -> None:
     telling = asyncio.create_task(
         tell_after_resumes(app, config.db_path.parent, kept, resuming)
     )
+    # Not sooner: a release on trial must not be handed over, and so booted twice.
+    if app.give_way is not None:
+        app.give_way.start()
     await stop.wait()
+    if app.give_way is not None:
+        await app.give_way.stop()
     # Before anything is cancelled: a card closed by a cancel must keep its row.
     app.cards.approvals.begin_stop()
     # The notice goes first, so it cannot follow a resumed turn that stops early.

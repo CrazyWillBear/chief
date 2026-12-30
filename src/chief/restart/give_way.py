@@ -1,0 +1,72 @@
+"""Hand chief over to the job in its desktop, once that runs."""
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from chief.handover import desktop_wants_chief
+from chief.periodic import Periodic
+from chief.restart.controller import DRAIN_TIMEOUT_SECONDS, RestartController
+from chief.restart.inflight import InflightLog
+
+logger = logging.getLogger(__name__)
+
+POLL_SECONDS = 2.0
+#: How long a move waits for work outside a turn: commands can run back to back.
+OUTSIDE_SECONDS = 600.0
+
+
+class GiveWay(Periodic):
+    """Restarts chief when its desktop opens.
+
+    A plain restart is all it takes: turns end or are resumed as in any other, the
+    lock falls free, and the restarted process sees the desktop's job and waits. It
+    can always wait a little, so it comes after what a restart would cut for good: an
+    update, an approved call or a scheduled command.
+    """
+
+    def __init__(
+        self,
+        restart: RestartController,
+        inflight: InflightLog,
+        instance: Path,
+        updating: Callable[[], bool],
+    ) -> None:
+        """Set up the check; nothing runs until ``start``.
+
+        Args:
+            restart: Holds new turns, and restarts.
+            inflight: Knows which messages still wait for their answer.
+            instance: The instance directory.
+            updating: Says whether an update is moving the code.
+        """
+        super().__init__(POLL_SECONDS)
+        self._restart = restart
+        self._inflight = inflight
+        self._instance = instance
+        self._updating = updating
+        self._due_since: float | None = None
+
+    async def tick(self) -> None:
+        """Restart if chief's desktop is ready for it."""
+        if not await asyncio.to_thread(self._due):
+            self._due_since = None
+            return
+        now = time.monotonic()
+        self._due_since = since = self._due_since or now
+        if not self._restart.works_outside() or now - since > OUTSIDE_SECONDS:
+            logger.info("chief's desktop is open: handing over to the chief there")
+            self._restart.request()
+            try:
+                async with asyncio.timeout(DRAIN_TIMEOUT_SECONDS):
+                    # A turn is over before its answer is sent.
+                    while self._restart.busy() or self._inflight.answering():
+                        await asyncio.sleep(0.1)
+            except TimeoutError:
+                pass  # said below
+            await self._restart.fire_if_requested(drain=1.0)
+
+    def _due(self) -> bool:
+        return desktop_wants_chief(self._instance) and not self._updating()

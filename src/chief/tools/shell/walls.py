@@ -48,7 +48,7 @@ def macos_args(
     """sandbox-exec params and profile.
 
     Args:
-        hidden: Directories to make unreadable.
+        hidden: Directories and files to make unreadable.
         sockets: Unix sockets to deny connecting to.
         read_only: Paths to make unwritable.
         network: Leave the network open; the sockets stay denied.
@@ -121,7 +121,8 @@ def linux_args(
     """Bwrap args: own pid and net space, read-only binds, hidden dirs masked.
 
     Args:
-        hidden: Directories to mask with an empty read-only tmpfs.
+        hidden: Directories to mask with an empty read-only tmpfs, and files to mask
+            with ``/dev/null``.
         sockets: Unix sockets to mask.
         read_only: Existing paths to bind read-only.
         network: Share the host's network and name resolvers.
@@ -148,8 +149,11 @@ def linux_args(
     # /etc/resolv.conf often points into a resolver dir, so a shell with a
     # network needs them left in place.
     resolvers = () if network else SYSTEM_RESOLVERS
-    dirs = [*hidden, *(p for p in resolvers if p.is_dir())]
-    files = [p for p in sockets if p.exists()]
+    dirs = [p for p in hidden if not p.is_file()]
+    dirs += [p for p in resolvers if p.is_dir()]
+    # A mask over a file holds only while nothing replaces the file.
+    files = [p for p in hidden if p.is_file()]
+    files += [p for p in sockets if p.exists()]
     files += [p for p in resolvers if p.exists() and not p.is_dir()]
     if runtime:
         dirs += [d for d in (Path(runtime) / "systemd",) if d.is_dir()]

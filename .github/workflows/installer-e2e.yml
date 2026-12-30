@@ -232,7 +232,16 @@ jobs:
           test "$(sudo stat -f '%z %Su %Lp' /etc/kcpassword)" = "24 root 600"
           sudo launchctl print system/com.apple.screensharing >/dev/null
           test "$(sudo stat -f %Su "$plist")" = chief
-          test ! -e /Library/LaunchDaemons/com.chief.daemon.plist
+          # Without that desktop, chief starts all the same.
+          chief start
+          for _ in $(seq 60); do
+            if chief status | grep -F '(responding)'; then break; fi
+            sleep 1
+          done
+          bash tests/install/e2e_check.sh
+          chief status | grep -F "can't use a browser or iMessage"
+          test "$(sudo cat /Users/chief/.chief/data/chief.lock)" = boot
+          chief stop
           # Answering no later undoes it, and chief starts with the Mac instead.
           expect tests/install/answer.exp n "" \
             bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash'

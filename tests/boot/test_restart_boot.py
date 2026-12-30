@@ -15,10 +15,10 @@ from typing import Any
 import pytest
 from sse_starlette.sse import AppStatus
 
-from chief import entrypoint
+from chief import entrypoint, handover
 from chief.boot import app as boot_app
 from chief.home import code_dir
-from chief.restart import controller
+from chief.restart import controller, give_way
 from tests.boot.test_app import read_finals, send_frame
 from tests.boot.test_chief_home_boot import _connect, _free_port, _write
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -101,3 +101,47 @@ async def test_restart_reboots_without_committing_or_checking(
     notice = json.loads((home / "data/restart_notice.json").read_text())
     assert notice["reason"] == "e2e"
     assert _checkout_state() == before
+
+
+@pytest.mark.parametrize("job", [handover.BOOT, handover.DESKTOP])
+async def test_chief_restarts_once_its_desktop_opens(
+    job: str, tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Which hands it over: the restarted process waits while that job runs."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("CHIEF_HOME", str(home))
+    monkeypatch.setenv(handover.JOB_ENV, job)
+    for name in ("CHIEF_WEB_PASSWORD", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)  # amain moves into CHIEF_HOME; this moves back
+    _write(
+        home / "config.yaml",
+        f"models:\n  default: test-model\nsocket_path: {sock_path}\n"
+        f"web_port: {_free_port()}\n",
+    )
+    build = boot_app.build_app
+
+    async def build_with_fake(config: Any) -> boot_app.App:
+        return await build(config, provider=FakeProvider([]))
+
+    monkeypatch.setattr(boot_app, "build_app", build_with_fake)
+    monkeypatch.setattr(give_way, "POLL_SECONDS", 0.02)
+    monkeypatch.setattr(AppStatus, "should_exit", False)
+    execs: list[bool] = []
+    monkeypatch.setattr(controller, "restart_daemon", lambda: execs.append(True))
+    opened: list[bool] = []
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: bool(opened))
+
+    daemon = asyncio.create_task(entrypoint.amain())
+    streams = await _connect(sock_path, daemon)
+    try:
+        await asyncio.sleep(0.3)
+        assert not execs
+        opened.append(True)
+        (home / handover.WAITING).touch()
+        await asyncio.sleep(0.3)
+        assert bool(execs) is (job == handover.BOOT)
+    finally:
+        streams[1].close()
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.wait_for(daemon, 10)

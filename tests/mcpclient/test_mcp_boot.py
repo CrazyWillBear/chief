@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
+from chief.handover import BOOT, DESKTOP_CLOSED, JOB_ENV
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
@@ -123,6 +124,31 @@ async def test_booted_app_registers_a_manifest_declared_servers_tools(
             "mcp_testsrv_env_var",
             "mcp_testsrv_cwd",
         } <= offered
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_with_the_desktop_closed_a_browser_call_says_what_opens_it(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server isn't started: it would open windows nobody can see."""
+    monkeypatch.setenv(JOB_ENV, BOOT)
+    config = make_config(
+        tmp_path,
+        sock_path,
+        mcp_servers={
+            "browser": {"command": ["/bin/false"], "needs_desktop": True},
+            "testsrv": {"command": list(write_server(tmp_path))},
+        },
+    )
+    provider = FakeProvider([tool_turn("mcp_browser_navigate", {}), text_turn("ok")])
+    app, streams = await boot(config, provider)
+    try:
+        send_frame(streams, "hi")
+        await read_finals(streams, 1)
+        assert "mcp_testsrv_add" in offered(provider, 0)
+        assert DESKTOP_CLOSED in json.dumps(provider.calls[0])  # the prompt
+        assert provider.calls[1][-1]["content"] == f"error: {DESKTOP_CLOSED}"
     finally:
         await shutdown(app, streams)
 

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.handover import JOB_ENVS
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
 
@@ -88,6 +89,13 @@ def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 def _run_as_developer(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let a booted ``amain`` run as whoever runs the tests, not chief's account."""
     monkeypatch.setenv("CHIEF_DEV", "1")
+
+
+@pytest.fixture(autouse=True)
+def _one_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test a chief with one job, though the tests may run from one with two."""
+    for name in JOB_ENVS:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

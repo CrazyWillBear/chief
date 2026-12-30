@@ -5,8 +5,11 @@ would assert nothing — the pattern the old ``install/update.py`` tests used an
 the reason they missed everything. Only the dependency sync is stood in for.
 """
 
+import os
 import shutil
 import subprocess
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,7 +17,7 @@ import pytest
 from chief import safebin
 from chief.gitrun import run_git
 from chief.home import chief_home
-from chief.install import releases, update_guard, updatecheck
+from chief.install import checkout, releases, update_guard, updatecheck
 from chief.install.commands import main
 from chief.install.release import cut_release
 from chief.install.update import update
@@ -151,7 +154,10 @@ def _head(repo: Path) -> str:
 
 
 def _update(
-    box: Path, upstream: Path, sync: SyncSpy, say: list[str] | None = None
+    box: Path,
+    upstream: Path,
+    sync: Callable[[Path], str | None],
+    say: list[str] | None = None,
 ) -> int:
     said = [] if say is None else say
     return update(
@@ -197,6 +203,7 @@ def test_update_refuses_local_commits_and_moves_nothing(
     assert (box / "README.md").read_text() == "chief\n"
     assert sync.calls == []
     assert any("local commits" in line for line in said)
+    assert not update_guard.marker_path(box).exists()
 
 
 def test_update_refuses_a_dirty_tracked_tree(box: Path, upstream: Path) -> None:
@@ -222,6 +229,53 @@ def test_a_failed_sync_reverts_to_the_previous_commit(
     assert sync.calls == [box, box]
     assert not update_guard.marker_path(box).exists()
     assert any("reverted to v0.3.0" in line and "no network" in line for line in said)
+
+
+def test_the_release_is_on_trial_before_its_code_is_there(
+    box: Path, upstream: Path
+) -> None:
+    """Killed halfway, the next boot must be able to go back."""
+    before = _head(box)
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    marker = update_guard.marker_path(box)
+
+    class Killed(Exception):
+        """Stands in for the end of the process."""
+
+    def sync(repo: Path) -> str | None:
+        assert update_guard.switching(box)
+        raise Killed
+
+    with pytest.raises(Killed):
+        _update(box, upstream, sync)
+    assert _head(box) == release
+    pending = update_guard.read_pending(marker)
+    assert pending is not None
+    assert (pending.previous, pending.target_commit) == (before, release)
+    os.utime(marker, (0, 0))  # its update is long dead, and holds nothing up
+    assert not update_guard.switching(box)
+    assert _update(box, upstream, SyncSpy()) == 0
+    assert not update_guard.switching(box)
+
+
+@pytest.mark.parametrize("fails", ["sync", "move"])
+def test_a_failed_update_keeps_the_marker_of_the_one_before(
+    box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """That one booted and still has to prove itself."""
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    marker = update_guard.marker_path(box)
+    on_trial = update_guard.read_pending(marker)
+    assert on_trial is not None
+    on_trial = replace(on_trial, boots=1)
+    update_guard.write_pending(marker, on_trial)
+    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    if fails == "move":
+        monkeypatch.setattr(checkout, "fast_forward", lambda repo, commit: "no")
+    assert _update(box, upstream, SyncSpy(error="no network")) == 1
+    assert _head(box) == on_trial.target_commit
+    assert update_guard.read_pending(marker) == on_trial
 
 
 def test_update_with_no_safe_uv_moves_nothing(

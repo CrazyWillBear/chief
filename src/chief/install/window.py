@@ -43,9 +43,9 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 exec osascript -e "display alert \"The desktop of $0 can not be opened from here\" \
 message \"Port $1 is in use, or its relay is not running. Until its desktop is open, \
-chief is off. Connect to this Mac over Screen Sharing from another computer and \
-log in as $0, or log in as $0 on its own screen. Running the installer again sets \
-this up anew.\""
+chief has no browser and no iMessage. Connect to this Mac over Screen Sharing from \
+another computer and log in as $0, or log in as $0 on its own screen. Running the \
+installer again sets this up anew.\""
 """
 
 

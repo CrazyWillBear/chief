@@ -73,6 +73,8 @@ browser). A subagent's calls carry the session that spawned it. It is off by
 default because thread keys are often phone numbers; only turn it on for a
 server you trust with them. An opted-in server's tools cannot take an argument
 named `context` (chief's context replaces it; registration logs a warning).
+`needs_desktop: true` is for a server that opens windows: on a Mac it is not started
+while chief's desktop is closed, and calls to its tools say so.
 
 Any server can trim what it registers with `include_tools` / `exclude_tools`:
 lists of fnmatch globs (case-sensitive) over the server's own tool names
