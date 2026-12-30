@@ -15,7 +15,12 @@ from sqlalchemy import select
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.gate_held import held_notice
+from chief.gate_text import call_text
+from chief.peers.envelope import CHIEF
 from chief.persistence.models import PeerMessageRow
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -147,6 +152,39 @@ async def test_a_stranger_members_stop_notice_reaches_its_leader_as_untrusted(
         notices = await mail_between(app, STRANGER, LEAD)
         assert [n.sender_label for n in notices] == [SYSTEM]
         assert "[untrusted content " in notices[0].text
+
+
+async def test_a_stranger_members_held_call_reaches_its_leader_as_untrusted(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = FakeProvider([text_turn("noted")])
+    async with web_cockpit(tmp_path, sock_path, provider, **imessage(store.path)) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        call = ToolCall("c", "write_file", {"path": "out.txt", "content": "x"})
+        broker = app.dispatcher._approvals
+        assert broker is not None
+        # What the gate does with the stranger's tripped call, without a judge to trip.
+        card = await broker.park(
+            STRANGER,
+            lambda number: f"approve #{number}",
+            app.cards.sender(
+                ToolContext(STRANGER, "imessage"), held_notice(call, "leak")
+            ),
+            call=call_text(call),
+        )
+        assert card.held and card.shown_in == LEAD
+        await wakes_done(app)
+        # The leader's copy of the call is the stranger's words, so it is framed.
+        told = [
+            n.text for n in await mail_between(app, CHIEF, LEAD) if "held" in n.text
+        ]
+        assert len(told) == 1
+        assert "[untrusted content " in told[0]
 
 
 def stranger_replies() -> FakeProvider:

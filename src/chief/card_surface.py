@@ -39,12 +39,15 @@ class Elsewhere(NamedTuple):
         name: What its cards call the thread they are from, such as ``member a``.
         leader: The (channel, thread) of the squad leader that hears of its held
             calls first; None when nobody leads it, so none is held.
+        outside: Whether the thread's own chat has someone other than the owner in
+            it; its held calls are then framed as untrusted text for the leader.
     """
 
     channel: str
     thread_key: str
     name: str
     leader: tuple[str, str] | None = None
+    outside: bool = False
 
 
 # Says where a thread's cards show; None is in the thread itself.
@@ -214,7 +217,9 @@ class CardSurface:
             card: The expired card.
         """
         await self._tell_leader(
-            card.thread_key, card.id, leader_expired(card.thread_key, card.id)
+            card.thread_key,
+            card.id,
+            lambda _outside: leader_expired(card.thread_key, card.id),
         )
 
     async def dropped(self, thread_key: str, card_id: int, call: str) -> None:
@@ -225,15 +230,23 @@ class CardSurface:
             card_id: The call's number.
             call: The call, by tool name and arguments.
         """
-        text = leader_dropped(thread_key, card_id, call)
-        await self._tell_leader(thread_key, card_id, text)
+        await self._tell_leader(
+            thread_key,
+            card_id,
+            lambda outside: leader_dropped(thread_key, card_id, call, outside=outside),
+        )
 
-    async def _tell_leader(self, thread_key: str, card_id: int, text: str) -> None:
-        """Send ``text`` to the leader a held call of ``thread_key`` reaches."""
+    async def _tell_leader(
+        self, thread_key: str, card_id: int, text: Callable[[bool], str]
+    ) -> None:
+        """Send the leader of a held call of ``thread_key`` the text ``text`` builds.
+
+        ``text`` is given whether the thread's own chat has others in it.
+        """
         try:
             place = await self._placer(thread_key)
             if place is not None and place.leader is not None:
-                await self._tell(*place.leader, text)
+                await self._tell(*place.leader, text(place.outside))
         except Exception:
             logger.exception("failed to tell the leader about held call #%d", card_id)
 
@@ -264,7 +277,7 @@ class CardSurface:
             return
         if card.held:
             if place is not None and place.leader is not None:
-                await self._hold(card, *place.leader)
+                await self._hold(card, *place.leader, place.outside)
                 return
             await self.approvals.release(card)
             if card.future.done():  # answered while the hold was released
@@ -282,11 +295,11 @@ class CardSurface:
         self._changed(card.thread_key)
         await self._send(card, place.channel if place else card.channel)
 
-    async def _hold(self, card: Card, channel: str, leader: str) -> None:
+    async def _hold(self, card: Card, channel: str, leader: str, outside: bool) -> None:
         """Tell the leader of a held call, unless it was told already."""
         if card.told_leader == leader:
             return
-        text = leader_notice(card.thread_key, card.id, card.notice)
+        text = leader_notice(card.thread_key, card.id, card.notice, outside=outside)
         await self._tell(channel, leader, text)
         # Only now: a leader that could not be told is tried again on a refresh.
         card.told_leader = leader

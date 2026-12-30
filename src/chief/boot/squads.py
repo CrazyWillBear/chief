@@ -180,18 +180,21 @@ def build_squads(
         channel_of = core.manager.channel
         # A member reaches the owner through its leader, anyone else by itself.
         speaker, name, leader = thread_key, f"session {short_name(thread_key)}", None
+        outside = False
         if leading := (await service.leaders()).get(thread_key):
             channel = await channel_of(leading)
             if channel is None:  # no session to show it in: keep it answerable
                 return None
             speaker, name = leading, f"member {short_name(thread_key)}"
             leader = (channel, leading)
+            # A member's own chat with others in it: its held calls are a stranger's.
+            outside = not owner_only(await channel_of(thread_key) or "", thread_key)
         if proxy := await service.proxy_of(speaker):
             channel = await channel_of(proxy)
             # The owner's handles may have changed since the proxy was chosen.
             if channel is not None and owner_only(channel, proxy):
-                return Elsewhere(channel, proxy, name, leader)
-        return Elsewhere(*leader, name, leader) if leader else None
+                return Elsewhere(channel, proxy, name, leader, outside)
+        return Elsewhere(*leader, name, leader, outside) if leader else None
 
     async def tell_leader(leader: str, text: str) -> None:
         # A leader deleted along with its squad leaves the owner's chat to tell.

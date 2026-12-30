@@ -78,6 +78,16 @@ async def test_a_thread_resumed_at_boot_is_still_told(
     assert [c.id for c in await ledger.left_open()] == [1]
 
 
+async def test_a_stranger_members_dropped_card_frames_its_call_for_its_leader(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=True)
+    told: list[str] = []
+    await run(dropped, ledger, surface(store, LEADER._replace(outside=True), told))
+    assert "[untrusted content" in told[0] and CALL in told[0]
+
+
 async def test_a_held_dropped_card_tells_its_leader_too(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

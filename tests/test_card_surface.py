@@ -161,6 +161,13 @@ async def test_a_card_placed_with_a_stranger_sends_the_owner_a_pointer(
     assert STRANGER in text and "ok?" not in text
 
 
+async def test_a_stranger_members_held_call_is_framed_for_its_leader(rig: Rig) -> None:
+    rig.place = LEAD._replace(outside=True)
+    await rig.park(notice="call: gray\nwhy: leak")
+    [(_, _, text)] = rig.told
+    assert "[untrusted content" in text and "why: leak" in text
+
+
 async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) -> None:
     rig.place = LEAD
     lead, own = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
