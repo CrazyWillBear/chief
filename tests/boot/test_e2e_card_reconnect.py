@@ -6,6 +6,8 @@ the page was offline must be gone after the reconnect. Chromium against a real
 daemon; only the LLM is stubbed. Opt-in: marked ``browser`` like the cockpit tests.
 """
 
+from pathlib import Path
+
 import pytest
 from playwright.async_api import Browser, Page, expect
 
@@ -20,9 +22,10 @@ pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
 CARD_ID = 1  # the first card a fresh daemon opens
 
 
-async def _card_open(page: Page, provider: FakeProvider) -> None:
+async def _card_open(page: Page, provider: FakeProvider, folder: Path) -> None:
     """Ask the main chat for a write, which waits on the owner's card."""
-    write = tool_turn("write_file", {"path": "note.txt", "content": "hi"})
+    path = str(folder / "note.txt")
+    write = tool_turn("write_file", {"path": path, "content": "hi"})
     provider.route("CARD274", [write, text_turn("ok")])
     await page.fill("#input", "CARD274")
     await page.press("#input", "Enter")
@@ -36,11 +39,11 @@ async def _cut(app: App, page: Page) -> None:
 
 
 async def test_a_card_survives_a_dropped_connection_and_is_still_answerable(
-    live: tuple[App, str], browser: Browser, provider: FakeProvider
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
 ) -> None:
     app, base_url = live
     page = await signed_in(browser, base_url)
-    await _card_open(page, provider)
+    await _card_open(page, provider, tmp_path)
 
     await _cut(app, page)
     await expect(page.locator("#conn")).to_have_class("live")  # browser reconnects
@@ -53,11 +56,11 @@ async def test_a_card_survives_a_dropped_connection_and_is_still_answerable(
 
 
 async def test_a_card_answered_elsewhere_while_offline_is_gone_after_reconnect(
-    live: tuple[App, str], browser: Browser, provider: FakeProvider
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
 ) -> None:
     app, base_url = live
     page = await signed_in(browser, base_url)
-    await _card_open(page, provider)
+    await _card_open(page, provider, tmp_path)
 
     await _cut(app, page)
     await page.context.set_offline(True)  # the reconnect attempts fail for now
