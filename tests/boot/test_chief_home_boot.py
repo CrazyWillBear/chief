@@ -356,18 +356,19 @@ async def test_a_message_sent_during_boot_waits_behind_the_one_owed(
     await _daemon_up(home, sock_path, tmp_path, monkeypatch, owe_a_turn)
 
     early: list[asyncio.Task[None]] = []
-    real_report = entrypoint.report_restart
+    real_deliver = entrypoint.deliver_subagent_notices
 
-    async def send_before_the_replay(app: boot_app.App, instance_dir: Path) -> None:
+    async def send_before_the_replay(app: boot_app.App, data_dir: Path) -> None:
         # The adapters are up and the owed message has not started yet.
         message = Message("web", OWNER, "web:main", "sent while booting")
         early.append(asyncio.create_task(app.dispatcher.handle(message)))
         # Held, it is still waiting when this gives up. Were it not held, this
         # is its chance to get ahead; a slow machine can only miss that.
         await asyncio.wait(early, timeout=0.5)
-        await real_report(app, instance_dir)
+        await real_deliver(app, data_dir)
 
-    monkeypatch.setattr(entrypoint, "report_restart", send_before_the_replay)
+    # The last step the boot awaits before it starts the replays.
+    monkeypatch.setattr(entrypoint, "deliver_subagent_notices", send_before_the_replay)
     said: list[str] = []
 
     async def read_history(app: boot_app.App) -> None:

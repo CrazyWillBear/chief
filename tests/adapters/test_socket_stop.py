@@ -14,7 +14,7 @@ BOUND = 10  # seconds; a stop still running after this is a failure
 
 
 async def test_stop_returns_only_once_a_cancelled_handler_has_ended(
-    tmp_path: Path,
+    sock_path: Path,
 ) -> None:
     started = asyncio.Event()
     cleaning = asyncio.Event()
@@ -31,9 +31,9 @@ async def test_stop_returns_only_once_a_cancelled_handler_has_ended(
             ended.set()
             raise
 
-    adapter = SocketAdapter(tmp_path / "chief.sock", handle)
+    adapter = SocketAdapter(sock_path, handle)
     await adapter.start()
-    _, writer = await asyncio.open_unix_connection(str(tmp_path / "chief.sock"))
+    _, writer = await asyncio.open_unix_connection(str(sock_path))
     writer.write(b'{"text": "hi"}\n')
     await writer.drain()
     try:
@@ -53,7 +53,7 @@ async def test_stop_returns_only_once_a_cancelled_handler_has_ended(
 
 
 async def test_stop_returns_with_clients_still_connected_and_ends_them(
-    tmp_path: Path,
+    sock_path: Path,
 ) -> None:
     started = asyncio.Event()
 
@@ -61,14 +61,13 @@ async def test_stop_returns_with_clients_still_connected_and_ends_them(
         started.set()
         await asyncio.Event().wait()
 
-    path = tmp_path / "chief.sock"
-    adapter = SocketAdapter(path, handle)
+    adapter = SocketAdapter(sock_path, handle)
     await adapter.start()
     # One client has written a frame; the other never wrote anything.
-    writer_reader, writer = await asyncio.open_unix_connection(str(path))
+    writer_reader, writer = await asyncio.open_unix_connection(str(sock_path))
     writer.write(b'{"text": "hi"}\n')
     await writer.drain()
-    silent_reader, silent_writer = await asyncio.open_unix_connection(str(path))
+    silent_reader, silent_writer = await asyncio.open_unix_connection(str(sock_path))
     try:
         await asyncio.wait_for(started.wait(), BOUND)
         async with asyncio.timeout(BOUND):

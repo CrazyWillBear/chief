@@ -7,8 +7,10 @@ for that stop, which says what stopped and why but not its words (``_answer_asks
 A stop notice is peer mail from the member, saved and woken like any ``send_msg``,
 so the leader reads it in its next turn and need not poll. It is sent only when
 the member owes it (see ``MessageStore.owes_report``), and never while the
-member's stop is only a pause: an outcome is queued, mail is unread, or work is
-still open (the notice then says what it waits on, and the final one follows).
+member's stop is only a pause: an outcome is queued or mail is unread. A pause
+for other open work says what it waits on, and the final stop follows. A leader
+paused for its members says nothing, unless its turn failed: the finish is told
+once they are done (see ``StopNotices.settled``).
 
 A quiet notice (``QuietNotices``) covers a member that goes silent mid-work: it
 runs a tool or waits on the model with nothing arriving, or it stopped after work
@@ -143,11 +145,13 @@ class StopNotices:
         open_items = self._open_items(thread_key)
         squad = squad_of(await self._squads.all(), thread_key)
         # A leader is not finished while its members work on what it gave them.
+        waits = False
         if squad is not None and squad.leader == thread_key:
             self._waiting.pop(thread_key, None)
-            if await _members_working(
+            waits = await _members_working(
                 self._manager, self._subagents_live, self._cards, squad
-            ):
+            )
+            if waits:
                 open_items.append("members still working")
                 self._waiting[thread_key] = (text, failed)
         if await self._manager.has_unread_mail(thread_key):
@@ -157,7 +161,9 @@ class StopNotices:
         told = None
         # A stop is not the session's report: its hearer was told of it already,
         # and a notice now would swallow the "finished" one after the resume.
-        if not stopped:
+        # A leader's pause for its members is not told either, unless its turn
+        # failed: settled() reports the finish once they are done.
+        if not stopped and (failed or not waits):
             told = await self._notify(thread_key, squad, open_items, text, failed)
         # Open work makes this a pause, not the stop an asker waits for.
         finished = await self._squads.finished.get(thread_key) is not None

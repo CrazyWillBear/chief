@@ -54,7 +54,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, NOTICE_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.skills import LOAD_SKILL
 from chief.tools import ToolDispatcher
@@ -80,6 +80,13 @@ async def _never_stopped() -> str | None:
 async def _never_charged(woken_by: frozenset[str]) -> str | None:
     """Charge the thread's calls to no squad (the default)."""
     return None
+
+
+def _owes_reply(messages: list[dict[str, Any]]) -> bool:
+    """Whether the transcript ends on a message no turn has answered."""
+    # A preserved hook block is saved after the pair, before the reply.
+    kept = [m for m in messages if not m.get(HOOK_KEY)]
+    return bool(kept) and kept[-1]["role"] != "assistant"
 
 
 def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
@@ -498,7 +505,7 @@ class Session:
                 await self._repair_unanswered()
                 await self._store.append(self.thread_key, opening)
                 self._messages.extend(opening)
-            elif not (resume and self._owes_reply()):
+            elif not (resume and _owes_reply(self._messages)):
                 if not await self._store.owes_wake(self.thread_key):
                     return None
                 mail_opens = True
@@ -523,12 +530,6 @@ class Session:
                 on_mail,
                 mail_opens,
             )
-
-    def _owes_reply(self) -> bool:
-        """Whether the transcript ends on a message no turn has answered."""
-        # A preserved hook block is saved after the pair, before the reply.
-        messages = [m for m in self._messages if not m.get(HOOK_KEY)]
-        return bool(messages) and messages[-1]["role"] != "assistant"
 
     async def _admitted(
         self,
@@ -1029,19 +1030,23 @@ class Session:
         """Record a notice from chief as an assistant message, between turns.
 
         Waits for a running turn, so the notice never lands between a call and
-        its result. Refuses while the store holds an unanswered call, such as
-        one a failed turn left; the caller tries again on a later boot.
+        its result. Refuses while the store holds a call or a message that no
+        turn has answered, such as one a failed turn left: a notice recorded
+        over it would make the resume skip that turn.
 
         Args:
             text: The notice's text.
 
         Returns:
-            True once recorded; False when a call is still unanswered.
+            True once recorded; False when a call or message is still unanswered.
         """
         async with self._lock:
-            if unanswered_calls(await self._store.load(self.thread_key)):
+            history = await self._store.load(self.thread_key)
+            if unanswered_calls(history) or _owes_reply(history):
                 return False
-            await self._commit([{"role": "assistant", "content": text}])
+            await self._commit(
+                [{"role": "assistant", "content": text, NOTICE_KEY: True}]
+            )
             return True
 
     async def _live_append(self, message: dict[str, Any]) -> None:

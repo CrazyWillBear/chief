@@ -14,9 +14,11 @@ from chief.provider.base import SENDER_KEY
 from chief.provider.images import (
     GROUP_EARLIER,
     GROUP_KEY,
+    GROUP_NEW,
     HOOK_KEY,
     MAIL_ID_KEY,
     NOTE_KEY,
+    NOTICE_KEY,
 )
 
 
@@ -51,7 +53,12 @@ async def read_activity(store: MessageStore, thread_key: str) -> Activity:
     Returns:
         The thread's activity, with ``running`` and ``tool`` unset.
     """
-    rows = await store.timed_messages(thread_key)
+    # A notice is chief's own word, not a turn: it must not look like one.
+    rows = [
+        row
+        for row in await store.timed_messages(thread_key)
+        if NOTICE_KEY not in row[1]
+    ]
     if not rows:
         return Activity()
     seen = rows[-1][0]
@@ -104,10 +111,11 @@ def typed_by_owner(messages: Iterable[dict[str, Any]], typed: bool = False) -> b
 def gives_work(message: dict[str, Any]) -> bool | None:
     """Tell who a message gives the work of its turn to, if it gives any.
 
-    The owner's own text gives it to the owner (True). Mail gives it away
-    (False), a group post that woke its reader included. Nothing else gives
-    work: a note, the group context before a post, hook output, an approval
-    outcome, a subagent's result or a resume (None).
+    The owner's own text gives it to the owner (True), and so does the owner's
+    group post that woke its reader: the owner asked, the reader only answers.
+    Other mail gives it away (False), a member's group post that woke its reader
+    included. Nothing else gives work: a note, the group context before a post,
+    hook output, an approval outcome, a subagent's result or a resume (None).
 
     Args:
         message: One stored or built message.
@@ -121,9 +129,13 @@ def gives_work(message: dict[str, Any]) -> bool | None:
         or message.get(GROUP_KEY) == GROUP_EARLIER
     ):
         return None
+    # adapters.base.OWNER is not imported here (cycle).
+    from_owner = message.get(SENDER_KEY) == "owner"
+    if from_owner and message.get(GROUP_KEY) == GROUP_NEW:
+        return True
     if MAIL_ID_KEY in message:
         return False
-    if message.get(SENDER_KEY) == "owner":  # adapters.base.OWNER, not imported (cycle)
+    if from_owner:
         return True
     return None
 

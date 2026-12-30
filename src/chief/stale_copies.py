@@ -38,8 +38,8 @@ async def report_stale_copies(
     records the hash of the shipped file each was last reported at. A core file
     no longer shipped is reported once. A copy is marked only once its notice is
     in the primary thread's history. A failure there is logged, and a thread the
-    session refuses (a tool call still unanswered) gets the notice on a later
-    boot. Either way it is retried then.
+    session refuses (a call or a turn's reply still unanswered) gets the notice
+    on a later boot. Either way it is retried then.
 
     Args:
         app: The running daemon, whose store and adapters carry the notice.

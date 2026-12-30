@@ -219,7 +219,7 @@ class Dispatcher:
         self._bus = bus
         self._hub = hub
         self._approvals = approvals
-        self._refusal_notices: set[asyncio.Task[bool]] = set()
+        self._refusal_notices: set[asyncio.Task[None]] = set()
         self._strangers = strangers
         self._restart = restart
         self._channel_defaults = channel_defaults or {}
@@ -379,6 +379,17 @@ class Dispatcher:
         if (resumed := self._held.pop(thread_key, None)) is not None:
             resumed.set()
 
+    async def after_resume(self, thread_key: str) -> None:
+        """Wait until the boot resume holding a thread has finished with it.
+
+        Returns at once when no resume holds the thread.
+
+        Args:
+            thread_key: The thread whose resume to wait for.
+        """
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
+
     def resolve_approval(self, message: Message) -> bool:
         """Consume a message as an approval answer if it answers a pending card.
 
@@ -411,7 +422,7 @@ class Dispatcher:
         )
         for card_id in self._approvals.take_refused():
             notice = asyncio.create_task(
-                self.post_notice(
+                self.keep_notice(
                     message.channel, message.thread_key, refusal_text(card_id)
                 )
             )
@@ -615,8 +626,7 @@ class Dispatcher:
             pair: The synthetic assistant message and the tool result.
         """
         # Behind the boot's replays of this thread, as any new message is.
-        if (resuming := self._held.get(thread_key)) is not None:
-            await resuming.wait()
+        await self.after_resume(thread_key)
         # A deleted thread must not come back: its outcome has nowhere to go.
         if await self._manager.channel(thread_key) is None:
             return
@@ -647,10 +657,21 @@ class Dispatcher:
             text: The notice's text.
 
         Returns:
-            True once recorded; False when a tool call is still unanswered.
+            True once recorded. False when a call or message is still unanswered,
+            or the write fails; both are logged, never raised.
         """
-        session = await self._manager.get_or_create(thread_key, channel)
-        return await session.record_notice(text)
+        try:
+            session = await self._manager.get_or_create(thread_key, channel)
+            recorded = await session.record_notice(text)
+        except Exception:
+            logger.exception("could not record a notice in %s", thread_key)
+            return False
+        if not recorded:
+            logger.info(
+                "%s has an unanswered call or message; the notice is not recorded",
+                thread_key,
+            )
+        return recorded
 
     async def post_notice(self, channel: str, thread_key: str, text: str) -> bool:
         """Record a notice from chief in a thread, then send it live, best effort.
@@ -662,17 +683,9 @@ class Dispatcher:
 
         Returns:
             True once recorded; a live send that fails is logged only. False when
-            the thread's session refuses (a tool call is unanswered) or the record
-            fails.
+            it was not recorded (see ``record_notice``), and so not sent.
         """
-        try:
-            if not await self.record_notice(channel, thread_key, text):
-                logger.info(
-                    "%s has an unanswered tool call; the notice waits", thread_key
-                )
-                return False
-        except Exception:
-            logger.exception("could not record a notice in %s", thread_key)
+        if not await self.record_notice(channel, thread_key, text):
             return False
         await self.send_notice(channel, thread_key, text)
         return True

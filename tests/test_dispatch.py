@@ -34,6 +34,7 @@ from chief.provider.base import (
     ToolSpec,
     Usage,
 )
+from chief.provider.images import NOTICE_KEY
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
@@ -1058,7 +1059,8 @@ async def test_a_posted_notice_is_recorded_and_sent(store: MessageStore) -> None
     assert await dispatcher.post_notice("web", "web:main", "hello") is True
 
     assert web.sent == [("web:main", "hello")]
-    assert [m["content"] for m in await store.load("web:main")] == ["hello"]
+    [recorded] = await store.load("web:main")
+    assert recorded["content"] == "hello" and recorded[NOTICE_KEY] is True
 
 
 async def test_a_posted_notice_waits_while_a_tool_call_is_unanswered(
@@ -1080,6 +1082,37 @@ async def test_a_posted_notice_waits_while_a_tool_call_is_unanswered(
 
     assert await dispatcher.post_notice("web", "web:main", "hello") is False
     assert web.sent == []
+
+
+async def test_a_posted_notice_waits_while_a_message_is_unanswered(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("web:main", "web")
+    await store.append("web:main", [{"role": "user", "content": "are you there?"}])
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(manager)
+    dispatcher.register(web)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is False
+    assert web.sent == []
+    assert [m["content"] for m in await store.load("web:main")] == ["are you there?"]
+
+
+async def test_a_kept_notice_is_sent_live_when_its_thread_refuses_it(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("web:main", "web")
+    await store.append("web:main", [{"role": "user", "content": "are you there?"}])
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(manager)
+    dispatcher.register(web)
+
+    await dispatcher.keep_notice("web", "web:main", "hello")
+
+    assert web.sent == [("web:main", "hello")]
+    assert [m["content"] for m in await store.load("web:main")] == ["are you there?"]
 
 
 async def test_a_posted_notice_whose_live_send_fails_is_still_recorded(

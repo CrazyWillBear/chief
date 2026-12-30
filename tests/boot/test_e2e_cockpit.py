@@ -21,8 +21,10 @@ from playwright.async_api import Locator, Page, async_playwright, expect
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.config import Config
+from chief.entrypoint import report_restart
 from chief.policy import RICH
 from chief.provider.base import Completion, ToolCall
+from chief.restart.notice import RestartNotice, write_restart_notice
 from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 
@@ -171,6 +173,32 @@ async def test_cockpit_live_mirror_tools_and_controls(
         await expect(waiting).to_have_count(0)
         await expect(log.locator(".msg.owner")).to_have_count(2)
 
+        await browser.close()
+
+
+async def test_a_restart_notice_recorded_later_shows_once(
+    cockpit: tuple[App, str, CapturingAdapter, FakeProvider], tmp_path: Path
+) -> None:
+    app, base_url, _device, _provider = cockpit
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        page = await browser.new_page()
+        await login(page, base_url)
+        await _focus(page, app, "Main")
+        # The thread's boot resume is still running: the notice is live only.
+        app.dispatcher.hold(["web:main"])
+        write_restart_notice(tmp_path, RestartNotice("web", "web:main"))
+        reporting = asyncio.create_task(report_restart(app, tmp_path))
+        shown = page.locator("#log .msg.chief", has_text="restart success")
+        unstored = page.locator("#log .msg.chief.eph", has_text="restart success")
+        await expect(unstored).to_have_count(1)
+
+        app.dispatcher.release("web:main")
+        await reporting
+        await expect(unstored).to_have_count(0)
+        await expect(shown).to_have_count(1)
+        await page.reload()
+        await expect(shown).to_have_count(1)
         await browser.close()
 
 

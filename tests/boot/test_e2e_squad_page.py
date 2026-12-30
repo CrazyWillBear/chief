@@ -3,7 +3,9 @@ first, then tasks, then tabs. Chromium against a real daemon; only the LLM is
 stubbed. Opt-in: marked ``browser`` like the other squad tests.
 """
 
+import os
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from playwright.async_api import Browser, Page, Route, expect
@@ -66,6 +68,17 @@ async def _card_on_beta(
 
 async def _open_crew(page: Page) -> None:
     await _squad(page, "crew").locator(".squad-name").click()
+
+
+async def _crew_with_tasks(app: App) -> None:
+    """The crew, with one To do task and one Done task."""
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).tasks.save(
+        crew.id,
+        [SquadTask(1, "Draft", status="todo"), SquadTask(2, "Ship", status="done")],
+    )
 
 
 async def test_what_waits_on_the_owner_comes_first_then_tasks_then_tabs(
@@ -306,17 +319,13 @@ async def test_only_the_task_columns_that_hold_a_task_show_in_one_row(
     live: tuple[App, str], browser: Browser
 ) -> None:
     app, base_url = live
-    await _seed(app, "web:alpha", "web:beta")
-    await _crew(app)
-    [crew] = await _squads(app).all()
-    await _squads(app).tasks.save(
-        crew.id,
-        [SquadTask(1, "Draft", status="todo"), SquadTask(2, "Ship", status="done")],
-    )
+    await _crew_with_tasks(app)
     page = await signed_in(browser, base_url)
     await _open_crew(page)
 
-    await expect(page.locator("#sp-columns .col h4")).to_have_text(["To do", "Done"])
+    await expect(page.locator("#sp-columns .col h4")).to_have_text(
+        ["To do", "Done (1)"]
+    )
     tops = await page.locator("#sp-columns .col").evaluate_all(
         "(cols) => cols.map((c) => c.getBoundingClientRect().top)"
     )
@@ -333,18 +342,14 @@ async def test_the_phone_shows_no_empty_task_column(
     live: tuple[App, str], browser: Browser
 ) -> None:
     app, base_url = live
-    await _seed(app, "web:alpha", "web:beta")
-    await _crew(app)
-    [crew] = await _squads(app).all()
-    await _squads(app).tasks.save(
-        crew.id,
-        [SquadTask(1, "Draft", status="todo"), SquadTask(2, "Ship", status="done")],
-    )
+    await _crew_with_tasks(app)
     page = await signed_in(browser, base_url, width=390)
     await page.locator("#menu").click()
     await _open_crew(page)
 
-    await expect(page.locator("#sp-columns .col h4")).to_have_text(["To do", "Done"])
+    await expect(page.locator("#sp-columns .col h4")).to_have_text(
+        ["To do", "Done (1)"]
+    )
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert await page.evaluate(SPILLING) == []
 
@@ -395,3 +400,81 @@ async def test_each_waiting_card_fills_the_box_with_its_link_below(
     for row in rows:
         assert row["width"] == pytest.approx(row["box"], abs=1)
         assert row["linkTop"] >= row["cardBottom"]
+
+
+# The chevron's matrix: its x-scale is cos(45deg) closed and cos(225deg) open, so
+# a negative value means it has turned.
+CHEVRON_A = """new DOMMatrix(getComputedStyle(
+  document.querySelector('#sp-columns details.col[data-status="done"] summary'),
+  '::after').transform).a"""
+
+
+async def test_done_is_folded_shut_and_stays_open_across_a_refresh(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    done = page.locator('#sp-columns details.col[data-status="done"]')
+    await expect(done.locator(".task")).to_be_hidden()
+    assert not await done.evaluate("(col) => col.open")
+    assert await page.evaluate(f"() => {CHEVRON_A}") > 0
+
+    await done.locator("summary").click()
+    await expect(done.locator(".task")).to_be_visible()
+    await page.wait_for_function(f"() => {CHEVRON_A} < 0")
+    await page.evaluate(
+        "() => postJSON('/squads/tasks', {squad: 'crew', name: 'Third', "
+        "description: '', note: '', depends_on: [], assignees: []})"
+    )
+    await page.evaluate("() => refreshPage()")
+
+    await expect(page.locator("#sp-columns")).to_contain_text("Third")
+    assert await done.evaluate("(col) => col.open")
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_the_tab_row_scrolls_sideways_but_not_down(
+    live: tuple[App, str], browser: Browser, width: int
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url, width=width)
+    if width < 500:
+        await page.locator("#menu").click()
+    await _open_crew(page)
+
+    overflow = await page.locator("#sp-tabs").evaluate(
+        "(tabs) => ({tall: tabs.scrollHeight - tabs.clientHeight,"
+        " wide: tabs.scrollWidth - tabs.clientWidth})"
+    )
+    assert overflow["tall"] <= 0
+    if width < 500:
+        assert overflow["wide"] > 0
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_the_squad_page_at_each_width_and_theme(
+    live: tuple[App, str], browser: Browser, width: int, theme: Literal["light", "dark"]
+) -> None:
+    """Keeps the page's screenshots for review when CHIEF_E2E_SHOTS is set."""
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url, width=width)
+    await page.emulate_media(color_scheme=theme)  # theme.js reads it on load
+    await page.reload()
+    if width < 500:
+        await page.locator("#menu").click()
+    await _open_crew(page)
+    if width < 500:
+        await expect(page.locator("#buffers")).to_be_hidden()  # slide-out ends
+    await expect(page.locator("#sp-columns .col h4").first).to_be_visible()
+
+    shots = os.environ.get("CHIEF_E2E_SHOTS")
+    if shots:
+        await page.screenshot(
+            path=f"{shots}/squad-page-{width}-{theme}.png", full_page=True
+        )

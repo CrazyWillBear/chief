@@ -46,9 +46,14 @@ DAEMON_PROGRAMS = ("git",)
 async def report_restart(app: "App", instance_dir: Path) -> None:
     """Tell the thread that asked for the restart that chief is back.
 
-    A thread whose surface reaches a non-owner never gets the notice; the
-    owner's primary surface does instead, naming the thread. Best effort: a
-    send failure is logged, never raised.
+    The notice is sent live at once, and recorded in the thread once its boot
+    resume is done: a session refuses a record over a turn it still owes. A
+    thread whose surface reaches a non-owner never gets the notice; the owner's
+    primary surface does instead, naming the thread. Best effort: a failure is
+    logged, never raised.
+
+    The resume only starts after the boot goes on, so the caller runs this as a
+    task rather than awaiting it.
 
     Args:
         app: The running daemon, whose adapters carry the notice.
@@ -66,10 +71,12 @@ async def report_restart(app: "App", instance_dir: Path) -> None:
     if not owner_audience(channel, thread, owner_handles=handles):
         channel, thread = primary_target(app.config)
         text = f"{text} [asked in thread {notice.thread_key}]"
-    try:
-        await app.dispatcher.adapter(channel).send(thread, text)
-    except Exception:
-        logger.exception("could not report the restart on %s", notice.channel)
+    await app.dispatcher.send_notice(channel, thread, text)
+    await app.dispatcher.after_resume(thread)
+    if await app.dispatcher.record_notice(channel, thread, text):
+        # Open pages re-read the history on a tick, so one that reconnected
+        # after the live send shows the notice too.
+        app.hub.tick(thread, channel)
 
 
 async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
@@ -283,7 +290,8 @@ async def amain() -> None:
     record_config(instance_dir / "config.yaml", config.db_path.parent)
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)  # noqa: F841
-    await report_restart(app, instance_dir)
+    # Held on to until shutdown: it waits for its thread's resume, started below.
+    reporting = asyncio.create_task(report_restart(app, instance_dir))
     await deliver_subagent_notices(app, config.db_path.parent)
     logger.info("chief up — socket at %s", config.socket_path)
 
@@ -315,12 +323,14 @@ async def amain() -> None:
         await app.give_way.stop()
     # Before anything is cancelled: a card closed by a cancel must keep its row.
     app.cards.approvals.begin_stop()
-    # The notice goes first, so it cannot follow a resumed turn that stops early.
+    # The notices go first, so neither can follow a resumed turn that stops early.
     # A resumed turn still running is cut off by app.stop like any other; its
-    # record survives, and the next boot gives up on it (one retry).
+    # record survives, and the next boot gives up on it (one retry). A restart
+    # notice still waiting on its resume was sent live, but is never recorded.
     telling.cancel()
     dropping.cancel()
-    await asyncio.wait({telling, dropping})
+    reporting.cancel()
+    await asyncio.wait({telling, dropping, reporting})
     await app.stop()
     logger.info("chief stopped")
 
