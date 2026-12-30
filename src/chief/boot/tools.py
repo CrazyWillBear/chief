@@ -59,7 +59,7 @@ from chief.tools.shell.network import (
     NetworkRules,
 )
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
-from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
+from chief.tools.shell.service import ShellService, register_shell_tool
 
 
 async def build_shell(
@@ -144,7 +144,6 @@ def register_native_tools(
     tool_sets: ToolSets,
     tool_profiles: Mapping[str, ToolProfile],
     mcp_servers: Mapping[str, str],
-    shell_guards: Sequence[ShellGuard] = (),
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
@@ -179,7 +178,6 @@ def register_native_tools(
         mcp_servers: Each MCP tool's server name (live), for ``spawn_agent``.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
-        shell_guards: Guards the ``shell`` tool consults.
         model_aliases: Configured ``provider_aliases`` keys that
             ``switch_model``, ``session`` and ``spawn_agent``'s ``model``
             validate against.
@@ -238,7 +236,7 @@ def register_native_tools(
         confine=own_folder,
         kept=(SETTINGS_FILE, INSTRUCTIONS_FILE),
     )
-    register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
+    register_shell_tool(registry, shell_service, network=network)
     register_restart_tool(registry, restart_request, audit)
     register_update_tool(
         registry,

@@ -107,7 +107,7 @@ from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
+from chief.tools.shell.service import ShellService
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,6 @@ async def _build_agent_core(
     gate: Gate,
     skills: SkillLibrary,
     shell_service: ShellService,
-    shell_guards: tuple[ShellGuard, ...],
     history: InstanceHistory,
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron."""
@@ -326,11 +325,9 @@ async def _build_agent_core(
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
-    run_command = guarded_runner(shell_service, shell_guards)
-
     async def run_scheduled(thread: str, command: str) -> dict[str, Any]:
         with restart.outside_turn():
-            return await run_command(thread, command)
+            return await shell_service.run(thread, command)
 
     cron = CronService(
         factory,
@@ -399,7 +396,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     open_cards = OpenCardStore(factory)
     gate = build_gate(config, rules, ledger=open_cards)
-    shell_guards: tuple[ShellGuard, ...] = ()  # for the tool and cron's runner
     # chief_home, not the cwd: history must never land in a code checkout.
     history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
     await history.ensure()
@@ -411,7 +407,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         gate,
         skills,
         shell_service,
-        shell_guards,
         history,
     )
 
@@ -443,7 +438,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         tool_profiles=config.tool_profiles,
         mcp_servers=mcp_servers,
         channel_defaults=config.stream_channel_defaults,
-        shell_guards=shell_guards,
         blocked=blocked,
         sealed=sealed,
         model_aliases=model_aliases,
