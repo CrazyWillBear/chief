@@ -66,10 +66,6 @@ class Subagents(Protocol):
         ...
 
 
-# Told to a session whose message a pause kept: no answer will come meanwhile.
-_CARRY_ON = "Carry on without waiting for an answer."
-
-
 class PeerRouter:
     """Routes peer messages between sessions and to/from subagents."""
 
@@ -150,7 +146,7 @@ class PeerRouter:
         if paused:
             return (
                 f"kept {message.id} for {to}, not delivered: you and it are paused "
-                f"until the owner resumes you. {_CARRY_ON}"
+                "until the owner resumes you. Carry on without waiting for an answer."
             )
         return self._sent(message)
 
@@ -169,18 +165,26 @@ class PeerRouter:
         )
 
     async def announce(
-        self, sender: str, post_id: str, to: Sequence[str]
-    ) -> str | None:
+        self,
+        sender: str,
+        post_id: str,
+        to: Sequence[str],
+        readers: Sequence[str] = (),
+    ) -> list[str]:
         """Tell or wake each session a stored post or message is meant to wake.
 
         Args:
             sender: Who posted, for the audit log; the owner for an owner post.
             post_id: The post's id.
             to: The sessions' thread keys.
+            readers: Others who may read it: told only while working, never woken.
 
         Returns:
-            A note naming the sessions a paused pair kept from the post, or None.
+            The sessions that were not woken, each being paused with the sender.
         """
+        for thread_key in readers:
+            if (session := self._manager.peek(thread_key)) is not None:
+                session.note_context()
         kept: list[str] = []
         for thread_key in to:
             # No text: a post is stored already.
@@ -195,12 +199,7 @@ class PeerRouter:
             channel = await self._store.channel(thread_key)
             if channel is not None:
                 self._tell(channel, thread_key, post_id)
-        if not kept:
-            return None
-        return (
-            f"kept for {', '.join(kept)}, not woken: each is paused with you "
-            f"until the owner resumes them. {_CARRY_ON}"
-        )
+        return kept
 
     async def send_from_subagent(
         self, run_id: str, to: str | None, text: str, reply_to: str | None = None

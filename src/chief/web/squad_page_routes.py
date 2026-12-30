@@ -4,7 +4,8 @@ Each change is the call the ``/squad`` command makes, so the page and the comman
 refuse the same things. A refusal is the service's own text, shown as a 409.
 """
 
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from starlette.requests import Request
@@ -13,14 +14,14 @@ from starlette.routing import Route
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
-from chief.approvals import ApprovalBroker
 from chief.peers.envelope import body_of
 from chief.peers.router import PeerRouter
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
+from chief.session_status import SessionStatuses
 from chief.squads.board import Board
-from chief.squads.report import roles, state_of
+from chief.squads.report import roles
 from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.spend_command import limit_command
@@ -42,18 +43,18 @@ def build_squad_page_routes(
     tasks: TaskBoard,
     stops: SquadStops,
     manager: SessionManager,
-    approvals: ApprovalBroker,
+    statuses: SessionStatuses,
     router: PeerRouter,
 ) -> list[Route]:
     """Build the squad page's read and the changes it makes.
 
     Args:
         squads: Holds the squads, their tasks, repos and proxies.
-        board: Reads each squad's board and posts the owner's words to it.
+        board: Reads each squad's group chat and posts the owner's words to it.
         tasks: Creates and changes each squad's tasks.
         stops: Stops, resumes and limits each squad's spend.
-        manager: Supplies each member's busy state, for its state on the page.
-        approvals: Supplies the cards each member has open, for its state.
+        manager: Supplies each session's last error, and the posts it has read.
+        statuses: Gives each session's status, as the sidebar shows it.
         router: Lists the paused pairs and resumes one.
 
     Returns:
@@ -66,6 +67,9 @@ def build_squad_page_routes(
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
         inside = {squad.leader, *squad.members}
+        working = await _answering(squad, rows, squads, manager)
+        errors = {row["thread"]: row["error"] for row in await manager.list_sessions()}
+        now = await statuses.listing({key: errors.get(key) for key in inside})
         return {
             "name": squad.name,
             "leader": squad.leader,
@@ -81,7 +85,8 @@ def build_squad_page_routes(
                     "thread": thread,
                     "name": short_name(thread),
                     "role": role,
-                    "state": state_of(squad, thread, manager, approvals),
+                    "status": now[thread][0],
+                    "reason": now[thread][1],
                 }
                 for thread, role in roles(squad)
             ],
@@ -89,7 +94,7 @@ def build_squad_page_routes(
                 pair for pair in router.paused_pairs() if inside.issuperset(pair)
             ],
             "tasks": [_task(squad, task, by_number) for task in found],
-            "posts": [_post(row) for row in rows],
+            "posts": [_post(row, working[row.key]) for row in rows],
             # At the cap the page can ask for no more, whatever is left.
             "older": older and limit < _POSTS_MAX,
             "finished": [
@@ -191,10 +196,35 @@ def _task(
     }
 
 
-def _post(row: SquadPostRow) -> dict[str, Any]:
+async def _answering(
+    squad: Squad,
+    newest: Sequence[SquadPostRow],
+    squads: SquadService,
+    manager: SessionManager,
+) -> defaultdict[str, list[str]]:
+    """Name, per post id, the sessions it woke that are working on an answer.
+
+    Those are the ones whose running turn has read it and that have not posted since.
+    """
+    # Only right because these are the newest: a later post can't be missing.
+    last_post = {row.author: row.id for row in newest}
+    names = defaultdict(list)
+    for thread, _ in roles(squad):
+        session = manager.peek(thread)
+        read = session.mail_read if session is not None else frozenset()
+        since = last_post.get(thread, 0)
+        open_posts = [row.key for row in newest if row.key in read and row.id > since]
+        for key in await squads.woken_by(thread, open_posts):
+            names[key].append(short_name(thread))
+    return names
+
+
+def _post(row: SquadPostRow, answering: list[str]) -> dict[str, Any]:
     return {
         "id": row.key,
         "author": short_name(row.author) if row.author else "the owner",
+        "owner": row.author is None,  # a session may be called "the owner" too
         "at": row.created_at,
         "text": body_of(row.text, untrusted=row.label == SYSTEM),
+        "answering": answering,
     }

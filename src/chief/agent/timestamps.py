@@ -81,6 +81,22 @@ def stamp(at: float | None = None, read: float | None = None) -> str:
     return f"[{label}]"
 
 
+def short_time(at: float, beside: float) -> str:
+    """Format the local time of day of one line inside a stamped message.
+
+    Args:
+        at: The instant, in epoch seconds.
+        beside: When the message holding the line arrived; the date is spelled out
+            only when it is not that day's.
+
+    Returns:
+        ``HH:MM``, or ``YYYY-MM-DD HH:MM``.
+    """
+    moment = _local(at)
+    same_day = moment.date() == _local(beside).date()
+    return f"{moment:%H:%M}" if same_day else f"{moment:%Y-%m-%d %H:%M}"
+
+
 def _local(seconds: float) -> datetime:
     return datetime.fromtimestamp(seconds, UTC).astimezone()
 

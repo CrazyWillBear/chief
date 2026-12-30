@@ -23,7 +23,7 @@ The core stays small on purpose:
   each other (`session`, `spawn_agent`, `send_msg`).
 - **Squads**: a team of sessions led by one. Drag chats together on the web page,
   use `/squad`, or ask Chief. The leader is the point of contact; members share a
-  message board and an optional task board, can each have a git worktree, and
+  group chat and an optional task board, can each have a git worktree, and
   their approval cards show in the leader's chat.
 - **Event bus, monitors, and schedules**: a monitor on a channel (a regex, a
   yes/no judgment, or a classifier) wakes the agent on matching events; cron and

@@ -325,13 +325,24 @@ async def test_a_leader_escalates_a_members_call_into_its_proxys_thread(
     assert rig.told[-1][:2] == ("web", "web:lead")
 
 
-async def test_a_card_tells_the_page_of_its_thread_when_shown_and_closed(
+async def test_a_card_tells_the_page_of_its_thread_when_shown_and_answered(
     rig: Rig,
 ) -> None:
     rig.place = led("web", "web:lead")
     card = await rig.park()
     assert rig.changed == ["web:a"]
-    rig.cards.closed(card, "once")
+    assert rig.approvals.answer(card.id, "once")
+    # The card's done callbacks run on the next turn of the loop.
+    await asyncio.sleep(0)
+    assert rig.changed == ["web:a", "web:a"]
+
+
+async def test_a_held_card_withdrawn_tells_the_page_of_its_thread(rig: Rig) -> None:
+    rig.place = LEAD
+    card = await rig.park(notice="why: leak")
+    assert rig.changed == ["web:a"]
+    assert rig.approvals.withdraw(card.id, card.thread_key)
+    await asyncio.sleep(0)
     assert rig.changed == ["web:a", "web:a"]
 
 

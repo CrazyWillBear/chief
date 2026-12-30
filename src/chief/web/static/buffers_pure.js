@@ -41,8 +41,27 @@ function squadMove(squads, from, to){
   return {path: "add", body: {squad: into, session: from}};
 }
 
-/* mirrors /delete: web scratch chats only, never the primary */
-const deletable = (s) => s.channel === "web" && s.thread !== "web:main";
+/* most urgent first */
+const STATUS_LABELS = {needs_you: "Needs you", error: "Error", working: "Working",
+  stopped: "Stopped", waiting: "Waiting", idle: "Idle"};
+/* the words for a status; "" for a chat the server has given none, such as a draft */
+const statusWords = (st) => st ? STATUS_LABELS[st.status] : "";
+/* the same with the reason why; an error's own text already starts by saying so */
+const statusLine = (st) => [statusWords(st), st?.reason.replace(/^error: /i, "")]
+  .filter(Boolean).join(": ");
+/* the chats that are not idle, most urgent first, and in the order given within a
+   status: a folded squad has room for a few of these, and counts the rest */
+const byUrgency = (threads, statuses) => {
+  const ranks = Object.keys(STATUS_LABELS);
+  const rank = (tk) => ranks.indexOf(statuses[tk]?.status ?? "idle");
+  return threads.filter((tk) => rank(tk) !== ranks.indexOf("idle"))
+    .sort((a, b) => rank(a) - rank(b));
+};
+/* the letter an icon shows: the name's first character, whole even for an emoji */
+const initialOf = (name) => [...(name || "")][0] ?? "?";
+
+/* mirrors the server: any chat but Main, once it is not guarded */
+const deletable = (s) => s.thread !== "web:main" && !s.shielded;
 
 const GROUP_RE = /^[0-9a-f]{32}$/i;
 const DRAFT = "web:(new chat)";  /* an unsent chat; named by its first message */
@@ -57,8 +76,14 @@ function threadTitle(tk){
 /* a new chat's thread key, from its first message; `taken` are existing keys.
    The server percent-encodes the key into a folder name (at most 255 bytes), so
    the cut counts encoded bytes, and whole characters: never half an emoji. It also
-   collapses whitespace in a key (tidy_key), so SPACES holds all that Python's does. */
-const NAME_CHARS = 40, NAME_BYTES = 150, SPACES = /[\s\x1c-\x1f\x85]+/g;
+   collapses whitespace in a key (tidy_key), so SPACES holds all that Python's does.
+   It refuses some names (clean_name, squads/text.py), so none is made here: nameable
+   leaves out a leading "-", ":", '"' and what does not print, and a message that is
+   only one of KEPT_NAMES names a plain "Chat". */
+const NAME_CHARS = 40, NAME_BYTES = 150, SPACES = /[\s\x1c-\x1f\x85:]+/g;
+const KEPT_NAMES = ["owner", "the owner", "everyone", "all", "you"];
+const nameable = (text) => text.toWellFormed().replace(SPACES, " ")
+  .replace(/["\p{C}]/gu, "").replace(/ +/g, " ").replace(/^[ -]+/, "").trimEnd();
 function cutName(line){
   let name = "", chars = 0, bytes = 0;
   for (const c of line){
@@ -69,8 +94,9 @@ function cutName(line){
   return name;
 }
 function chatKey(text, taken){
-  const line = text.startsWith("/") ? "" : text.replace(SPACES, " ").trim();
-  const name = cutName(line.toWellFormed()).replace(/[\s.,;:!?]+$/, "") || "Chat";
+  const cut = cutName(text.startsWith("/") ? "" : nameable(text));
+  const line = cut.replace(/[\s.,;!?]+$/, "");
+  const name = line && !KEPT_NAMES.includes(line.toLowerCase()) ? line : "Chat";
   const used = new Set(taken.map((t) => t.toLowerCase()));
   let key = "web:" + name;
   for (let n = 2; used.has(key.toLowerCase()); n++) key = `web:${name} ${n}`;
@@ -90,12 +116,3 @@ function ago(iso, now){
 
 /* the same, for a time in epoch seconds, as the squad page's posts and finished sessions give it */
 function agoAt(seconds, now){ return ago(new Date(seconds * 1000).toISOString(), now); }
-
-/* a reply preview for the sidebar: markdown marks and line breaks dropped */
-function plainSnippet(text){
-  return text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/[*_`~]/g, "")
-    .replace(/\s+/g, " ").trim();
-}

@@ -20,7 +20,7 @@ cockpit can watch a thread it isn't tapped into (other tabs' unread/reorder/
 snippet); web turns also stream their own ``delta``/``final`` through the web
 adapter, so the dispatcher skips only the rich ``final`` for them. Every turn's
 ``inbound`` streams to its watchers when the turn begins (and an injected
-message's when the loop takes it). A slash command's answer is a ``command``
+message's or mail's when it is read). A slash command's answer is a ``command``
 frame to its watchers on every channel — for web *instead of* a ``final``, so
 the client never mistakes it for a streaming reply. A client *tapped into* a
 non-web thread
@@ -83,7 +83,7 @@ from chief.policy import (
     tool_frame,
 )
 from chief.provider.base import ProviderError, ToolCall
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import GROUP_KEY, SYNTHETIC_KEY
 from chief.strangers import StrangerLog
 
 
@@ -143,10 +143,11 @@ STOP_STEP = 1.0
 STOP_DB_POLL = 0.02
 
 WEB_CHANNEL = "web"
-PREVIEW_CHARS = 120
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
 # Told when a turn stops: its thread, the text it ended with, and whether it failed.
 TurnStopped = Callable[[str, str, bool], Awaitable[None]]
+# Told when a turn starts: its thread.
+TurnStarted = Callable[[str], Awaitable[None]]
 # Told when a turn completes: its thread and the names of its tool calls.
 TurnRecorded = Callable[[str, tuple[str, ...]], Awaitable[None]]
 
@@ -221,6 +222,7 @@ class Dispatcher:
         self._commands: CommandRunner | None = None
         self._owner_notice: Callable[[str], Awaitable[None]] | None = None
         self._on_stop: TurnStopped | None = None
+        self._on_start: TurnStarted | None = None
         self._on_turn: TurnRecorded | None = None
         self._on_owner: Callable[[str], None] | None = None
         self._inflight = inflight
@@ -255,6 +257,14 @@ class Dispatcher:
             notify: Called with the thread, its final text and whether it failed.
         """
         self._on_stop = notify
+
+    def set_on_start(self, notify: TurnStarted) -> None:
+        """Set the callback told when a turn starts.
+
+        Args:
+            notify: Called with the thread once its turn is starting.
+        """
+        self._on_start = notify
 
     def set_on_turn(self, record: TurnRecorded) -> None:
         """Attach the hook told when a turn completes, to count peer pauses.
@@ -886,6 +896,7 @@ class Dispatcher:
             message.thread_key, message.channel
         )
         tk = message.thread_key
+        await self._started(tk)
         calls: list[str] = []
         # Absolute: ignores the sender, so owner-from-web is quiet here too.
         quiet = not self._audience(message.channel, tk)
@@ -903,8 +914,11 @@ class Dispatcher:
             if not outcome:
                 self._inbound(message)
 
-        def on_mail(text: str) -> None:
-            self.tapped(tk, {"type": "inbound", "thread": tk, "text": text})
+        def on_mail(read: dict[str, Any]) -> None:
+            frame = {"type": "inbound", "thread": tk, "text": read["content"]}
+            if kind := read.get(GROUP_KEY):  # as render_transcript's rows say it
+                frame["group"] = kind
+            self.tapped(tk, frame)
 
         async def on_delta(text: str) -> None:
             if speaks:
@@ -1016,6 +1030,14 @@ class Dispatcher:
             self._tap_notice(tk, result.notice)
         return True
 
+    async def _started(self, thread_key: str) -> None:
+        if self._on_start is None:
+            return
+        try:
+            await self._on_start(thread_key)
+        except Exception:
+            logger.exception("could not report that %s started", thread_key)
+
     async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
         if self._on_stop is None:
             return
@@ -1072,4 +1094,4 @@ class Dispatcher:
         if message.channel != WEB_CHANNEL:
             mark = {"unsent": True} if unsent else {}
             self.tapped(tk, {"type": "final", "thread": tk, "text": reply, **mark})
-        self._hub.tick(tk, message.channel, reply[:PREVIEW_CHARS])
+        self._hub.tick(tk, message.channel)

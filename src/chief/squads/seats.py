@@ -8,6 +8,7 @@ from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.agent.wipe import ShieldedError
+from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
@@ -27,8 +28,6 @@ from chief.squads.wake import Wake, wake_held
 
 WEB_CHANNEL = "web"
 LEADER_CHANNELS = (WEB_CHANNEL, IMESSAGE_CHANNEL)
-# The web page's permanent chat: made on demand, but never disposable.
-_WEB_MAIN = "web:main"
 
 
 @dataclass(frozen=True)
@@ -42,7 +41,26 @@ class Seat:
     @property
     def made(self) -> bool:
         """Whether the squad may delete the session along with itself."""
-        return self.created and self.thread_key != _WEB_MAIN
+        return self.created and deletable(self.thread_key)
+
+
+def new_key_problem(thread_key: str, channel: str) -> str | None:
+    """Say why no new session may have a thread key; None when one may.
+
+    Only a web session's name is checked: other keys follow rules of their own.
+
+    Args:
+        thread_key: The key asked for.
+        channel: The channel the session would be on.
+    """
+    bare = channel == WEB_CHANNEL and ":" not in thread_key
+    if not (thread_key.startswith(WEB_PREFIX) or bare):
+        return None
+    try:
+        clean_name(short_name(thread_key))
+    except SquadError as problem:
+        return str(problem)
+    return None
 
 
 class Seats:
@@ -199,7 +217,7 @@ class Seats:
                 gone = await self._manager.delete(thread_key)
             except DeleteRefusedError:  # it began leading another squad just now
                 gone = False
-            except ShieldedError:  # even for the owner, who deletes one by hand
+            except ShieldedError:
                 result.shielded.append(thread_key)
                 continue
             (result.sessions if gone else result.kept).append(thread_key)

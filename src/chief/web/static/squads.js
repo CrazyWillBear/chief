@@ -73,10 +73,21 @@ navEl.addEventListener("dragend", () => {
   dragged = null; dragout.hidden = true; lightDrop(null);
 });
 
-/* the row menu: the guard, and every move a drag makes, so a touch screen can too */
+/* Main is never deleted, so its guard only says who may clear it */
+function guardLabel(tk, shielded){
+  if (tk === "web:main")
+    return shielded ? "Unguard: agents can clear it too, with your OK"
+      : "Guard: only you can clear it";
+  return shielded ? "Unguard: you and agents can delete or clear it again"
+    : "Guard: it can't be deleted, and only you can clear it";
+}
+
+/* the row menu: the chat's own actions, then every move a drag makes, so a touch screen
+   can too. The moves are one per chat, so they would push the rest out of sight */
 function openRowMenu(tk, anchor){
-  const menu = el("rowmenu"), home = squadOf(state.squads, tk), moves = [];
+  const home = squadOf(state.squads, tk), moves = [];
   const done = finishedOf(tk), s = sessionOf(tk) || done;
+  const member = !!home && home.leader !== tk;
   /* a finished chat is only read: it moves nowhere */
   if (!done) {
     if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
@@ -88,37 +99,64 @@ function openRowMenu(tk, anchor){
             {thread: x.thread}]);
     }
   }
-  const item = (label, act) => {
-    const b = make("button", "", label); b.type = "button";
-    b.onclick = () => { menu.hidePopover(); act(); };
-    return b;
-  };
-  const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
+  const items = [];
+  /* a member's pin waits for its squad's leader; no time yet, nothing to pin */
+  if (!done && s.last && !member)
+    items.push([s.pinned ? "Unpin" : "Pin", () => togglePin(tk)]);
   /* else nothing is stored for the server to guard; a verified chat stays guarded,
      so only its unverify is offered, and only a chat on the owner's surfaces verifies */
   if (s?.last || done) {
     if (s.verified)
-      items.push(item("Unverify: its messages are no longer the lead's",
-        () => toggleVerify(tk, true)));
+      items.push(["Unverify: its messages are no longer the lead's",
+        () => toggleVerify(tk, true)]);
     else {
-      items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
-        : "Guard: only you can delete or clear it", () => toggleShield(tk, s.shielded)));
+      items.push([guardLabel(tk, s.shielded),
+        () => toggleShield(tk, s.shielded)]);
       if (s.verifiable)
-        items.push(item("Verify: its messages to others count as yours",
-          () => toggleVerify(tk, false)));
+        items.push(["Verify: its messages to others count as yours",
+          () => toggleVerify(tk, false)]);
     }
   }
+  /* the first item takes the focus, so Delete is never it */
+  const own = items.length;
+  items.push(...moves.map(([label, to]) => [label, () => doMove(tk, to)]));
+  if (!done && deletable(s) && !s.draft)
+    items.splice(own || items.length, 0, ["Delete chat", () => delBuf(tk)]);
+  /* a touch screen can't hover the row's icon for its words */
+  const touch = matchMedia("(hover: none)").matches;
+  showMenu(anchor, items, touch && !done ? statusLine(statusOf[tk]) : "");
+}
+
+/* a squad header's buttons, for a touch screen, which has no hover to show them */
+const openSquadMenu = (name, anchor) => showMenu(anchor, [
+  [`New session in ${name}`, () => newInSquad(name)],
+  [`Delete squad ${name}`, () => deleteSquad(name)]]);
+
+/* shows the menu at a row's button: the words, if any, then an item for each
+   [label, act] */
+function showMenu(anchor, entries, words = ""){
+  const menu = el("rowmenu"), items = entries.map(([label, act]) => {
+    const b = make("button", "", label); b.type = "button";
+    b.onclick = () => { menu.hidePopover(); act(); };
+    return b;
+  });
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
+  if (words) menu.prepend(make("p", "words", words));
   menu.showPopover();
-  /* under the button with its right edge on the button's, pulled back inside the
-     window when a long label or a low row would push it off the edge */
+  /* under the button with its right edge on the button's */
   const r = anchor.getBoundingClientRect();
-  const fit = (at, size, room) => Math.max(8, Math.min(at, room - size - 8));
-  Object.assign(menu.style, {inset: "auto",  /* first: left and top below replace it */
-    left: `${fit(r.right - menu.offsetWidth, menu.offsetWidth, innerWidth)}px`,
-    top: `${fit(r.bottom + 4, menu.offsetHeight, innerHeight)}px`});
+  placePopover(menu, r.right - menu.offsetWidth, r.bottom + 4);
   items[0]?.focus();
+}
+
+/* puts an open popover at a point, pulled back inside the window when a long label or
+   a low row would push it off the edge */
+function placePopover(node, left, top){
+  const fit = (at, size, room) => Math.max(8, Math.min(at, room - size - 8));
+  Object.assign(node.style, {inset: "auto",  /* first: left and top below replace it */
+    left: `${fit(left, node.offsetWidth, innerWidth)}px`,
+    top: `${fit(top, node.offsetHeight, innerHeight)}px`});
 }
 
 const SQ_OK = {new: "Create", delete: "Delete", leader: "Continue"};
@@ -191,7 +229,8 @@ async function leaderOut(squad, erase){
   const a = await askSquad(
     erase ? `Delete \u201c${who}\u201d?`
       : `Take \u201c${who}\u201d out of ${squad.name}?`,
-    `${who} leads ${squad.name}. Choose what happens next.`, "leader", squad.members);
+    `${who} leads ${squad.name}. Choose what happens next.`
+      + (erase ? comesBack(squad.leader) : ""), "leader", squad.members);
   if (!a) return;
   const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,

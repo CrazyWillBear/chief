@@ -16,13 +16,14 @@ from starlette.routing import Route
 from chief.adapters.base import HandleMessage, Inject, SendNow
 from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
-from chief.persistence.session_files import deletable
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
+from chief.session_status import SessionStatuses
 from chief.web.adapter import WebAdapter
 from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
@@ -50,6 +51,7 @@ def build_web_app(
     approvals: ApprovalBroker,
     channel_defaults: dict[str, StreamPolicy],
     owner_handles: tuple[str, ...],
+    statuses: SessionStatuses,
     oauth: OAuthBroker | None = None,
     shell_problem: str | None = None,
     squad_routes: Sequence[Route] = (),
@@ -59,6 +61,7 @@ def build_web_app(
     Args:
         auth: Owner-password check and session cookie.
         adapter: The web channel adapter; names the default channel.
+        statuses: Each chat's status and reason, for the sidebar's rows.
         hub: Fans frames out to watching browsers.
         handle: Runs a queued message as a turn.
         inject: Offers an interrupt-send to a thread's running turn
@@ -106,7 +109,10 @@ def build_web_app(
     async def sessions(request: Request) -> Response:
         rows = await manager.list_sessions()
         leaders = await manager.squads.leaders()
+        errors = {str(r["thread"]): r.pop("error") for r in rows}
+        now = await statuses.listing(errors)
         for row in rows:
+            row["status"], row["reason"] = now[str(row["thread"])]
             # Set for a squad's member, which the owner can only read.
             row["leader"] = leaders.get(str(row["thread"]))
             # ponytail: one stream_policy query per row; fine at LAN single-owner
@@ -144,13 +150,14 @@ def build_web_app(
 
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
-        # Only disposable web scratch buffers; never the primary or a real channel.
-        if not deletable(thread):
-            return PlainTextResponse("this chat can't be deleted", status_code=400)
+        if not thread:
+            return PlainTextResponse("no chat named", status_code=400)
         try:
-            deleted = await manager.delete(thread, actor="owner")
+            deleted = await manager.delete(thread)
         except DeleteRefusedError as refusal:
             return PlainTextResponse(str(refusal), status_code=409)
+        except ShieldedError:
+            return PlainTextResponse(UNGUARD_FIRST, status_code=409)
         if not deleted:
             return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)

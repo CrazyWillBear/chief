@@ -465,7 +465,7 @@ async def test_a_members_turn_and_post_send_the_page_frames_but_others_do_not(
 ) -> None:
     provider = FakeProvider([])
     provider.route(
-        "go post", [tool_turn("squad_post", {"text": "hi team"}), text_turn("posted")]
+        "go post", [tool_turn("group_chat", {"text": "hi team"}), text_turn("posted")]
     )
     provider.route("hi team", [text_turn("read")])  # the leader reads the post
     provider.route("solo", [text_turn("fine")])
@@ -493,8 +493,8 @@ async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([post_to("@a ping 0"), text_turn("posted")])
-    provider.route("from session web:a on the squad board", pings("a", 15))
-    provider.route("from session web:lead on the squad board", pings("lead", 15))
+    provider.route("New, from a,", pings("a", 15))
+    provider.route("New, from lead,", pings("lead", 15))
     async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
         await client.post("/squads/create", json={"leader": "lead", "member": "a"})
         assert app.peers is not None

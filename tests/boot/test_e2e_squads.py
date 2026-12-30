@@ -20,11 +20,10 @@ from playwright.async_api import (
     expect,
 )
 
-from chief.boot.app import App, build_app
-from chief.config import Config
+from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
-from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
+from tests.boot.browser import live_config, login, serving, wait_for
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
 
@@ -42,23 +41,8 @@ async def live(
     tmp_path: Path, sock_path: Path, provider: FakeProvider
 ) -> AsyncIterator[tuple[App, str]]:
     """A live daemon serving the web UI on localhost. Yields (app, base_url)."""
-    port = free_port()
-    config = Config(
-        models={"default": "test-model"},
-        db_path=tmp_path / "chief.db",
-        socket_path=sock_path,
-        web_password=PASSWORD,
-        web_host="127.0.0.1",
-        web_port=port,
-    )
-    app = await build_app(config, provider=provider)
-    await app.start()
-    base_url = f"http://127.0.0.1:{port}"
-    await wait_served(base_url)
-    try:
-        yield app, base_url
-    finally:
-        await app.stop()
+    async with serving(live_config(tmp_path, sock_path), provider) as served:
+        yield served
 
 
 @pytest.fixture
@@ -195,7 +179,9 @@ async def test_dragging_the_leader_out_asks_who_leads_the_rest(
     await dialog.locator("#sq-ok").click()  # the default: promote the first member
 
     await expect(dialog).not_to_be_visible()
-    await expect(_row(page, "alpha").locator(".sr")).to_contain_text("Squad leader")
+    await expect(_row(page, "alpha").locator(".open > .sr")).to_contain_text(
+        "Squad leader"
+    )
     [squad] = await _squads(app).all()
     assert (squad.leader, list(squad.members)) == ("web:alpha", [])
 
@@ -217,7 +203,9 @@ async def test_a_leader_with_no_one_else_is_asked_without_a_promotion(
     await dialog.locator("#sq-ok").click()
 
     await expect(dialog).not_to_be_visible()
-    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    await expect(_row(page, "lead2").locator(".open > .sr")).to_contain_text(
+        "Squad leader"
+    )
     [squad] = await _squads(app).all()
     assert (squad.leader, list(squad.members)) == ("web:lead2", [])
 
@@ -238,7 +226,9 @@ async def test_a_leader_can_be_replaced_by_a_new_session_with_no_model_or_effort
     await dialog.locator("#sq-ok").click()
 
     await expect(dialog).not_to_be_visible()
-    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    await expect(_row(page, "lead2").locator(".open > .sr")).to_contain_text(
+        "Squad leader"
+    )
     [squad] = await _squads(app).all()
     assert (squad.leader, list(squad.members)) == ("web:lead2", ["web:alpha"])
     await expect(_row(page, "beta")).to_be_visible()
@@ -722,7 +712,7 @@ async def test_a_chat_open_while_it_finishes_turns_read_only_in_place(
 async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
-    """The owner's post wakes the leader and the member it names; the member's post
+    """The owner's post wakes only the member it names; the member's post
     and its task change show on the open page with no reload, and markup is text."""
     app, base_url = live
     await _seed(app, "web:alpha", "web:beta")
@@ -732,7 +722,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
         "PING-ALPHA",
         [
             tool_turn(
-                "squad_post",
+                "group_chat",
                 {"text": 'Done with #1 <img src=x onerror="window.pwned=1">'},
                 "post-1",
             ),
@@ -772,24 +762,23 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     )
     await expect(
         page.locator("#sp-posts li", has_text="PING-ALPHA").locator(".meta")
-    ).to_have_text("the owner, just now")
+    ).to_have_text("You, just now")
     await expect(page.locator('#sp-columns [data-status="done"]')).to_contain_text(
         "shipped"
     )
     assert await page.evaluate("window.pwned") is None
-    assert any(
-        "PING-ALPHA" in json.dumps(call) and "Your role: leader" in json.dumps(call)
-        for call in provider.calls
-    )
+    woken = [c for c in provider.calls if "New, from the owner" in json.dumps(c)]
+    assert woken
+    assert not [c for c in woken if "Your role: leader" in json.dumps(c)]
 
     await page.locator("#sp-posts .task-ref", has_text="#1").first.click()
     await expect(dialog).to_contain_text("shipped")
     await expect(page.locator("#sp-members li", has_text="alpha")).to_contain_text(
-        "idle"
+        "Idle"
     )
 
 
-async def test_a_card_waiting_on_the_owner_badges_its_squad_until_answered(
+async def test_a_card_waiting_on_the_owner_marks_its_chat_until_answered(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
     app, base_url = live
@@ -807,12 +796,12 @@ async def test_a_card_waiting_on_the_owner_badges_its_squad_until_answered(
     await page.fill("#input", "LEAD-WRITE")
     await page.press("#input", "Enter")
 
-    badge = _squad(page, "crew").locator(".squad-badge")
-    await expect(badge).to_have_text("1 waiting on you")
+    icon = _row(page, "beta").locator(".icon")
+    await expect(icon).to_have_attribute("data-status", "needs_you")
     await (
         page.locator(".approval").get_by_role("button", name="Don\u2019t allow").click()
     )
-    await expect(badge).to_be_hidden()
+    await expect(icon).to_have_attribute("data-status", "idle")
 
 
 async def test_the_page_stops_and_resumes_its_squad(
@@ -915,7 +904,8 @@ async def test_a_member_reads_working_while_its_turn_runs_then_idle_with_no_relo
     await _crew(app)
     provider.route("Your role: leader", [text_turn("noted")] * 2)
     release = asyncio.Event()
-    provider.route("PING-HOLD", [text_turn("ok")], hold=release)
+    # It is reminded once that it has not answered.
+    provider.route("PING-HOLD", [text_turn("ok")] * 2, hold=release)
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
     await expect(page.locator("#squadpage")).to_be_visible()
@@ -923,9 +913,9 @@ async def test_a_member_reads_working_while_its_turn_runs_then_idle_with_no_relo
     await page.locator("#sp-post").fill("@alpha PING-HOLD")
     await page.locator("#sp-post-form button").click()
     alpha = page.locator("#sp-members li", has_text="alpha")
-    await expect(alpha).to_contain_text("working")
+    await expect(alpha).to_contain_text("Working")
     release.set()
-    await expect(alpha).to_contain_text("idle")
+    await expect(alpha).to_contain_text("Idle")
 
 
 async def test_the_owner_sets_the_squads_repo_and_how_work_lands_on_its_page(
@@ -1325,7 +1315,7 @@ async def test_the_row_menu_guards_and_unguards_a_chat(
     menu = await _open_menu(page, "alpha")
     await menu.get_by_role("button", name="Guard").click()
     await expect(alpha).to_have_class(shielded)
-    await expect(alpha.locator(".sr")).to_contain_text("Guarded")
+    await expect(alpha.locator(".open > .sr")).to_contain_text("Guarded")
     assert await app.store.shielded("web:alpha")
     await page.reload()
     await expect(alpha).to_have_class(shielded)
@@ -1359,22 +1349,6 @@ async def test_a_finished_chat_can_be_guarded_and_unguarded_from_its_menu(
     await page.locator("#rowmenu").get_by_role("button", name="Unguard").click()
     await expect(done).not_to_have_class(shielded)
     assert not await app.store.shielded("web:alpha")
-
-
-async def test_the_owner_deletes_a_guarded_chat_by_hand(
-    live: tuple[App, str], browser: Browser
-) -> None:
-    app, base_url = live
-    await _seed(app, "web:alpha")
-    await app.store.set_shielded("web:alpha", True)
-    page = await signed_in(browser, base_url)
-    alpha = _row(page, "alpha")
-    await expect(alpha).to_have_class(re.compile(r"\bshielded\b"))
-
-    await alpha.locator(".kill").click()
-    await page.locator("#ask").get_by_role("button", name="Delete").click()
-    await expect(alpha).to_have_count(0)
-    assert await app.store.channel("web:alpha") is None
 
 
 async def test_a_squad_delete_leaves_a_guarded_chat_on_screen(
@@ -1710,9 +1684,8 @@ async def test_a_reply_that_arrives_while_the_sidebar_reloads_is_kept(
         f"{base_url}/send", data={"thread": "web:alpha", "text": "PING"}
     )
     assert reply.ok
-    await expect(first).to_contain_text("the answer")
+    await expect(first).to_contain_text("alpha")
     release.set()
     await page.evaluate("() => window.reloaded")
     await expect(first).to_contain_text("alpha")
-    await expect(first).to_contain_text("the answer")
     await expect(first).to_have_class(re.compile("unread"))

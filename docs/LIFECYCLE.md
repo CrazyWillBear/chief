@@ -289,7 +289,8 @@ instructions file (`data/sessions/<thread>/Instructions.md`, present even before
 file exists); how the session reaches the owner (`reach_text`, `agent/reach.py`), by
 what it is now: a squad's member, a thread with someone else in it, proxied (nothing,
 as its `<proxy>` section says it), the owner's iMessage thread (`TEXT_OWNER_RULE`: only
-`text_owner` reaches them), or another of the owner's threads; its `<squad>` and
+`text_owner` reaches them), or another of the owner's threads, and for a squad's
+session how its own chat and the group chat are each answered; its `<squad>` and
 `<proxy>` sections, if any; then the sections `<soul>` (`data/memory/Soul.md`),
 `<instructions>` (`data/memory/Instructions.md`), `<session_instructions>` (the
 thread's own `Instructions.md`) and `<skills>` (the skills index, read from the
@@ -338,11 +339,13 @@ boot prompt's `HOOK_NOTE` tells the model what `<hook>` blocks are.
 Hook safety: every hook runs under `asyncio.wait_for`; failures are logged and
 dropped. `render_block` escapes `<hook>` tags in contributed text and slugs the
 source attribute — contributed text may be attacker-influenced. A section body
-has its section tags and `hook` entity-escaped (`neutralize_tags`), so a file
-cannot close its own section or forge another one. Since a real block shares a
+has its section tags and the block tags (`BLOCK_TAGS`: `hook`, `group_chat`)
+entity-escaped (`neutralize_tags`), so a file cannot close its own section or forge
+another one. Since a real block shares a
 user turn with the message after it, `for_model` escapes the same tags in every
 user message not from the owner (a stranger, a peer, a wake, a subagent's
-briefing); what is stored stays as said.
+briefing); what is stored stays as said. A real group chat block (`GROUP_KEY`) is
+exempt, as `squads/group_text.py` escaped the posts in it when it was built.
 
 ## 6. The tool loop — `agent/loop.py`
 
@@ -357,20 +360,25 @@ briefing); what is stored stays as said.
    in the same turn.
    An empty *first* completion (no text, no tool calls) raises
    `ProviderError` after its usage is counted and appends nothing; an empty
-   one later in the turn is stored as `EMPTY_TURN`. On the owner's own iMessage
-   threads an empty first one is silence, not an error: it is reminded (step 3)
-   and not stored, and only an empty answer to that raises. An `error` chunk in an
+   one later in the turn is stored as `EMPTY_TURN`. Where a tool
+   answer is still owed (step 3) an empty first one is silence, not an error: it is
+   reminded and not stored, and only an empty answer to that raises. An `error` chunk in an
    OpenAI-compatible stream raises too.
 2. Appends the assistant message — with its `reasoning`, display-only, when
    the model sent any, and marked `unsent` on the owner's own iMessage threads.
 3. **No tool calls, and no owner message injected mid-turn waiting → return
    `TurnResult`.** The only success exit. With one waiting, the text answer
    goes out via `on_interim` and the loop continues on the injected text.
-   On the owner's own iMessage threads a turn about to end without one
-   successful `text_owner` call first gets one more model call with `REMINDER`
-   at the end of the request, whatever started it. Each batch of messages taken
-   mid-turn (step 5) starts over: it is owed its own text, so the reminder comes
-   at most once per batch, not once per turn. The reminder is never stored, and
+   Some input is owed an answer by tool (`Owed`, `agent/reply_reminder.py`): a post
+   of the owner's that woke a squad's session needs one successful `group_chat` call,
+   and anything else on the owner's own iMessage threads, whatever started the turn,
+   one `text_owner` call. A turn about to end without it first gets one more model
+   call with the matching reminder at the end of the request. A call a card stopped
+   (`gate_text.CARDED`) counts as made, as a second would raise a second card. The
+   group chat's asks for the call outright, as the owner's message there is always
+   answered; the texts' one allows for a silence that was meant. Each batch of messages
+   taken mid-turn (step 5) is owed its own answers, so a reminder comes at most once
+   per batch, not once per turn. The reminder is never stored, and
    neither is a text-only answer to it; an answer that calls a tool is stored
    and the loop goes on. A spent budget or the last iteration skips it.
 4. Per `ToolCall`: the key is `(name, canonical-json args)`. Seen more than
@@ -465,7 +473,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    that age counts from, so a restart right after such a backlog still replays
    it). Not covered: a message lost before chief records it (an iMessage row between
    cursor save and enqueue, a web request before `handle` runs), peer
-   messages and squad board posts (their own saved rows cover them: boot wakes every
+   messages and group chat posts (their own saved rows cover them: boot wakes every
    session with unread mail or an unread post that was to wake it), and a
    reply whose send the exec cuts short (the thread is woken instead).
 3. **Approval answers must be consumed before enqueue** on any channel with a

@@ -1,11 +1,23 @@
 
 const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
-const PIN_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
-  'd="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/></svg>';
-const MORE_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" ' +
-  'r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>';
-const PLUS_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
-  'd="M10 4v12M4 10h12"/></svg>';
+const svgIcon = (shapes) =>
+  `<svg viewBox="0 0 20 20" aria-hidden="true">${shapes}</svg>`;
+const PIN_ICON =
+  svgIcon('<path d="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/>');
+const MORE_ICON = svgIcon('<circle cx="4" cy="10" r="1.6"/>' +
+  '<circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>');
+const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
+const CROSS_ICON = svgIcon('<path d="M5 5l10 10M15 5L5 15"/>');
+const PAUSE_ICON = svgIcon('<path d="M7 5v10M13 5v10"/>');
+const CHECK_ICON = svgIcon('<path d="M4 10.5l4 4 8-9"/>');
+const FOLD_ICON = svgIcon('<path d="M5 7.5l5 5 5-5"/>');
+
+/* a small icon button on a row; the CSS shows it on hover or focus */
+function rowButton(cls, icon, act){
+  const b = make("button", "rowbtn magnet " + cls); b.type = "button";
+  b.innerHTML = icon; b.onclick = act; return b;
+}
+const nameButton = (b, text) => { b.title = text; b.setAttribute("aria-label", text); };
 
 /* rows are kept and updated in place: a replaced or moved one would lose its
    focus and cut its ripple off */
@@ -15,69 +27,98 @@ const doneOf = {};  /* finished thread -> its <li> */
 
 function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
-  open.append(span("name"), span("when"), span("snippet"), span("sr"));
+  /* a pinned chat's mark, which a touch screen shows in place of the pin button */
+  const pinmark = span("pinmark"); pinmark.innerHTML = PIN_ICON;
+  const check = span("check"); check.innerHTML = CHECK_ICON;
+  open.append(makeIcon(), check, span("name"), pinmark, span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
-  const x = make("button", "kill", "\u00d7"); x.type = "button";
-  x.onclick = () => delBuf(li.dataset.thread);
-  const pin = make("button", "pin"); pin.type = "button"; pin.innerHTML = PIN_ICON;
-  pin.onclick = () => togglePin(li.dataset.thread);
-  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
-  more.onclick = () => openRowMenu(li.dataset.thread, more);
-  const acts = make("div", "acts"); acts.append(x, pin, more);
+  const acts = make("div", "acts");
+  acts.append(rowButton("kill", CROSS_ICON, () => delBuf(li.dataset.thread)),
+    rowButton("pin", PIN_ICON, () => togglePin(li.dataset.thread)),
+    rowButton("more", MORE_ICON,
+      (e) => openRowMenu(li.dataset.thread, e.currentTarget)));
   li.dataset.thread = thread; li.append(open, acts); return li;
 }
 
-/* a squad's header: its name opens the squad's page, a badge counts the cards waiting on
-   the owner, then its new-session and delete-squad controls */
+/* the squads folded down to their header, by key, as this browser left them */
+const folded = readFolded();
+function readFolded(){
+  try { return new Set(JSON.parse(localStorage.getItem("folded")) || []); }
+  catch { return new Set(); }  /* storage blocked, or not ours */
+}
+const isFolded = (squad) => !!squad && folded.has(squad.key);
+function toggleFold(name){
+  const {key} = state.squads.find((g) => g.name === name);
+  if (!folded.delete(key)) folded.add(key);
+  try { localStorage.setItem("folded", JSON.stringify([...folded])); }
+  catch { /* storage blocked: the fold just won't persist */ }
+  renderBuffers();
+}
+
+/* a squad's header: a button folds its chats away, its name opens the squad's page,
+   then its new-session and delete-squad controls, which a touch screen has in a menu
+   instead, then what a fold hides. The controls sit by the name, whose room they take
+   when they show: an icon must not move from under the mouse */
 function squadRow(name){
   const li = make("li", "squad"), acts = make("div", "acts");
   const open = make("button", "squad-name", name); open.type = "button";
   open.onclick = () => openPage(li.dataset.squad);
-  const add = make("button", "add"); add.type = "button"; add.innerHTML = PLUS_ICON;
-  const del = make("button", "kill", "\u00d7"); del.type = "button";
-  add.title = "New session in " + name; del.title = "Delete squad " + name;
-  add.setAttribute("aria-label", add.title); del.setAttribute("aria-label", del.title);
-  add.onclick = () => newInSquad(li.dataset.squad);
-  del.onclick = () => deleteSquad(li.dataset.squad);
-  acts.append(add, del);
+  const add = rowButton("add", PLUS_ICON, () => newInSquad(li.dataset.squad));
+  const del = rowButton("kill", CROSS_ICON, () => deleteSquad(li.dataset.squad));
+  nameButton(add, "New session in " + name); nameButton(del, "Delete squad " + name);
+  const more = rowButton("more", MORE_ICON,
+    () => openSquadMenu(li.dataset.squad, more));
+  nameButton(more, "Squad actions for " + name);
+  const fold = rowButton("fold", FOLD_ICON, () => toggleFold(li.dataset.squad));
+  nameButton(fold, "Chats in " + name);
+  acts.append(add, del, more);
+  const stopped = span("squad-stopped"); stopped.innerHTML = PAUSE_ICON;
+  stopped.append(span("label", "Stopped"));
   li.dataset.squad = name;
-  li.append(open, span("squad-badge"), span("squad-stopped", "Stopped"), acts);
+  li.append(fold, open, acts, span("icons"), span("rest"), stopped,
+    span("dot"), span("sr"));
   return li;
 }
 
-/* the header's badge and stopped mark, as the squad's latest state says */
+/* the header's stopped mark, as the squad's latest state says, and what a fold hides:
+   its chats' statuses, news in them, and the chat on screen */
 function squadHead(li, squad){
-  const [, badge, stopped] = li.children;
-  badge.hidden = !squad.waiting;
-  badge.textContent = `${squad.waiting} waiting on you`;
+  const [fold, , , icons, rest, stopped, dot, sr] = li.children, away = isFolded(squad);
+  const chats = [squad.leader, ...squad.members];
+  const news = away && chats.some((tk) => unread.has(tk));
+  const here = away && !state.page && chats.includes(state.current);
+  fold.setAttribute("aria-expanded", String(!away));
+  dot.hidden = !news; li.classList.toggle("here", here);
+  sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
+    .filter(Boolean).join(". ");
+  paintStack(icons, rest, away ? byUrgency(chats, statusOf) : []);
   stopped.hidden = !squad.stopped;
 }
 
 function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
+  const [icon, check, name, , when, sr] = open.children;
   const [x, pin, more] = acts.children;
   const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
-  const snip = snippets[s.thread], isNew = unread.has(s.thread);
+  const isNew = unread.has(s.thread);
   const member = !!squad && squad.leader !== s.thread;
   const role = squad ? (member ? "Squad member" : "Squad leader") : "";
   const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
-  const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
   li.classList.toggle("unread", isNew); markOpen(open, here);
   li.classList.toggle("shielded", !!s.shielded);
+  check.hidden = !s.verified; check.dataset.words = s.verified ? "Verified" : "";
   li.classList.toggle("member", member); li.draggable = !s.draft;
-  open.title = s.channel === "web" ? title : s.thread;
-  [title, s.draft ? "" : ago(s.last, Date.now()), sub,
-    [isNew ? "New messages" : "", role, s.shielded ? "Guarded" : ""].filter(Boolean).join(". ")]
-    .forEach((text, i) => { open.children[i].textContent = text; });
-  x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
-  x.setAttribute("aria-label", x.title);
+  paintIcon(icon, s);
+  name.textContent = title; name.title = s.channel === "web" ? title : s.thread;
+  when.textContent = s.draft ? "" : ago(s.last, Date.now());
+  sr.textContent = [channel, isNew ? "New messages" : "", role,
+    s.shielded ? "Guarded" : "", s.verified ? "Verified" : ""].filter(Boolean).join(". ");
+  x.hidden = !deletable(s) || !!s.draft; nameButton(x, "Delete " + title);
   /* a squad's members are not pinned on their own: their own pin waits for them */
   li.classList.toggle("pinned", !!s.pinned && !member);
   pin.hidden = !s.last || member;  /* no time yet: nothing stored for the server */
-  pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
-  pin.setAttribute("aria-label", pin.title);
-  more.hidden = !!s.draft; more.title = "Move or guard " + title;
-  more.setAttribute("aria-label", more.title);
+  nameButton(pin, (s.pinned ? "Unpin " : "Pin ") + title);
+  more.hidden = !!s.draft; nameButton(more, "Move or guard " + title);
   return li;
 }
 
@@ -90,7 +131,8 @@ function renderBuffers(){
       const head = headOf[squad.name] ||= squadRow(squad.name);
       squadHead(head, squad); rows.push(head);
     }
-    home = squad; rows.push(renderRow(s, squad));
+    home = squad;
+    if (!isFolded(squad)) rows.push(renderRow(s, squad));
   }
   const list = el("buflist");
   [...list.children].filter((li) => !rows.includes(li)).forEach((li) => {
@@ -98,7 +140,7 @@ function renderBuffers(){
     if (li.classList.contains("squad")) delete headOf[li.dataset.squad];
     else delete rowOf[li.dataset.thread];
   });
-  placeRows(list, rows); renderFinished();
+  placeRows(list, rows); renderFinished(); showTip(); paintMembers();
 }
 
 /* puts the rows in a list, touching it only when they changed */
@@ -129,9 +171,8 @@ function finishedRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   open.append(span("name"), span("when"), span("snippet"));
   open.onclick = () => switchTo(thread);
-  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
-  more.title = "Guard or unguard"; more.setAttribute("aria-label", more.title);
-  more.onclick = () => openRowMenu(thread, more);
+  const more = rowButton("more", MORE_ICON, () => openRowMenu(thread, more));
+  nameButton(more, "Guard or unguard");
   li.append(open, more); return li;
 }
 
@@ -156,13 +197,18 @@ function showPin(tk, pinned){
   s.pinned = pinned; renderBuffers();
 }
 
-/* a guarded chat is one no agent can delete or clear; only the owner sets it */
+/* a guarded chat can't be deleted, and only the owner clears or unguards it */
 async function toggleShield(tk, shielded){
   const next = !shielded;
   const reason = await postJSON("/shield", {thread: tk, shielded: next});
   if (reason) notice(`Not ${next ? "guarded" : "unguarded"}: ${reason}.`, "bad");
   await loadSessions();
 }
+
+/* a monitor aimed at a deleted chat stays, and its next wake makes the chat anew */
+const comesBack = (tk) => sessionOf(tk)?.channel === "imessage"
+  ? " The texts on your phone stay. If chief still watches this chat or has a " +
+    "schedule for it, it comes back empty when someone texts it or the schedule runs." : "";
 
 /* a verified chat's messages to others count as the owner's lead; only the owner sets it */
 async function toggleVerify(tk, verified){
@@ -176,21 +222,25 @@ async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);
   if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
-    "Everything said in this chat is erased. This can't be undone.", "Delete")) return;
+    "Everything said in this chat is erased. This can't be undone." + comesBack(tk),
+    "Delete")) return;
   await eraseChat(tk);
 }
 
 /* the server deletes the chat, then the page drops it; false when refused */
 async function eraseChat(tk){
   const reason = await postJSON("/delete", {thread: tk});
-  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return false; }
+  if (reason){
+    notice(`Not deleted: ${reason}.`, "bad");
+    await loadSessions(); return false;  /* it may be guarded since the last read */
+  }
   forgetChat(tk); await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
   return true;
 }
 
 /* the page's copy of a chat the server has deleted: its state and its row */
 function forgetChat(tk){
-  unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
+  unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; forgetStatus(tk);
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
 }
@@ -205,6 +255,7 @@ async function fetchSessions(){
   const before = rowChanges;
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
+  readStatuses(fetched || []);
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;
@@ -258,8 +309,8 @@ function nameDraft(text){
 const closeDrawer = () => document.body.classList.remove("drawer");
 el("menu").onclick = () => document.body.classList.add("drawer");
 el("scrim").onclick = closeDrawer;
-/* a dialog or menu open over the drawer takes its own Escape */
+/* a dialog or menu open over the drawer takes its own Escape; a tip is neither */
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.querySelector("dialog[open], :popover-open"))
-    closeDrawer();
+  if (e.key === "Escape"
+    && !document.querySelector("dialog[open], :popover-open:not(#tip)")) closeDrawer();
 });
