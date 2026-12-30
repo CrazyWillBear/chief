@@ -1,6 +1,7 @@
 """MCP server config: one ``mcp_servers`` entry from config.yaml, parsed."""
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -125,7 +126,8 @@ def _timeout(entry: dict[str, Any]) -> float:
         timeout = float(raw)
     except (TypeError, ValueError):
         timeout = -1.0
-    if timeout <= 0:
+    # NaN passes every comparison, and inf never times out: refuse both.
+    if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError(f"invalid timeout {raw!r}")
     return timeout
 

@@ -168,13 +168,16 @@ class McpManager:
         self._tasks[config.name] = task
         try:
             return await asyncio.wait_for(ready, config.timeout)
-        except TimeoutError:
+        except BaseException as exc:
             # Cancel and await the task, or it keeps retrying forever, leaked,
-            # with nothing left holding a reference to stop it.
+            # with nothing left holding a reference to stop it. Any failure
+            # clears the name, so a retry is not "already connected".
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             self._tasks.pop(config.name, None)
             self._links.pop(config.name, None)
+            if not isinstance(exc, TimeoutError):
+                raise
             if config.auth == "oauth" and self._broker is not None:
                 self._broker.disabled(config.name)  # nothing is running it now
             raise TimeoutError(
