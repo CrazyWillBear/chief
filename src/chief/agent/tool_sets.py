@@ -38,6 +38,8 @@ _EXA = f"server:{EXA_SERVER}"
 # Every tool but these lets the people in a chat steer the owner's machine, chats or
 # squads, so the panel warns about it: another MCP tool or one added later too.
 _NOT_STEERABLE = (REPLY, SEND_MSG, _EXA)
+# A chat's ``tools`` block, None when it has none.
+_Block = Mapping[str, object] | None
 # What the panel warns with, for the tools with words of their own.
 _STEERS = {
     "shell": "terminal commands, which reach past this chat",
@@ -140,13 +142,18 @@ class ToolSets:
 
     def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Whether a session's lists and ``on`` offer a tool, whatever is off."""
-        if self._files.tools(thread_key) is LOCKED_TOOLS:
-            return False
-        names = self.chosen(thread_key, other_people=other_people)
         self._tell_skipped(thread_key, other_people=other_people)
-        profiles = self._usable(names)
+        return self._block_lists(
+            self._files.tools(thread_key), name, other_people=other_people
+        )
+
+    def _block_lists(self, block: _Block, name: str, *, other_people: bool) -> bool:
+        """Whether a ``tools`` block's lists and ``on`` offer a tool."""
+        if block is LOCKED_TOOLS:
+            return False
+        profiles = self._usable(_set_names(block, other_people=other_people))
         return bool(profiles) and (
-            name in self._on(thread_key) or any(self._admits(p, name) for p in profiles)
+            name in _on(block) or any(self._admits(p, name) for p in profiles)
         )
 
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
@@ -160,20 +167,15 @@ class ToolSets:
                     "is not defined, or has no allow — skipped",
                 )
 
-    def _on(self, thread_key: str) -> list[str]:
-        """The tool names a session's ``on`` adds to its lists."""
-        on = (self._files.tools(thread_key) or {}).get("on")
-        return list(on) if isinstance(on, list) else []
-
     def offers_more(
-        self, source: str, target: str, tool_names: list[str], *, other_people: bool
+        self, block: _Block, target: str, tool_names: list[str], *, other_people: bool
     ) -> bool:
-        """Tell whether ``source``'s settings offer a tool ``target``'s lists leave out.
+        """Tell whether a ``tools`` block offers a tool ``target``'s lists leave out.
 
         A tool only switched off in ``target`` does not count.
 
         Args:
-            source: The session whose settings a new chat would copy.
+            block: The block a new chat would get, None for none.
             target: The session to compare it with.
             tool_names: Every registered tool's name.
             other_people: Whether ``target``'s chat reaches anyone but the owner.
@@ -184,11 +186,13 @@ class ToolSets:
             for profile in self._lists.values()
             for pattern in (*profile.allow, *profile.deny)
         ]
+        taken = _off(block)
         return any(
-            self.admits(source, name, other_people=other_people)
+            name not in taken
+            and self._block_lists(block, name, other_people=other_people)
             and not always_offered(name, other_people=other_people)
             and not self._listed(target, name, other_people=other_people)
-            for name in ("*", *tool_names, *patterns, *self._on(source))
+            for name in ("*", *tool_names, *patterns, *_on(block))
         )
 
     def steerable(self, names: list[str]) -> list[str]:
@@ -213,13 +217,7 @@ class ToolSets:
             other_people: Whether the session's chat reaches anyone but the owner;
                 with no list named, such a chat takes ``texting``, another ``full``.
         """
-        block = self._files.tools(thread_key)
-        if not isinstance(block, dict) or "set" not in block:
-            return [TEXTING if other_people else FULL]
-        value = block["set"]
-        return (
-            [str(name) for name in value] if isinstance(value, list) else [str(value)]
-        )
+        return _set_names(self._files.tools(thread_key), other_people=other_people)
 
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
         """Return the lists a session names that are unknown or have no allow.
@@ -241,11 +239,7 @@ class ToolSets:
         Args:
             thread_key: The session.
         """
-        block = self._files.tools(thread_key)
-        if block is None or block is LOCKED_TOOLS:
-            return {}
-        off = block.get("off")
-        return dict(off) if isinstance(off, dict) else {}
+        return _off(self._files.tools(thread_key))
 
     def set_off(self, thread_key: str, off: dict[str, str]) -> None:
         """Replace the tools taken from a session; {} gives every tool back.
@@ -283,6 +277,26 @@ class ToolSets:
         return matches(name, profile.allow, self._servers) and not matches(
             name, profile.deny, self._servers
         )
+
+
+def _set_names(block: _Block, *, other_people: bool) -> list[str]:
+    """The list names a ``tools`` block picks, or the default one."""
+    if block is None or "set" not in block:
+        return [TEXTING if other_people else FULL]
+    value = block["set"]
+    return [str(name) for name in value] if isinstance(value, list) else [str(value)]
+
+
+def _on(block: _Block) -> list[str]:
+    """The tool names a ``tools`` block adds to its lists."""
+    on = (block or {}).get("on")
+    return list(on) if isinstance(on, list) else []
+
+
+def _off(block: _Block) -> dict[str, str]:
+    """The tools a ``tools`` block takes away, each with who took it."""
+    off = (block or {}).get("off")
+    return dict(off) if isinstance(off, dict) else {}
 
 
 def _has_glob(patterns: tuple[str, ...]) -> bool:

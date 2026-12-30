@@ -1,6 +1,7 @@
 """When an agent's wipe of a session, or a fresh schedule's, needs the owner's card."""
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from chief.gate_text import pending_text
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
+from chief.policy import Audience, owner_audience
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import FakeProvider
@@ -48,7 +50,9 @@ LISTS = {
 EVERY_RUN = WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
 
 
-def make_manager(store: MessageStore) -> SessionManager:
+def make_manager(
+    store: MessageStore, audience: Audience | None = None
+) -> SessionManager:
     return SessionManager(
         provider=FakeProvider([]),
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -56,6 +60,7 @@ def make_manager(store: MessageStore) -> SessionManager:
         default_model="default-model",
         system_prompt="s",
         max_concurrent=4,
+        audience=audience,
     )
 
 
@@ -266,6 +271,47 @@ async def test_narrowing_a_chat_by_hand_makes_its_delete_a_card(
     assert await rule(delete, AGENT) is None
     write_settings("web:mine", "tools: {set: research}\n")
     assert await rule(delete, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+@pytest.mark.parametrize(
+    ("chat", "agent", "carded"),
+    [
+        # Made again it is on texting alone, whatever the agent's own lists offer.
+        ("tools: {set: texting}\n", "tools: {set: all, on: [shell]}\n", False),
+        ("", None, False),
+        ("tools: {set: research}\n", "tools: {set: research}\n", True),
+        # The limits it does copy still count.
+        (
+            "tools: {set: texting, off: {reply: owner}}\n",
+            "tools: {set: all, off: {reply: owner}}\n",
+            False,
+        ),
+        ("tools: {set: texting, off: {reply: owner}}\n", None, True),
+        ("ask: [send_msg]\n", "ask: [send_msg]\n", False),
+        ("ask: [send_msg]\n", None, True),
+    ],
+    ids=[
+        "texting",
+        "default",
+        "narrower-than-texting",
+        "off-copied",
+        "off-lost",
+        "ask-copied",
+        "ask-lost",
+    ],
+)
+async def test_a_chat_with_other_people_is_compared_with_a_fresh_texting_one(
+    store: MessageStore, chat: str, agent: str | None, carded: bool
+) -> None:
+    manager = make_manager(store, partial(owner_audience, owner_handles=()))
+    await store.ensure_session("web:agent", "web")
+    await store.ensure_session("+15558888", "imessage")
+    await manager.set_made_by("+15558888", "web:agent")
+    write_settings("+15558888", chat)
+    if agent is not None:
+        write_settings("web:agent", agent)
+    result = await wipe_rule(manager)(session_call("delete", "+15558888"), AGENT)
+    assert result == (WipeCard(WIPE_RULE, LIMITS_REASON) if carded else None)
 
 
 async def test_a_limit_the_agent_also_has_is_not_carded(store: MessageStore) -> None:

@@ -654,8 +654,10 @@ dispatched; a monitor wakes the chat's session, and the session answers through 
 Such a chat makes only chats with other people: `session create` and `squad` refuse to
 make an owner's chat (web, cli or an owner handle) from it. A chat it does make gets its
 tool lists by name, the default `texting` included, along with its other limits
-(`agent/seeding.py`). No tool adds a list to a chat: the owner does
-it in the panel or the file, and an agent's write to that file is always the owner's card.
+(`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
+that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`. No tool
+adds a list to a chat: the owner does it in the panel or the file, and an agent's write
+to that file is always the owner's card.
 
 No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
 (the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.

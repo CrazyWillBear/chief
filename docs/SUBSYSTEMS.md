@@ -383,10 +383,12 @@ a caller named `owner` is refused. A tool the owner switched off is held by `own
 no session can give it back. A tool whose holder is deleted, or can no longer change the
 chat, can be given back by a session that can. The target is told once, in one note.
 A session made by `session create` or by a squad copies its maker's `ask` rules, `tools`
-block and hidden MCP globs (`limits_of`, `set_limits`): a maker whose file cannot be read,
-holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
+block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
+whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
 people, and its tool lists, even the default, are written into the new chat's `set`.
+An owner's chat makes one with other people on `texting` alone, with only `off` from its
+block.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
 chats' offers are compared through the configured lists. A clear is not. Any delete

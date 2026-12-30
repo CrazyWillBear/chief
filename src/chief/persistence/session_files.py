@@ -395,7 +395,7 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def limits_of(self, source: str) -> dict[str, object]:
-        """Return the limits a made chat copies from ``source``, as set.
+        """Return ``source``'s limits, which a chat it makes copies from.
 
         These are the ``ask`` rules, the ``tools`` block and the hidden MCP globs;
         a key present but bad is refused, since a copy would lose it.
@@ -424,7 +424,7 @@ class SessionFiles:
         return limits
 
     def set_limits(self, thread_key: str, limits: dict[str, object]) -> None:
-        """Write limits from :meth:`limits_of` into a thread's file.
+        """Write limits, shaped as :meth:`limits_of` gives them, into a thread's file.
 
         Raises:
             OSError: If the file cannot be saved.

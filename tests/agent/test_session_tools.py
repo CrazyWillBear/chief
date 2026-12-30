@@ -284,26 +284,64 @@ async def test_a_chat_with_other_people_passes_on_its_named_list_and_extras(
     assert manager.files.tools("+15558888") == block
 
 
+async def make_owner_maker(
+    store: MessageStore, settings: str
+) -> tuple[ToolRegistry, SessionManager]:
+    await store.ensure_session(OWNER, "imessage")
+    write_settings(OWNER, settings)
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    return make_registry(store, owner_handles=(OWNER,), audience=audience)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "{set: developer, on: [web_fetch], off: {x: owner}}",
+        "{set: full, on: [web_fetch], off: {x: owner}}",
+        "{set: [basic, file-ops], on: [web_fetch], off: {x: owner}}",
+        "{on: [shell], off: {x: owner}}",
+    ],
+    ids=["developer", "full", "several", "no-list"],
+)
+async def test_an_owner_chat_makes_a_chat_with_other_people_on_texting_alone(
+    store: MessageStore, block: str
+) -> None:
+    registry, manager = await make_owner_maker(
+        store,
+        f"tools: {block}\nask: [send_msg]\n"
+        "mcp: {hidden: ['fs_*'], shown: ['db_*']}\n",
+    )
+    maker = ToolContext(OWNER, "imessage")
+    await registry.dispatch(call("create", thread_key="+15558888"), context=maker)
+    assert disk_settings("+15558888") == {
+        "tools": {"set": ["texting"], "off": {"x": "owner"}},
+        "ask": ["send_msg"],
+        "mcp": {"hidden": ["fs_*"]},
+    }
+
+
 @pytest.mark.parametrize(
     ("block", "copied"),
     [
+        (
+            "{set: developer, on: [web_fetch], off: {x: owner}}",
+            {"set": "developer", "on": ["web_fetch"], "off": {"x": "owner"}},
+        ),
         ("{on: [shell]}", None),
         ("{on: [shell], off: {x: owner}}", {"off": {"x": "owner"}}),
     ],
+    ids=["named-list", "unused-extras", "unused-extras-and-off"],
 )
-async def test_an_owner_chat_on_everything_passes_on_no_extras(
+async def test_an_owner_chat_passes_its_tools_on_to_an_owner_chat(
     store: MessageStore, block: str, copied: dict[str, object] | None
 ) -> None:
-    await store.ensure_session(OWNER, "imessage")
-    write_settings(OWNER, f"tools: {block}\n")
-    audience = partial(owner_audience, owner_handles=(OWNER,))
-    registry, manager = make_registry(store, owner_handles=(OWNER,), audience=audience)
-    maker = ToolContext(OWNER, "imessage")
-    await registry.dispatch(call("create", thread_key="+15558888"), context=maker)
-    assert await manager.channel("+15558888") == "imessage"
-    assert manager.files.tools("+15558888") == copied
-    sets = ToolSets(manager.files)
-    assert not sets.admits("+15558888", "shell", other_people=True)
+    registry, manager = await make_owner_maker(store, f"tools: {block}\n")
+    await registry.dispatch(
+        call("create", thread_key="web:new", channel="web"),
+        context=ToolContext(OWNER, "imessage"),
+    )
+    assert await manager.channel("web:new") == "web"
+    assert manager.files.tools("web:new") == copied
 
 
 async def test_a_chat_with_other_people_passes_on_extras_to_its_default_list(
