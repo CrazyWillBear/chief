@@ -371,8 +371,11 @@ agent can show them in its own session; in another, showing needs the same owner
 approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-`session action=tools` narrows what a session is offered, in its `Settings.yaml`
-`tools` block (`agent/tool_sets.py`; keys in [CONFIG.md](./CONFIG.md)). `take` gives a
+A session is offered what any of its tool lists allows, less what is off
+(`agent/tool_sets.py`; the lists and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
+reads `server:<name>` entries against the gate's live `mcp_servers` map, and
+`HookRegistry.tool_lists` holds the lists packages register.
+`session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that
 made it, and only while that maker is not a squad member. A guarded chat refuses it, and
@@ -383,7 +386,7 @@ A session made by `session create` or by a squad copies its maker's `ask` rules,
 block and hidden MCP globs (`limits_of`, `set_limits`): a maker whose file cannot be read,
 holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
-people, and its tool list, even the default, is written into the new chat's `set`.
+people, and its tool lists, even the default, are written into the new chat's `set`.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
 chats' offers are compared through the configured lists. A clear is not. Any delete
@@ -723,7 +726,7 @@ parent's thread, audit `subagent` field, no announcements), filtered, plus
 spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
 allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
 `ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
-globs, empty = all), `allow` admits it (empty = all), and neither the
+globs and `server:<name>` entries, empty = all), `allow` admits it (empty = all), and neither the
 profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
 It reads the spec when the filter runs, so late MCP tools are classified too;
 a name with no spec passes, for the registry's own unknown-tool refusal. A

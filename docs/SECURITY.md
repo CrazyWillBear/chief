@@ -85,7 +85,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
 - **Only a squad's leader, or the session that made a chat that is not a squad member,
   can change its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
   and the reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every
-  session keeps (`group_chat` except with members talk off, below). Each change is audited (`session_tools`) and the chat is told once.
+  owner's session keeps (`group_chat` except with members talk off, below). Each change is audited (`session_tools`) and the chat is told once.
   A give-back of a tool whose taker has lost its hold needs the caller to be offered
   that tool itself, and never goes to the session that made the caller. A take does not
   reach chats the session had already made: each copied its maker's holds when made.
@@ -620,18 +620,25 @@ queues behind the very turn it would unblock.
 
 ## Chats with other people — tools (`tool_sets.py`, `settings_routes.py`)
 
-A chat whose audience is not the owner has no owner-only floor on its tools. Its tool
-list is the chat's `tools` block: `set` names a list (`texting` unless the owner names
-another), `on` adds tools to it and `off` removes them. Setting a tool to On or to Ask
-in the panel puts it in `on`; Ask also saves its `ask` rule, so each call is carded.
-`texting` is `reply` only. `send_msg` is always on, and is all that is left when the
-`tools` block is bad or names an unknown list. A list may give such a chat any tool, so
-the panel asks once before it saves a list or a tool that could let the other people
-steer it. That is every tool but `reply` and `send_msg`, MCP tools and ones added later
-included: a `schedule` or `monitor` can wake another of the owner's chats. A few have
-words of their own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`,
-`squad_task`); the rest share one general warning, as does any list with a pattern
-(`mcp_*`) in it.
+A chat whose audience is not the owner has no owner-only floor on its tools. What it is
+offered is the chat's `tools` block: `set` names one or more lists (`texting` unless the
+owner names another; CONFIG.md, "Tool lists"), `on` adds tools and `off` removes them.
+Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
+rule, so each call is carded.
+
+A list only offers tools, it approves nothing: the gate still judges every call, and
+`gate.never` refuses its calls whatever a list says. Lists add up, so a list's `deny`
+does not hold against another list, but `off` holds against all of them. `send_msg` has
+no path of its own here: the list decides it (`texting` has it), and the gate asks per
+recipient. A bad `tools` block, or no usable list, offers such a chat nothing.
+
+A list may give such a chat any tool, so the panel asks once before it saves a list or a
+tool that could let the other people steer it. That is every tool but `reply`,
+`send_msg` and the exa server's, other MCP tools and ones added later included: a
+`schedule` or `monitor` can wake another of the owner's chats. A few have words of their
+own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
+`load_skill`); the rest share one general warning, as does any list with a pattern
+(`mcp_*`) in it. A chat with several lists shows what they let people steer together.
 
 The file tools are held to the chat's own folder, and refuse a symlinked folder or
 `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
@@ -640,8 +647,9 @@ dispatched; a monitor wakes the chat's session, and the session answers through 
 
 Such a chat makes only chats with other people: `session create` and `squad` refuse to
 make an owner's chat (web, cli or an owner handle) from it. A chat it does make gets its
-tool list by name, the default `texting` included, along with its other limits
-(`agent/seeding.py`).
+tool lists by name, the default `texting` included, along with its other limits
+(`agent/seeding.py`). No tool adds a list to a chat: the owner does
+it in the panel or the file, and an agent's write to that file is always the owner's card.
 
 No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
 (the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
