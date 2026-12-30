@@ -1,0 +1,249 @@
+"""``/autocompact``: one chat's compaction limit, or the default for all."""
+
+from pathlib import Path
+
+import pytest
+
+from chief.adapters.base import OWNER, Message
+from chief.agent.compaction import Compactor
+from chief.agent.manager import SessionManager
+from chief.autocompact_command import USAGE, AutocompactCommand, parse_tokens
+from chief.config import load_config
+from chief.persistence.session_files import SessionFiles
+from chief.persistence.store import MessageStore
+from chief.tools import ToolRegistry
+from tests.agent.test_compaction import FixedWindow, chat
+from tests.fakes import FakeProvider
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run from a fresh folder: the default is saved to ./config.yaml."""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def manager_for(
+    store: MessageStore, home: Path, *, window: int | None = 10_000_000
+) -> SessionManager:
+    provider = FakeProvider([])
+    compactor = None
+    if window is not None:
+        compactor = Compactor(provider, "m", FixedWindow(window), keep_recent=4)
+    return SessionManager(
+        provider=provider,
+        tools_factory=lambda thread, channel: ToolRegistry(),
+        store=store,
+        default_model="m",
+        system_prompt="s",
+        max_concurrent=4,
+        compactor=compactor,
+        files=SessionFiles(home / "sessions"),
+    )
+
+
+async def say(
+    manager: SessionManager, args: str, *, thread: str = "web:a", sender: str = OWNER
+) -> str:
+    message = Message(channel="web", sender=sender, thread_key=thread, text="/x")
+    return await AutocompactCommand(manager).handle(args, message)
+
+
+@pytest.mark.parametrize(
+    ("text", "tokens"),
+    [
+        ("100", 100_000),
+        ("100000", 100_000),
+        ("100k", 100_000),
+        (" 100K ", 100_000),
+        ("1m", 1_000_000),
+        ("10000", 10_000),
+        ("0", 0),
+    ],
+)
+def test_parse_tokens_reads_plain_k_and_m_amounts(text: str, tokens: int) -> None:
+    assert parse_tokens(text) == tokens
+
+
+@pytest.mark.parametrize("text", ["", "banana", "1.5m", "100kk", "-5"])
+def test_parse_tokens_rejects_anything_else(text: str) -> None:
+    assert parse_tokens(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"), [("100", "100k"), ("100000", "100k"), ("100k", "100k")]
+)
+async def test_a_chat_limit_is_stored_and_confirmed(
+    store: MessageStore, home: Path, text: str, shown: str
+) -> None:
+    manager = manager_for(store, home)
+    reply = await say(manager, text)
+    assert reply == f"This chat is now shortened at {shown} tokens."
+    assert manager.files.autocompact("web:a") == 100_000
+
+
+async def test_a_limit_above_80_percent_of_the_window_uses_80_and_says_so(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=10_000_000)
+    reply = await say(manager, "9m")
+    assert reply.startswith("This chat is now shortened at 9000k tokens.")
+    assert "above 80% of the window, so 8000k is used" in reply
+    assert manager.files.autocompact("web:a") == 9_000_000
+
+
+async def test_a_limit_below_the_smallest_that_works_is_refused(
+    store: MessageStore, home: Path
+) -> None:
+    await store.ensure_session("web:a", "web")
+    await store.append("web:a", chat(200))
+    manager = manager_for(store, home)
+    session = await manager.get_or_create("web:a", "web")
+    measured = await session.usage()
+    assert measured is not None
+    _, limit = measured
+
+    reply = await say(manager, "1k")
+
+    assert reply == (
+        "error: the smallest limit that works for this chat is "
+        f"{limit.floor // 1000}k; nothing changed."
+    )
+    assert manager.files.autocompact("web:a") is None
+
+
+async def test_bare_autocompact_shows_the_limit_its_source_and_the_amount_used(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home)
+    assert (await say(manager, "")).startswith(
+        "Compacts at 300k tokens, the default. This chat is at 0."
+    )
+
+    await say(manager, "100k")
+    reply = await say(manager, "")
+
+    assert reply.startswith("Compacts at 100k tokens, set for this chat.")
+    session = await manager.get_or_create("web:a", "web")
+    assert "/ 100k tokens before compaction" in await session.context()
+
+
+async def test_default_with_no_number_removes_the_chats_own_limit(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home)
+    await say(manager, "100k")
+
+    reply = await say(manager, "default")
+
+    assert reply == "This chat now follows the default."
+    assert manager.files.autocompact("web:a") is None
+
+
+async def test_default_with_a_number_saves_it_and_counts_chats_with_their_own(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home)
+    await say(manager, "100k", thread="web:a")
+    await manager.get_or_create("web:b", "web")
+
+    reply = await say(manager, "default 200", thread="web:b")
+
+    assert reply == "Default limit is now 200k tokens. 1 of 2 chats keep their own."
+    assert load_config(home / "config.yaml").compaction_limit_tokens == 200_000
+    assert manager.files.autocompact("web:a") == 100_000
+    session = await manager.get_or_create("web:b", "web")
+    assert "200k tokens before compaction" in await session.context()
+
+
+async def test_default_clear_sets_the_default_back_to_the_built_in(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home)
+    await say(manager, "default 200")
+
+    await say(manager, "default clear")
+
+    assert load_config(home / "config.yaml").compaction_limit_tokens == 0
+    session = await manager.get_or_create("web:a", "web")
+    assert "300k tokens before compaction" in await session.context()
+
+
+@pytest.mark.parametrize("text", ["100k", "default", "default 200", "default clear"])
+async def test_a_non_owner_changes_nothing(
+    store: MessageStore, home: Path, text: str
+) -> None:
+    manager = manager_for(store, home)
+
+    reply = await say(manager, text, sender="someone")
+
+    assert reply == "error: only the owner can change the compaction limit."
+    assert manager.files.autocompact("web:a") is None
+    assert not (home / "config.yaml").exists()
+    session = await manager.get_or_create("web:a", "web")
+    assert "300k tokens before compaction" in await session.context()
+
+
+@pytest.mark.parametrize("text", ["banana", "0", "1.5m", "default banana", "default 0"])
+async def test_a_bad_amount_gets_the_usage_line_and_changes_nothing(
+    store: MessageStore, home: Path, text: str
+) -> None:
+    manager = manager_for(store, home)
+    assert await say(manager, text) == USAGE
+    assert manager.files.autocompact("web:a") is None
+    assert not (home / "config.yaml").exists()
+
+
+async def test_without_compaction_the_command_says_so(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=None)
+    assert await say(manager, "") == "compaction is not configured"
+    assert await say(manager, "100k") == "compaction is not configured"
+
+
+async def test_a_chat_limit_that_cannot_be_saved_says_so(
+    store: MessageStore, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = manager_for(store, home)
+
+    def refuse(*args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager.files, "set", refuse)
+
+    reply = await say(manager, "100k")
+
+    assert reply == "could not save this chat's setting, nothing changed: disk full"
+
+
+async def test_a_default_that_cannot_be_saved_changes_nothing(
+    store: MessageStore, home: Path
+) -> None:
+    (home / "config.yaml").write_text("compaction:\n  ratio: 5\n")  # invalid
+    manager = manager_for(store, home)
+
+    reply = await say(manager, "default 200")
+
+    assert reply.startswith("could not save to config.yaml, nothing changed:")
+    session = await manager.get_or_create("web:a", "web")
+    assert "300k tokens before compaction" in await session.context()
+
+
+async def test_a_too_small_default_is_refused_and_nothing_is_written(
+    store: MessageStore, home: Path
+) -> None:
+    await store.ensure_session("web:a", "web")
+    await store.append("web:a", chat(200))
+    manager = manager_for(store, home)
+    session = await manager.get_or_create("web:a", "web")
+    measured = await session.usage()
+    assert measured is not None
+    _, limit = measured
+
+    reply = await say(manager, "default 1k")
+
+    assert reply.startswith(
+        f"error: the smallest limit that works for this chat is {limit.floor // 1000}k"
+    )
+    assert not (home / "config.yaml").exists()
