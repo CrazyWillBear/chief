@@ -341,6 +341,16 @@ async def test_a_save_over_a_file_changed_since_it_was_read_is_refused(
         assert path.read_text() == "Theirs."
 
 
+async def test_the_same_save_sent_twice_is_not_refused(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    """A double click, or a retry after a lost reply: the text is already there."""
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_app, client, _frames):
+        await made_squad(client)
+        assert (await save(client, "Ship Fridays.")).status_code == 200
+        assert (await save(client, "Ship Fridays.")).status_code == 200
+
+
 async def test_a_save_replaces_a_file_over_the_cap_or_unreadable_as_the_page_read_it(
     tmp_path: Path, sock_path: Path
 ) -> None:

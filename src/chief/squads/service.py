@@ -205,7 +205,8 @@ class SquadService(SquadCreation):
         async with self.holding() as squads:
             found = find(squads, squad)
             now, _ = read_instructions(squad_instructions_file(found.key))
-            if now != before.strip():
+            # The new text already there is the same save sent twice.
+            if now not in (before.strip(), text):
                 raise SquadError(
                     f"{found.name}'s instructions changed since you opened them, so "
                     "nothing was saved; copy your text, then reload the page"
