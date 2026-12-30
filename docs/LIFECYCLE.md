@@ -198,6 +198,21 @@ SECURITY.md, the non-owner output rule); hub frames still fire.
 lock release and the take), anything delivered to the session too late for a
 tool step starts a follow-up `system` turn as a tracked background task.
 
+### Stop — `Dispatcher.aclose`
+
+`App.stop()` calls it first, before any adapter or store closes. It stops new
+turns from starting (a message that arrives then keeps its record for the next
+boot) and cancels each running turn. A turn inside a database call (between a
+session's `__aenter__` and `__aexit__`, see `persistence/db.py` `in_database`)
+is not cancelled: cutting a call strands the connection's close and hangs the
+loop at exit. That turn is looked at again every `STOP_DB_POLL`, and cancelled
+once it leaves the call. Otherwise the cancel repeats every second for at most
+`STOP_LIMIT` seconds, because a turn that swallows a cancel would run on. A turn
+still running after that is logged by thread and left, its record kept. While
+stopping, a turn's error counts as a cancel: no error reply, no stored error,
+and the record stays. Whoever cancels a task at a stop waits for it to end,
+because a second cancel during a database call hangs the exit.
+
 ## 5. Session and the turn — `agent/session.py`, `agent/manager.py`
 
 `SessionManager.get_or_create` resumes the transcript from the store, so history
@@ -444,7 +459,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    until the running turn it was offered to has stored it (an inbox leftover, or a
    failed lookup, hands the record to the requeue path). A record is flagged `started`
    once its user message is stored and ends once the reply is sent, or on failure; a
-   cancel keeps it. The next boot (`restart/resume.py`) holds each affected thread on
+   cancel, and any failure while stopping, keeps it. The next boot (`restart/resume.py`) holds each affected thread on
    the dispatcher before any adapter starts (a held thread takes no injections either),
    replays each never-started message verbatim
    through `Dispatcher.replay` (owner/system only, commands run, no second

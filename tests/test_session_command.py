@@ -117,7 +117,7 @@ async def test_new_with_a_message_replies_before_its_turn_ends(
     assert turns.handled == [(message, ticket)]
 
 
-async def test_a_turn_still_running_at_shutdown_is_cancelled(
+async def test_shutdown_leaves_a_running_turn_to_the_dispatcher(
     command: SessionCommand, turns: Turns
 ) -> None:
     turns.release.clear()
@@ -125,7 +125,8 @@ async def test_a_turn_still_running_at_shutdown_is_cancelled(
     await asyncio.sleep(0)  # let the turn start and wait on ``release``
     assert len(turns.handled) == 1
     await asyncio.wait_for(command.aclose(), timeout=2)
-    assert turns.cancelled
+    assert not turns.cancelled  # Dispatcher.aclose ends it, not this
+    turns.release.set()
 
 
 async def test_a_message_after_shutdown_is_tracked_but_no_turn_starts(
