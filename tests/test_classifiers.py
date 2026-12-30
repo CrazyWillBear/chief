@@ -636,3 +636,12 @@ def test_match_checks_reads_only_an_exact_list_of_names(
     checks = (Check("leak", "q", 0.8, "r"), Check("spend", "q", 0.8, "r"))
     found = match_checks(reply, checks)
     assert (None if found is None else _names(found)) == expected
+
+
+def test_no_shipped_classifier_names_a_model() -> None:
+    # Its ``model:`` would beat the owner's ``models.classifier``.
+    repo = Path(__file__).resolve().parents[1]
+    roots = [repo / "core-classifiers", *repo.glob("packages/*/classifiers")]
+    shipped = [d for root in roots for d in ClassifierRegistry(root).scan()]
+    assert len(shipped) >= 4
+    assert [d.name for d in shipped if d.model is not None] == []
