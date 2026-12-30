@@ -956,8 +956,11 @@ class Session:
         )
         return (len(self._system_prompt) + len(specs)) // 4
 
-    async def usage(self) -> tuple[int, Limit] | None:
+    async def usage(self, *, own: bool = True) -> tuple[int, Limit] | None:
         """Measure the transcript against the chat's compaction limit.
+
+        Args:
+            own: False ignores the chat's own limit and measures against the default.
 
         Returns:
             Tokens used now and the limit they are measured against, or None
@@ -965,8 +968,9 @@ class Session:
         """
         if self._compactor is None:
             return None
+        own_limit = self._limit_reader() if own else None
         return await self._compactor.usage(
-            self._messages, self.model, self._overhead, own_limit=self._limit_reader()
+            self._messages, self.model, self._overhead, own_limit=own_limit
         )
 
     async def context(self) -> str:

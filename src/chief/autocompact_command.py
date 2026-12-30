@@ -3,9 +3,8 @@
 import re
 
 from chief.adapters.base import OWNER, Message
-from chief.agent.compaction import DEFAULT_LIMIT_TOKENS, DEFAULT_RATIO, Limit
+from chief.agent.compaction import Limit
 from chief.agent.manager import SessionManager
-from chief.config import load_config
 from chief.idle_commands import save_compaction
 
 USAGE = (
@@ -45,9 +44,9 @@ def _format(n: int) -> str:
     return f"{n // 1000}k" if n and n % 1000 == 0 else f"{n:,}"
 
 
-def _explain(asked: int | None, limit: Limit) -> str:
+def _explain(limit: Limit) -> str:
     """Say why the asked number is not the one used; nothing when it is."""
-    if asked is None:
+    if (asked := limit.asked) is None:
         return ""
     note = ""
     if asked < limit.floor:
@@ -101,7 +100,7 @@ class AutocompactCommand:
         return (
             f"Compacts at {_format(limit.tokens)} tokens, {SOURCES[limit.source]}. "
             f"This chat is at {_format(used)}."
-        ) + _explain(limit.asked, limit)
+        ) + _explain(limit)
 
     async def _chat(self, tokens: int | None, message: Message) -> str:
         """Set this chat's limit, or with None let it follow the default again."""
@@ -127,7 +126,7 @@ class AutocompactCommand:
         if measured is None:
             return NOT_CONFIGURED
         _, limit = measured
-        return lead + _explain(limit.asked, limit)
+        return lead + _explain(limit)
 
     async def _default(self, words: list[str], message: Message) -> str:
         if not words:
@@ -151,22 +150,19 @@ class AutocompactCommand:
         if (error := save_compaction("limit_tokens", saved)) is not None:
             return error
         self._manager.set_default_autocompact(saved)
-        measured = await self._usage(message)
+        measured = await self._usage(message, own=False)
         if measured is None:
             return NOT_CONFIGURED
         _, limit = measured
-        asked = tokens
-        if tokens is not None:
-            lead = f"Default limit is now {_format(tokens)} tokens."
-        elif (by_ratio := _ratio_tokens(limit)) is not None:
+        if limit.asked is None:  # no number is set, so the ratio decides
             lead = (
-                f"Default limit now comes from compaction.ratio: {_format(by_ratio)} "
-                "tokens for this chat's window."
+                "Default limit now comes from compaction.ratio: "
+                f"{_format(limit.tokens)} tokens for this chat's window."
             )
         else:
-            asked = DEFAULT_LIMIT_TOKENS
-            lead = f"Default limit is now the built-in {_format(asked)} tokens."
-        return f"{lead} {await self._own_count()}" + _explain(asked, limit)
+            built_in = "the built-in " if tokens is None else ""
+            lead = f"Default limit is now {built_in}{_format(limit.asked)} tokens."
+        return f"{lead} {await self._own_count()}" + _explain(limit)
 
     async def _own_count(self) -> str:
         rows = await self._manager.list_sessions()
@@ -175,9 +171,11 @@ class AutocompactCommand:
         )
         return f"{own} of {len(rows)} chats keep their own."
 
-    async def _usage(self, message: Message) -> tuple[int, Limit] | None:
+    async def _usage(
+        self, message: Message, *, own: bool = True
+    ) -> tuple[int, Limit] | None:
         session = await self._manager.get_or_create(message.thread_key, message.channel)
-        return await session.usage()
+        return await session.usage(own=own)
 
 
 def _too_small(limit: Limit) -> str:
@@ -185,12 +183,3 @@ def _too_small(limit: Limit) -> str:
         "error: the smallest limit that works for this chat is "
         f"{_format(limit.floor)}; nothing changed."
     )
-
-
-def _ratio_tokens(limit: Limit) -> int | None:
-    """The default ``compaction.ratio`` gives while no number is set, if it decides."""
-    if limit.source != "chat":
-        return limit.tokens if limit.source == "ratio" else None
-    # The chat's own number hides the default, so the ratio is read from config.yaml.
-    ratio = load_config().compaction_ratio
-    return None if ratio == DEFAULT_RATIO else int(ratio * limit.window)

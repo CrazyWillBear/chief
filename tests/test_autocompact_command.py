@@ -274,6 +274,20 @@ async def test_default_clear_says_when_the_ratio_decides_from_then_on(
     )
 
 
+async def test_default_clear_reports_the_running_ratio_not_one_edited_after_boot(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=200_000, ratio=0.5)
+    await say(manager, "50k")
+    (home / "config.yaml").write_text("compaction:\n  ratio: 0.9\n")
+
+    reply = await say(manager, "default clear")
+
+    assert "compaction.ratio: 100k tokens" in reply
+    await say(manager, "default")
+    assert (await say(manager, "")).startswith("Compacts at 100k tokens")
+
+
 @pytest.mark.parametrize("own", [False, True])
 async def test_a_ratio_of_exactly_0_40_counts_as_not_chosen(
     store: MessageStore, home: Path, own: bool
