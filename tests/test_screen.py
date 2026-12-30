@@ -170,6 +170,7 @@ async def test_a_chunk_jev_flags_counts_though_it_failed_on_another(
     verdict = await make_screen(provider, typesafe=client).check(text, spend_key="k")
     assert (verdict.flagged, verdict.score) == (True, 0.93)
     assert verdict.source == "typesafe" and provider.models == []
+    assert verdict.jev_failed
 
 
 async def test_a_low_score_does_not_hide_a_chunk_jev_failed_on() -> None:

@@ -56,7 +56,7 @@ class Verdict:
 
     ``source`` is ``typesafe``, ``model``, or ``unavailable``; ``answers`` holds
     the extra questions' answers (TypeSafe only). ``jev_failed`` says TypeSafe was
-    asked and could not answer, whoever did in the end.
+    asked and could not answer for all of the text, whoever did in the end.
     """
 
     flagged: bool
@@ -214,7 +214,7 @@ class Screen:
         except ClassifierError:
             logger.warning("screen: no model could look; unavailable", exc_info=True)
             verdict = UNAVAILABLE
-        return replace(verdict, jev_failed=jev_failed)
+        return replace(verdict, jev_failed=jev_failed or verdict.jev_failed)
 
     async def _typesafe(
         self,
@@ -252,7 +252,8 @@ class Screen:
             logger.warning(
                 "screen: jev flagged a chunk but failed on another", exc_info=failure
             )
-        return Verdict(flagged, score, "typesafe", answers)
+        jev_failed = failure is not None
+        return Verdict(flagged, score, "typesafe", answers, jev_failed)
 
     async def _model(
         self,
