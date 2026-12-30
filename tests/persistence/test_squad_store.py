@@ -202,3 +202,30 @@ async def test_deleting_a_squad_deletes_its_direct_log(
     )
     await squads.delete(squad.id)
     assert await store.direct_log(squad.key, 10) == ([], False)
+
+
+async def test_members_talk_defaults_on_and_round_trips(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert squad.members_isolated is False
+    await squads.set_members_talk(squad.id, False)
+    [stored] = await squads.all()
+    assert stored.members_isolated is True
+    assert squads.isolated == {"web:lead"}
+    await squads.set_members_talk(squad.id, True)
+    [stored] = await squads.all()
+    assert stored.members_isolated is False
+    assert squads.isolated == frozenset()
+
+
+async def test_a_squad_from_before_the_members_talk_column_talks(
+    engine: AsyncEngine, squads: SquadStore
+) -> None:
+    async with make_session_factory(engine)() as db:
+        db.add(
+            SquadRow(
+                name="old", leader="web:lead", leader_made=False, members_talk=None
+            )
+        )
+        await db.commit()
+    [squad] = await squads.all()
+    assert squad.members_isolated is False

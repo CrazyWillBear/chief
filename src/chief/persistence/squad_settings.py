@@ -2,12 +2,14 @@
 
 from sqlalchemy import update
 
+from chief.persistence.board import skip_unread
+from chief.persistence.mail import drop_between
 from chief.persistence.models import SquadRow
 from chief.persistence.proxies import ProxyStore
 
 
 class SquadSettings(ProxyStore):
-    """Sets a squad's name, repo, spend limit and stopped flag."""
+    """Sets a squad's name, repo, spend limit, members' talk and stopped flag."""
 
     async def rename(self, squad_id: int, name: str) -> None:
         """Rename a squad.
@@ -53,6 +55,28 @@ class SquadSettings(ProxyStore):
             await db.execute(
                 update(SquadRow).where(SquadRow.id == squad_id).values(limit_usd=limit)
             )
+            await db.commit()
+        self._changed()
+
+    async def set_members_talk(self, squad_id: int, talk: bool) -> None:
+        """Let a squad's members talk to each other, or cut them off.
+
+        Cutting them off also drops what is still on its way: every unread group
+        post, and unread mail from one member to another. Neither comes back.
+
+        Args:
+            squad_id: The squad.
+            talk: Whether they may talk; False closes it.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SquadRow)
+                .where(SquadRow.id == squad_id)
+                .values(members_talk=talk)
+            )
+            if not talk:
+                await skip_unread(db, squad_id)
+                await drop_between(db, squad_id)
             await db.commit()
         self._changed()
 

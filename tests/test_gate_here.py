@@ -189,6 +189,19 @@ async def test_always_here_on_a_send_covers_only_the_recipients_it_named(
     assert set(here.rules(CONTEXT.thread_key, "allow")) == {'send_msg(to="web:a")'}
 
 
+async def test_always_here_on_a_send_with_no_config_names_its_copies(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path)
+    gated, questions = make_gated(tmp_path, Approval.HERE, here=here, settled=[])
+    await gated.dispatch(_send(to="web:a"))
+    await gated.dispatch(_send(to="web:a", bcc=["web:b"]))
+    assert len(questions) == 2
+    assert 'send_msg(to="web:a", cc=null, bcc=null)' in here.rules(
+        CONTEXT.thread_key, "allow"
+    )
+
+
 async def test_always_everywhere_saves_to_the_config_not_the_chat(
     tmp_path: Path,
 ) -> None:

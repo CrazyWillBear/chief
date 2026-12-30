@@ -4,7 +4,7 @@ Every reply says what happened and what comes next, in plain words. Go mail
 never carries a result: results travel in their own ``peer`` mail.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
@@ -169,7 +169,10 @@ def stall_text(open_tasks: Sequence[SquadTask], tasks: Mapping[int, SquadTask]) 
 
 
 def outcome(
-    before: Mapping[int, SquadTask], after: Mapping[int, SquadTask], number: int
+    before: Mapping[int, SquadTask],
+    after: Mapping[int, SquadTask],
+    number: int,
+    shown: Container[int] | None = None,
 ) -> str:
     """Say what a change did to its task and the tasks waiting on it.
 
@@ -177,6 +180,7 @@ def outcome(
         before: The board before the change.
         after: The settled board after it.
         number: The task changed or created.
+        shown: The task numbers the reader may hear of; None for all of them.
 
     Returns:
         The sentences, joined with spaces.
@@ -184,7 +188,9 @@ def outcome(
     followers = [
         other
         for other in sorted(after)
-        if other != number and number in after[other].depends_on
+        if other != number
+        and number in after[other].depends_on
+        and (shown is None or other in shown)
     ]
     sentences = [_own(before, after, number)]
     sentences += [_follow(before, after, other) for other in followers]

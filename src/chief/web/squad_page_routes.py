@@ -32,7 +32,7 @@ from chief.squads.task_notes import author_label
 from chief.squads.task_rules import TaskChange, unfinished
 from chief.squads.task_tool import names, numbers, task_number
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import repo_text, short_name
+from chief.squads.text import SquadError, repo_text, short_name
 from chief.web.squad_routes import Body, answering, refusing, text_of
 
 _POSTS_DEFAULT = 50
@@ -79,6 +79,7 @@ def build_squad_page_routes(
             "name": squad.name,
             "leader": squad.leader,
             "stopped": squad.stopped,
+            "members_talk": squad.members_talk,
             "repo": squad.repo,
             "landing": squad.landing,
             "limit": squad.limit_usd,
@@ -146,6 +147,12 @@ def build_squad_page_routes(
         )
         return repo_text(squad)
 
+    async def members_talk(body: Body) -> None:
+        talk = body.get("talk")
+        if not isinstance(talk, bool):  # never guess: off drops what is unread
+            raise SquadError("say whether members can talk: true or false")
+        await squads.set_members_talk(text_of(body, "squad"), talk)
+
     async def limit(body: Body) -> str:
         value = text_of(body, "limit") or "off"
         return await limit_command(stops, text_of(body, "squad"), value, "")
@@ -165,6 +172,7 @@ def build_squad_page_routes(
         Route("/squads/tasks", answering(save_task), methods=["POST"]),
         Route("/squads/repo", answering(repo), methods=["POST"]),
         Route("/squads/limit", answering(limit), methods=["POST"]),
+        Route("/squads/members-talk", answering(members_talk), methods=["POST"]),
         Route("/squads/stop", answering(stop), methods=["POST"]),
         Route("/squads/resume", answering(resume), methods=["POST"]),
         Route("/squads/resume-pair", answering(resume_pair), methods=["POST"]),

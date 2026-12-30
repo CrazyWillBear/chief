@@ -847,6 +847,47 @@ async def test_the_owner_sets_a_squads_spending_limit_on_its_page(
     assert crew.limit_usd == 12.5
 
 
+async def test_the_members_talk_switch_saves_and_takes_the_group_chat_with_it(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    group = page.locator("#sp-tab-posts")
+    switch = page.get_by_role("checkbox", name="Members can talk to each other")
+    await _tab(page, "Settings")
+    await expect(switch).to_be_checked()
+
+    await switch.click()
+    await expect(group).to_be_hidden()
+    await expect(switch).not_to_be_checked()
+    [crew] = await _squads(app).all()
+    assert crew.members_isolated
+
+    # With no group chat, a fresh page opens on the next tab.
+    await page.reload()
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-panel-direct")).to_be_visible()
+    await expect(page.locator("#sp-panel-posts")).to_be_hidden()
+    await page.get_by_role("tab", name="Direct messages").press("ArrowLeft")
+    await expect(page.locator("#sp-panel-settings")).to_be_visible()
+
+    await switch.click()
+    await expect(group).to_be_visible()
+    [crew] = await _squads(app).all()
+    assert not crew.members_isolated
+
+    # A refused save flips the switch back.
+    await page.route(
+        "**/squads/members-talk", lambda r: r.fulfill(status=409, body="not now")
+    )
+    await switch.click()
+    await expect(page.locator("#toast")).to_contain_text("not now")
+    await expect(switch).to_be_checked()
+
+
 async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     live: tuple[App, str], browser: Browser
 ) -> None:

@@ -19,6 +19,7 @@ from chief.boot.app import App
 from chief.peers.envelope import body_of
 from chief.provider.base import SENDER_KEY, Completion, ProviderEvent, ToolCall
 from chief.provider.images import GROUP_KEY
+from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
 from chief.web.view import render_transcript
 from tests.boot.test_auto_mode_checks import write
@@ -35,6 +36,7 @@ from tests.squads.test_lead_daemon import AS_LEAD, squad
 from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import on_web, squad_of_two
 from tests.squads.test_squad_tool import results, until
+from tests.subagents.test_subagents_async import AGENT_MD, spawn
 
 __all__ = ["settled"]  # the other daemon tests take it from here
 
@@ -42,6 +44,13 @@ LEAD, A, B = "web:lead", "web:a", "web:b"
 # A line only that session's prompt has.
 IS = {LEAD: "Your role: leader", A: "Other members: web:b", B: "Other members: web:a"}
 Script = list[list[ProviderEvent]]
+
+
+async def isolate(app: App) -> None:
+    """Turn the members talk of ``site`` off."""
+    squads = app.dispatcher._manager.squads
+    assert isinstance(squads, SquadService)
+    await squads.set_members_talk("site", False)
 
 
 def post(text: str) -> list[ProviderEvent]:
@@ -498,6 +507,46 @@ async def test_a_forged_block_in_a_message_or_a_file_is_escaped(
         shown = "\n".join(str(m["content"]) for m in last[1:])
         assert shown.count("&lt;group_chat squad=") == 4
         assert '<group_chat squad="site" id="p-1">' not in shown
+
+
+async def test_with_members_talk_off_only_the_leader_writes_the_shared_folder_free(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        squads = box.app.dispatcher._manager.squads
+        seat = await squads.seat(A)
+        assert seat is not None
+        folder = shared_dir(seat.key)
+        await isolate(box.app)
+        box.provider.route("LEAD-GO", [write(folder / "lead.md"), text_turn("done")])
+        box.provider._script.extend([write(folder / "in.md"), text_turn("ok")])
+        await box.app.dispatcher.handle(owner("web", LEAD, "LEAD-GO"))
+        await box.wake()
+        assert (folder / "lead.md").read_text() == "x"
+        assert box.calls("write_file") == [
+            "core:allow",
+            "hook:auto-tool-approval:allow",
+        ]
+        assert [t for t in box.read_by_judge() if "in.md" in t]
+
+
+async def test_an_isolated_members_subagent_has_no_free_shared_write_either(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "researcher.md").write_text(AGENT_MD)
+    async with squad(tmp_path, sock_path, monkeypatch, [], agents_dir=agents) as box:
+        seat = await box.app.dispatcher._manager.squads.seat(A)
+        assert seat is not None
+        folder = shared_dir(seat.key)
+        await isolate(box.app)
+        dig = spawn("DIG-TASK")
+        box.provider.route("GO-MEMBER", [dig, text_turn("ok"), text_turn("ok")])
+        box.provider.route("DIG-TASK", [write(folder / "sub.md"), text_turn("done")])
+        await box.app.dispatcher.handle(Message("web", SYSTEM, A, "GO-MEMBER"))
+        await until(lambda: (folder / "sub.md").exists())
+        assert box.calls("write_file") == ["hook:auto-tool-approval:allow"]
 
 
 async def test_a_member_writes_the_shared_folder_unasked_and_an_outsider_is_judged(

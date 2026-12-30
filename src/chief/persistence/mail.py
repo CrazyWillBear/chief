@@ -31,8 +31,11 @@ from chief.persistence.board import (
     woken,
 )
 from chief.persistence.models import (
+    CHIEF,
+    PEER,
     Base,
     DirectRow,
+    FinishedSessionRow,
     PeerMessageRow,
     SessionRow,
     SquadMemberRow,
@@ -71,6 +74,51 @@ async def mark_read(db: AsyncSession, thread_key: str, ids: Sequence[str]) -> No
         .values(delivered_at=time.time())
     )
     await mark_posts_read(db, thread_key, ids)
+
+
+async def drop_between(db: AsyncSession, squad_id: int, to: str | None = None) -> None:
+    """Cut the mail between the members of a closed squad; the caller commits.
+
+    Unread mail that carries a member's words or news is deleted, never marked
+    read: read mail counts as something its session was told. Their asks to
+    hear of each other's stop go too.
+
+    Args:
+        db: The open database session.
+        squad_id: The squad.
+        to: The one member to do this for, as it has just become one; None for all.
+    """
+    members = list(
+        await db.scalars(
+            select(SquadMemberRow.thread_key).where(SquadMemberRow.squad_id == squad_id)
+        )
+    )
+    them = members if to is None else [to]
+    finished = select(FinishedSessionRow.thread_key).where(
+        FinishedSessionRow.squad_key.startswith(f"{squad_id}@")
+    )
+    sibling = or_(
+        PeerMessageRow.sender.in_(members), PeerMessageRow.sender.in_(finished)
+    )
+    # Besides its own mail: a notice of its stop or finish, and what chief sends
+    # in a session's name (a task's result, a stop asked to be told of).
+    news = or_(
+        sibling,
+        PeerMessageRow.squad_key.is_not(None),
+        and_(PeerMessageRow.sender == CHIEF, PeerMessageRow.sender_label == PEER),
+    )
+    await db.execute(
+        delete(PeerMessageRow).where(
+            PeerMessageRow.recipient.in_(them),
+            news,
+            PeerMessageRow.delivered_at.is_(None),
+        )
+    )
+    asked = or_(
+        and_(PeerMessageRow.recipient.in_(them), sibling),
+        and_(PeerMessageRow.sender.in_(them), PeerMessageRow.recipient.in_(members)),
+    )
+    await db.execute(update(PeerMessageRow).where(asked).values(tell_on_stop=None))
 
 
 async def forget_read(db: AsyncSession, thread_key: str) -> None:
