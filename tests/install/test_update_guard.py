@@ -4,6 +4,7 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -192,9 +193,44 @@ def test_a_revert_rewrites_the_pending_restart_notice(switched: Switched) -> Non
         "web:1",
     )
     assert notice.reason == (
-        "update to v0.4.0 — v0.4.0 failed its health check; reverted to v0.3.0"
+        "update to v0.4.0 — v0.4.0 failed its health check (it did not come up); "
+        "reverted to v0.3.0"
     )
     update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_release_that_refused_to_start_says_why_and_is_left_alone(
+    switched: Switched, upstream: Path
+) -> None:
+    """A daily schedule would otherwise restart the box into it every day."""
+    switched.boot()
+    update_guard.note_failure(switched.box, "chief needs its own account")
+    write_restart_notice(switched.instance, RestartNotice("web", "web:1", "update"))
+    switched.boot()
+    notice = take_restart_notice(switched.instance)
+    assert notice is not None and "(chief needs its own account)" in notice.reason
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+    said: list[str] = []
+    settings: dict[str, Any] = {
+        "repo_dir": switched.box,
+        "source": str(upstream),
+        "say": said.append,
+        "sync": SyncSpy(),
+    }
+    assert update(**settings) == 1
+    assert _head(switched.box) == switched.previous
+    assert "was tried here and reverted (chief needs its own account)" in said[-1]
+    # The owner may insist, and a newer release is tried as ever.
+    assert update(**settings, retry_reverted=True) == 0
+    assert _head(switched.box) == switched.target
+    newer = _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    assert update(**settings) == 0 and _head(switched.box) == newer
+
+
+def test_a_failure_outside_a_trial_leaves_no_marker(box: Path) -> None:
+    update_guard.note_failure(box, "disk full")
+    assert not update_guard.marker_path(box).exists()
 
 
 def test_a_revert_that_cannot_sync_says_so(switched: Switched) -> None:

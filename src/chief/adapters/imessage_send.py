@@ -1,61 +1,9 @@
-"""iMessage outbound: the JXA send path and the out-of-band send guard.
-
-Everything here is about *writing* into Messages — the fixed JXA script
-chief's own ``send()`` runs, and the shell-tool guard that blocks any other
-route to the owner's handle.
-"""
+"""iMessage outbound: the fixed JXA script the adapter's ``send()`` runs."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
 
 from chief.safebin import exe
-
-# Shell commands that can write into Messages behind the adapter's back. The
-# adapter's own ``send()`` prefixes BOT_PREFIX so chief's replies in the shared
-# self-chat are skipped on the next poll; an out-of-band sender (the ``imsg``
-# CLI, raw osascript) writes an unprefixed row that polls back as an owner
-# message — an infinite self-reply loop. The guard below blocks that
-# mechanically; the skill-level "never imsg the owner" rule is not enough.
-_OUT_OF_BAND_SENDERS = ("imsg", "osascript")
-
-
-def owner_send_guard(
-    owner_handles: tuple[str, ...],
-) -> Callable[[str], str | None]:
-    """Build a shell-tool guard refusing out-of-band sends to an owner handle.
-
-    Args:
-        owner_handles: The owner's handles; blank entries are ignored.
-
-    Returns:
-        A guard taking a shell command and returning an error message when it
-        sends to an owner handle out of band, else None.
-    """
-    # Lowercased for matching: Apple-ID email handles are case-insensitive,
-    # so `Owner@iCloud.com` must block `imsg send --to owner@icloud.com`.
-    handles = tuple(h.strip().lstrip("+").lower() for h in owner_handles if h.strip())
-
-    def guard(command: str) -> str | None:
-        if not handles:
-            return None
-        lowered = command.lower()
-        if not any(sender in lowered for sender in _OUT_OF_BAND_SENDERS):
-            return None
-        for handle in handles:
-            if handle and handle in lowered:
-                return (
-                    "error: blocked — this command references an owner handle "
-                    "via an out-of-band Messages sender (imsg/osascript). "
-                    "Anything sent to the owner's own handle echoes back into "
-                    "your inbox and starts an infinite self-reply loop. In "
-                    "the owner's own iMessage thread, answer with text_owner; "
-                    "from any other thread, forward it (messaging skill, "
-                    '"Reaching the owner"). imsg is only for OTHER recipients.'
-                )
-        return None
-
-    return guard
-
 
 RunJxa = Callable[[str, tuple[str, ...]], Awaitable[str]]
 

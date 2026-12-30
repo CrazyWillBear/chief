@@ -8,6 +8,7 @@ from enum import Enum
 from chief.config import AlwaysScope
 from chief.gate_rules import CoreRules
 from chief.provider.base import ToolCall
+from chief.recipients import recipients_of
 from chief.tools.shell.network import command_parts, part_key
 
 # The rule a card carries when this chat's "ask" rule raised it: once only, no "always".
@@ -39,6 +40,25 @@ CORE_APPROVED: frozenset[str] = frozenset(
         "update",
     }
 )
+
+
+def _names_every_recipient(call: ToolCall, entry: AlwaysScope) -> bool:
+    """Say whether a rule's arguments name every session a send goes to.
+
+    A rule for a send covers only the recipients it names: a copy the rule's
+    arguments leave out is never covered, so such a call saves nothing.
+    """
+    if call.name != "send_msg":
+        return True
+    recipients = recipients_of(call.arguments)
+    if recipients is None:
+        return False
+    named = {"to"}
+    if recipients.cc:
+        named.add("cc")
+    if recipients.bcc:
+        named.add("bcc")
+    return named <= set(entry.args)
 
 
 @dataclass
@@ -86,14 +106,16 @@ class GatePolicy:
             scope: What the tool's scope hook read for it, if it has one.
 
         Returns:
-            The rule; None for a hook-scoped tool with no value, which saves
-            nothing.
+            The rule; None for a hook-scoped tool with no value, and for a send
+            with a recipient the rule does not name. Either saves nothing.
         """
         entry = self.always_scope.get(call.name)
         if entry is None:
             return call.name
         if entry.hook:
             return None if scope is None else f"{call.name}({scope})"
+        if not _names_every_recipient(call, entry):
+            return None
         # JSON-quoted, so no value can pass itself off as a second pair.
         pairs = ", ".join(
             f"{name}={_rendered(call.arguments.get(name))}" for name in entry.args

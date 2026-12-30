@@ -18,6 +18,7 @@ from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.approvals import ApprovalBroker
+from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
@@ -201,6 +202,10 @@ def build_web_app(
     async def theme_js(request: Request) -> Response:
         return Response(THEME_SCRIPT, media_type="application/javascript")
 
+    async def instance(request: Request) -> Response:
+        # Read by `chief status` and the installer: is it their chief that answers?
+        return PlainTextResponse(instance_id(chief_home()))
+
     async def font(request: Request) -> Response:
         return Response(
             FONTS[request.url.path.removeprefix("/")],
@@ -212,6 +217,7 @@ def build_web_app(
         routes=[
             Route("/", index),
             Route("/login", login, methods=["POST"]),
+            Route("/instance", instance),
             *auth.guard(
                 [
                     *build_send_routes(

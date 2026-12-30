@@ -19,7 +19,7 @@ from chief.gate_surface import owner_notifier
 from chief.home import code_dir
 from chief.hooks.pretool import covered, keeps_cards
 from chief.owner import primary_target
-from chief.peers.envelope import PeerMessage, new_id, render
+from chief.peers.envelope import CHIEF, PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.board import BoardStore
 from chief.persistence.db import SessionFactory
@@ -43,7 +43,7 @@ from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
 from chief.squads.task_tool import register_squad_task_tool
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CHIEF, short_name
+from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
@@ -235,10 +235,6 @@ def build_squads(
     def has_subagents(thread_key: str) -> bool:
         return bool(pool.live(thread_key, ending=True))
 
-    notices = StopNotices(
-        squads, store, core.manager, router, pool, outcomes, open_cards
-    )
-
     def card_changed(key: str) -> None:
         seen(key, {"type": "squads"})
         statuses.cards_changed()
@@ -304,6 +300,9 @@ def build_squads(
         open_cards,
         has_subagents,
     )
+    notices = StopNotices(
+        squads, store, core.manager, router, pool, outcomes, open_cards, stall.idle
+    )
     quiet = (
         QuietNotices(
             squads,
@@ -325,6 +324,10 @@ def build_squads(
                 await notices.stopped(thread_key, text, failed)
             except Exception:
                 logger.exception("could not send the stop notice of %s", thread_key)
+        try:
+            await notices.settled(thread_key)
+        except Exception:
+            logger.exception("could not settle the stop of %s's leader", thread_key)
         # After the notice, whose turn may leave nothing to remind the leader of.
         await stall.turn_ended(thread_key)
 

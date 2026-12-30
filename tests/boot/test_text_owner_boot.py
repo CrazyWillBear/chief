@@ -82,7 +82,6 @@ async def test_a_web_sessions_forward_reaches_the_phone(
         imessage_owner_handles=(OWNER,),
         imessage_db_path=store.path,
         imessage_poll_seconds=0.05,
-        imessage_mode="dedicated",
     )
     app, streams = await boot(config, provider)
     try:

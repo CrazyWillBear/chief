@@ -261,7 +261,6 @@ async def test_a_proxied_sessions_card_is_answered_by_tapback_on_the_proxys_phon
         imessage_owner_handles=(OWNER,),
         imessage_db_path=store.path,
         imessage_poll_seconds=0.05,
-        imessage_mode="dedicated",
     )
     script = [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("ok")]
     app, streams = await boot(config, FakeProvider(script))

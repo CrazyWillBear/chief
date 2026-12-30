@@ -23,9 +23,9 @@ from chief.gate_outcomes import (
 from chief.gate_policy import GatePolicy
 from chief.gate_text import (
     RULE_UNSAVED,
-    call_text,
     card_denied,
     card_question,
+    leader_call_text,
     network_card_question,
     pending_text,
 )
@@ -125,7 +125,7 @@ class CardFlow:
         """
         if self.park is None:
             answer = await self.ask(
-                self.context, self._question(carded), call_text(carded.call)
+                self.context, self._question(carded), leader_call_text(carded.call)
             )
             self._record(carded, answer.value)
             if answer is Approval.DENY:
@@ -149,7 +149,7 @@ class CardFlow:
             self._question(carded),
             settle,
             notice,
-            call_text(carded.call),
+            leader_call_text(carded.call),
         )
         if card.held:
             self._record(carded, "held")

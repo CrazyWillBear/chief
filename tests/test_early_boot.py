@@ -12,7 +12,6 @@ BEFORE_THE_UPDATE_CHECK = {
     "chief.home",
     "chief.install",
     "chief.install.checkout",
-    "chief.install.launcher",
     "chief.install.releases",
     "chief.install.update",
     "chief.install.update_guard",

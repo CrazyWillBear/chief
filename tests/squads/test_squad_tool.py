@@ -16,10 +16,10 @@ from chief.adapters.base import Message
 from chief.approvals import Card
 from chief.boot.app import App
 from chief.card_frame import card_frame
+from chief.peers.envelope import CHIEF
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
 from chief.squads.service import SquadService
-from chief.squads.text import CHIEF
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
 from tests.squads.test_squad_daemon import (

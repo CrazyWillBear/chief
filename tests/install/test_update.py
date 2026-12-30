@@ -5,6 +5,7 @@ would assert nothing — the pattern the old ``install/update.py`` tests used an
 the reason they missed everything. Only the dependency sync is stood in for.
 """
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -376,6 +377,49 @@ def test_release_bumps_tags_and_pushes(tmp_path: Path, upstream: Path) -> None:
     assert "v0.4.0" in git(remote, "tag", "--list")
     assert published == ["v0.4.0"]
     assert not git(upstream, "status", "--porcelain").strip()
+
+
+@pytest.mark.parametrize("gh", ["works", "fails", "missing"])
+def test_release_creates_the_github_release_from_any_directory(
+    tmp_path: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch, gh: str
+) -> None:
+    """`chief` runs in the instance directory, where gh finds no repository."""
+    remote = _push_target(tmp_path, upstream)
+    programs, elsewhere = tmp_path / "bin", tmp_path / "elsewhere"
+    programs.mkdir()
+    elsewhere.mkdir()
+    for name in ("git", "true"):
+        (programs / name).symlink_to(shutil.which(name) or name)
+    if gh != "missing":
+        code = 0 if gh == "works" else 1
+        body = f'pwd -P > {tmp_path}/ran\nprintf "%s\\n" "$@" >> {tmp_path}/ran\n'
+        (programs / "gh").write_text(
+            f"#!/bin/sh\n{body}echo no such repo >&2\nexit {code}\n"
+        )
+        (programs / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+    monkeypatch.chdir(elsewhere)
+    said: list[str] = []
+    assert (
+        cut_release(
+            repo_dir=upstream, part="minor", checks=(("true",),), say=said.append
+        )
+        == 0
+    )
+    assert "v0.4.0" in git(remote, "tag", "--list")
+    if gh != "missing":
+        where, *words = (tmp_path / "ran").read_text().splitlines()
+        assert where == str(upstream.resolve())
+        assert words[:3] == ["release", "create", "v0.4.0"]
+        assert "--verify-tag" in words
+    warnings = [line for line in said if line.startswith("warning")]
+    assert len(warnings) == (gh != "works")
+    if warnings:
+        # A command that works as printed, from wherever it is pasted.
+        assert (
+            f"cd {upstream} && gh release create v0.4.0 --verify-tag "
+            "--title v0.4.0 --generate-notes"
+        ) in warnings[0]
 
 
 def test_release_bumps_the_lockfile_copy_of_the_version_too(

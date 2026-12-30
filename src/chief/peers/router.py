@@ -25,9 +25,11 @@ from chief.adapters.base import LEAD, OWNER, PEER, SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import (
+    CHIEF,
     PeerMessage,
     addressing_of,
     direct_row,
+    is_reply_id,
     mail_row,
     new_id,
     render,
@@ -40,6 +42,8 @@ from chief.persistence.models import Base, DirectRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.recipients import Recipients
+
+REPLY_REFUSED = "error: reply_to must be the id of a message, like m-0a1b2c3d"
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
@@ -132,6 +136,9 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal. Nothing is sent unless every session can be reached.
         """
+        reply_to = reply_to or None  # a blank one a model filled in is no reply
+        if not is_reply_id(reply_to):
+            return REPLY_REFUSED
         targets = recipients.threads
         if sender in targets:
             return "error: you can't send a message to yourself"
@@ -193,13 +200,15 @@ class PeerRouter:
             )
             paused = self._pauses.paused(sender, thread)
             copies.append((message, channel, rendered, label, paused))
+        untrusted = any(label == SYSTEM for _, _, _, label, _ in copies)
         notes = await self._manager.squads.outside_notes(
-            sender, targets, recipients.visible, text
+            sender, targets, recipients.visible, text, untrusted=untrusted
         )
         rows: list[Base] = [
             mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
         ]
-        rows.extend(mail_row(n, n.text, PEER, note=True) for n in notes)
+        note_label = SYSTEM if untrusted else PEER
+        rows.extend(mail_row(n, render(n, CHIEF), note_label, note=True) for n in notes)
         squad_keys = await self._manager.squads.squad_keys_of(sender, *targets)
         rows.extend(
             direct_row(shared, sender, recipients, text, key) for key in squad_keys
@@ -300,6 +309,9 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal.
         """
+        reply_to = reply_to or None  # a blank one a model filled in is no reply
+        if not is_reply_id(reply_to):
+            return REPLY_REFUSED
         run = self.pool.get(run_id) if self.pool is not None else None
         if run is None or self.pool is None:
             return "error: this subagent is no longer running"
@@ -343,7 +355,9 @@ class PeerRouter:
         Args:
             note: The note; its ``to`` is the leader's thread.
         """
-        await self._store.save_mail(mail_row(note, note.text, PEER, note=True))
+        await self._store.save_mail(
+            mail_row(note, render(note, CHIEF), PEER, note=True)
+        )
 
     async def resume(self, a: str, b: str) -> str:
         """Lift a pause on a pair and wake both sessions for the mail kept meanwhile.

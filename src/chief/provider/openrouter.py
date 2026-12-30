@@ -9,6 +9,7 @@ import httpx
 from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
+    Progress,
     ProviderError,
     ProviderEvent,
     ReasoningDelta,
@@ -176,6 +177,7 @@ class _StreamAccumulator:
         if not choices:
             return []
         delta = choices[0].get("delta") or {}
+        writing = False
         for tc in delta.get("tool_calls") or []:
             slot = self._calls.setdefault(
                 tc["index"], {"id": "", "name": "", "arguments": ""}
@@ -187,7 +189,8 @@ class _StreamAccumulator:
                 slot["name"] += function["name"]
             if function.get("arguments"):
                 slot["arguments"] += function["arguments"]
-        events: list[ProviderEvent] = []
+                writing = True
+        events: list[ProviderEvent] = [Progress()] if writing else []
         if reasoning := delta.get("reasoning"):
             self._reasoning.append(str(reasoning))
             events.append(ReasoningDelta(str(reasoning)))

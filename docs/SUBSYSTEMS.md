@@ -497,7 +497,7 @@ people: Will (owner) = +1555…; Henry = +1555…
   (first wake, or its wake session was cleared/deleted — `forget_wake`, via the
   manager's wipe callbacks) also gets 10 earlier lines.
 - **Who said what is set by chief.** `you` is chief's own send (`is_from_me` in
-  a dedicated store); names are the roster's first name (full name on a clash);
+  chief's store); names are the roster's first name (full name on a clash);
   `(owner)` comes from the handle, never the roster file; an unknown handle is
   shown stripped to handle characters. Text is a JSON string, so a newline in a
   message can never start a forged speaker line.
@@ -907,18 +907,24 @@ work (in a turn, with mail unread, with subagents running, or with a card open, 
 or not): its stop says `members still working`. The check is `busy` (`stall.py`),
 which the stall reminder also uses. It is not the final report, which is `finished`
 or `error` and comes when that work clears. The notice says `Member X` for a squad member
-and `Session X` for a session a proxy hears of.
+and `Session X` for a session a proxy hears of. That work clears in a member's stop, which
+re-judges its leader (`settled`, called from `on_stop` after the member's own stop): the
+leader's stop is then the final one, and its `tell_on_stop` askers are told. The leader's
+pending stop is held in memory only, so a restart drops it and its askers are told by the
+next stop of the leader.
 
 **A leader is noted what reaches its members.** When the owner's text is accepted into a
 member's thread (a new turn, or text joining a running one; not a slash command, nor a
 refused message), the dispatcher's owner-said hook, set in `boot/squads.py`, saves a note
-for the leader: `Note from chief: the owner wrote to …`, with the text cut at 2,000
+for the leader: `The owner wrote to …`, with the text cut at 2,000
 characters. A message from outside the squad to a member gives the leader one line, `… wrote
 to web:a, web:b: <start of the text>`, saved in the same batch as the copies; a blind copy is
-never named, and no note goes when the leader or a squadmate is involved. A note is peer mail
+never named, and no note goes when the leader or a squadmate is involved. A sender whose
+chat reaches someone other than the owner is named, not quoted. A note is peer mail
 with `wake` false (`_WAKES` in `persistence/mail.py`): the leader reads it at its next turn,
 a turn already running may read it, but it starts no turn and is not unread for a stop or
-quiet notice.
+quiet notice. It is saved as the owner's text enters a turn, so a restart right then can
+leave the same note twice.
 
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for

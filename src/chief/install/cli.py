@@ -10,7 +10,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from chief.home import code_dir
-from chief.install.launcher import DEFAULT_LAUNCHER
+
+DEFAULT_LAUNCHER = Path("/usr/local/bin/chief")
+
+#: Commands the owner runs as themselves, for the sudo they need. Everything else
+#: runs as chief, in its instance (launcher.sh).
+AS_OWNER = frozenset({"account", "service-install", "uninstall"})
 
 # Owner commands the running daemon answers. Their words are forwarded exactly
 # as typed, so argparse never reads a dash in a name or message as its own flag.
@@ -40,11 +45,14 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_parser(name, help=text)
     wizard = sub.add_parser("wizard", help="run the first-run wizard")
     wizard.add_argument("--non-interactive", action="store_true")
-    account = sub.add_parser(
-        "account", help="give chief its own system user (interactive only)"
+    wizard.add_argument(
+        "--env-stdin",
+        action="store_true",
+        help="also read NAME=value lines, the CHIEF_* answers, from stdin",
     )
+    account = sub.add_parser("account", help="give chief its own account (install.sh)")
     account.add_argument("--non-interactive", action="store_true")
-    account.add_argument("--tree", type=_path, default=None)
+    account.add_argument("--tree", type=_path, default=code_dir())
     account.add_argument(
         "--report", type=_path, default=None, help="write key=value facts here"
     )
@@ -53,17 +61,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     service_install.add_argument("--launcher", type=_path, default=DEFAULT_LAUNCHER)
     service_install.add_argument(
-        "--home", type=_path, default=None, help="whose home the definition goes in"
+        "--desktop",
+        action="store_true",
+        help="on a Mac: start with chief's desktop login, not with the machine",
     )
-    service_install.add_argument("--uid", type=int, default=None)
     service_install.add_argument(
         "--no-start",
         action="store_true",
-        help="write the definition only — it loads at that account's next login",
+        help="leave starting it to the next boot or login",
     )
-    sub.add_parser("service-uninstall", help="remove the autostart service")
-    sub.add_parser("start", help="start the daemon via the service")
-    sub.add_parser("stop", help="stop the daemon via the service")
     status = sub.add_parser("status", help="service + web UI state")
     status.add_argument("--port", type=int, default=None)
     update_cmd = sub.add_parser("update", help="switch to the newest release tag")
@@ -80,23 +86,22 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall_cmd.add_argument(
         "--remove-account",
         action="store_true",
-        help="also delete chief's system user, its home and the shared group",
+        help="also delete chief's account, its home and the shared group",
     )
     uninstall_cmd.add_argument(
         "--keep-account",
         action="store_true",
-        help="keep chief's system user without being asked",
+        help="keep chief's account without being asked",
     )
     health = sub.add_parser("await-health", help="wait until the web UI answers")
     health.add_argument("--timeout", type=float, default=120.0)
     health.add_argument("--port", type=int, default=None)
-    open_cmd = sub.add_parser("open-browser", help="open the web UI")
-    open_cmd.add_argument("--port", type=int, default=None)
+    sub.add_parser("web-url", help="print the web UI's address")
     compact_cmd = sub.add_parser(
         "compact", help="force-compact a thread's history via the running daemon"
     )
     compact_cmd.add_argument(
-        "thread", help="thread_key to compact (e.g. the iMessage self-chat handle)"
+        "thread", help="thread_key to compact (e.g. your iMessage handle)"
     )
     compact_cmd.add_argument(
         "focus", nargs="*", help="what the note should concentrate on"

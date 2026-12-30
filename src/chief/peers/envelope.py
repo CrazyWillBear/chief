@@ -11,6 +11,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from chief.persistence.models import DirectRow, PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
@@ -43,6 +44,21 @@ class PeerMessage:
 def new_id() -> str:
     """Mint a fresh message id of the form ``m-<8 hex>``."""
     return f"m-{secrets.token_hex(4)}"
+
+
+# The sender label of chief's own mail, which a chat shows as a notice.
+CHIEF = "chief"
+
+# A message id :func:`new_id` minted (``m-``), or a group post's (``p-``).
+REPLY_ID = r"[mp]-[0-9a-f]{8}"
+
+
+def is_reply_id(reply_to: str | None) -> bool:
+    """Say whether a ``reply_to`` is absent or an id a session may be shown.
+
+    Free text is refused: a header prints ``reply_to`` outside the untrusted frame.
+    """
+    return reply_to is None or re.fullmatch(REPLY_ID, reply_to) is not None
 
 
 def addressing_of(recipients: Recipients, blind: bool = False) -> str:
@@ -160,10 +176,6 @@ def subagent_label(run_id: str, agent_name: str) -> str:
     return f"subagent {run_id} ({agent_name})"
 
 
-# The owner's own mail: its header names this, and it stays an owner message.
-OWNER_LABEL = "the owner"
-
-
 def body_of(rendered: str, untrusted: bool = False) -> str:
     """Read a rendered message's body back, without its header and end lines.
 
@@ -179,11 +191,30 @@ def body_of(rendered: str, untrusted: bool = False) -> str:
     return unframe_untrusted(body) if untrusted else body
 
 
-# The header :func:`render` writes, its reply id only when it is a real one.
-_HEADER = re.compile(r"\[message \S+ from (?P<label>.*?)(?: re m-[0-9a-f]{8})?\]")
+class MailView(NamedTuple):
+    """A direct message as a chat shows it.
+
+    Attributes:
+        sender: The sending thread's key, or a subagent's label.
+        body: The text the sender wrote.
+        notice: Whether chief itself sent it (a stop, a finish), not a session.
+    """
+
+    sender: str
+    body: str
+    notice: bool
 
 
-def mail_view(rendered: str) -> tuple[str, str] | None:
+# The header :func:`render` writes. Its addressing and reply id are captured
+# apart from the sender, so a chat shows only who sent it.
+_HEADER = re.compile(
+    rf"\[message \S+ from (?P<label>{CHIEF}|session .*?|subagent .*?)"
+    r"(?P<addressing>, (?:to |cc |you were bcc'd).*?)?"
+    rf"(?: re {REPLY_ID})?\]"
+)
+
+
+def mail_view(rendered: str) -> MailView | None:
     """Read a direct message for its chat: who sent it, and its body.
 
     Args:
@@ -191,20 +222,18 @@ def mail_view(rendered: str) -> tuple[str, str] | None:
             (a group chat block) is not mail.
 
     Returns:
-        ``(sender, body)``, where sender is the sending thread's key, ``chief``
-        for chief's own notices, or a subagent's label. None for the owner's
-        mail, which stays an owner message, and for text that is not a message.
+        The message as a :class:`MailView`. None for the owner's mail, which
+        stays an owner message, and for text that is not a message.
     """
     match = _HEADER.fullmatch(rendered.split("\n", 1)[0])
     if match is None:
         return None
-    sender = match["label"]
-    if sender == OWNER_LABEL:
-        return None
+    label = match["label"]
     body = body_of(rendered)
     if body.startswith("[untrusted content "):
         body = unframe_untrusted(body)
-    return sender.removeprefix("session ").removesuffix(SPEAKS_FOR_OWNER), body
+    sender = label.removeprefix("session ").removesuffix(SPEAKS_FOR_OWNER)
+    return MailView(sender, body, notice=label == CHIEF)
 
 
 def render(

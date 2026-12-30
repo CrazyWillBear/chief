@@ -10,8 +10,8 @@ Trust is **identity-derived, and identity is decided by the adapter, not by a
 central authority**. `sender == "owner"` is the only authorization decision in the
 system. Three places mint it:
 
-- `adapters/imessage.py` — owner when the row is in the owner's self-chat or the
-  sender matches a configured owner handle.
+- `adapters/imessage.py` — owner when the sender of a 1:1 message matches a
+  configured owner handle.
 - `adapters/socket.py` — unconditional. The local Unix socket *is* the trust
   boundary.
 - `web/app.py` — unconditional, gated only by the session cookie check.
@@ -95,7 +95,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
 Who *triggers* a turn and who *hears* it are separate questions. A thread's
 audience is the owner only when `owner_audience(channel, thread, owner_handles)`
 says so: `web`/`cli` always, an iMessage (or any) thread only when its key is an
-owner handle (the owner's 1:1 / self-chat). Everything else — a stranger's 1:1, a
+owner handle (the owner's 1:1). Everything else — a stranger's 1:1, a
 group, an unknown package channel — is a non-owner audience, and **nothing is
 auto-sent there, whoever triggered the turn**: a peer message, a monitor or cron
 wake, or the owner typing into that thread from the web cockpit. The dispatcher
@@ -114,7 +114,7 @@ such a thread, now to say the reply stays in the cockpit.
 **Cards in a non-owner thread** (`card_surface`) render only in the
 cockpit (the hub tap, replayed by `/events` to a late watcher), and a one-line
 pointer — "approval pending in thread X — answer in the web cockpit" — goes to the
-owner's primary surface (`owner.primary_target`: the iMessage self-chat,
+owner's primary surface (`owner.primary_target`: their iMessage thread,
 else `web:main`). The pointer is best effort; a send failure is logged.
 
 **Every direct `adapter.send` outside the dispatcher checks the audience too.**
@@ -587,7 +587,7 @@ never map to `owner`.
 **Only the owner's photos reach a model.** The injection screen reads text, so a
 picture could carry instructions it never sees. `adapters/imessage_attachments`
 stashes (converts with `sips` into `data/attachments/imessage/`) only photos
-whose sender is an owner handle — in a 1:1, the self-chat, or a group — and a
+whose sender is an owner handle — in a 1:1 or a group — and a
 monitor wake attaches only those. Anyone else's photo is never read from disk:
 it shows as `[photo, not shown]`. The transcript stores photo *paths*
 (`provider.images.IMAGES_KEY`); only the real model call loads them.
@@ -774,6 +774,14 @@ belongs to its squad, so it outlives both and goes with the squad. The label is
 only as trustworthy as the database, which is read-only to the shell (see the
 shell's walls below).
 
+**The direct log keeps what a clear or delete removes.** A send that touches a squad
+also writes its `squad_direct_log` rows, for the owner's Direct messages tab: the
+message text and every recipient's name, `bcc` included. Clearing or deleting a session
+does not remove them. They go only when their squad is deleted (`squad_key`), so
+anyone who can read the database can read the blind copies until then. A held call's
+reason comes from the auto-mode judge, so it can name a blind copy that the leader's
+notice does not.
+
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
@@ -879,7 +887,8 @@ Default bind is `127.0.0.1:8130` — loopback only. `web_password` is deliberate
 **not** read from YAML: only from `CHIEF_WEB_PASSWORD` or `secrets/web_password`.
 
 `/app.css`, `/app.js`, `/theme.js` and the two font files are static and
-intentionally unauthenticated; every other route
+intentionally unauthenticated. So is `/instance`, a short hash of the instance's path
+that tells the installer and `chief status` whose chief answers. Every other route
 re-checks `is_authed` — except `/oauth/callback`, whose check is the link's
 `state` instead (next section).
 
@@ -1053,14 +1062,14 @@ does not keep the model out, so two mechanisms do:
   `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
   MCP server's bare `command`; one with no safe copy fails like a missing
   program, loudly, when it is first run (`uv` is only needed by `update` and
-  the boot revert, and bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it
+  the boot revert, and a `uv` in chief's own `~/.local/bin` is not safe, so it
   isn't a boot requirement. With no safe `uv`, the `update` tool refuses with
   `no safe uv` before it moves the checkout; a boot revert still resets the
   code but cannot sync its dependencies, and says so in the restart notice and
   log). That covers only the
   program named: what it runs in turn
-  by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
-  the service itself starts from, stay shell-writable (Limits below).
+  by `PATH` (an `npx` server's `node`), and a `uv` in chief's own home, stay
+  shell-writable (Limits below).
 - **macOS shims.** A `/usr/bin` tool there that Xcode also ships is the
   `xcrun` shim, which finds the real program through a lookup cache in the
   user's temp dir. So for any name found in `$(xcode-select -p)/usr/bin/`
@@ -1099,8 +1108,9 @@ Limits:
   only a plain clone's `.git/config` is protected (the daemon's isolated git
   follows such a worktree's `.git` file to its common dir).
 - **Code outside the walls that runs unsandboxed.** The shell can edit what
-  lives outside the code dir and the listed files: the `chief` launcher, the
-  autostart service file, shell rc files, `uv` and the Python it installed.
+  chief owns outside the code dir and the listed files: shell rc files, the Python
+  `uv` installed, and on a Mac that needs chief's desktop its autostart job. (The
+  `chief` command, the other service files and Linux's `uv` belong to root.)
   Inside the instance, a server that loads code from a path neither under its
   package's `data/<name>/` nor named in its `command` is not covered.
 - **A sandboxed shell cannot install a package**: `config.yaml`,
@@ -1166,33 +1176,31 @@ skipped per schedule, so it cannot starve the schedules after it.
 **A command schedule has no network** and is never rerun with it: it calls the
 shell service directly, past the gate.
 
-**Both shell paths carry the same guards.** `shell_guards` (today: the iMessage
-`owner_send_guard` echo-loop guard) are wired into the `shell` tool *and*, via
-`guarded_runner`, into the unattended runner cron fires. A refused command never
-reaches the shell; it returns exit code 126 and is logged. Reaching
+**Both shell paths carry the same guards.** `shell_guards` (none ship today) are
+wired into the `shell` tool *and*, via `guarded_runner`, into the unattended
+runner cron fires. A refused command never reaches the shell; the runner returns
+exit code 126 and logs it. Reaching
 `ShellService.run` directly bypasses the guards — always wrap it.
 
 ## The account boundary — chief as its own system user (#286)
 
-By default the installer gives chief its **own system account**, and its own
-email-only Apple ID, so the owner texts it as an ordinary contact. Declining
-falls back to the single-user install, which stays supported — but the account
-is where several of the trust claims above actually get teeth.
+Chief always runs as its **own system account**, never as the owner, root or an
+admin; the installer won't set it up otherwise and the daemon refuses to boot
+(`install/identity.py`). `CHIEF_DEV=1` skips that for working on chief's code, and
+chief can then do anything the developer can. The account is where several of the
+trust claims above get teeth.
 
 What the boundary buys:
 
 - **Chief's shell tool and file access carry chief's authority, not the
-  owner's.** Before, "chief made a mistake" and "the owner's home directory
-  is gone" were the same event.
-- **The owner cannot read chief's credentials without escalating.** The tree
-  and the instance dir (chief's `~/.chief`) are owned by chief and shared with
-  the group so the owner can still *edit the code* and the config; the instance's `secrets/` is carved
-  back out (`chmod -R go-rwx`) and is chief-only. The carve-out runs **after**
-  the group sweep — reversed, it re-opens what it just closed
-  (`install/account.py`). Each sweep runs only while its directory is still the
-  owner's: on a re-run where chief already owns it there is nothing to hand
-  over, and chief could have planted a hard link or symlink for root's
-  recursive pass to follow, so it is skipped.
+  owner's.** "Chief made a mistake" and "the owner's home directory is gone" are
+  different events.
+- **The owner cannot read chief's credentials without escalating, and neither can
+  anyone else.** The instance dir is in chief's home, made by chief with mode 0700.
+  Nothing of it ever passes through the owner's account. The checkout is chief's to
+  change and everyone's to read. The installer hands it over with root's recursive
+  `chown`/`chmod` only while it is still the owner's: once chief owns it, chief could
+  have planted a hard link or symlink for that pass to follow.
 - **The owner picks what chief may reach.** The wizard asks two questions —
   directories to read, directories to write — defaulting to **none**, applied
   as group permissions. Only existing directories strictly *inside* the
@@ -1229,29 +1237,42 @@ What the boundary buys:
   chief's account is sealed by root outside the tree, in a directory chief
   cannot write, and uninstall re-checks its ownership, mode, link count, every
   directory above it and the recorded uid before handing a name to `sudo
-  userdel` (`install/account_steps.py`, `install/posture.py`). An older
-  install's in-tree record is never trusted (docs/OPERATIONS.md).
+  userdel` (`install/account_steps.py`, `install/identity.py`). The account's checkout
+  goes with it, and `bootstrap.sh` never picks up a clone that has no account.
 
 ### What the boundary does not cover
 
-**It is accident-scoped, not adversary-proof.** The tree is chief-owned and
-group-writable, so chief can rewrite every file in it — including
-`src/chief/install/*.py`, `src/chief/install/launcher.sh`, `.git/hooks/*` and
-`.git/config`. The `chief` launcher and any `git` command the owner types inside
-that tree run **as the owner**, so chief-authored code executes with the owner's
-uid and the owner's cached sudo timestamp. `launcher.sh` is also copied into the
-installed launcher (`install/launcher.py`): the daemon does it on each accepted
-boot, as the uid it runs under, and each `chief` command does it as whoever typed
-it. Either rewrites only a launcher whose header names this same checkout, and
-only where that uid can write the file. `chief update` is the documented deploy
-path and it goes through exactly that. "Its mistakes stop at its own account" is
-true; "an injected chief cannot reach the owner" is not, and this document does
-not claim it. Closing that would mean re-execing the launcher under
-`sudo -u chief`, which is not what ships today.
+**It is accident-scoped, not adversary-proof.** Chief owns the checkout, so it can
+rewrite every file in it, `src/chief/install/` and `.git/hooks/*` included. The
+`chief` command itself belongs to root. For everyday commands it switches to chief's
+account before anything from the checkout runs, and it starts and stops the service
+itself. Two things still run the checkout's code **as the owner**, for their sudo:
+`chief uninstall`, and the installer when it is run again on a checkout chief owns.
+Chief-authored code can then run with the owner's uid and cached sudo timestamp.
+"Its mistakes stop at its own account" is
+true; "an injected chief cannot reach the owner" is not, and this document does not
+claim it.
 
 The corollary: **treat the tree as chief's code, not yours.** Read any local
 diff before running anything in that directory, the same way you would a pull
 request from a stranger.
+
+**A Mac chief with a desktop makes the Mac itself weaker.** The installer says so
+before it asks to go on (`install/session.py`, `SessionPlan.weaker`):
+
+- macOS logs chief in at boot, so its desktop is open on the Mac's own screen for
+  anybody standing at it. Its login password is in `/etc/kcpassword`, scrambled but
+  not encrypted, mode 0600 and root's. On a disk that isn't encrypted, whoever takes
+  the Mac can read it.
+- On an encrypted disk, chief's password can unlock it, as the owner's can.
+- Screen Sharing is on for the whole Mac, not only for chief.
+- `/bin/bash` has Full Disk Access when chief uses iMessage. That is per program, not
+  per account.
+
+Taking automatic login from another account is its own question, and defaults to no.
+Uninstalling undoes the automatic login, the stored password and chief's place on the
+Screen Sharing list, with or without the account. It leaves Screen Sharing and Full
+Disk Access on.
 
 - **Chief gets no privilege escalation. None, not deferred.** When it needs a
   system package it tells the owner what to run. Granting package installation
@@ -1264,10 +1285,9 @@ request from a stranger.
   boundary does not cover.
 
 The account never changes who is `owner`. Trust is still identity-derived from
-the adapter (§1): under `imessage.mode: dedicated` the owner is an ordinary
-correspondent whose handle is in `owner_handles`, and chief's own handles in
-`self_handles` are dropped from the owner's store so chief cannot mistake its
-own reply for input.
+the adapter (§1): the owner is an ordinary correspondent whose handle is in
+`owner_handles`, and chief's own handles in `self_handles` are dropped from the
+owner's store so chief cannot mistake its own reply for input.
 
 ## The invariant list
 
@@ -1295,12 +1315,12 @@ own reply for input.
    a control card never renders attacker-shaped text unescaped.
 10. **No unscoped classifier monitor ever reaches a model** — scope is checked
     before the classifier, and an unscoped row is disabled at boot.
-11. **`secrets/` is chief-only, and the carve-out runs after the group sweep.**
-    Reversed, the sweep re-opens it.
+11. **The instance, `secrets/` included, is chief's alone** (mode 0700, made by chief).
 12. **Chief never escalates *on its own*.** No sudo rule, no broker, no approval
     flow — it reports what the owner should run. The boundary is accident-scoped,
     not adversary-proof: see "What the boundary does not cover".
-13. **A non-interactive install never creates a system account.**
+13. **Chief never runs as its owner, root or an admin** (`CHIEF_DEV=1` aside), and a
+    scripted install creates an account only where sudo already needs no password.
 14. **An MCP login completes only against a live `state`.** The login flow hands
     the model no token or login link, and no `mcp_auth_*` audit line carries a code,
     token or URL. Two things sit outside that: a pasted address's single-use code

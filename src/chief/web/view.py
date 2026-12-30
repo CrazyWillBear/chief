@@ -56,14 +56,16 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         text = _content_text(message.get("content")).strip()
         mail = mail_view(text) if MAIL_ID_KEY in message else None
         if mail:
-            text = mail[1]
+            text = mail.body
         if text:
             row: dict[str, Any] = {
                 "role": "owner" if role == "user" else "chief",
                 "text": text,
             }
             if mail:
-                row["mail"] = mail[0]
+                row["mail"] = mail.sender
+                if mail.notice:
+                    row["notice"] = True
             if message.get(UNSENT_KEY):
                 row["unsent"] = True
             if kind := message.get(GROUP_KEY):

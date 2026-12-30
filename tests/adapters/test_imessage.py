@@ -13,8 +13,7 @@ import pytest
 
 from chief.adapters import imessage, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
-from chief.adapters.imessage import BOT_PREFIX, IMessageAdapter
-from chief.adapters.imessage_send import owner_send_guard
+from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
@@ -34,14 +33,14 @@ from tests.test_dispatch import (
 )
 
 OWNER = "+15550001111"
-CHIEF = "chief@example.com"  # chief's own Apple ID handle (dedicated mode)
+CHIEF = "chief@example.com"  # chief's own Apple ID handle
 # chat.db counts from here, not from 1970 (written out so a wrong constant in
 # the adapter cannot also be the test's expectation).
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=UTC).timestamp()
 
 # A real streamtyped attributedBody blob from a macOS chat.db (is_from_me=1,
 # text column NULL). Decodes to "I’ll take the edi too" (curly apostrophe).
-SELF_DM_BODY = bytes.fromhex(
+SENT_BODY = bytes.fromhex(
     "040b73747265616d747970656481e803840140848484124e534174747269627574"
     "6564537472696e67008484084e534f626a656374008592848484084e5353747269"
     "6e67019484012b1749e280996c6c2074616b65207468652065646920746f6f8684"
@@ -90,15 +89,14 @@ class FakeStore:
         origin: str | None = None,
     ) -> None:
         """Insert one message, optionally in a direct chat (``chat`` =
-        the chat_identifier) or a group. ``chat`` models the self-chat
-        when it equals an owner handle; with ``group=True`` it names the
-        room, so repeated calls land in one group thread. ``body`` sets
-        attributedBody — how modern macOS stores the owner's own sends, with
+        the chat_identifier) or a group. With ``group=True`` ``chat`` names
+        the room, so repeated calls land in one group thread. ``body`` sets
+        attributedBody — where modern macOS can store the only copy, with
         ``text`` left empty. ``date`` is the row's timestamp (ns since
-        2001-01-01), read for twin dedup and for when the message was sent;
-        ``None`` leaves the column NULL. ``guid`` defaults to a fresh one per
-        row, as macOS does even for self-DM twins; pass the same value into
-        two stores to model the one message both accounts received. ``target``
+        2001-01-01), read for when the message was sent; ``None`` leaves the
+        column NULL. ``guid`` defaults to a fresh one per row; pass the same
+        value into two stores to model the one message both accounts
+        received. ``target``
         is the guid a tapback reacts to (``p:0/<GUID>`` or ``bp:<GUID>``);
         ``origin`` the guid a threaded reply answers."""
         with sqlite3.connect(self.path) as conn:
@@ -167,10 +165,7 @@ class Harness:
         self.resolve_approval: Callable[[Message], bool] | None = None
         # Optional poll-stage mid-turn injector (dispatcher.try_inject).
         self.inject: Inject | None = None
-        # imessage.mode = dedicated: chief on its own Apple ID, so the four
-        # self-DM compensations are off.
-        self.dedicated = False
-        # The owner's own chat.db, polled alongside chief's in dedicated mode.
+        # The owner's own chat.db, polled alongside chief's.
         self.owner_store: FakeStore | None = None
         self.self_handles: tuple[str, ...] = ()
 
@@ -193,7 +188,6 @@ class Harness:
             restart=self.restart,
             resolve_approval=self.resolve_approval,
             inject=self.inject,
-            dedicated=self.dedicated,
             owner_db_path=(None if self.owner_store is None else self.owner_store.path),
             self_handles=self.self_handles,
         )
@@ -215,12 +209,12 @@ async def test_owner_maps_stranger_passes_echo_and_noise_skip(
     tmp_path: Path,
 ) -> None:
     harness = Harness(tmp_path)
-    harness.store.add_message(OWNER, "hi chief")  # dedicated-mode inbound
+    harness.store.add_message(OWNER, "hi chief")
     harness.store.add_message("+15559998888", "yo from a stranger")
-    # chief's real echo: from_me=1, in the self-chat, 🤖-prefixed.
-    harness.store.add_message(OWNER, BOT_PREFIX + "hi yourself", from_me=1, chat=OWNER)
+    # chief's own reply to the owner.
+    harness.store.add_message(OWNER, "hi yourself", from_me=1, chat=OWNER)
     harness.store.add_message(OWNER, "loved a message", tapback=2000)
-    # owner->friend sent copy: from_me=1, NOT the self-chat -> never dispatch.
+    # chief's own text to someone else.
     harness.store.add_message("+15551112222", "sent copy", from_me=1)
     adapter = harness.adapter()
     await adapter.poll_once()
@@ -278,9 +272,8 @@ async def test_group_sender_is_never_mapped_to_owner(tmp_path: Path) -> None:
 
 
 async def test_chief_own_group_send_never_polls_back(tmp_path: Path) -> None:
-    """Chief texts a group out-of-band via the imsg CLI. That row lands
-    is_from_me=1 outside the owner self-chat, so the scope predicate drops
-    it — no echo loop, and no BOT_PREFIX needed in a group."""
+    """Chief texts a group out-of-band via the imsg CLI: its own send, which
+    must never come back as a message to answer."""
     harness = Harness(tmp_path)
     harness.store.add_message(
         "+15557776666", "sent to the group", from_me=1, group=True
@@ -291,24 +284,11 @@ async def test_chief_own_group_send_never_polls_back(tmp_path: Path) -> None:
     assert harness.delivered == []
 
 
-async def test_owner_self_dm_from_me_delivered(tmp_path: Path) -> None:
-    """Same-account self-DM: the owner texts their own self-chat, so the
-    row is from_me=1 yet must run a turn as sender 'owner'."""
+async def test_a_body_only_in_attributedbody_is_decoded(tmp_path: Path) -> None:
+    """Modern macOS can leave text NULL and store the body only in
+    attributedBody. A real blob must decode and dispatch, not get dropped."""
     harness = Harness(tmp_path)
-    harness.store.add_message(OWNER, "note to self", from_me=1, chat=OWNER)
-    adapter = harness.adapter()
-    await adapter.poll_once()
-    await adapter.drain()
-    assert [(m.sender, m.thread_key, m.text) for m in harness.delivered] == [
-        ("owner", OWNER, "note to self"),
-    ]
-
-
-async def test_self_dm_body_in_attributedbody_is_decoded(tmp_path: Path) -> None:
-    """The owner's own sends store their text only in attributedBody (text
-    NULL). A real self-DM blob must decode and dispatch, not get dropped."""
-    harness = Harness(tmp_path)
-    harness.store.add_message(OWNER, "", from_me=1, chat=OWNER, body=SELF_DM_BODY)
+    harness.store.add_message(OWNER, "", chat=OWNER, body=SENT_BODY)
     adapter = harness.adapter()
     await adapter.poll_once()
     await adapter.drain()
@@ -317,53 +297,16 @@ async def test_self_dm_body_in_attributedbody_is_decoded(tmp_path: Path) -> None
     ]
 
 
-async def test_owner_self_dm_twin_delivered_once(tmp_path: Path) -> None:
-    """macOS records one owner self-DM as a twin: an is_from_me=1 row and an
-    is_from_me=0 row, same text, same self-chat, same instant (different guids).
-    Only one turn may run — else chief answers the one message twice."""
-    harness = Harness(tmp_path)
-    sent = time.time() - 60
-    harness.store.add_message(
-        OWNER, "ping", from_me=0, chat=OWNER, date=chat_db_date(sent)
-    )
-    harness.store.add_message(
-        OWNER, "ping", from_me=1, chat=OWNER, date=chat_db_date(sent + 0.03)
-    )
-    adapter = harness.adapter()
-    await adapter.poll_once()
-    await adapter.drain()
-    assert [(m.sender, m.text) for m in harness.delivered] == [("owner", "ping")]
-
-
-async def test_owner_repeats_text_after_window_delivers_both(
-    tmp_path: Path,
-) -> None:
-    """Dedup is time-bounded: the owner legitimately sending the same text
-    again well after the twin window must still run a second turn."""
-    harness = Harness(tmp_path)
-    sent = time.time() - 60
-    harness.store.add_message(
-        OWNER, "ok", from_me=1, chat=OWNER, date=chat_db_date(sent)
-    )
-    harness.store.add_message(  # 10s on: past the dedup window
-        OWNER, "ok", from_me=1, chat=OWNER, date=chat_db_date(sent + 10)
-    )
-    adapter = harness.adapter()
-    await adapter.poll_once()
-    await adapter.drain()
-    assert [m.text for m in harness.delivered] == ["ok", "ok"]
-
-
 def chat_db_date(unix_seconds: float) -> int:
     """What ``message.date`` holds for a message sent at that moment."""
     return round((unix_seconds - APPLE_EPOCH) * 1e9)
 
 
 async def poll_one_row(tmp_path: Path, date: int | None) -> tuple[float, float, float]:
-    """Poll one owner self-DM carrying ``date``: the clock before and after the
+    """Poll one owner text carrying ``date``: the clock before and after the
     poll, and the ``at`` of the message it delivered."""
     harness = Harness(tmp_path)
-    harness.store.add_message(OWNER, "ping", from_me=1, chat=OWNER, date=date)
+    harness.store.add_message(OWNER, "ping", chat=OWNER, date=date)
     adapter = harness.adapter()
     before = time.time()
     await adapter.poll_once()
@@ -383,7 +326,7 @@ async def test_a_row_polled_after_downtime_arrives_when_it_was_sent(
     sent = time.time() - 90 * 60
     harness = Harness(tmp_path)
     harness.store.add_message(
-        OWNER, "remind me in an hour", from_me=1, chat=OWNER, date=chat_db_date(sent)
+        OWNER, "remind me in an hour", chat=OWNER, date=chat_db_date(sent)
     )
     harness.store.add_message(
         "+15557776666", "group chatter", group=True, date=chat_db_date(sent - 60)
@@ -428,112 +371,15 @@ async def test_an_unusable_date_falls_back_to_the_time_it_was_polled(
     assert before <= at <= after
 
 
-async def poll_owner_rows(
-    tmp_path: Path, rows: list[tuple[str, int | None]]
-) -> list[str]:
-    """Poll one tick over owner self-DM rows, ``(text, date)`` each; the texts
-    of the messages that ran a turn."""
+async def test_round_trip_reply_does_not_re_enter(
+    tmp_path: Path,
+) -> None:
+    """The central mechanism. Chief's chat with the owner is an ordinary
+    conversation whose chat_identifier IS the owner's handle: the owner's texts
+    arrive is_from_me=0, chief's replies are is_from_me=1 in that same chat. A
+    reply that polled back would read as owner input and loop. Driven through
+    the real query against a real store."""
     harness = Harness(tmp_path)
-    for text, date in rows:
-        harness.store.add_message(OWNER, text, from_me=1, chat=OWNER, date=date)
-    adapter = harness.adapter()
-    await adapter.poll_once()
-    await adapter.drain()
-    return [m.text for m in harness.delivered]
-
-
-@pytest.mark.parametrize(
-    "make_date", UNUSABLE_DATES.values(), ids=UNUSABLE_DATES.keys()
-)
-async def test_twins_with_no_usable_date_still_collapse(
-    tmp_path: Path, make_date: Callable[[], int | None]
-) -> None:
-    """Both twins fall back to the poll time, a moment apart and well inside the
-    dedup window, so the one message still runs one turn."""
-    texts = await poll_owner_rows(
-        tmp_path, [("ping", make_date()), ("ping", make_date())]
-    )
-    assert texts == ["ping"]
-
-
-@pytest.mark.parametrize(
-    "unusable_first", [False, True], ids=["unusable row last", "unusable row first"]
-)
-@pytest.mark.parametrize(
-    "make_date", UNUSABLE_DATES.values(), ids=UNUSABLE_DATES.keys()
-)
-async def test_a_repeat_hours_apart_with_no_usable_date_is_not_a_twin(
-    tmp_path: Path, make_date: Callable[[], int | None], unusable_first: bool
-) -> None:
-    """ "yes" at 09:00 and "yes" at 11:00, the 11:00 row with no usable date: two
-    real messages, whichever is polled first. Keyed on the raw date (0 for NULL)
-    the unusable row sat before the other and counted as inside the window, so
-    it was dropped silently; keyed on the time it falls back to (now) it is
-    hours from it. Rows come in rowid order, not date order (a sync backfill
-    lands old dates late), so the unusable row can also come first: the gap to
-    the older row is then negative, and a negative gap is no twin either."""
-    rows = [("yes", chat_db_date(time.time() - 2 * 3600)), ("yes", make_date())]
-    texts = await poll_owner_rows(tmp_path, rows[::-1] if unusable_first else rows)
-    assert texts == ["yes", "yes"]
-
-
-async def test_twins_collapse_whichever_row_carries_the_earlier_date(
-    tmp_path: Path,
-) -> None:
-    """Rows come in rowid order, not date order: a twin polled first can carry
-    the later date. That gap is negative, and the pair is still one message."""
-    sent = time.time() - 60
-    texts = await poll_owner_rows(
-        tmp_path, [("ping", chat_db_date(sent + 0.03)), ("ping", chat_db_date(sent))]
-    )
-    assert texts == ["ping"]
-
-
-async def test_twins_collapse_around_a_row_sent_hours_earlier(
-    tmp_path: Path,
-) -> None:
-    """A backfill can land a much older row between a pair of twins. It is
-    behind them in time, so it must not clear the first twin from the window
-    before the second is polled."""
-    two_hours_ago = chat_db_date(time.time() - 2 * 3600)
-    texts = await poll_owner_rows(
-        tmp_path, [("yes", None), ("earlier", two_hours_ago), ("yes", None)]
-    )
-    assert texts == ["yes", "earlier"]
-
-
-async def test_self_chat_scope_does_not_leak_other_conversations(
-    tmp_path: Path,
-) -> None:
-    """A from_me=1 message in a NON-self chat (owner texting a friend) must
-    never dispatch, even though a self-chat from_me=1 in the same poll does."""
-    harness = Harness(tmp_path)
-    harness.store.add_message(OWNER, "self note", from_me=1, chat=OWNER)
-    harness.store.add_message(
-        "+15554443333", "hey friend", from_me=1, chat="+15554443333"
-    )
-    adapter = harness.adapter()
-    await adapter.poll_once()
-    await adapter.drain()
-    assert [(m.sender, m.text) for m in harness.delivered] == [
-        ("owner", "self note"),
-    ]
-
-
-# --- dedicated mode: chief on its own Apple ID ----------------------------
-
-
-async def test_dedicated_mode_round_trip_reply_does_not_re_enter(
-    tmp_path: Path,
-) -> None:
-    """The central mechanism. On its own Apple ID chief's chat with the owner
-    is an ordinary conversation whose chat_identifier IS the owner's handle:
-    the owner's texts arrive is_from_me=0, chief's replies are is_from_me=1 in
-    that same chat. So the self-chat scope must be OFF, not repointed at the
-    owner — repointed, every reply below would poll straight back as owner
-    input and loop. Driven through the real query against a real store."""
-    harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.store.add_message(OWNER, "hi chief", from_me=0, chat=OWNER)
     adapter = harness.adapter()
     await adapter.poll_once()
@@ -543,7 +389,7 @@ async def test_dedicated_mode_round_trip_reply_does_not_re_enter(
     ]
 
     await adapter.send(OWNER, "hello back")
-    assert harness.jxa_calls[0][1] == (OWNER, "hello back")  # no BOT_PREFIX
+    assert harness.jxa_calls[0][1] == (OWNER, "hello back")
 
     # Chief's own reply as its store records it, then a second poll.
     harness.store.add_message(OWNER, "hello back", from_me=1, chat=OWNER)
@@ -552,38 +398,27 @@ async def test_dedicated_mode_round_trip_reply_does_not_re_enter(
     assert [m.text for m in harness.delivered] == ["hi chief"]
 
 
-async def test_dedicated_mode_drops_the_self_dm_compensations(
-    tmp_path: Path,
-) -> None:
-    """Prefix filter and twin dedup are self-DM artefacts: in dedicated mode a
-    real owner message that happens to start with 🤖 must run a turn, and two
-    quick identical texts are two messages, not one row recorded twice."""
+async def test_two_quick_identical_texts_are_two_messages(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
-    harness.dedicated = True
-    harness.store.add_message(OWNER, BOT_PREFIX + "robot emoji", chat=OWNER)
     harness.store.add_message(OWNER, "ok", chat=OWNER, date=100)
     harness.store.add_message(OWNER, "ok", chat=OWNER, date=100)
     adapter = harness.adapter()
     await adapter.poll_once()
     await adapter.drain()
-    assert [m.text for m in harness.delivered] == [
-        BOT_PREFIX + "robot emoji",
-        "ok",
-        "ok",
-    ]
+    assert [m.text for m in harness.delivered] == ["ok", "ok"]
 
 
-async def test_dedicated_mode_still_ignores_owner_sends_to_others(
+async def test_the_owners_sends_to_others_are_ignored(
     tmp_path: Path,
 ) -> None:
-    """Chief reads the owner's store too (monitors), so its own poll sees the
+    """Chief reads the owner's store too (monitors), so its poll sees the
     owner's outbound copies. Those are not messages to chief."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
-    harness.store.add_message(
+    harness.owner_store = FakeStore(tmp_path / "owner.db")
+    harness.owner_store.add_message(
         "+15554443333", "hey friend", from_me=1, chat="+15554443333"
     )
-    harness.store.add_message("+15559998888", "yo from a stranger")
+    harness.owner_store.add_message("+15559998888", "yo from a stranger")
     adapter = harness.adapter()
     await adapter.poll_once()
     await adapter.drain()
@@ -624,7 +459,7 @@ async def test_restart_row_saves_cursor_before_restart_no_double_send(
         controller.request()
 
     harness.on_deliver = request_restart
-    harness.store.add_message(OWNER, "restart please", from_me=1, chat=OWNER)
+    harness.store.add_message(OWNER, "restart please", chat=OWNER)
 
     adapter = harness.adapter()
     await adapter.poll_once()
@@ -654,7 +489,6 @@ def restarting_harness(
     It then fails, as chief itself texts the owner's thread only its own notices.
     """
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.restart = controller = RestartController(restart)
     dispatcher = Dispatcher(
         make_restarting_manager(
@@ -720,7 +554,6 @@ async def test_a_restart_that_fails_leaves_the_worker_running(
     tmp_path: Path,
 ) -> None:
     harness = Harness(tmp_path)
-    harness.dedicated = True
 
     def failing_exec() -> None:
         raise OSError("exec failed")
@@ -758,7 +591,7 @@ async def test_slow_thread_does_not_block_other_thread(tmp_path: Path) -> None:
             gate.set()
 
     harness.on_deliver = on_deliver
-    harness.store.add_message(OWNER, "slow", from_me=1, chat=OWNER)
+    harness.store.add_message(OWNER, "slow", chat=OWNER)
     harness.store.add_message("+15559998888", "fast")
     adapter = harness.adapter()
     await adapter.poll_once()
@@ -770,8 +603,8 @@ async def test_same_thread_runs_in_arrival_order(tmp_path: Path) -> None:
     """Two messages on one thread run serially in arrival order (single FIFO
     worker per thread)."""
     harness = Harness(tmp_path)
-    harness.store.add_message(OWNER, "first", from_me=1, chat=OWNER, date=1)
-    harness.store.add_message(OWNER, "second", from_me=1, chat=OWNER, date=2)
+    harness.store.add_message(OWNER, "first", chat=OWNER, date=1)
+    harness.store.add_message(OWNER, "second", chat=OWNER, date=2)
     adapter = harness.adapter()
     await adapter.poll_once()
     await adapter.drain()
@@ -800,11 +633,11 @@ async def test_approval_answer_bypasses_blocked_worker(tmp_path: Path) -> None:
 
     harness.on_deliver = on_deliver
     harness.resolve_approval = resolve_approval
-    harness.store.add_message(OWNER, "run the tool", from_me=1, chat=OWNER, date=1)
+    harness.store.add_message(OWNER, "run the tool", chat=OWNER, date=1)
     adapter = harness.adapter()
     await adapter.poll_once()  # enqueues the gated turn; worker now blocked
 
-    harness.store.add_message(OWNER, "yes", from_me=1, chat=OWNER, date=2)
+    harness.store.add_message(OWNER, "yes", chat=OWNER, date=2)
     # The answer resolves even though the worker is stuck on the earlier turn.
     await asyncio.wait_for(adapter.poll_once(), timeout=1.0)
     assert resolved == [OWNER]
@@ -838,10 +671,10 @@ async def test_owner_text_mid_turn_injects_ahead_of_the_busy_worker(
 
     harness.on_deliver = on_deliver
     harness.inject = inject
-    harness.store.add_message(OWNER, "start", from_me=1, chat=OWNER, date=1)
+    harness.store.add_message(OWNER, "start", chat=OWNER, date=1)
     adapter = harness.adapter()
     await adapter.poll_once()
-    harness.store.add_message(OWNER, "actually wait", from_me=1, chat=OWNER, date=2)
+    harness.store.add_message(OWNER, "actually wait", chat=OWNER, date=2)
     await asyncio.wait_for(adapter.poll_once(), timeout=1.0)
     assert offered == ["actually wait"]
     release.set()
@@ -889,7 +722,6 @@ async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         inject=dispatcher.try_inject,
-        dedicated=True,
         track=dispatcher.track,
     )
     poll = asyncio.create_task(adapter.poll_once())
@@ -912,7 +744,7 @@ async def test_non_answer_still_runs_a_turn(tmp_path: Path) -> None:
     routes to its worker and runs a turn as normal."""
     harness = Harness(tmp_path)
     harness.resolve_approval = lambda message: False
-    harness.store.add_message(OWNER, "just chatting", from_me=1, chat=OWNER)
+    harness.store.add_message(OWNER, "just chatting", chat=OWNER)
     adapter = harness.adapter()
     await adapter.poll_once()
     await adapter.drain()
@@ -930,77 +762,20 @@ async def test_poll_once_returns_without_awaiting_turn(tmp_path: Path) -> None:
         await asyncio.Event().wait()  # never returns
 
     harness.on_deliver = on_deliver
-    harness.store.add_message(OWNER, "hang", from_me=1, chat=OWNER)
+    harness.store.add_message(OWNER, "hang", chat=OWNER)
     adapter = harness.adapter()
     await asyncio.wait_for(adapter.poll_once(), timeout=1.0)
     await asyncio.wait_for(started.wait(), timeout=1.0)
     await adapter.stop()  # cancels the hung worker
 
 
-async def test_send_prefixes_owner_threads_only(tmp_path: Path) -> None:
-    harness = Harness(tmp_path)
-    adapter = harness.adapter()
-    await adapter.send(OWNER, "reply to self-chat")
-    await adapter.send("+15559998888", "owner-requested text")
-    assert harness.jxa_calls[0][1] == (OWNER, BOT_PREFIX + "reply to self-chat")
-    assert harness.jxa_calls[1][1] == ("+15559998888", "owner-requested text")
-
-
-# --- owner_send_guard: the mechanical echo-loop seatbelt (audit C1) ---------
-
-
-def test_owner_send_guard_blocks_imsg_to_owner() -> None:
-    guard = owner_send_guard(("+16505550000",))
-    refusal = guard('imsg send --to "+16505550000" --text "hi"')
-    assert refusal is not None
-    assert "self-reply loop" in refusal
-    assert "text_owner" in refusal and "Reaching the owner" in refusal
-    assert "normal reply" not in refusal
-    assert "imsg is only for OTHER recipients." in refusal
-
-
-def test_owner_send_guard_blocks_bare_digits_and_osascript() -> None:
-    guard = owner_send_guard(("+16505550000",))
-    assert guard("imsg send --to 16505550000 --text hi") is not None
-    assert guard('osascript -e \'send "x" to buddy "16505550000"\'') is not None
-
-
-def test_owner_send_guard_allows_other_recipients() -> None:
-    guard = owner_send_guard(("+16505550000",))
-    assert guard('imsg send --to "+15559998888" --text "for a friend"') is None
-    assert guard("imsg chats --limit 5") is None
-    assert guard("imsg history --chat-id 7 --limit 5") is None
-
-
-def test_owner_send_guard_ignores_non_messaging_commands() -> None:
-    # The handle alone (e.g. in a grep over logs) is fine — only commands that
-    # also invoke an out-of-band sender are blocked.
-    guard = owner_send_guard(("+16505550000",))
-    assert guard("grep 16505550000 data/chief.log") is None
-    assert guard("ls -la") is None
-
-
-def test_owner_send_guard_no_handles_is_noop() -> None:
-    assert owner_send_guard(())("imsg send --to x --text y") is None
-
-
-def test_owner_send_guard_email_handle_matches_case_insensitively() -> None:
-    # Apple-ID handles are emails and case-insensitive; a case-mixed config
-    # handle must still block a lowercased send (issue #233).
-    guard = owner_send_guard(("Owner@iCloud.com",))
-    assert guard("imsg send --to owner@icloud.com --text hi") is not None
-    assert guard("IMSG send --to OWNER@ICLOUD.COM --text hi") is not None
-    assert guard("imsg send --to friend@icloud.com --text hi") is None
-
-
 # --- dual-store reach: chief's own store plus the owner's (#286)
 
 
-async def test_dedicated_mode_polls_both_stores(tmp_path: Path) -> None:
+async def test_both_stores_are_polled(tmp_path: Path) -> None:
     """Chief keeps reading the owner's store so their existing monitors keep
     working — the documented reach of the new account boundary."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     harness.store.add_message(OWNER, "hi chief", chat=OWNER)
     harness.owner_store.add_message("+15559998888", "a friend texts the owner")
@@ -1018,10 +793,8 @@ async def test_chiefs_own_reply_in_the_owners_store_never_polls_back(
 ) -> None:
     """The trap in dual-store reach: chief's reply lands in the OWNER's store
     as an ordinary is_from_me = 0 row from chief's handle. Polling it would
-    re-create the echo loop by another route, with no BOT_PREFIX left to catch
-    it — dedicated mode turned that off."""
+    have chief answer itself in a loop."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.self_handles = (CHIEF,)
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     harness.owner_store.add_message(CHIEF, "hello back", chat=CHIEF)
@@ -1037,12 +810,9 @@ async def test_a_group_both_accounts_are_in_is_delivered_once(
 ) -> None:
     """Adding chief to a family group is the natural thing to do with a chief
     that has its own contact card — and then every message in it exists in
-    BOTH stores under different rowids, one guid. Dedicated mode switches the
-    twin dedup off wholesale, which is right for chief's own store (no self-DM
-    twins there) but hands the owner's store a second delivery of every group
-    message: two stranger rows, two monitor runs, two classifier calls."""
+    BOTH stores under different rowids, one guid. Delivering both copies costs
+    two monitor runs and two classifier calls per message."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     date = chat_db_date(time.time() - 60)
     for store in (harness.store, harness.owner_store):
@@ -1064,7 +834,6 @@ async def test_a_group_delivers_once_whichever_store_sees_it_first(
     delivering; the guid key is the same in both copies whatever order they
     are read in."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     date = chat_db_date(time.time() - 60)
     harness.owner_store.add_message(
@@ -1088,7 +857,6 @@ async def test_a_catch_up_batch_from_both_stores_delivers_each_message_once(
     message newer by far more than any time window sits between the two
     copies of the older one."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     sent = time.time() - 600
     for store in (harness.store, harness.owner_store):
@@ -1108,7 +876,6 @@ async def test_a_catch_up_batch_from_both_stores_delivers_each_message_once(
 
 def _dual(tmp_path: Path) -> tuple[Harness, FakeStore]:
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = owner = FakeStore(tmp_path / "owner.db")
     return harness, owner
 
@@ -1213,7 +980,6 @@ async def test_rows_below_where_the_owners_store_started_were_never_read(
     A backlog message in chief's store whose owner copy is in that history
     was never delivered from either side, so chief's copy must go through."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     _group(harness.store, "history", "g-history")
     await _primed(harness)  # chief alone, before the owner's store is set up
     harness.owner_store = owner = FakeStore(tmp_path / "owner.db")
@@ -1229,7 +995,6 @@ async def test_the_owners_saved_start_point_survives_a_restart(
     """A history copy in the owner's store stays unread after a restart too:
     the start point is read back from disk, not taken as 0."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     _group(harness.store, "history", "g-history")
     await _primed(harness)  # chief alone, before the owner's store is set up
     harness.owner_store = owner = FakeStore(tmp_path / "owner.db")
@@ -1282,7 +1047,6 @@ async def test_a_genuine_repeat_in_a_shared_group_is_not_swallowed(
     "ok" twice in a group both accounts are in, and the second one is a real
     message. Distinct guids, so it survives."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     sent = time.time() - 60
     for n, when in ((1, sent), (2, sent + 2)):  # 2s apart
@@ -1304,7 +1068,6 @@ async def test_each_store_keeps_its_own_cursor(tmp_path: Path) -> None:
     """Rowids are per-store: one shared cursor would skip whichever store is
     behind, silently dropping messages."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     for i in range(5):
         harness.owner_store.add_message("+15559998888", f"owner-side {i}")
@@ -1333,7 +1096,6 @@ async def test_an_unreadable_owner_store_costs_that_store_not_the_daemon(
     down — the web UI is the other half of the boot check that would report
     it."""
     harness = Harness(tmp_path)
-    harness.dedicated = True
     harness.owner_store = FakeStore(tmp_path / "owner.db")
     harness.owner_store.path.write_bytes(b"not a database at all")
     adapter = harness.adapter()
@@ -1387,7 +1149,7 @@ def test_target_guid_strips_real_prefixes(associated: str) -> None:
 
 def test_own_text_reads_only_chiefs_messages(tmp_path: Path) -> None:
     store = FakeStore(tmp_path / "chat.db")
-    store.add_message(OWNER, "", from_me=1, body=SELF_DM_BODY, guid="mine")
+    store.add_message(OWNER, "", from_me=1, body=SENT_BODY, guid="mine")
     store.add_message(OWNER, "theirs", guid="theirs")
     assert imessage_store.own_text(store.path, "mine") == "I’ll take the edi too"
     assert imessage_store.own_text(store.path, "theirs") is None
@@ -1398,23 +1160,17 @@ QUESTION = "approve tool call gray({})? (#1)"
 
 
 class CardHarness(Harness):
-    """A dedicated-mode adapter answering a real broker through the real
+    """An adapter answering a real broker through the real
     dispatcher, with one card open and chief's sent copy of it in chat.db."""
 
-    def __init__(
-        self, tmp_path: Path, messages: MessageStore, *, dedicated: bool = True
-    ) -> None:
+    def __init__(self, tmp_path: Path, messages: MessageStore) -> None:
         super().__init__(tmp_path)
-        self.dedicated = dedicated
         self.approvals = ApprovalBroker()
         dispatcher = Dispatcher(
             make_manager(FakeProvider([]), messages), approvals=self.approvals
         )
         self.resolve_approval = dispatcher.resolve_approval
-        prefix = "" if dedicated else BOT_PREFIX
-        self.store.add_message(
-            OWNER, prefix + QUESTION, from_me=1, chat=OWNER, guid="C1"
-        )
+        self.store.add_message(OWNER, QUESTION, from_me=1, chat=OWNER, guid="C1")
 
     async def card(self) -> Card:
         async def send(card: Card) -> None:
@@ -1515,16 +1271,3 @@ async def test_ordinary_owner_message_never_resolves_a_pending_card(
     await harness.poll()
     assert [m.text for m in harness.delivered] == ["yes"]
     assert harness.approvals.pending(OWNER) == [card]
-
-
-async def test_self_mode_tapback_on_prefixed_card_resolves(
-    tmp_path: Path, store: MessageStore
-) -> None:
-    harness = CardHarness(tmp_path, store, dedicated=False)
-    card = await harness.card()
-    harness.store.add_message(
-        OWNER, "x", from_me=1, chat=OWNER, tapback=2001, target="p:0/C1"
-    )
-    await harness.poll()
-    assert await asyncio.wait_for(card.future, 1) == Answer(Approval.ONCE)
-    assert harness.delivered == []

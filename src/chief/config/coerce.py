@@ -22,7 +22,6 @@ from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 logger = logging.getLogger(__name__)
 
 AUTONOMY_VALUES = ("off", "clean-only", "full")
-IMESSAGE_MODES = ("self", "dedicated")
 # Backend keys from before sampling moved onto each alias.
 _LEGACY_BACKEND_KEYS = ("send_temperature", "reasoning_effort")
 # An allowlist: git runs a command for ``ext::`` and reads a leading ``-`` as
@@ -151,29 +150,6 @@ def update_source(value: Any) -> str:
     raise ConfigError(
         f"update.source must start with {', '.join(_SOURCE_PREFIXES)} — got {value!r}"
     )
-
-
-def imessage_mode(value: Any) -> str:
-    """Coerce ``imessage.mode``; refuse anything outside the two postures.
-
-    Args:
-        value: The raw config value.
-
-    Returns:
-        ``self`` or ``dedicated``.
-
-    Raises:
-        ConfigError: If ``value`` is neither.
-    """
-    parsed = str(value).strip()
-    # A typo silently reading as ``self`` would leave the echo machinery on for a
-    # chief with its own Apple ID (replies stamped 🤖, a scope that can't see
-    # them), so it fails the boot instead.
-    if parsed not in IMESSAGE_MODES:
-        raise ConfigError(
-            f"imessage.mode must be {' or '.join(IMESSAGE_MODES)} — got {parsed!r}"
-        )
-    return parsed
 
 
 # Backend wire kinds and the base_url each defaults to (None = required).

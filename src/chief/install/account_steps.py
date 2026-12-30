@@ -12,23 +12,15 @@ must land in chief's home (its git identity).
 from dataclasses import dataclass
 from pathlib import Path
 
+from chief.install.identity import record_path
+
 __all__ = [
     "Step",
     "create_steps",
     "group_steps",
-    "move_steps",
-    "record_path",
     "record_steps",
     "remove_steps",
 ]
-
-# Root-owned and outside the tree chief owns: this record decides which account
-# the owner's sudo deletes on uninstall, so chief must not be able to touch it
-# or any directory on its path.
-_RECORD_PATHS = {
-    "darwin": Path("/Library/Application Support/chief/account"),
-    "linux": Path("/var/lib/chief/account"),
-}
 
 
 @dataclass(frozen=True)
@@ -38,12 +30,15 @@ class Step:
     Attributes:
         run_as: Account to run as; ``None`` is the installing owner.
         stdin: Text piped to the command, if any.
+        fallback: What the owner does instead if the step fails; ``None`` when
+            the rest can't go on without it.
     """
 
     description: str
     argv: tuple[str, ...]
     run_as: str | None = None
     stdin: str | None = None
+    fallback: str | None = None
 
     def command(self) -> tuple[str, ...]:
         """Return the argv as actually invoked, escalation prefix included."""
@@ -51,60 +46,20 @@ class Step:
             return self.argv
         if self.run_as == "root":
             return ("sudo", *self.argv)
-        return ("sudo", "-u", self.run_as, *self.argv)
-
-
-def move_steps(
-    platform: str, instance: Path, moved: Path, group: str
-) -> tuple[Step, ...]:
-    """Plan moving the instance into chief's home.
-
-    Args:
-        platform: ``sys.platform`` value: ``"darwin"`` or ``"linux"``.
-        instance: Where the wizard wrote it, under the owner.
-        moved: Its new path, directly inside chief's home.
-        group: The shared group, which has to reach it there.
-
-    Returns:
-        The steps, in order.
-    """
-    home = str(moved.parent)
-    # Never follow a link at the destination: GNU and BSD mv spell it apart.
-    no_follow = "-h" if platform == "darwin" else "-T"
-    return (
-        Step(
-            f"let the group into {home}",
-            ("chgrp", group, home),
-            run_as="root",
-        ),
-        Step(
-            f"let the group pass through {home}",
-            ("chmod", "g+x", home),
-            run_as="root",
-        ),
-        Step(
-            f"move the instance to {moved}",
-            ("mv", no_follow, str(instance), str(moved)),
-            run_as="root",
-        ),
-        Step(
-            # An old CHIEF_HOME, in a launcher or a shell, still finds it.
-            f"leave a link at {instance}",
-            ("ln", "-s", str(moved), str(instance)),
-        ),
-    )
+        return ("sudo", "-H", "-u", self.run_as, *self.argv)
 
 
 def create_steps(
     platform: str, user: str, home: Path, password: str
 ) -> tuple[Step, ...]:
-    """Plan the steps that create chief's login account.
+    """Plan the steps that create chief's account, never an admin one.
 
     Args:
         platform: ``sys.platform`` value; ``"darwin"`` selects the macOS commands.
         user: Name of the account to create.
         home: Home directory for the account.
-        password: Login password, passed on stdin rather than argv.
+        password: Login password for a Mac's account, passed on stdin rather than
+            argv. Linux ignores it: nobody logs in there, so none is set.
 
     Returns:
         The steps, in order.
@@ -112,8 +67,8 @@ def create_steps(
     if platform == "darwin":
         return (
             Step(
-                # Deliberately not -admin: chief logs in graphically, and an
-                # admin chief would be root-equivalent via its shell tool.
+                # Deliberately not -admin: an admin chief would be
+                # root-equivalent via its shell tool.
                 f"create the {user} account (non-admin)",
                 (
                     "sysadminctl",
@@ -131,10 +86,15 @@ def create_steps(
                 run_as="root",
                 stdin=f"{password}\n",
             ),
+            Step(
+                "make its home, which macOS otherwise leaves to the first login",
+                ("createhomedir", "-c", "-u", user),
+                run_as="root",
+            ),
         )
     return (
         Step(
-            f"create the {user} account",
+            f"create the {user} account (no password, so nobody can log in to it)",
             (
                 "useradd",
                 "--create-home",
@@ -146,16 +106,12 @@ def create_steps(
             ),
             run_as="root",
         ),
-        Step(
-            f"set {user}'s login password",
-            ("chpasswd",),
-            run_as="root",
-            stdin=f"{user}:{password}\n",
-        ),
     )
 
 
-def group_steps(platform: str, user: str, group: str, owner: str) -> tuple[Step, ...]:
+def group_steps(
+    platform: str, user: str, group: str, owner: str, *, create: bool = True
+) -> tuple[Step, ...]:
     """Plan the steps that create the shared group and add both users to it.
 
     Args:
@@ -163,6 +119,8 @@ def group_steps(platform: str, user: str, group: str, owner: str) -> tuple[Step,
         user: Chief's account name.
         group: Name of the shared group.
         owner: The installing owner's account name.
+        create: Create the group; ``False`` when it exists, which macOS would
+            stop to ask about.
 
     Returns:
         The steps, in order.
@@ -176,14 +134,12 @@ def group_steps(platform: str, user: str, group: str, owner: str) -> tuple[Step,
             )
             for member in (user, owner)
         )
-        return (
-            Step(
-                "create the shared group",
-                ("dseditgroup", "-o", "create", group),
-                run_as="root",
-            ),
-            *add,
+        make = Step(
+            "create the shared group",
+            ("dseditgroup", "-o", "create", group),
+            run_as="root",
         )
+        return (*((make,) if create else ()), *add)
     return (
         Step(
             "create the shared group",
@@ -201,7 +157,21 @@ def group_steps(platform: str, user: str, group: str, owner: str) -> tuple[Step,
     )
 
 
-def remove_steps(platform: str, user: str, group: str) -> tuple[Step, ...]:
+# On a Mac first its login, whose programs would come back. A little patience, as
+# an account with a program still running can't be deleted on Linux.
+_END_PROGRAMS = """
+[ "$(uname -s)" != Darwin ] || launchctl bootout "gui/$0" 2>/dev/null
+pkill -KILL -u "$0"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  pgrep -u "$0" >/dev/null || break
+  sleep 0.5
+done
+"""
+
+
+def remove_steps(
+    platform: str, user: str, uid: int, group: str, *, gone: bool = False
+) -> tuple[Step, ...]:
     """Plan the steps that delete chief's account, its home and the shared group.
 
     Destructive and never the default: chief's home holds its message store.
@@ -209,48 +179,38 @@ def remove_steps(platform: str, user: str, group: str) -> tuple[Step, ...]:
     Args:
         platform: ``sys.platform`` value; ``"darwin"`` selects the macOS commands.
         user: Name of the account to delete.
+        uid: Its user id.
         group: Name of the shared group to delete.
+        gone: The account is deleted already, by an uninstall that stopped there.
 
     Returns:
         The steps, in order.
     """
+    delete: tuple[str, ...]
+    ungroup: tuple[str, ...]
     if platform == "darwin":
-        return (
-            Step(
-                f"delete the {user} account and its home",
-                ("sysadminctl", "-deleteUser", user, "-secure"),
-                run_as="root",
-            ),
-            Step(
-                "delete the shared group",
-                ("dseditgroup", "-o", "delete", group),
-                run_as="root",
-            ),
-        )
-    return (
+        delete = ("sysadminctl", "-deleteUser", user, "-secure")
+        ungroup = ("dseditgroup", "-o", "delete", group)
+    else:
+        delete = ("userdel", "--remove", user)
+        ungroup = ("groupdel", "--force", group)
+    account = (
         Step(
-            f"delete the {user} account and its home",
-            ("userdel", "--remove", user),
+            f"end every program {user} still runs",
+            ("sh", "-c", _END_PROGRAMS, str(uid)),
             run_as="root",
         ),
+        Step(f"delete the {user} account and its home", delete, run_as="root"),
+    )
+    return (
+        *(() if gone else account),
         Step(
             "delete the shared group",
-            ("groupdel", "--force", group),
+            ungroup,
             run_as="root",
+            fallback=f"nothing, if the {group} group is gone already",
         ),
     )
-
-
-def record_path(platform: str) -> Path:
-    """Return where the sealed account record lives on this platform.
-
-    Args:
-        platform: ``sys.platform`` value.
-
-    Returns:
-        The record's path, in a root-owned system directory.
-    """
-    return _RECORD_PATHS.get(platform, _RECORD_PATHS["linux"])
 
 
 def record_steps(platform: str, source: Path) -> tuple[Step, ...]:

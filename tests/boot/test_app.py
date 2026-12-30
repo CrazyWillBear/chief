@@ -4,7 +4,6 @@ only the LLM provider swapped (PRD #183 testing seam)."""
 import asyncio
 import contextlib
 import json
-import logging
 import socket
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -34,7 +33,6 @@ from chief.provider.openrouter import OpenRouterProvider
 from chief.provider.router import RouterProvider
 from chief.provider.sampling import SamplingPolicy
 from chief.restart.inflight import InflightLog
-from chief.tools.shell.service import GUARD_REFUSED_EXIT_CODE
 from tests.fakes import (
     CapturingAdapter,
     FakeProvider,
@@ -1006,40 +1004,6 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
         "thread": "+15551234567",
         "channel": "imessage",
     }
-
-
-async def test_scheduled_command_gets_the_owner_send_guard(
-    tmp_path: Path, sock_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    # The shell tool's echo-loop seatbelt must also cover cron's unattended
-    # runner — an approved schedule is otherwise a way around it, with nobody
-    # present to notice the loop start.
-    config = make_config(tmp_path, sock_path, imessage_owner_handles=("+15551234567",))
-    app = await build_app(config, provider=FakeProvider([]))
-    marker = tmp_path / "sent.txt"
-    # Created before start(): the loop sleeps its full poll when it boots empty.
-    await app.cron_service.create(
-        description="page the owner",
-        spec="@every 0.05",
-        wake_channel="cli",
-        wake_thread="cli:home",
-        command=f"echo sent > {marker}; imsg send --to +15551234567 hi",
-    )
-    with caplog.at_level(logging.INFO, logger="chief.cron"):
-        await app.start()
-        streams = await asyncio.open_unix_connection(str(config.socket_path))
-        try:
-            for _ in range(200):
-                if any("command exit=" in r.getMessage() for r in caplog.records):
-                    break
-                await asyncio.sleep(0.02)
-        finally:
-            await shutdown(app, streams)
-    fired = [r.getMessage() for r in caplog.records if "command exit=" in r.message]
-    assert fired, "the command schedule never fired"
-    # Refused by the guard before reaching the shell — so `echo` never ran.
-    assert f"exit={GUARD_REFUSED_EXIT_CODE}" in fired[0]
-    assert not marker.exists()
 
 
 async def test_stop_completes_while_a_web_events_stream_is_open(

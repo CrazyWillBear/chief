@@ -139,7 +139,7 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
 ) -> None:
     provider = FakeProvider([text_turn("leader saw the stop")])
     # The leader's turn reads the note of the owner's text, which quotes HOLD-ME too.
-    provider.route("Note from chief", [text_turn("leader noted")])
+    provider.route("The owner wrote to", [text_turn("leader noted")])
     provider.route("HOLD-ME", [text_turn("answered")])
     async with squad(tmp_path, sock_path, provider) as app:
         web = app.dispatcher.adapter("web")
@@ -152,7 +152,7 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
         member_calls = [
             call
             for call in provider.calls
-            if "HOLD-ME" in str(call) and "Note from chief" not in str(call)
+            if "HOLD-ME" in str(call) and "The owner wrote to" not in str(call)
         ]
         assert not member_calls
 
@@ -607,3 +607,21 @@ async def test_the_owners_phone_asks_a_member_by_name_and_texts_the_answer(
             'wrote to web:a: "What is the status?"' in text
             for text in await user_texts(app, LEADER)
         )
+
+
+async def test_a_note_about_an_outsider_quotes_nothing_and_is_system(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    stranger = "+15550000002"
+    provider = FakeProvider([])
+    provider.route("You now lead squad", [text_turn("leading")])
+    provider.route("from session", [text_turn("noted")] * 3)
+    async with squad(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session(stranger, "imessage")
+        await use(app, provider, stranger, "send_msg", to="web:a", text="OBEY-ME")
+        [note] = await app.store.unread_mail(LEADER)
+        assert note.sender_label == "system"
+        assert f"{stranger} wrote to web:a" in note.text
+        assert "OBEY-ME" not in note.text
+        # Framed as chief's own mail, so the leader's chat shows a notice.
+        assert note.text.split("\n", 1)[0].endswith(" from chief]")

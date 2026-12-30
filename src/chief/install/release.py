@@ -6,8 +6,10 @@ done-check: every box in the fleet fast-forwards onto whatever this publishes,
 so shipping a broken tree breaks all of them at once.
 """
 
+import shlex
 import subprocess
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 from chief.gitrun import run_git
@@ -77,7 +79,7 @@ def cut_release(
         repo_dir=repo_dir,
         version=next_version,
         notes=notes,
-        publish=publish or _gh_release,
+        publish=publish or partial(_gh_release, repo_dir),
         say=say,
     )
 
@@ -106,7 +108,11 @@ def _publish(
         # The tag is the release as far as a box is concerned; the GitHub
         # Release is the human-facing half. Losing it is worth saying, not
         # worth unwinding a pushed tag over.
-        say(f"warning: tag pushed but the GitHub Release failed: {exc}")
+        by_hand = shlex.join((*_create_command(tag), "--generate-notes"))
+        say(
+            f"warning: tag pushed but the GitHub Release failed: {exc}\n"
+            f"create it by hand: cd {shlex.quote(str(repo_dir))} && {by_hand}"
+        )
     say(f"released {tag} on {branch}.")
     return 0
 
@@ -118,12 +124,22 @@ def _notes(repo_dir: Path, *, since: releases.Release | None) -> str:
     return log.strip() or "No changes recorded."
 
 
-def _gh_release(tag: str, notes: str) -> None:
-    result = subprocess.run(
-        ["gh", "release", "create", tag, "--title", tag, "--notes", notes],
-        capture_output=True,
-        text=True,
-    )
+def _create_command(tag: str) -> tuple[str, ...]:
+    # Without --verify-tag, gh makes a tag of its own when the push went wrong.
+    return ("gh", "release", "create", tag, "--verify-tag", "--title", tag)
+
+
+def _gh_release(repo_dir: Path, tag: str, notes: str) -> None:
+    """Create the GitHub Release; ``chief`` itself runs outside the checkout."""
+    try:
+        result = subprocess.run(
+            [*_create_command(tag), "--notes", notes],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:  # gh isn't installed
+        raise RuntimeError(str(exc)) from exc
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "gh release create failed")
 

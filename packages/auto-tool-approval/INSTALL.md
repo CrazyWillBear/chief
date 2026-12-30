@@ -62,12 +62,11 @@ it all at once, the owner runs this in a terminal, keeping the folder itself:
     rm -f ~/.chief/data/hooks/auto-tool-approval/records/*
 
 To see what auto mode decided, the owner runs this in a terminal as chief's user
-(on a dedicated-account install, after `sudo -u chief -i`):
+(after `sudo -u chief -i`):
 
     uv run --project <code> python <pkg>/report_decisions.py
 
-`<code>` is chief's checkout (`~/.local/share/chief`, or `/opt/chief` with a
-dedicated account). It prints the calls judged, the cards raised, those the owner
+`<code>` is chief's checkout (`/opt/chief`). It prints the calls judged, the cards raised, those the owner
 approved (likely needless) and refused, failures, and calls that ran with a score
 within 0.1 of a threshold, one short line each. Add a line's id to the command to
 see that record whole. The owner's answers are read from `data/audit.jsonl`,

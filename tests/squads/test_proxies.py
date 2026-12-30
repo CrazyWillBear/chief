@@ -4,10 +4,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.squads.service import SquadService
-from chief.squads.text import CHIEF, SquadError
+from chief.squads.text import SquadError
 from chief.tools import ToolContext
 from tests.squads.test_service import (
     GROUP,

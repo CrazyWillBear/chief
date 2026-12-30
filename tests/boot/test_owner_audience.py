@@ -213,7 +213,8 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
         "spec": "0 9 * * *",
         "prompt": "say hi",
     }
-    provider = FakeProvider([tool_turn("schedule", create), text_turn("scheduled")])
+    script = [tool_turn("schedule", create), text_turn("scheduled"), text_turn("ok")]
+    provider = FakeProvider(script)
     # ``schedule`` is allowed outright; listing it makes a call that cards.
     carding = {"gate_always_ask": ("schedule",)}
     async with running(tmp_path, sock_path, provider, **carding) as (app, device, web):
@@ -252,8 +253,9 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
             client.cookies.update(resp.cookies)
             resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
             assert resp.status_code == 200  # still pending: the "yes" didn't count
-        await next_frame(ticks, "tick", STRANGER)
         await turn
+        await next_frame(ticks, "tick", STRANGER)  # the turn that asked
+        await next_frame(ticks, "tick", STRANGER)  # the approved call's own turn
         assert len(await app.cron_service.list_enabled()) == 1
         assert device.sent == []
 

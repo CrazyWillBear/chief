@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Message
 from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.imessage_attachments import NOT_SHOWN, PHOTO, ImageStash
-from chief.adapters.imessage_map import map_row
 from chief.agent.compaction import estimate_tokens
 from chief.agent.model_call import stream_once
 from chief.agent.restart_gate import TurnTicket
@@ -44,7 +43,7 @@ from chief.provider.images import (
 )
 from chief.restart.inflight import InflightLog
 from chief.tools import ToolRegistry
-from tests.adapters.test_imessage import FakeStore
+from tests.adapters.test_imessage import FakeStore, Harness
 from tests.fakes import FakeProvider, text_turn
 from tests.monitors.test_monitor_history import (
     GC,
@@ -131,21 +130,6 @@ def test_a_stashed_photo_is_converted_once(tmp_path: Path) -> None:
     assert len(convert.calls) == 1
 
 
-def test_twin_rows_share_a_fingerprint_and_two_photos_do_not(
-    tmp_path: Path,
-) -> None:
-    store = PhotoStore(tmp_path / "chat.db")
-    stash = ImageStash(tmp_path / "stash", CopyConvert(), wait=0)
-    one = store.add_photo(OWNER, "", picture(tmp_path))
-    other = tmp_path / "IMG_2.HEIC"
-    other.write_bytes(JPEG + b"different")
-    two = store.add_photo(OWNER, "", other)
-    first = stash.label(store.path, one, MARK, True)
-    second = stash.label(store.path, two, MARK, True)
-    assert first.text == second.text == PHOTO
-    assert first.fingerprint != second.fingerprint, "two photos are two messages"
-
-
 def test_tilde_paths_resolve_against_the_stores_home(tmp_path: Path) -> None:
     home = tmp_path / "chiefhome"
     (home / "Library/Messages").mkdir(parents=True)
@@ -192,7 +176,6 @@ async def test_owner_photo_reaches_the_turn_and_a_strangers_does_not(
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         run_jxa=run_jxa,
-        dedicated=True,
         stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
     )
     await adapter.poll_once()
@@ -339,12 +322,18 @@ def test_a_replay_keeps_its_photos(tmp_path: Path) -> None:
     assert turn.attachments == ("/s/a.jpg",)
 
 
-def test_a_handle_spelled_like_a_role_is_never_that_role() -> None:
-    for sender in ("owner", "system", "peer", "lead"):
-        one = map_row("imessage", sender, "hi", 0, None, 0, 0, frozenset(), True)
-        group = map_row("imessage", sender, "hi", 0, "chat1", 0, 0, frozenset(), True)
-        assert one is not None and one.sender == f"handle:{sender}"
-        assert group is not None and group.sender == f"handle:{sender}"
+async def test_a_handle_spelled_like_a_role_is_never_that_role(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    roles = ("owner", "system", "peer", "lead")
+    for sender in roles:
+        harness.store.add_message(sender, "hi", group=True)
+        harness.store.add_message(sender, "hi")
+    adapter = harness.adapter()
+    await adapter.poll_once()
+    await adapter.drain()
+    for is_group in (True, False):
+        senders = [m.sender for m in harness.delivered if m.is_group is is_group]
+        assert sorted(senders) == sorted(f"handle:{role}" for role in roles)
 
 
 def test_one_message_with_many_photos_loads_its_newest(tmp_path: Path) -> None:
@@ -431,7 +420,6 @@ async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         run_jxa=run_jxa,
-        dedicated=True,
         inject=inject,
         stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
     )
@@ -442,12 +430,12 @@ async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(
     assert len(photo.attachments) == 1
 
 
-async def test_self_mode_keeps_two_caption_less_photos(tmp_path: Path) -> None:
+async def test_two_caption_less_photos_are_two_messages(tmp_path: Path) -> None:
     store = PhotoStore(tmp_path / "chat.db")
     other = tmp_path / "IMG_2.HEIC"
     other.write_bytes(JPEG + b"2")
-    store.add_photo(OWNER, "", picture(tmp_path), from_me=1, chat=OWNER, date=100)
-    store.add_photo(OWNER, "", other, from_me=1, chat=OWNER, date=100)
+    store.add_photo(OWNER, "", picture(tmp_path), chat=OWNER, date=100)
+    store.add_photo(OWNER, "", other, chat=OWNER, date=100)
     delivered: list[Message] = []
 
     async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -466,7 +454,7 @@ async def test_self_mode_keeps_two_caption_less_photos(tmp_path: Path) -> None:
     )
     await adapter.poll_once()
     await adapter.drain()
-    assert len(delivered) == 2, "two photos are two messages, not twins"
+    assert len(delivered) == 2
 
 
 # --- arrival turn ----------------------------------------------------------

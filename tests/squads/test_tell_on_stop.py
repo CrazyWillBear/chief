@@ -13,14 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
-from chief.peers.envelope import new_id
+from chief.peers.envelope import CHIEF, new_id
 from chief.peers.router import PeerRouter
 from chief.persistence.db import init_schema
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.notices import StopNotices
-from chief.squads.text import CHIEF
 from chief.subagents.pool import SubagentPool
 from tests.squads.test_quiet_notices import Outbox, squad_store
 from tests.squads.test_service import manager
@@ -95,6 +94,11 @@ class Stops:
         return [r for r in await self.store.unread_mail(asker) if r.sender == CHIEF]
 
 
+async def everything_idle(keys: Sequence[str]) -> bool:
+    """A squad with nothing running or waiting, for the stop notices' settling."""
+    return True
+
+
 def _notices(
     squads: SquadStore,
     store: MessageStore,
@@ -111,6 +115,7 @@ def _notices(
         cast(SubagentPool, subagents),
         cast(CardOutcomes, outcomes),
         cast(Callable[[str], Sequence[Card]], outcomes.waiting),
+        everything_idle,
     )
 
 

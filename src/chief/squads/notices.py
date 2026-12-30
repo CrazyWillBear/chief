@@ -18,7 +18,7 @@ squad.
 
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from chief.adapters.base import OWNER, PEER
 from chief.agent.activity import Activity, read_activity
@@ -26,14 +26,14 @@ from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
-from chief.peers.envelope import PeerMessage, mail_row, new_id, render
+from chief.peers.envelope import CHIEF, PeerMessage, mail_row, new_id, render
 from chief.peers.router import PeerRouter
 from chief.periodic import Periodic
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
 from chief.squads.stall import busy
-from chief.squads.text import CHIEF, cut_text
+from chief.squads.text import cut_text
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -101,6 +101,7 @@ class StopNotices:
         pool: SubagentPool,
         outcomes: CardOutcomes,
         cards: Callable[[str], Sequence[Card]],
+        idle: Callable[[Sequence[str]], Awaitable[bool]],
     ) -> None:
         """Wire the notices to the services they read and send through.
 
@@ -112,6 +113,7 @@ class StopNotices:
             pool: Lists a member's live subagents.
             outcomes: Lists a member's parked cards that have no outcome yet.
             cards: Lists a member's open cards, as the stall reminder does.
+            idle: Says whether nothing in the squad is running or waiting.
         """
         self._squads = squads
         self._store = store
@@ -120,6 +122,10 @@ class StopNotices:
         self._pool = pool
         self._outcomes = outcomes
         self._cards = cards
+        self._idle = idle
+        # A leader whose stop waited on its members, with the stop it had: it is
+        # judged again by settled(). Memory only, so a restart drops it.
+        self._waiting: dict[str, tuple[str, bool]] = {}
 
     async def stopped(self, thread_key: str, text: str, failed: bool) -> None:
         """Send the session's hearer a notice if this stop owes one, and tell asks.
@@ -137,14 +143,13 @@ class StopNotices:
         open_items = self._open_items(thread_key)
         squad = squad_of(await self._squads.all(), thread_key)
         # A leader is not finished while its members work on what it gave them.
-        if (
-            squad is not None
-            and squad.leader == thread_key
-            and await _members_working(
+        if squad is not None and squad.leader == thread_key:
+            self._waiting.pop(thread_key, None)
+            if await _members_working(
                 self._manager, self._subagents_live, self._cards, squad
-            )
-        ):
-            open_items.append("members still working")
+            ):
+                open_items.append("members still working")
+                self._waiting[thread_key] = (text, failed)
         if await self._manager.has_unread_mail(thread_key):
             return
         # A held turn of a stopped squad is no stop; a finished session's is.
@@ -158,6 +163,23 @@ class StopNotices:
         finished = await self._squads.finished.get(thread_key) is not None
         if not open_items and (not stopped or finished):
             await self._answer_asks(thread_key, failed, told)
+
+    async def settled(self, member: str) -> None:
+        """Judge again a leader whose stop waited on this member, once all are idle.
+
+        Args:
+            member: A session whose stop has just been handled.
+        """
+        squad = squad_of(await self._squads.all(), member)
+        if squad is None or squad.leader == member or squad.leader not in self._waiting:
+            return
+        if not await self._idle([squad.leader, *squad.members]):
+            return
+        # Another member's stop may have judged the leader while this one waited.
+        pending = self._waiting.pop(squad.leader, None)
+        if pending is None:
+            return
+        await self.stopped(squad.leader, *pending)
 
     async def _notify(
         self,
@@ -241,9 +263,10 @@ class QuietNotices(Periodic):
     it is running a tool or waiting on the model, or it stopped after work the
     leader never heard of. The notice is sent once per quiet spell: the next one
     waits until the member acts again. Nothing is sent for a member of a stopped
-    squad, for a turn the owner typed to it, for a turn not yet begun, for a
-    stopped leader while its members work, or when the leader was already told of
-    a call the member waits on.
+    squad, for a turn the owner typed to it (unless it runs and its member owes
+    the leader a report), for a turn not yet begun, for a stopped leader while its
+    members work, or when the leader was already told of a call the member waits
+    on.
     """
 
     def __init__(
@@ -318,14 +341,21 @@ class QuietNotices(Periodic):
         if await self._manager.stopped(member):
             return
         session = self._manager.peek(member)
-        if session is None:
-            # Nothing live: a session is not loaded just to look, so judge the
-            # transcript, and only for a member due a notice.
+        if session is None or not session.stamped:
+            # Nothing live of its own: a session is not loaded just to look, so judge
+            # the transcript, and only for a member due a notice.
             newest = await self._store.last_message_at(member)
             if newest is None or not self._due(newest, now):
                 return
         activity = await self._activity(member, session)
-        if activity.seen is None or activity.typed or not self._due(activity.seen, now):
+        if activity.seen is None or not self._due(activity.seen, now):
+            return
+        # The owner's own work is not reported, unless it still runs and the member
+        # owes its leader a report of it.
+        if activity.typed and not (
+            activity.running
+            and await self._store.owes_report(member, hearer, f"{member} (quiet)")
+        ):
             return
         # A turn still waiting for a free member slot has not begun.
         if session is not None and session.busy and not activity.running:
@@ -378,11 +408,11 @@ class QuietNotices(Periodic):
         return self._quiet_seconds <= now - seen <= QUIET_CUTOFF_SECONDS
 
     async def _activity(self, member: str, session: Session | None) -> Activity:
-        """Read a member's activity from its live session, else its transcript.
+        """Read a member's activity from its stamped session, else its transcript.
 
         A transcript is read again only once it has grown since the last read.
         """
-        if session is not None:
+        if session is not None and session.stamped:
             return await session.activity()
         newest = await self._store.last_message_at(member)
         known = self._transcripts.get(member)

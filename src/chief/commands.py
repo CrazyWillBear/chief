@@ -197,7 +197,7 @@ class CommandSet:
         ``/compact [focus]`` acts on THIS thread, the text steering what the
         note keeps. ``/compact thread=<key> [focus]`` names another thread —
         how the nightly ``chief compact <handle>`` job, arriving on a ``cli:``
-        socket thread, aims at the owner's self-chat.
+        socket thread, aims at the owner's iMessage thread.
         """
         thread, focus = message.thread_key, args
         first, _, rest = args.partition(" ")

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from chief.agent.activity import Activity, read_activity
+from chief.agent.activity import Activity, read_activity, typed_by_owner
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
@@ -54,7 +54,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY, MAIL_ID_KEY, TASKS_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -237,11 +237,11 @@ class Session:
         # The tool the running call is in, for the squad view; None between calls.
         self.current_tool: str | None = None
         # Wall-clock stamps the quiet check reads (#475): when output last arrived,
-        # when work last began (a turn, or a non-talk tool), whether the owner typed
-        # the turn, and whether one is running now.
+        # when work last began (a turn, or a non-talk tool), whether the owner's text
+        # was the last to give work (see typed_by_owner), and whether one is running.
         self._seen_at: float | None = None
         self._worked_at: float | None = None
-        self._owner_opened = False
+        self._typed = False
         self._running = False
         self._budget = budget
         self._downgrade_model = downgrade_model
@@ -278,6 +278,7 @@ class Session:
             history: The transcript to go on from; extended in place.
         """
         self._messages = history
+        self._typed = typed_by_owner(history)
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
@@ -618,10 +619,7 @@ class Session:
         is_group: bool | None,
         woken_by: frozenset[str],
     ) -> TurnResult:
-        # Mail from the owner is delivered as mail, so it is not the owner typing.
-        self._owner_opened = sender == "owner" and not any(  # adapters.base.OWNER
-            MAIL_ID_KEY in message for message in opening
-        )
+        self._typed = typed_by_owner(opening, self._typed)
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
         if held := await self._stop_text():
@@ -709,6 +707,8 @@ class Session:
                 injections=self._inbox,
                 on_interim=on_interim,
                 on_reasoning=self._streamed(on_reasoning),
+                # Not output for the page: only moves the quiet check's stamp.
+                on_progress=self._stamp,
                 stop=stop,
                 on_usage=on_usage,
                 effort=self.effort,
@@ -774,7 +774,9 @@ class Session:
         async def ended(call: ToolCall, result: str) -> None:
             self.current_tool = None
             self._on_activity()
-            self._stamp(work=call.name not in TALK)
+            # Output only: the work began when the call did, and a call's mail to
+            # its leader is saved before it returns, so it must count as heard.
+            self._stamp()
             if inner is not None:
                 await inner(call, result)
 
@@ -797,6 +799,11 @@ class Session:
         if work:
             self._worked_at = now
 
+    @property
+    def stamped(self) -> bool:
+        """Whether this process has stamped a turn, so ``activity`` is live."""
+        return self._seen_at is not None
+
     async def activity(self) -> Activity:
         """Read how this thread has been going; see :class:`Activity`.
 
@@ -806,12 +813,12 @@ class Session:
         Returns:
             The thread's activity.
         """
-        if self._seen_at is None:
+        if not self.stamped:
             return await read_activity(self._store, self.thread_key)
         return Activity(
             seen=self._seen_at,
             worked=self._worked_at,
-            typed=self._owner_opened,
+            typed=self._typed,
             running=self._running,
             tool=self.current_tool,
         )
@@ -1020,6 +1027,7 @@ class Session:
     async def _live_append(self, message: dict[str, Any]) -> None:
         """Persist one turn message the instant the loop produces it."""
         self._stamp()
+        self._typed = typed_by_owner((message,), self._typed)
         # ``self._messages`` is extended once, in ``_one_turn``, after the whole
         # turn finishes; this only writes the store early, so a concurrent
         # reader sees real progress mid-turn.

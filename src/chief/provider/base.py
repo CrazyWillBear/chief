@@ -95,6 +95,14 @@ class ReasoningDelta:
 
 
 @dataclass(frozen=True)
+class Progress:
+    """The model is writing output that is not text yet, such as a tool call.
+
+    It only proves the stream is alive; nothing is shown for it.
+    """
+
+
+@dataclass(frozen=True)
 class Usage:
     """Token/cost accounting for one model call."""
 
@@ -152,7 +160,7 @@ class Completion:
     rejected_effort: str | None = None
 
 
-ProviderEvent = TextDelta | ReasoningDelta | Completion
+ProviderEvent = TextDelta | ReasoningDelta | Progress | Completion
 
 # Transcript keys kept for the owner's eyes only (the web UI's thinking rows):
 # stored with a message, but never part of what a model is sent or measured on.

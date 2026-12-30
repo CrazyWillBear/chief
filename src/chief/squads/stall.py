@@ -13,13 +13,13 @@ from dataclasses import replace
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
+from chief.peers.envelope import CHIEF
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.tasks import TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import squad_of
 from chief.squads.task_mail import board_row
 from chief.squads.task_text import stall_text
-from chief.squads.text import CHIEF
 from chief.squads.view import SquadView
 
 
@@ -119,7 +119,7 @@ class StallReminder:
             open_tasks = [task for task in tasks.values() if task.open]
             if not open_tasks or any(task.reminded for task in tasks.values()):
                 return None
-            if not await self._idle([squad.leader, *squad.members]):
+            if not await self.idle([squad.leader, *squad.members]):
                 return None
             text = stall_text(open_tasks, tasks)
             notice = board_row(CHIEF, squad.leader, text, SYSTEM)
@@ -127,7 +127,7 @@ class StallReminder:
             await self._store.save(squad.id, marked, [notice])
             return notice
 
-    async def _idle(self, keys: Sequence[str]) -> bool:
+    async def idle(self, keys: Sequence[str]) -> bool:
         """Whether nothing in the squad is running, waiting or parked on the owner."""
         # Looked at on both sides of the mail reads: a stop that ends during them has
         # just sent mail, and a turn that starts during them has just taken some.

@@ -11,6 +11,9 @@ from pathlib import Path
 
 LAUNCHD_LABEL = "com.chief.daemon"
 SYSTEMD_UNIT_NAME = "chief.service"
+SYSTEMD_UNIT = Path("/etc/systemd/system") / SYSTEMD_UNIT_NAME
+#: Where the job goes on a Mac whose chief needs no desktop.
+LAUNCHD_DAEMON = Path("/Library/LaunchDaemons") / f"{LAUNCHD_LABEL}.plist"
 
 #: Runs one command, capturing output, never raising on non-zero exit.
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
@@ -33,18 +36,19 @@ def default_runner(argv: Sequence[str]) -> "subprocess.CompletedProcess[str]":
         )
 
 
-def default_path_env(launcher: Path) -> str:
+def default_path_env(launcher: Path, home: Path) -> str:
     """Build a PATH that reaches the launcher, uv and Homebrew from a service.
 
     Args:
         launcher: The launcher script; its directory comes first.
+        home: The home of the account the service runs as.
 
     Returns:
         The de-duplicated, colon-joined PATH.
     """
     candidates = [
         str(launcher.parent),
-        str(Path.home() / ".local" / "bin"),
+        str(home / ".local" / "bin"),
         "/opt/homebrew/bin",
         "/usr/local/bin",
         "/usr/bin",
@@ -57,10 +61,11 @@ def default_path_env(launcher: Path) -> str:
     return ":".join(seen)
 
 
-def systemd_unit(*, launcher: Path, instance: Path, path_env: str) -> str:
+def systemd_unit(*, user: str, launcher: Path, instance: Path, path_env: str) -> str:
     """Render the systemd unit that runs the daemon.
 
     Args:
+        user: The account it runs as.
         launcher: The launcher script the unit executes.
         instance: The instance directory, the daemon's working directory.
         path_env: The ``PATH`` the service runs with.
@@ -73,6 +78,7 @@ def systemd_unit(*, launcher: Path, instance: Path, path_env: str) -> str:
         "Description=chief — personal AI agent (host-native daemon)\n"
         "After=network-online.target\n\n"
         "[Service]\n"
+        f"User={user}\n"
         f"ExecStart={launcher} run\n"
         f"WorkingDirectory={instance}\n"
         f'Environment="PATH={path_env}"\n'
@@ -80,7 +86,7 @@ def systemd_unit(*, launcher: Path, instance: Path, path_env: str) -> str:
         "Restart=on-failure\n"
         "RestartSec=5\n\n"
         "[Install]\n"
-        "WantedBy=default.target\n"
+        "WantedBy=multi-user.target\n"
     )
 
 
@@ -92,26 +98,34 @@ def systemd_unit(*, launcher: Path, instance: Path, path_env: str) -> str:
 LAUNCHD_SHELL = "/bin/bash"
 
 
-def launchd_plist(*, launcher: Path, instance: Path, path_env: str) -> str:
+def launchd_plist(
+    *, launcher: Path, instance: Path, path_env: str, user: str | None = None
+) -> str:
     """Render the launchd plist that runs the daemon.
 
     Args:
         launcher: The launcher script the job executes.
-        instance: The instance directory: working directory, and home of the log.
+        instance: The instance directory: working directory, and home of the log,
+            which the launcher opens itself: launchd may do that as root.
         path_env: The ``PATH`` the service runs with.
+        user: The account a system-level job runs as; ``None`` for a job that
+            loads in that account's own login.
 
     Returns:
         The plist XML text.
     """
     payload = {
         "Label": LAUNCHD_LABEL,
+        **({"UserName": user} if user else {}),
         "ProgramArguments": [LAUNCHD_SHELL, str(launcher), "run"],
         "WorkingDirectory": str(instance),
-        "EnvironmentVariables": {"PATH": path_env, "CHIEF_HOME": str(instance)},
+        "EnvironmentVariables": {
+            "PATH": path_env,
+            "CHIEF_HOME": str(instance),
+            "CHIEF_LOG": str(instance / "data" / "chief.log"),
+        },
         "RunAtLoad": True,
         # Restart crashes, but let `chief stop` (bootout) actually stop it.
         "KeepAlive": {"SuccessfulExit": False},
-        "StandardOutPath": str(instance / "data" / "chief.log"),
-        "StandardErrorPath": str(instance / "data" / "chief.log"),
     }
     return plistlib.dumps(payload, sort_keys=False).decode()
