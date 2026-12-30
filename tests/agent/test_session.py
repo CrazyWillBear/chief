@@ -1898,7 +1898,7 @@ def _answer_follows_call(sent: list[dict[str, Any]], call_id: str) -> bool:
         if any(c["id"] == call_id for c in m.get("tool_calls") or ())
     )
     after = sent[at + 1]
-    return after["role"] == "tool" and after["tool_call_id"] == call_id
+    return bool(after["role"] == "tool" and after["tool_call_id"] == call_id)
 
 
 async def test_a_message_saved_after_a_cut_off_call_comes_after_its_answer(
