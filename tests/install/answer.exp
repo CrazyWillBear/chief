@@ -3,7 +3,7 @@
 # a browser and iMessage or neither, and one folder to read
 # (.github/workflows/installer-e2e.yml).
 #   answer.exp DESKTOP(y|n) FOLDER_TO_READ COMMAND [ARG...]
-set timeout 900
+set timeout 300
 set desktop [lindex $argv 0]
 set folder [lindex $argv 1]
 set login_password "e2e-login-pass1"
@@ -17,6 +17,7 @@ expect {
   -ex {chief may read and write, space-separated (empty = none): } { send "\r"; exp_continue }
   -re {login password \(min \d+ chars\): } { send "$login_password\r"; exp_continue }
   -ex {chief's login password: }         { send "$login_password\r"; exp_continue }
+  -re {Give it to \w+ instead\? \[y/N\]: } { send "y\r"; exp_continue }
   -ex {confirm: }                        { send "$login_password\r"; exp_continue }
   -ex {run them? [Y/n]: }                { send "y\r"; exp_continue }
   -ex {empty to skip): }                { send "\r"; exp_continue }
