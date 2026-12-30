@@ -532,3 +532,23 @@ async def test_a_web_message_the_failed_turn_hands_back_is_answered_once(
     assert [text for _, text in adapter.sent] == ["error: backend down", "late reply"]
     said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
     assert said == ["start", "one more thing"]
+
+
+def test_a_record_keeps_that_its_message_was_a_command(tmp_path: Path) -> None:
+    InflightLog(tmp_path).track("cli:t", "cli", "owner", "skill words", command=True)
+    [turn] = InflightLog(tmp_path).take_interrupted()
+    assert turn.command is True
+    assert resume_plan([turn])["cli:t"][0].command is True
+
+
+def test_a_record_from_before_the_flag_loads_as_a_plain_message(
+    tmp_path: Path,
+) -> None:
+    InflightLog(tmp_path).track("cli:t", "cli", "owner", "hi")
+    path = tmp_path / INFLIGHT_FILE
+    data = json.loads(path.read_text())
+    for entry in data.values():
+        del entry["command"]
+    path.write_text(json.dumps(data))
+    [turn] = InflightLog(tmp_path).take_interrupted()
+    assert (turn.text, turn.command) == ("hi", False)
