@@ -680,8 +680,10 @@ hardcoded target of the `instruction` sugar.
 
 `classifiers/injection-screen.md` — labels `[INJECTION, CLEAN]`. Its body is the
 TypeSafe Noul instruction *and* any other model's prompt, so whoever screens
-is asked the same question. No shipped file names a `model:`. Deleting it makes every
-screen "unavailable" (monitor wakes withheld, tool results bannered) — loud, not silent.
+is asked the same question. Deleting this file makes every screen "unavailable"
+(monitor wakes withheld, tool results bannered) — loud, not silent.
+
+No shipped file names a `model:`.
 
 ## Subagents — `src/chief/subagents/`
 
