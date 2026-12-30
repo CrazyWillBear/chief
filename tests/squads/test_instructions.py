@@ -129,6 +129,31 @@ async def test_an_edit_to_the_squad_file_shows_on_the_next_turn(
     assert "First." not in second
 
 
+async def test_a_member_taken_out_of_the_squad_stops_getting_its_file(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("ok") for _ in range(10)])
+    provider.route("PING", [text_turn("ok")] * 3)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        # A second member, so the squad outlives the first one's removal.
+        await client.post("/squads/add", json={"squad": "squad-1", "session": "b"})
+        path = write_text(squad_instructions_file(await squad_key(app)), "Fridays.")
+        await speak(app, MEMBER, "PING")
+        removed = await client.post(
+            "/squads/remove", json={"squad": "squad-1", "session": "a"}
+        )
+        await speak(app, MEMBER, "PING")
+
+        assert removed.status_code == 200
+        assert path.exists()
+
+    # A later call's history holds the first PING too, so compare first and last.
+    systems = systems_of(provider, "PING")
+    assert squad_section("Fridays.") in systems[0]
+    assert SQUAD_INSTRUCTIONS_INTRO not in systems[-1]
+
+
 async def test_the_squad_file_cannot_close_its_own_section(
     tmp_path: Path, sock_path: Path
 ) -> None:
