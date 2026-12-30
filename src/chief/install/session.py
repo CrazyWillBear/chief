@@ -10,12 +10,16 @@ Like :mod:`.account`, the plan is data: the installer prints it before
 anything runs.
 """
 
+import base64
 from dataclasses import dataclass
 
 from chief.install.account import Step
 from chief.install.units import Runner, default_runner
 
 LOGIN_WINDOW = "/Library/Preferences/com.apple.loginwindow"
+_KCPASSWORD = "/etc/kcpassword"
+#: The fixed key every Mac scrambles that file with.
+_KC_KEY = bytes.fromhex("7d895223d2bcddeaa3b91f")
 #: Exists when only some accounts may use Screen Sharing: its members.
 _SHARING_GROUP = "com.apple.access_screensharing"
 
@@ -193,7 +197,13 @@ def desktop_removal_steps(user: str) -> tuple[Step, ...]:
     return (
         Step(
             f"stop logging {user} in at boot",
-            ("sh", "-c", f'[ {auto} != "$0" ] || sysadminctl -autologin off', user),
+            (
+                "sh",
+                "-c",
+                f'[ {auto} != "$0" ] || '
+                f"{{ sysadminctl -autologin off && rm -f {_KCPASSWORD}; }}",
+                user,
+            ),
             run_as="root",
         ),
         Step(
@@ -251,20 +261,36 @@ def _auto_login_steps(
         raise ValueError("automatic login needs chief's login password")
     return (
         Step(
-            f"log {user} in automatically at boot",
-            (
-                "sysadminctl",
-                "-autologin",
-                "set",
-                "-userName",
-                user,
-                "-password",
-                "-",
-            ),
-            run_as="root",
+            f"check {user}'s password: a wrong one stops the Mac at its login window",
+            ("dscl", ".", "-authonly", user),
             stdin=f"{password}\n",
         ),
+        Step(
+            # Not `sysadminctl -autologin set`: on macOS 26 it names the account,
+            # fails to store the password (error 22), and exits 0.
+            "store it where macOS looks at boot, for root's eyes only",
+            ("sh", "-c", f"umask 077; rm -f {_KCPASSWORD}; base64 -d > {_KCPASSWORD}"),
+            run_as="root",
+            stdin=_kcpassword(password),
+        ),
+        Step(
+            f"log {user} in automatically at boot",
+            ("defaults", "write", LOGIN_WINDOW, "autoLoginUser", user),
+            run_as="root",
+        ),
     )
+
+
+def _kcpassword(password: str) -> str:
+    """Encode a password as macOS's automatic login reads it, in base64.
+
+    The format is scrambled, not encrypted: the file's mode is what protects it.
+    """
+    raw = password.encode()
+    # Zeros up to the next multiple of 12, and always one, to end it.
+    padded = raw.ljust(12 * (len(raw) // 12 + 1), b"\0")
+    mixed = bytes(c ^ _KC_KEY[i % len(_KC_KEY)] for i, c in enumerate(padded))
+    return base64.b64encode(mixed).decode()
 
 
 def _disk_unlock_steps(desktop: Desktop, user: str, owner: str) -> tuple[Step, ...]:

@@ -148,12 +148,15 @@ jobs:
             bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash -s -- --no-launch'
           dscl . -authonly chief e2e-login-pass1
           test "$(defaults read "$window" autoLoginUser)" = chief
+          # 15 characters and an end, in blocks of 12: not the runner's own password.
+          test "$(sudo stat -f '%z %Su %Lp' /etc/kcpassword)" = "24 root 600"
           sudo launchctl print system/com.apple.screensharing >/dev/null
           test "$(sudo stat -f %Su "$plist")" = chief
           test ! -e /Library/LaunchDaemons/com.chief.daemon.plist
           chief uninstall --yes --remove-account
           if id chief; then exit 1; fi
           if defaults read "$window" autoLoginUser; then exit 1; fi
+          if sudo test -e /etc/kcpassword; then exit 1; fi
 
       - name: Show chief's log
         if: failure()

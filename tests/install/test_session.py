@@ -1,5 +1,6 @@
 """How chief's desktop comes up on a Mac, and the check that says when it won't."""
 
+import base64
 import subprocess
 from pathlib import Path
 
@@ -46,11 +47,25 @@ def test_no_desktop_needs_no_steps() -> None:
 def test_an_unencrypted_mac_logs_chief_in_by_itself() -> None:
     plan = _plan(Desktop(encrypted=False, sharing=True), password="hunter2")
     assert _commands(plan) == [
-        "sudo sysadminctl -autologin set -userName chief -password -"
+        "dscl . -authonly chief",
+        "sudo sh -c umask 077; rm -f /etc/kcpassword; base64 -d > /etc/kcpassword",
+        "sudo defaults write /Library/Preferences/com.apple.loginwindow "
+        "autoLoginUser chief",
     ]
     assert plan.steps[0].stdin == "hunter2\n"
     with pytest.raises(ValueError, match="needs chief's login password"):
         _plan(Desktop(encrypted=False))
+
+
+@pytest.mark.parametrize("password", ["hunter2", "exactly12chr", "e2e-login-pass1"])
+def test_the_stored_login_password_is_the_one_macos_reads_back(password: str) -> None:
+    """The last one is the length a real Mac logged in with."""
+    plan = _plan(Desktop(encrypted=False, sharing=True), password=password)
+    stored = base64.b64decode(plan.steps[1].stdin or "")
+    key = bytes.fromhex("7d895223d2bcddeaa3b91f")
+    read = bytes(c ^ key[i % 11] for i, c in enumerate(stored))
+    assert len(stored) % 12 == 0 and read.split(b"\0")[0] == password.encode()
+    assert read.endswith(b"\0")
 
 
 @pytest.mark.parametrize("encrypted", [True, None])

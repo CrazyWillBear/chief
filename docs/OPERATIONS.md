@@ -142,7 +142,8 @@ system-level service and starts at once, with no login. Otherwise:
   Mac or an SSH unlock you know works there: until the disk is unlocked, nothing on
   it runs.
 - **After a reboot, disk not encrypted:** macOS logs chief in by itself
-  (`sysadminctl -autologin`). It refuses when the account's password matches its
+  (System Settings' automatic login; its password is in `/etc/kcpassword`, which only
+  root can read). It refuses when the account's password matches its
   Apple ID password, so the installer checks and asks again.
 
 ### The boot check
