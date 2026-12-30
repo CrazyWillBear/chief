@@ -690,3 +690,41 @@ def test_a_bad_pin_is_ignored_with_one_problem(tmp_path: Path) -> None:
     problem = files.take_problem("web:t")
     assert problem is not None and "'pinned' must be true or false" in problem
     assert files.take_problem("web:t") is None
+
+
+def test_auto_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.auto("cli:t") is None
+    files.set_auto("cli:t", True)
+    assert files.auto("cli:t") is True
+    files.set_auto("cli:t", False)
+    assert files.auto("cli:t") is False
+    files.set_auto("cli:t", None)
+    assert files.auto("cli:t") is None
+
+
+def test_a_bad_auto_is_ignored_with_one_problem(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("auto: sometimes\n")
+    files = SessionFiles(tmp_path)
+    assert files.auto("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'auto' must be true or false" in problem
+
+
+def test_a_failed_auto_write_is_told_to_the_owner(tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    session_dir("cli:t", tmp_path).symlink_to(tmp_path / "elsewhere")
+    files = SessionFiles(tmp_path)
+    with pytest.raises(OSError, match="symlink"):
+        files.set_auto("cli:t", True)
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "auto mode could not be saved" in problem
+
+
+def test_exists_tells_whether_the_chat_has_its_folder(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert not files.exists("cli:t")
+    session_dir("cli:t", tmp_path).mkdir(parents=True)
+    assert files.exists("cli:t")

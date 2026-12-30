@@ -76,6 +76,8 @@ PreToolEntry = tuple[str, PreToolHook]
 CoversHook = Callable[[str], Awaitable[bool]]
 # (thread_key): whether the owner chose, for that very thread, to keep its cards.
 KeepsCardsHook = Callable[[str], Awaitable[bool]]
+# (new thread, the thread whose agent made it): told once, after it exists.
+SessionMadeHook = Callable[[str, str], Awaitable[None]]
 # What the gate calls: the deciding ``(package, ruling)``, or None.
 PreTool = Callable[[ToolCall, ToolContext], Awaitable[tuple[str, Ruling] | None]]
 
@@ -168,6 +170,29 @@ async def keeps_cards(
             owner is asked.
     """
     return await _any_true("keeps_cards", entries, thread_key, timeout, logger, True)
+
+
+def made_session(
+    hooks: "HookRegistry | None", timeout: float, logger: logging.Logger
+) -> SessionMadeHook:
+    """Build the callable core calls when one chat's agent makes another.
+
+    Args:
+        hooks: Registry to read ``session_made`` hooks from, or None.
+        timeout: Seconds each hook may take.
+        logger: Where failed hooks are logged; a failed one does not stop the rest.
+    """
+
+    async def told(new_thread: str, maker_thread: str) -> None:
+        if hooks is None:
+            return
+        for name, fn in hooks.session_made():
+            try:
+                await asyncio.wait_for(fn(new_thread, maker_thread), timeout)
+            except Exception:
+                logger.error("session_made hook %r failed", name, exc_info=True)
+
+    return told
 
 
 async def _any_true(

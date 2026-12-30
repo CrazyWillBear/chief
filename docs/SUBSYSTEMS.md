@@ -798,6 +798,25 @@ owner-audience threads `(owner)` (`policy.owner_audience`) and the primary one
 `(owner, primary)`; `build_app` ensures that row exists at boot, since
 `send_msg` refuses an unknown thread.
 
+## Auto mode — `packages/auto-tool-approval/`
+
+Auto mode lets the `tool-approval` classifier answer cards for the owner. A chat's own
+setting is `auto: true|false` in its `Settings.yaml` (`/auto-mode-this-session`); absent,
+it follows the global switch (`/auto-mode`). The global switch and the squads' settings
+stay in `data/hooks/auto-tool-approval/modes.json`.
+
+- Before this change, chat settings lived in `modes.json` under `sessions`. On the first
+  boot after the update each old pin is written to its chat's `Settings.yaml` once, and
+  the chats done are listed in `moved`. A chat whose folder is gone takes no pin. A chat
+  whose file cannot be written is off until a later boot copies it, and the owner is told
+  once. Old `sessions` entries are left as they were.
+- A new chat copies its maker's setting when it is made: a squad member's, the squad's
+  current setting; otherwise the maker's own pin; with neither, the new chat follows the
+  global switch.
+- The two mode commands are the owner's alone; a peer or system message gets an error.
+- Choices made after the update are kept in the chat files and `moved`. An older release
+  reads only `sessions`, so it does not see them and those chats follow the global switch.
+
 ## Squads — `src/chief/squads/`
 
 A squad is a named team of sessions with exactly one leader, which is not counted

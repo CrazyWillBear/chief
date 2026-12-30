@@ -8,6 +8,7 @@ from chief.agent.manager import SessionManager, ToolsFactory
 from chief.agent.session_tools import register_session_tools
 from chief.approvals import Approval
 from chief.gate import AskApproval
+from chief.hooks.pretool import SessionMadeHook
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -23,6 +24,7 @@ def make_registry(
     tools_factory: ToolsFactory = lambda thread, channel: ToolRegistry(),
     ask: AskApproval | None = None,
     audience: Audience | None = None,
+    on_made: SessionMadeHook | None = None,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -41,6 +43,7 @@ def make_registry(
         primary=primary,
         model_aliases=frozenset({"opus"}),
         ask=ask,
+        on_made=on_made,
     )
     return registry, manager
 
@@ -145,6 +148,20 @@ async def test_create_defaults_channel_to_context(
     registry, _ = make_registry(store)
     await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
     assert await store.channel("cli:new") == "cli"
+
+
+async def test_create_tells_the_hooks_which_chat_made_the_new_one(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    made: list[tuple[str, str]] = []
+
+    async def on_made(new: str, maker: str) -> None:
+        made.append((new, maker))
+
+    registry, _ = make_registry(store, on_made=on_made)
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert made == [("cli:new", "cli:self")]
 
 
 async def test_create_records_the_agent_that_made_the_session(

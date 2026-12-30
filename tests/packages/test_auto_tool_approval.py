@@ -1,13 +1,16 @@
 """auto-tool-approval: mode commands, the judge's input, and its rulings."""
 
 import importlib.util
+import json
 import logging
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.adapters.base import Message
 from chief.agent.timestamps import user_message
 from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry, validate
@@ -18,13 +21,17 @@ from chief.hooks import (
     Ruling,
     Verdict,
 )
-from chief.hooks.context import NO_SQUADS, SquadFacts, SquadSeat
+from chief.hooks.context import NO_SQUADS, SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.pretool import Turn, run_pre_tool
+from chief.persistence.db import make_session_factory
+from chief.persistence.session_files import SessionFiles, session_dir
+from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary
 from chief.provider.base import ToolCall
 from chief.provider.images import MAIL_ID_KEY
 from chief.tools import ToolContext
 from tests.fakes import FakeProvider, text_turn
+from tests.test_commands import make_commands
 
 PACKAGE = Path("packages/auto-tool-approval")
 CALL = ToolCall(id="1", name="shell", arguments={"command": "rm -rf build"})
@@ -42,12 +49,38 @@ def load() -> ModuleType:
 hooks = load()
 
 
+def chats(root: Path, files: SessionFiles) -> SessionFacts:
+    """The chats as core shows them, on real files; a chat exists once it is set."""
+
+    def set_auto(thread_key: str, value: bool | None) -> None:
+        session_dir(thread_key, root).mkdir(parents=True, exist_ok=True)
+        files.set_auto(thread_key, value)
+
+    return SessionFacts(files.auto, set_auto, files.exists)
+
+
+def modes_at(tmp_path: Path, files: SessionFiles | None = None) -> Any:
+    """Read the modes file back, as a fresh boot would."""
+    root = tmp_path / "sessions"
+    files = SessionFiles(root) if files is None else files
+    return hooks.Modes(tmp_path / "modes.json", chats(root, files))
+
+
+def old_modes(tmp_path: Path, sessions: dict[str, bool]) -> None:
+    """Write a modes file as the release before per-chat files left it."""
+    data = {"global": False, "sessions": sessions}
+    (tmp_path / "modes.json").write_text(json.dumps(data))
+
+
 def wire(
     tmp_path: Path,
     replies: list[str],
     classifiers: Path = PACKAGE / "classifiers",
     squads: SquadFacts = NO_SQUADS,
+    files: SessionFiles | None = None,
 ) -> tuple[HookRegistry, FakeProvider]:
+    root = tmp_path / "sessions"
+    files = SessionFiles(root) if files is None else files
     provider = FakeProvider([text_turn(r) for r in replies])
     classifier = Classifier(provider, ClassifierRegistry(classifiers), "judge-model")
     context = HookContext(
@@ -59,6 +92,7 @@ def wire(
         budget=Budget.__new__(Budget),  # never touched by this hook
         classifier=classifier,
         squads=squads,
+        sessions=chats(root, files),
     )
     registry = HookRegistry()
     hooks.register(context, PackageHookRegistrar(registry, "auto-tool-approval"))
@@ -69,6 +103,7 @@ async def command(registry: HookRegistry, name: str, args: str, thread: str) -> 
     handler = next(fn for _, n, fn in registry.commands() if n == name)
 
     class Msg:
+        sender = "owner"
         thread_key = thread
 
     reply: str = await handler(args, Msg())
@@ -149,7 +184,7 @@ async def test_session_pin_beats_global_and_persists(tmp_path: Path) -> None:
     await command(registry, "auto-mode-this-session", "off", "web:b")
     await command(registry, "auto-mode", "on", "web:z")
 
-    reloaded = hooks.Modes(tmp_path / "modes.json")
+    reloaded = modes_at(tmp_path)
     assert reloaded.on("web:a") and not reloaded.on("web:b") and reloaded.on("web:c")
     reply = await command(registry, "auto-mode-this-session", "clear", "web:b")
     assert reply == "auto mode is auto here (following global)"
@@ -167,7 +202,7 @@ async def test_global_command_lists_pins_and_override_clears_them(
     assert await command(registry, "auto-mode", "off override", "web:z") == (
         "auto mode is now manual globally\ncleared session overrides: web:a, web:b"
     )
-    assert hooks.Modes(tmp_path / "modes.json").sessions == {}
+    assert modes_at(tmp_path).pin("web:a") is None
     assert await command(registry, "auto-mode", "sideways", "web:z") == (
         "usage: /auto-mode [on|off] [override]"
     )
@@ -640,16 +675,15 @@ async def test_the_global_switch_leaves_squads_alone_unless_it_overrides(
     await command(registry, "auto-mode-this-session", "on", "web:lead")
     await command(registry, "auto-mode", "off override", "web:z")
     assert not await covers(registry, "web:a")
-    assert not any(hooks.Modes(tmp_path / "modes.json").squads.values())
+    assert not any(modes_at(tmp_path).squads.values())
     await command(registry, "auto-mode", "on", "web:z")
     assert await covers(registry, "web:a")
 
 
 def test_a_modes_file_from_before_squads_still_loads(tmp_path: Path) -> None:
-    path = tmp_path / "modes.json"
-    path.write_text('{"global": false, "sessions": {"web:a": true}}')
-    modes = hooks.Modes(path)
-    assert modes.on("web:a") and not modes.on("web:b")
+    (tmp_path / "modes.json").write_text('{"global": false, "sessions": {}}')
+    modes = modes_at(tmp_path)
+    assert not modes.global_on and modes.squads_on and modes.squads == {}
     assert modes.on("web:b", SquadSeat("k", "site", "web:lead"))
 
 
@@ -729,3 +763,149 @@ async def test_a_lookup_that_fails_asks_the_owner(tmp_path: Path) -> None:
     decided = await run_pre_tool(registry.pre_tool(), CALL, context, turn, 1, log)
     assert decided is not None and decided[1].verdict is Verdict.ASK
     assert provider.calls == []
+
+
+async def made(registry: HookRegistry, new: str, maker: str) -> None:
+    ((_, told),) = registry.session_made()
+    await told(new, maker)
+
+
+async def test_an_old_pin_is_copied_into_its_chat_once_and_then_owned_by_it(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "sessions"
+    session_dir("web:a", root).mkdir(parents=True)
+    old_modes(tmp_path, {"web:a": True})
+    wire(tmp_path, [])
+    assert SessionFiles(root).auto("web:a") is True
+    assert modes_at(tmp_path).on("web:a")
+    registry, _ = wire(tmp_path, [])
+    reply = await command(registry, "auto-mode-this-session", "clear", "web:a")
+    assert reply == "auto mode is manual here (following global)"
+    # A boot after the clear does not bring the old pin back.
+    wire(tmp_path, [])
+    assert modes_at(tmp_path).pin("web:a") is None
+    assert not modes_at(tmp_path).on("web:a")
+
+
+async def test_a_pin_whose_chat_folder_is_gone_is_not_given_to_a_new_chat(
+    tmp_path: Path,
+) -> None:
+    old_modes(tmp_path, {"web:gone": True})
+    wire(tmp_path, [])
+    session_dir("web:gone", tmp_path / "sessions").mkdir(parents=True)  # a new chat
+    assert modes_at(tmp_path).pin("web:gone") is None
+
+
+async def test_a_pin_that_cannot_be_copied_is_off_until_a_later_boot(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "sessions"
+    root.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    session_dir("web:a", root).symlink_to(tmp_path / "elsewhere")
+    old_modes(tmp_path, {"web:a": True})
+    files = SessionFiles(root)
+    registry, _ = wire(tmp_path, [], files=files)
+    assert modes_at(tmp_path, files).pin("web:a") is False
+    ((_, keeps),) = registry.keeps_cards()
+    assert await keeps("web:a")  # off, so the owner keeps the cards
+    problem = files.take_problem("web:a")
+    assert problem is not None and "could not be saved" in problem
+    assert files.take_problem("web:a") is None  # told once
+    # Fixed by hand: the next boot copies the pin.
+    session_dir("web:a", root).unlink()
+    session_dir("web:a", root).mkdir()
+    wire(tmp_path, [])
+    assert modes_at(tmp_path).pin("web:a") is True
+
+
+async def test_the_override_names_the_chats_it_could_not_clear(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "sessions"
+    root.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    session_dir("web:b", root).symlink_to(tmp_path / "elsewhere")
+    old_modes(tmp_path, {"web:b": True})
+    registry, _ = wire(tmp_path, [])
+    await command(registry, "auto-mode-this-session", "off", "web:a")
+    reply = await command(registry, "auto-mode", "off override", "web:z")
+    assert reply == (
+        "auto mode is now manual globally\n"
+        "cleared session overrides: web:a\n"
+        "could not be cleared, so these keep their own setting: web:b"
+    )
+    assert modes_at(tmp_path).pin("web:a") is None
+
+
+async def test_a_chat_made_by_a_pinned_maker_gets_the_makers_pin(
+    tmp_path: Path,
+) -> None:
+    registry, _ = wire(tmp_path, [])
+    await command(registry, "auto-mode-this-session", "on", "web:maker")
+    await made(registry, "web:new", "web:maker")
+    assert modes_at(tmp_path).pin("web:new") is True
+
+
+async def test_a_chat_made_by_an_unpinned_maker_follows_the_global_switch(
+    tmp_path: Path,
+) -> None:
+    registry, _ = wire(tmp_path, [])
+    await command(registry, "auto-mode", "on", "web:z")
+    await made(registry, "web:new", "web:maker")
+    assert modes_at(tmp_path).pin("web:new") is None
+    await command(registry, "auto-mode", "off", "web:z")
+    assert not modes_at(tmp_path).on("web:new")
+
+
+async def test_a_chat_made_by_a_squad_member_gets_the_squads_current_setting(
+    tmp_path: Path,
+) -> None:
+    site = Site()
+    registry, _ = wire(tmp_path, [], squads=site.facts)
+    await command(registry, "auto-mode", "on", "web:z")
+    await command(registry, "auto-mode-this-session", "off", "web:lead")
+    await made(registry, "web:new", "web:a")  # outside the squad
+    assert modes_at(tmp_path).pin("web:new") is False
+    assert not modes_at(tmp_path).on("web:new")
+
+
+async def test_a_chat_made_whose_setting_cannot_be_written_is_off_until_a_later_boot(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "sessions"
+    root.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    session_dir("web:new", root).symlink_to(tmp_path / "elsewhere")
+    files = SessionFiles(root)
+    registry, _ = wire(tmp_path, [], files=files)
+    await command(registry, "auto-mode-this-session", "on", "web:maker")
+    await made(registry, "web:new", "web:maker")
+    assert modes_at(tmp_path, files).pin("web:new") is False
+    session_dir("web:new", root).unlink()
+    session_dir("web:new", root).mkdir()
+    wire(tmp_path, [])
+    assert modes_at(tmp_path).pin("web:new") is True
+
+
+async def test_the_mode_commands_are_the_owners_alone(
+    tmp_path: Path, engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, _ = wire(tmp_path, [])
+    commands, *_ = make_commands(FakeProvider([]), store, make_session_factory(engine))
+    for package, name, handler in registry.commands():
+        commands.register_package(package, name, handler)
+
+    def says(sender: str, text: str) -> Message:
+        return Message(channel="web", sender=sender, thread_key="web:a", text=text)
+
+    for sender in ("peer", "system"):
+        reply = await commands.run(says(sender, "/auto-mode on override"))
+        assert reply == "error: only the owner can /auto-mode."
+        reply = await commands.run(says(sender, "/auto-mode-this-session on"))
+        assert reply == "error: only the owner can /auto-mode-this-session."
+    assert not (tmp_path / "modes.json").exists()
+    assert SessionFiles(tmp_path / "sessions").auto("web:a") is None
+    reply = await commands.run(says("owner", "/auto-mode on"))
+    assert reply == "auto mode is now auto globally"

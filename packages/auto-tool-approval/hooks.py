@@ -37,10 +37,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+from chief.adapters.base import OWNER
 from chief.classifiers import ClassifierError
 from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.hooks import HookContext, PackageHookRegistrar, Ruling, Verdict
-from chief.hooks.context import SquadSeat
+from chief.hooks.context import SessionFacts, SquadSeat
 from chief.hooks.pretool import Turn
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.provider.images import MAIL_ID_KEY
@@ -79,26 +80,44 @@ JUDGE_FAILED = "the risk check could not run"
 
 
 class Modes:
-    """The auto-mode defaults and the per-thread and per-squad pins, as JSON."""
+    """The global switch, the squads' settings, and each chat's own setting.
 
-    def __init__(self, path: Path) -> None:
+    A chat's own setting lives in its Settings.yaml (``auto``), where the owner
+    can see it. ``sessions`` is what the release before kept in this file: each
+    old pin is copied into its chat once (``copy_pins``), and ``moved`` lists the
+    chats already copied, which read from their files alone from then on.
+    """
+
+    def __init__(self, path: Path, chats: SessionFacts) -> None:
         """Load the modes file, or start with auto mode off everywhere.
 
         Args:
             path: The JSON file the modes persist to.
+            chats: Each chat's own setting, read and written through core.
         """
         self._path = path
+        self._chats = chats
         data = json.loads(path.read_text()) if path.exists() else {}
         self.global_on: bool = bool(data.get("global", False))
         self.sessions: dict[str, bool] = {
             str(k): bool(v) for k, v in data.get("sessions", {}).items()
         }
+        self.moved: set[str] = {str(k) for k in data.get("moved", [])}
         self.squads_on: bool = bool(data.get("squads_on", True))
         # By SquadSeat.key; None is a squad seen before that follows squads_on.
         self.squads: dict[str, bool | None] = {
             str(k): None if v is None else bool(v)
             for k, v in data.get("squads", {}).items()
         }
+
+    def pin(self, thread_key: str) -> bool | None:
+        """Return a chat's own setting, or None when it follows the global switch.
+
+        An old pin not copied yet reads as off: a chat is never auto by accident.
+        """
+        if thread_key in self.sessions and thread_key not in self.moved:
+            return False
+        return self._chats.auto(thread_key)
 
     def on(self, thread_key: str, seat: SquadSeat | None = None) -> bool:
         """Report whether auto mode applies to a thread.
@@ -108,9 +127,52 @@ class Modes:
             seat: Its squad, whose setting then stands in for its own.
         """
         if seat is None:
-            return self.sessions.get(thread_key, self.global_on)
+            pinned = self.pin(thread_key)
+            return self.global_on if pinned is None else pinned
         chosen = self.squads.get(seat.key)
         return self.squads_on if chosen is None else chosen
+
+    def set_chat(self, thread_key: str, value: bool | None) -> None:
+        """Store a chat's own setting (None clears it) and mark the chat as moved.
+
+        Args:
+            thread_key: The chat.
+            value: True or False, or None to follow the global switch again.
+
+        Raises:
+            OSError: The chat's file could not be written; nothing changes.
+        """
+        self._chats.set_auto(thread_key, value)
+        self.moved.add(thread_key)
+        self.save()
+
+    def pend(self, thread_key: str, value: bool) -> None:
+        """Keep a chat's setting for a later boot, since its file cannot take it now.
+
+        Until then the chat is off, as an old pin not yet copied is.
+        """
+        self.moved.discard(thread_key)
+        self.sessions[thread_key] = value
+        self.save()
+
+    def copy_pins(self) -> None:
+        """Give each old pin to its chat's file, once.
+
+        A chat whose folder is gone takes no pin, so a new chat with that key
+        starts clean. A chat whose file cannot be written stays pending, and the
+        owner is told by the chat's file problems.
+        """
+        pending = sorted(self.sessions.keys() - self.moved)
+        for thread_key in pending:
+            try:
+                if self._chats.exists(thread_key):
+                    if self._chats.auto(thread_key) is None:
+                        self._chats.set_auto(thread_key, self.sessions[thread_key])
+            except OSError:
+                continue
+            self.moved.add(thread_key)
+        if pending:
+            self.save()
 
     def adopt(self, seat: SquadSeat) -> None:
         """Start a squad not seen before on the setting of the chat it came from.
@@ -123,7 +185,7 @@ class Modes:
         """
         if seat.key in self.squads:
             return
-        self.squads[seat.key] = self.sessions.get(seat.origin or seat.leader)
+        self.squads[seat.key] = self.pin(seat.origin or seat.leader)
         self.save()
 
     def save(self) -> None:
@@ -132,6 +194,7 @@ class Modes:
         data = {
             "global": self.global_on,
             "sessions": self.sessions,
+            "moved": sorted(self.moved),
             "squads_on": self.squads_on,
             "squads": self.squads,
         }
@@ -278,7 +341,8 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         context: The package's hook context.
         hooks: Registrar the hook and commands are registered on.
     """
-    modes = Modes(context.data_dir / "modes.json")
+    modes = Modes(context.data_dir / "modes.json", context.sessions)
+    modes.copy_pins()
     model = context.models.get("approval")
     records = DecisionRecords(context.data_dir / Path(DECISIONS_DIR).name)
 
@@ -302,7 +366,23 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     @hooks.keeps_cards
     async def pinned_off(thread_key: str) -> bool:
-        return modes.sessions.get(thread_key) is False
+        return modes.pin(thread_key) is False
+
+    @hooks.session_made
+    async def copy_choice(new_thread: str, maker_thread: str) -> None:
+        # A new chat copies what its maker's setting gives now: a squad's current
+        # setting, else the maker's own pin. With neither, it follows the global.
+        seat = await seat_of(maker_thread)
+        if seat is None:
+            choice = modes.pin(maker_thread)
+        else:
+            choice = modes.on(maker_thread, seat)
+        if choice is None:
+            return
+        try:
+            modes.set_chat(new_thread, choice)
+        except OSError:
+            modes.pend(new_thread, choice)
 
     @hooks.pre_tool
     async def judge(
@@ -333,16 +413,40 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     @hooks.command("auto-mode")
     async def auto_mode(args: str, message: Any) -> str:
+        if message.sender != OWNER:
+            return "error: only the owner can /auto-mode."
         return global_command(modes, args)
 
     @hooks.command("auto-mode-this-session")
     async def auto_mode_session(args: str, message: Any) -> str:
+        if message.sender != OWNER:
+            return "error: only the owner can /auto-mode-this-session."
         seat = await seat_of(message.thread_key)
         return session_command(modes, message.thread_key, args, seat)
 
 
 def _pins(modes: Modes, on: bool) -> list[str]:
-    return sorted(k for k, v in modes.sessions.items() if v is on)
+    return sorted(t for t in modes.sessions.keys() | modes.moved if modes.pin(t) is on)
+
+
+def _clear_chats(modes: Modes) -> tuple[list[str], list[str]]:
+    """Clear every chat's own setting.
+
+    Returns:
+        The chats that had one, and the chats whose file could not be cleared.
+    """
+    cleared: list[str] = []
+    kept: list[str] = []
+    for thread_key in sorted(modes.sessions.keys() | modes.moved):
+        had = modes.pin(thread_key) is not None
+        try:
+            modes.set_chat(thread_key, None)
+        except OSError:
+            kept.append(thread_key)
+        else:
+            if had:
+                cleared.append(thread_key)
+    return cleared, kept
 
 
 def global_command(modes: Modes, args: str) -> str:
@@ -364,12 +468,16 @@ def global_command(modes: Modes, args: str) -> str:
         if modes.global_on or words[1:]:
             modes.squads_on = modes.global_on
         if words[1:]:
-            wiped = sorted(modes.sessions)
-            modes.sessions.clear()
+            cleared, kept = _clear_chats(modes)
             modes.squads = dict.fromkeys(modes.squads)
             modes.save()
-            if wiped:
-                lines.append("cleared session overrides: " + ", ".join(wiped))
+            if cleared:
+                lines.append("cleared session overrides: " + ", ".join(cleared))
+            if kept:
+                lines.append(
+                    "could not be cleared, so these keep their own setting: "
+                    + ", ".join(kept)
+                )
             return "\n".join(lines)
         modes.save()
     else:
@@ -411,17 +519,16 @@ def session_command(
     if word and seat is not None:
         modes.squads[seat.key] = None if word == "clear" else word == "on"
         modes.save()
-    elif word == "clear":
-        modes.sessions.pop(thread_key, None)
-        modes.save()
     elif word:
-        modes.sessions[thread_key] = word == "on"
-        modes.save()
+        try:
+            modes.set_chat(thread_key, None if word == "clear" else word == "on")
+        except OSError as error:
+            return f"error: auto mode could not be saved here: {error}"
     if seat is not None:
         chosen = modes.squads.get(seat.key) is not None
         source = "the squad's own setting" if chosen else "squad default"
         label = _label(modes.on(thread_key, seat))
         return f"auto mode is {label} for squad {seat.name} ({source})"
-    pinned = thread_key in modes.sessions
+    pinned = modes.pin(thread_key) is not None
     source = "pinned for this session" if pinned else "following global"
     return f"auto mode is {_label(modes.on(thread_key))} here ({source})"

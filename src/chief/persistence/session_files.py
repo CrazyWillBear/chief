@@ -13,7 +13,9 @@ level), ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
 created, so a hand edit applies after a restart), ``pinned`` (``true`` keeps
 the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
 (gate rules for this chat only: ``allow`` clears a call here without a card,
-``ask`` cards it here even when the lists approve it). The thread key is
+``ask`` cards it here even when the lists approve it) and ``auto`` (the
+chat's own auto-mode setting, true or false; absent means it follows the global
+switch). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A bad file never breaks a thread: it is
@@ -45,7 +47,7 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 # A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
 SETTINGS_MAX_CHARS = 8000
 # _invalid says what each may hold; _load ignores any other value.
-KNOWN_KEYS = frozenset({"model", "effort", "mcp", "pinned", "allow", "ask"})
+KNOWN_KEYS = frozenset({"model", "effort", "mcp", "pinned", "allow", "ask", "auto"})
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
@@ -152,6 +154,33 @@ class SessionFiles:
     def pinned(self, thread_key: str) -> bool:
         """Tell whether the thread is pinned in the web sidebar."""
         return self._settings(thread_key).get("pinned") is True
+
+    def auto(self, thread_key: str) -> bool | None:
+        """Return the chat's auto-mode setting, or None to follow the global one."""
+        value = self._settings(thread_key).get("auto")
+        return value if isinstance(value, bool) else None
+
+    def set_auto(self, thread_key: str, value: bool | None) -> None:
+        """Set the chat's auto-mode setting (None clears it) and persist it.
+
+        Args:
+            thread_key: The chat.
+            value: True or False, or None to follow the global switch again.
+
+        Raises:
+            OSError: The write failed; the owner is told once as well.
+        """
+        try:
+            self._store(thread_key, "auto", value)
+        except OSError as error:
+            self._add_problem(
+                thread_key, f"auto mode could not be saved for this chat: {error}"
+            )
+            raise
+
+    def exists(self, thread_key: str) -> bool:
+        """Tell whether the chat has its folder yet."""
+        return session_dir(thread_key, self._root).exists()
 
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]
@@ -467,8 +496,8 @@ def _invalid(key: str, value: object) -> str | None:
     """Say why a known key's value is unusable, or None when it is fine."""
     if key == "mcp":
         return None if _valid_mcp(value) else _MCP_REASON
-    if key == "pinned":
-        return None if isinstance(value, bool) else "'pinned' must be true or false"
+    if key in ("pinned", "auto"):
+        return None if isinstance(value, bool) else f"{key!r} must be true or false"
     if key in ("allow", "ask"):
         valid = isinstance(value, list) and all(
             isinstance(rule, str) and rule for rule in value

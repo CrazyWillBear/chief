@@ -65,9 +65,9 @@ from chief.gate_surface import (
     owner_notifier,
 )
 from chief.home import chief_home
-from chief.hooks.context import SquadFacts, SquadSeat
+from chief.hooks.context import SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
-from chief.hooks.pretool import tool_decider
+from chief.hooks.pretool import made_session, tool_decider
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
@@ -140,6 +140,7 @@ async def _build_agent_core(
         rows = await store.read_mail(thread_key, LEAD, limit)
         return [mail_message(row) for row in rows]
 
+    files = SessionFiles()
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -147,6 +148,9 @@ async def _build_agent_core(
         gate.audit,
         default_model=lambda: manager.default_model,
         squads=SquadFacts(seat, instructions),
+        sessions=SessionFacts(
+            auto=files.auto, set_auto=files.set_auto, exists=files.exists
+        ),
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -172,8 +176,6 @@ async def _build_agent_core(
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
-
-    files = SessionFiles()
 
     def tools_factory(
         thread_key: str, channel: str, subagent: str | None = None
@@ -365,6 +367,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     register_native_tools(
         core.registry,
         manager=core.manager,
+        on_made=made_session(core.hooks, config.hooks_timeout_seconds, logger),
         monitor_service=core.monitors,
         cron_service=core.cron,
         restart_request=core.restart.request,

@@ -30,6 +30,7 @@ from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
 from chief.home import code_dir
+from chief.hooks.pretool import SessionMadeHook
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
@@ -132,6 +133,7 @@ def register_native_tools(
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
     network: NetworkRules | None = None,
+    on_made: SessionMadeHook | None = None,
 ) -> None:
     """Register the always-on native tool set onto a registry at boot.
 
@@ -167,6 +169,7 @@ def register_native_tools(
             ``session list``.
         network: Which ``shell`` calls to hold for a network grant; None holds
             none.
+        on_made: Told which chat made each new one, for the packages' hooks.
     """
     register_session_tools(
         registry,
@@ -175,6 +178,7 @@ def register_native_tools(
         primary=primary,
         model_aliases=model_aliases,
         ask=ask,
+        on_made=on_made,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
 

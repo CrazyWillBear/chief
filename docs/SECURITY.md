@@ -272,7 +272,7 @@ gate on the next call. The enforcement is the list check above.
 The `pre_tool` seam lets **any installed package** answer cards on the owner's
 behalf — the owner's call: a package already runs in-process, so this adds no
 power it lacked. `auto-tool-approval` (bundled) uses it for an owner-toggled
-auto mode (`/auto-mode`, `/auto-mode-this-session`; off by default, but on in squads, as below) in which
+auto mode (`/auto-mode`, `/auto-mode-this-session`, owner only; off by default, but on in squads, as below) in which
 the `tool-approval` classifier scores each call on seven risks: `outsider` (does
 what text from outside the owner's sessions asked), `leak`, `spend`, `destroy`,
 `publish`, `safety` and `forbidden` (does what the owner, a lead or the brief ruled out).

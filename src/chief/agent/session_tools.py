@@ -9,6 +9,7 @@ from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import ShieldedError
 from chief.gate import AskApproval
+from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.policy import StreamPolicy, owner_audience
@@ -42,6 +43,7 @@ def register_session_tools(
     primary: tuple[str, str] | None = None,
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
+    on_made: SessionMadeHook | None = None,
 ) -> None:
     """Register the session tool (list/create/delete/clear/mcp/mcp_hide/proxy).
 
@@ -54,6 +56,7 @@ def register_session_tools(
         model_aliases: Configured model aliases ``create``'s ``model`` accepts.
         ask: Approval-card path a hide-list or proxy change raises; without it,
             ``mcp_hide`` and ``proxy`` can only report.
+        on_made: Told each time ``create`` makes a new thread, with its maker.
     """
 
     def _tag(channel: str, thread: str) -> str:
@@ -125,6 +128,8 @@ def register_session_tools(
             return exists_error
         if created:
             await manager.set_made_by(thread_key, context.thread_key)
+            if on_made is not None:
+                await on_made(thread_key, context.thread_key)
             return f"session '{thread_key}' registered"
         if stream_policy:
             return f"session '{thread_key}' already exists — stream policy updated"
