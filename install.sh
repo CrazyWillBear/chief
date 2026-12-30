@@ -181,7 +181,7 @@ first_login() {
   echo "  there by itself. Close the window, but don't log out in it."
   echo "  After a restart the window opens when you log in, and only step 2 is left."
   echo "  More: docs/OPERATIONS.md, \"Chief's desktop, on a Mac\""
-  echo "  https://github.com/Wilcus-Industries/chief/blob/main/docs/OPERATIONS.md"
+  echo "  https://github.com/CrazyWillBear/chief/blob/main/docs/OPERATIONS.md"
   # Loading them opens the window. They load at every login of yours from now on.
   local domain job
   domain="gui/$(id -u)"
