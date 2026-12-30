@@ -237,3 +237,4 @@ def test_the_model_hears_of_a_closed_desktop_only(
         assert desktop_note() == ""
     monkeypatch.setenv(JOB_ENV, BOOT)
     assert "can't use a browser or iMessage" in desktop_note()
+    assert "Texts to anyone else fail" in desktop_note()

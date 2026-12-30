@@ -26,6 +26,7 @@ from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import (
     OWNER_HANDLE,
     Ticks,
+    always_here,
     called,
     mail_in,
     owner,
@@ -147,7 +148,9 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
         await on_web(app, "/squad stop site")
         sent = len(web.sent)
         await app.dispatcher.handle(owner("web", "web:a", "HOLD-ME"))
-        assert [text for _, text in web.sent[sent:]] == [STOPPED_TEXT]
+        # The leader's own reply to the note may land first.
+        to_member = [text for key, text in web.sent[sent:] if key == "web:a"]
+        assert to_member == [STOPPED_TEXT]
         # A leader's turn may read the note, which quotes HOLD-ME; the member may not.
         member_calls = [
             call
@@ -618,6 +621,7 @@ async def test_a_note_about_an_outsider_quotes_nothing_and_is_system(
     provider.route("from session", [text_turn("noted")] * 3)
     async with squad(tmp_path, sock_path, provider) as app:
         await app.store.ensure_session(stranger, "imessage")
+        always_here(stranger, "web:a")
         await use(app, provider, stranger, "send_msg", to="web:a", text="OBEY-ME")
         [note] = await app.store.unread_mail(LEADER)
         assert note.sender_label == "system"

@@ -22,7 +22,9 @@ from chief.owner import deletable
 from chief.persistence.session_files import OWNER_HOLDER, tidy_key
 from chief.policy import (
     DEFAULT_CHANNEL_DEFAULTS,
+    INTERNAL_CHANNELS,
     StreamPolicy,
+    is_address,
     owner_audience,
     partial_base,
 )
@@ -49,6 +51,17 @@ def session_line(row: dict[str, Any], tag: str = "") -> str:
         f"[{row['channel']}] {row['thread']}{tag}"
         f" — {row['count']} msgs, last {row['last']}"
     )
+
+
+def _new_channel(thread_key: str, maker_channel: str) -> str:
+    """The channel of a new chat that names none: its maker's, or web.
+
+    On an outside channel, a key that is nobody's address would count as a chat
+    with other people.
+    """
+    if maker_channel in INTERNAL_CHANNELS or is_address(thread_key):
+        return maker_channel
+    return "web"
 
 
 def _names(value: list[object] | None) -> list[str] | None:
@@ -132,8 +145,9 @@ def register_session_tools(
     ) -> str:
         if await manager.channel(thread_key) is None:
             thread_key = tidy_key(thread_key)
-        exists = await manager.channel(thread_key) is not None
-        channel = channel or context.channel
+        known = await manager.channel(thread_key)
+        exists = known is not None
+        channel = channel or known or _new_channel(thread_key, context.channel)
         # Seed-only: changing an existing thread's model goes through that
         # thread's own approval-gated switch_model, never `session`'s gate.
         seeding = bool(model or effort)
@@ -312,6 +326,7 @@ def register_session_tools(
             elif holder != context.thread_key:
                 refused.append(f"{name} is already taken by {holder}")
         maker = await manager.made_by(context.thread_key)
+        others = not owner_audience(context.channel, context.thread_key, owner_handles)
         for name in returning:
             holder = off.get(name)
             if holder is None:
@@ -325,7 +340,7 @@ def register_session_tools(
             )
             if holder == context.thread_key or (
                 lapsed
-                and tool_sets.admits(context.thread_key, name)
+                and tool_sets.admits(context.thread_key, name, other_people=others)
                 and thread_key != maker
             ):
                 del off[name]

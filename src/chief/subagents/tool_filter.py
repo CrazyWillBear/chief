@@ -13,7 +13,7 @@ filter runs, so tools registered late (MCP) are classified too; they carry no
 from collections.abc import Callable, Mapping, Sequence
 
 from chief.config import ToolProfile
-from chief.config.coerce_profiles import READONLY, list_problem
+from chief.config.coerce import READONLY, list_problem
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import FilteredDispatcher, ToolContext, ToolDispatcher
 from chief.tools.registry import matches
@@ -35,6 +35,7 @@ SUBAGENT_NEVER = frozenset(
         "squad_task",
         "finish",
         "text_owner",
+        "reply",
     }
 )
 
@@ -46,7 +47,8 @@ class FilteredTools(FilteredDispatcher):
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
     ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
-    a squad belongs to its sessions, and only a session's own turn texts the owner.
+    a squad belongs to its sessions, and only a session's own turn texts the owner
+    or replies in its chat.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"
@@ -93,6 +95,7 @@ def resolve_tool_filter(
     allow: Sequence[str],
     deny: Sequence[str],
     profiles: Mapping[str, ToolProfile],
+    servers: Mapping[str, str] | None = None,
 ) -> ToolFilter:
     """Build the predicate for one layer: a profile plus allow and deny lists.
 
@@ -101,6 +104,7 @@ def resolve_tool_filter(
         allow: Allow globs; empty admits every tool.
         deny: Deny globs.
         profiles: The configured ``tool_profiles`` (already validated).
+        servers: Each MCP tool's server name (live), for ``server:`` entries.
 
     Returns:
         Whether a tool spec is admitted.
@@ -122,18 +126,27 @@ def resolve_tool_filter(
         if readonly:
             in_profile = spec.read_only
         else:
-            in_profile = not named.allow or matches(spec.name, named.allow)
+            in_profile = not named.allow or matches(spec.name, named.allow, servers)
         return (
             in_profile
-            and (not allow or matches(spec.name, allow))
-            and not matches(spec.name, denied)
+            and (not allow or matches(spec.name, allow, servers))
+            and not matches(spec.name, denied, servers)
         )
 
     return admits
 
 
 #: Native tools that know a subagent's call from its parent's.
-_WANT_RUN = frozenset({"send_msg", "shell", "approval_result"})
+_WANT_RUN = frozenset(
+    {
+        "send_msg",
+        "shell",
+        "approval_result",
+        "read_file",
+        "write_file",
+        "edit_file",
+    }
+)
 
 
 class SubagentScope:
@@ -142,7 +155,8 @@ class SubagentScope:
     The gate uses the run's context (parent + run id) for cards and audit; only
     ``send_msg``, ``shell`` (which gives subagents a shell apart from their
     parent's, in the parent's worktree), ``approval_result`` (a subagent reads its
-    parent's card outcomes) and MCP tools (an opted-in server must see the parent's
+    parent's card outcomes), the file tools (held to the folder of a parent chat
+    with other people) and MCP tools (an opted-in server must see the parent's
     session) receive it. Other native tools run context-free: a
     subagent must not switch its parent's model, or schedule as it. Only a network
     grant crosses to them, as the directory alone.

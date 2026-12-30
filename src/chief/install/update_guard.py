@@ -24,8 +24,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TextIO
 
-from chief.config_history import write_private
 from chief.install import checkout
+from chief.private_file import write_private
 from chief.restart.notice import take_restart_notice, write_restart_notice
 
 logger = logging.getLogger(__name__)

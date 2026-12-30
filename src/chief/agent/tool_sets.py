@@ -1,56 +1,237 @@
 """Which tools a session is offered, from its Settings.yaml ``tools`` block.
 
-A chat with no ``tools`` block is offered every tool. ``off`` takes named tools
-away, each marked with the session that took it. ``set`` and ``on`` narrow the
-offer to the reporting tools plus the ``on`` names; a profile name in ``set``
-is not read yet. A bad block offers only the reporting tools. The block is read
-live, so an edit applies to the next model call.
+``set`` names a tool list, or several (a built-in one, or ``tool_profiles``), which
+add up: a tool is offered if any of them admits it, and a list's ``deny`` counts only
+inside that list. An entry is a tool name, a glob, or ``server:<name>`` for one MCP
+server's tools. ``on`` adds extra names on top of the lists, and ``off`` takes names
+away whatever the lists say, each marked with the session that took it. A chat that
+names no list takes ``full``, or ``texting`` if it has other people (anyone but the
+owner) in it. A list that is unknown, or has no ``allow``, is skipped and the owner
+told once. The owner's own chat always keeps the reporting tools. With no list left it
+is offered those and its ``on`` tools, with a bad block those alone; a chat with other
+people is then offered nothing. Only the owner picks a chat's lists, so they may offer
+it anything; ``steer_words`` says what the panel warns about. The block is read live,
+so an edit applies to the next model call.
 """
 
+from collections.abc import Mapping
+
 from chief.agent.reply_reminder import GROUP_CHAT
+from chief.config.schema import FULL, TEXTING, ToolProfile
+from chief.gate_rules import EXA_SERVER
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
+from chief.recipients import REPLY
+from chief.skills import LOAD_SKILL
+from chief.tools.registry import matches
 
 # The squad tools' names. They live here, not in squads, because agent cannot
 # import squads; squads imports them from here.
 FINISH = "finish"
 SQUAD_TASK = "squad_task"
+SEND_MSG = "send_msg"
 
-# Tools a session always keeps: reporting back, and talking to the owner or a
-# peer. Taking one away would leave a session unable to report.
-REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, "send_msg"})
+# Tools an owner's session always keeps: reporting back, and talking to the owner or
+# a peer. Taking one away would leave a session unable to report.
+REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
+
+_EXA = f"server:{EXA_SERVER}"
+# Every tool but these lets the people in a chat steer the owner's machine, chats or
+# squads, so the panel warns about it: another MCP tool or one added later too.
+_NOT_STEERABLE = (REPLY, SEND_MSG, _EXA)
+# A chat's ``tools`` block, None when it has none.
+_Block = Mapping[str, object] | None
+# What the panel warns with, for the tools with words of their own.
+_STEERS = {
+    "shell": "terminal commands, which reach past this chat",
+    "write_file": "writing files in its own folder",
+    "edit_file": "writing files in its own folder",
+    "read_file": "reading files in its own folder",
+    "session": "managing your chats",
+    "squad": "running squads",
+    FINISH: "squad reports",
+    SQUAD_TASK: "squad reports",
+    GROUP_CHAT: "group chats",
+    LOAD_SKILL: "reading your skills",
+}
+STEERS_OTHER = "running actions on this machine or in your chats"
+
+_BASIC = (
+    _EXA,
+    LOAD_SKILL,
+    "text_owner",
+    "withdraw_approval",
+    *sorted(REPORTING_TOOLS),
+)
+_FILE_OPS = ("read_file", "write_file", "edit_file")
+# The built-in lists. config's tool_profiles may redefine any but full
+# (config/coerce.py).
+BUILT_IN_LISTS = {
+    TEXTING: ToolProfile(allow=(REPLY, _EXA, SEND_MSG)),
+    "basic": ToolProfile(allow=_BASIC),
+    "file-ops": ToolProfile(allow=_FILE_OPS),
+    "developer": ToolProfile(allow=(*_BASIC, *_FILE_OPS, "shell", "spawn_agent")),
+    FULL: ToolProfile(allow=("*",)),
+}
+
+
+def always_offered(name: str, *, other_people: bool) -> bool:
+    """Tell whether a session keeps a tool whatever its ``tools`` block says.
+
+    Args:
+        name: The tool's name.
+        other_people: Whether the session's chat reaches anyone but the owner.
+    """
+    return name in REPORTING_TOOLS and not other_people
+
+
+def steer_words(tool: str, servers: Mapping[str, str] | None = None) -> str | None:
+    """Say what a tool lets a chat's people steer, None for one that is safe.
+
+    Args:
+        tool: The tool's name, or a list's ``server:<name>`` entry.
+        servers: Each MCP tool's server name.
+    """
+    if matches(tool, _NOT_STEERABLE, servers):
+        return None
+    return _STEERS.get(tool, STEERS_OTHER)
 
 
 class ToolSets:
     """Answers which tools a session is offered now; see the module docstring."""
 
-    def __init__(self, files: SessionFiles) -> None:
+    def __init__(
+        self,
+        files: SessionFiles,
+        profiles: Mapping[str, ToolProfile] | None = None,
+        servers: Mapping[str, str] | None = None,
+        package_lists: Mapping[str, ToolProfile] | None = None,
+    ) -> None:
         """Create the answerer over a chat's settings.
 
         Args:
             files: The per-chat settings store the ``tools`` block lives in.
+            profiles: The configured ``tool_profiles``; the built-in lists are
+                kept under names they do not redefine.
+            servers: Each MCP tool's server name (live), for ``server:`` entries.
+            package_lists: The lists packages registered; one named like a
+                built-in or configured list is not used.
         """
         self._files = files
+        self._servers = {} if servers is None else servers
+        self._lists = {
+            **(package_lists or {}),
+            **BUILT_IN_LISTS,
+            **(profiles or {}),
+        }
+        # The (session, list) pairs the owner has been told are skipped.
+        self._told: set[tuple[str, str]] = set()
 
-    def admits(self, thread_key: str, name: str) -> bool:
+    def admits(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Tell whether a session is offered a tool now.
 
         Args:
             thread_key: The session.
             name: The tool's name.
+            other_people: Whether the session's chat reaches anyone but the owner.
         """
-        if name in REPORTING_TOOLS:
+        if always_offered(name, other_people=other_people):
             return True
-        block = self._files.tools(thread_key)
-        if block is None:
-            return True
+        return self._listed(
+            thread_key, name, other_people=other_people
+        ) and name not in self.off(thread_key)
+
+    def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
+        """Whether a session's lists and ``on`` offer a tool, whatever is off."""
+        self._tell_skipped(thread_key, other_people=other_people)
+        return self._block_lists(
+            self._files.tools(thread_key), name, other_people=other_people
+        )
+
+    def _block_lists(self, block: _Block, name: str, *, other_people: bool) -> bool:
+        """Whether a ``tools`` block's lists and ``on`` offer a tool."""
         if block is LOCKED_TOOLS:
             return False
-        if name in self.off(thread_key):
+        profiles = self._usable(_set_names(block, other_people=other_people))
+        if other_people and not profiles:
             return False
-        if "set" not in block:
-            return True
-        on = block.get("on")
-        return isinstance(on, list) and name in on
+        return name in _on(block) or any(self._admits(p, name) for p in profiles)
+
+    def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
+        """Tell the owner once of each list a session names that can't be used."""
+        for name in self.skipped(thread_key, other_people=other_people):
+            if (thread_key, name) not in self._told:
+                self._told.add((thread_key, name))
+                self._files.add_problem(
+                    thread_key,
+                    f"{self._files.settings_path(thread_key)}: tool list {name!r} "
+                    "is not defined, or has no allow — skipped",
+                )
+
+    def offers_more(
+        self, block: _Block, target: str, tool_names: list[str], *, other_people: bool
+    ) -> bool:
+        """Tell whether a ``tools`` block offers a tool ``target``'s lists leave out.
+
+        A tool only switched off in ``target`` does not count.
+
+        Args:
+            block: The block a new chat would get, None for none.
+            target: The session to compare it with.
+            tool_names: Every registered tool's name.
+            other_people: Whether ``target``'s chat reaches anyone but the owner.
+        """
+        # Patterns and `on` names stand for tools no server registers now but may later.
+        patterns = [
+            pattern
+            for profile in self._lists.values()
+            for pattern in (*profile.allow, *profile.deny)
+        ]
+        taken = _off(block)
+        return any(
+            name not in taken
+            and self._block_lists(block, name, other_people=other_people)
+            and not always_offered(name, other_people=other_people)
+            and not self._listed(target, name, other_people=other_people)
+            for name in ("*", *tool_names, *patterns, *_on(block))
+        )
+
+    def steerable(self, names: list[str]) -> list[str]:
+        """Say in words what lists together would let a chat's people steer."""
+        words: list[str | None] = []
+        for profile in self._usable(names):
+            globbed = _has_glob(profile.allow)
+            tools = _STEERS if globbed else profile.allow
+            words += [
+                steer_words(tool) for tool in tools if self._admits(profile, tool)
+            ]
+            if globbed:
+                # A pattern also offers tools that are not registered yet.
+                words.append(STEERS_OTHER)
+        return list(dict.fromkeys(filter(None, words)))
+
+    def chosen(self, thread_key: str, *, other_people: bool) -> list[str]:
+        """Return the list names a session is offered from.
+
+        Args:
+            thread_key: The session.
+            other_people: Whether the session's chat reaches anyone but the owner;
+                with no list named, such a chat takes ``texting``, another ``full``.
+        """
+        return _set_names(self._files.tools(thread_key), other_people=other_people)
+
+    def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
+        """Return the lists a session names that are unknown or have no allow.
+
+        Args:
+            thread_key: The session.
+            other_people: As for ``chosen``.
+        """
+        names = self.chosen(thread_key, other_people=other_people)
+        return [name for name in names if not self._usable([name])]
+
+    def list_names(self) -> list[str]:
+        """Return the names of the lists a chat can be given, sorted."""
+        return sorted(name for name, profile in self._lists.items() if profile.allow)
 
     def off(self, thread_key: str) -> dict[str, str]:
         """Return the tools taken from a session, each with who took it.
@@ -58,11 +239,7 @@ class ToolSets:
         Args:
             thread_key: The session.
         """
-        block = self._files.tools(thread_key)
-        if block is None or block is LOCKED_TOOLS:
-            return {}
-        off = block.get("off")
-        return dict(off) if isinstance(off, dict) else {}
+        return _off(self._files.tools(thread_key))
 
     def set_off(self, thread_key: str, off: dict[str, str]) -> None:
         """Replace the tools taken from a session; {} gives every tool back.
@@ -75,3 +252,53 @@ class ToolSets:
             OSError: The session's ``tools`` block is bad, or the write failed.
         """
         self._files.set_tools_off(thread_key, off)
+
+    def set_list(self, thread_key: str, names: list[str]) -> None:
+        """Choose the lists a session is offered from.
+
+        [] leaves none, and drops the tools added on top of them.
+
+        Args:
+            thread_key: The session.
+            names: The list names; the owner's panel passes one.
+
+        Raises:
+            OSError: The session's ``tools`` block is bad, or the write failed.
+        """
+        self._files.set_tools_list(thread_key, names)
+
+    def _usable(self, names: list[str]) -> list[ToolProfile]:
+        """Return the named lists, less any that is unknown or has no allow."""
+        found = [self._lists.get(name) for name in names]
+        return [profile for profile in found if profile is not None and profile.allow]
+
+    def _admits(self, profile: ToolProfile, name: str) -> bool:
+        """Whether a list offers ``name``."""
+        return matches(name, profile.allow, self._servers) and not matches(
+            name, profile.deny, self._servers
+        )
+
+
+def _set_names(block: _Block, *, other_people: bool) -> list[str]:
+    """The list names a ``tools`` block picks, or the default one."""
+    if block is None or "set" not in block:
+        return [TEXTING if other_people else FULL]
+    value = block["set"]
+    return [str(name) for name in value] if isinstance(value, list) else [str(value)]
+
+
+def _on(block: _Block) -> list[str]:
+    """The tool names a ``tools`` block adds to its lists."""
+    on = (block or {}).get("on")
+    return list(on) if isinstance(on, list) else []
+
+
+def _off(block: _Block) -> dict[str, str]:
+    """The tools a ``tools`` block takes away, each with who took it."""
+    off = (block or {}).get("off")
+    return dict(off) if isinstance(off, dict) else {}
+
+
+def _has_glob(patterns: tuple[str, ...]) -> bool:
+    """Whether any pattern is more than one tool's name."""
+    return any(char in pattern for pattern in patterns for char in "*?[")

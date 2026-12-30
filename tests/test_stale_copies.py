@@ -12,8 +12,9 @@ from chief.config import Config
 from chief.daemon import App
 from chief.dispatch import Dispatcher
 from chief.entrypoint import tell_after_resumes
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
-from chief.stale_copies import report_stale_copies
+from chief.stale_copies import report_stale_copies, report_texting_chats
 from tests.fakes import CapturingAdapter, FakeProvider
 from tests.test_dispatch import make_manager
 
@@ -35,7 +36,9 @@ def _app(
     """A daemon-shaped app over the real session manager and dispatcher."""
     dispatcher = Dispatcher(manager or make_manager(FakeProvider([]), store))
     dispatcher.register(web)
-    return cast(App, SimpleNamespace(config=Config(), dispatcher=dispatcher))
+    return cast(
+        App, SimpleNamespace(config=Config(), dispatcher=dispatcher, store=store)
+    )
 
 
 def _kept(tmp_path: Path, text: str) -> list[tuple[str, Path]]:
@@ -245,3 +248,71 @@ async def test_nothing_kept_touches_nothing(
 
     assert web.sent == []
     assert not (tmp_path / "stale-copies.json").exists()
+
+
+async def _boot(app: App, data_dir: Path) -> None:
+    await tell_after_resumes(app, data_dir, [], [])
+
+
+async def test_a_named_imessage_chat_now_on_texting_is_told_of_once(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    for key in ("research", "taxes", "+15558888", "a@example.com", "chat1234567890"):
+        await store.ensure_session(key, "imessage")
+    await store.ensure_session("web:notes", "web")
+    SessionFiles().set_tools_list("taxes", ["full"])
+
+    await _boot(app, tmp_path)
+    await store.ensure_session("later", "imessage")
+    await _boot(_app(store, web), tmp_path)
+
+    [(thread, text)] = web.sent
+    assert thread == "web:main"
+    assert "`research`" in text and "`texting`" in text
+    for other in ("taxes", "+15558888", "a@example.com", "chat1234567890", "web:notes"):
+        assert other not in text
+    assert await store.channel("research") == "imessage"
+    assert SessionFiles().tools("research") is None
+
+
+async def test_no_notice_when_no_named_imessage_chat_is_on_texting(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    await store.ensure_session("+15558888", "imessage")
+    await store.ensure_session("web:notes", "web")
+    await _boot(_app(store, web), tmp_path)
+    assert web.sent == []
+    assert not (tmp_path / "stale-copies.json").exists()
+
+
+async def test_the_texting_notice_is_kept_beside_the_edited_copies(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    await store.ensure_session("research", "imessage")
+    for _ in range(2):
+        await tell_after_resumes(app, tmp_path, kept, [])
+    assert len(web.sent) == 2
+
+
+async def test_a_texting_notice_that_cannot_be_recorded_is_retried(
+    tmp_path: Path, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    await store.ensure_session("research", "imessage")
+
+    async def disk_full(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "append", disk_full)
+        await report_texting_chats(app, tmp_path)
+    assert web.sent == []
+    await report_texting_chats(app, tmp_path)
+    assert len(web.sent) == 1

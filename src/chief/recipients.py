@@ -7,6 +7,9 @@ agree on the recipients.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+# The tool that answers in the chat it is called from, so it names no recipient.
+REPLY = "reply"
+
 
 @dataclass(frozen=True)
 class Recipients:

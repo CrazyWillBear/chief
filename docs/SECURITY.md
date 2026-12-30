@@ -85,7 +85,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
 - **Only a squad's leader, or the session that made a chat that is not a squad member,
   can change its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
   and the reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every
-  session keeps (`group_chat` except with members talk off, below). Each change is audited (`session_tools`) and the chat is told once.
+  owner's session keeps (`group_chat` except with members talk off, below). Each change is audited (`session_tools`) and the chat is told once.
   A give-back of a tool whose taker has lost its hold needs the caller to be offered
   that tool itself, and never goes to the session that made the caller. A take does not
   reach chats the session had already made: each copied its maker's holds when made.
@@ -224,7 +224,8 @@ path the shell can write and then opens it must do the same, resolving with
    `squad` raises its own owner cards for the risky steps (SUBSYSTEMS.md, Squads),
    and neither `approved` nor `"*"` skips them.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
-   `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
+   `approved` (neither covers a tool in `gate.always_scope`, nor `send_msg` or `reply`
+   in a chat with other people), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and
    `server_login_complete`, which only hand the owner a login link or take back
    what the owner pasted (see "MCP OAuth" below), `withdraw_approval`, which
@@ -437,6 +438,12 @@ readable and on the floor: chief changing them is a floor card, and so is an age
 file-tool write to a `Settings.yaml`. They exist for convenience, not as a security
 boundary.
 
+Cards from a chat with other people offer only "Always here", never "Always
+everywhere". A broad approval (`"*"`, or a bare `send_msg` or `reply` in
+`gate.approved`) does not skip a send's card there. A `reply` skips it only on that
+chat's own "Always here", a `send_msg` only on a rule naming its recipients, and either
+when a `pre_tool` hook (auto mode's judge) allows it.
+
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
   an approved `git push` would carry `python3 x.py` onto the network with it.
@@ -619,6 +626,46 @@ A turn blocked on an asked card holds the session lock. So the answer must be co
 commands. On a channel with a serialized per-thread worker (iMessage), it must
 additionally happen at poll stage **before enqueuing the row**, or the answer
 queues behind the very turn it would unblock.
+
+## Chats with other people — tools (`tool_sets.py`, `settings_routes.py`)
+
+A chat whose audience is not the owner has no owner-only floor on its tools. What it is
+offered is the chat's `tools` block: `set` names one or more lists (`texting` unless the
+owner names another; CONFIG.md, "Tool lists"), `on` adds tools and `off` removes them.
+Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
+rule, so each call is carded.
+
+A list only offers tools, it approves nothing: the gate still judges every call, and
+`gate.never` refuses its calls whatever a list says. Lists add up, so a list's `deny`
+does not hold against another list, but `off` holds against all of them. `send_msg` has
+no path of its own here: the list decides it (`texting` has it), and the gate asks per
+recipient. A bad `tools` block, or no usable list, offers such a chat nothing.
+
+A list may give such a chat any tool, so the panel asks once before it saves a list or a
+tool that could let the other people steer it. That is every tool but `reply`,
+`send_msg` and the exa server's, other MCP tools and ones added later included: a
+`schedule` or `monitor` can wake another of the owner's chats. A few have words of their
+own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
+`load_skill`); the rest share one general warning, as does any list with a pattern
+(`mcp_*`) in it. A chat with several lists shows what they let people steer together.
+
+The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
+`Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
+which is why its row warns. Someone else's message is logged and published, never
+dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
+
+Such a chat makes only chats with other people: `session create` and `squad` refuse to
+make an owner's chat (web, cli or an owner handle) from it, or one keyed `web:` or
+`cli:` on any channel. A chat's tools are built for its stored channel, whichever
+channel opens it. A chat it does make gets its
+tool lists by name, the default `texting` included, along with its other limits
+(`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
+that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`. No tool
+adds a list to a chat: the owner does it in the panel or the file, and an agent's write
+to that file is always the owner's card.
+
+No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
+(the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
 
 ## Strangers — `strangers.py`
 
@@ -1237,12 +1284,6 @@ skipped per schedule, so it cannot starve the schedules after it.
 
 **A command schedule has no network** and is never rerun with it: it calls the
 shell service directly, past the gate.
-
-**Both shell paths carry the same guards.** `shell_guards` (none ship today) are
-wired into the `shell` tool *and*, via `guarded_runner`, into the unattended
-runner cron fires. A refused command never reaches the shell; the runner returns
-exit code 126 and logs it. Reaching
-`ShellService.run` directly bypasses the guards — always wrap it.
 
 ## The account boundary — chief as its own system user (#286)
 

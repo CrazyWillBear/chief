@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Adapter, Message
@@ -24,6 +25,7 @@ from chief.dispatch import COMPACT_NOTICE, Dispatcher
 from chief.gate_outcomes import Outcome
 from chief.hub import ObserverHub
 from chief.persistence.db import make_session_factory
+from chief.persistence.models import StrangerRow
 from chief.persistence.store import MessageStore
 from chief.policy import RICH, StreamPolicy
 from chief.provider.base import (
@@ -163,9 +165,11 @@ async def test_a_stranger_is_logged_and_published_but_runs_no_turn(
         seen.append(event)
 
     bus.subscribe(collector)  # what monitors listen on
-    strangers = StrangerLog(make_session_factory(engine))
+    factory = make_session_factory(engine)
     provider = FakeProvider([])
-    dispatcher = Dispatcher(make_manager(provider, store), bus=bus, strangers=strangers)
+    dispatcher = Dispatcher(
+        make_manager(provider, store), bus=bus, strangers=StrangerLog(factory)
+    )
     adapter = RecordingAdapter()
     dispatcher.register(adapter)
     await dispatcher.handle(owner_message("/clear", sender="+15559998888"))
@@ -173,7 +177,9 @@ async def test_a_stranger_is_logged_and_published_but_runs_no_turn(
     assert [(e.payload["sender"], e.payload["text"]) for e in seen] == [
         ("+15559998888", "/clear")
     ]
-    assert [row.sender for row in await strangers.list_recent()] == ["+15559998888"]
+    async with factory() as db:
+        logged = list(await db.scalars(select(StrangerRow.sender)))
+    assert logged == ["+15559998888"]
 
 
 async def test_restart_turn_fires_restart_after_reply_sent(

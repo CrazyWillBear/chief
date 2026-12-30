@@ -19,7 +19,6 @@ from chief.approvals import Approval
 from chief.audit import AuditLog
 from chief.boot.walls import prepare_hidden, prepare_read_only
 from chief.config import Config
-from chief.config_history import write_private
 from chief.gate import GatedTools
 from chief.gate_policy import GatePolicy
 from chief.gate_text import hook_denied
@@ -29,6 +28,7 @@ from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.install import update_guard
 from chief.instance_lock import acquire_instance_lock
 from chief.persistence.state_dir import enter_state_dir, state_dir
+from chief.private_file import write_private
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.tools import ToolContext, ToolRegistry
@@ -697,7 +697,8 @@ async def test_live_daemon_writes_state_while_the_shell_reads_it(
     inst, db, service = _stateful_instance(tmp_path)
     log = InflightLog(state_dir(inst / Config().db_path))
     read = "import sqlite3; c = sqlite3.connect('file:data/state/chief.db?mode=ro',"
-    read += " uri=True, timeout=1.5); print(*c.execute('SELECT max(v) FROM t'))"
+    # A busy disk can keep one of the writes below, and its lock, waiting for long.
+    read += " uri=True, timeout=10); print(*c.execute('SELECT max(v) FROM t'))"
     stop = asyncio.Event()
     written = 0
 
@@ -715,7 +716,7 @@ async def test_live_daemon_writes_state_while_the_shell_reads_it(
         for number in range(5):
             floor = written
             command = shlex.join([sys.executable, "-c", read])
-            result = await service.run("t", command)
+            result = await service.run("t", command, timeout=20)
             assert result["exit_code"] == 0, result["stderr"]
             assert floor <= int(result["stdout"].strip("(), \n")) <= written
             log.track("t", "socket", "owner", f"message {number}")

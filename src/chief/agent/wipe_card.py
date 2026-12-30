@@ -7,14 +7,16 @@ schedule aimed at such a session, since it clears that session before every run.
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Any, cast
+from functools import partial
+from typing import Any
 
 from chief.agent.manager import SessionManager
+from chief.agent.seeding import copied_limits
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.tool_sets import ToolSets
 from chief.gate import WipeCard, WipeRule
 from chief.owner import deletable
-from chief.persistence.session_files import OWNER_HOLDER, SessionFiles
+from chief.persistence.session_files import OWNER_HOLDER
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
@@ -28,78 +30,73 @@ LIMITS_REASON = (
 )
 
 IsFresh = Callable[[Any], Awaitable[bool]]
+# ``_loses_limits`` bound to a daemon's sessions and lists.
+_LosesLimits = Callable[[str, str, str], Awaitable[bool]]
 
 
-def _owner_held(off: dict[str, str]) -> set[str]:
-    return {tool for tool, holder in off.items() if holder == OWNER_HOLDER}
-
-
-def _limits(files: SessionFiles, thread: str) -> set[tuple[str, str]] | None:
-    """The limits a chat made from ``thread`` copies, one (kind, value) each.
+def _items(limits: dict[str, Any]) -> set[tuple[str, str]]:
+    """The ask rules, hidden globs and owner-held tools in ``limits``.
 
     Auto mode is left out: the package that copies a maker's pin sets it on the new
-    chat. None when the chat's settings cannot be used or hold a bad limit, since a
-    copy of them is refused.
+    chat.
     """
-    try:
-        files.limits_of(thread)
-    except OSError:
-        return None
-    items = {("ask", rule) for rule in files.rules(thread, "ask")}
-    items |= {("hidden", glob) for glob in files.mcp(thread, "hidden")}
-    items |= {("off", tool) for tool in _owner_held(ToolSets(files).off(thread))}
-    return items
+    # Any: limits_of has checked the shape of every value.
+    items = {("ask", rule) for rule in limits.get("ask", ())}
+    items |= {("hidden", glob) for glob in limits.get("mcp", {}).get("hidden", ())}
+    off = limits.get("tools", {}).get("off", {})
+    return items | {("off", tool) for tool in off if off[tool] == OWNER_HOLDER}
 
 
-def _offer(files: SessionFiles, thread: str) -> set[str] | None:
-    """The tool names a chat's ``set`` narrows its offer to, None when it has none.
-
-    ``on`` adds names to the reporting tools only under ``set``, so without one the
-    chat is not narrowed.
-    """
-    block = files.tools(thread) or {}
-    if "set" not in block:
-        return None
-    return {str(name) for name in cast(list[str], block.get("on", []))}
-
-
-def _loses_limits(files: SessionFiles, caller: str, target: str) -> bool:
+async def _loses_limits(
+    manager: SessionManager,
+    tool_sets: ToolSets,
+    tool_names: Callable[[], list[str]],
+    caller: str,
+    target: str,
+    channel: str,
+) -> bool:
     """Say whether a chat ``caller`` makes again would lack ``target``'s limits.
 
-    A chat made by ``caller`` copies ``caller``'s limits, so only the ones ``caller``
-    lacks count: a ``set`` the caller does not have, or an ``on`` name that the
-    caller would offer and ``target`` does not. A ``target`` whose settings cannot be
-    used counts as holding limits.
+    Only the limits that chat would not get from ``caller`` count, and a tool it
+    would offer that ``target``'s own list does not. Settings that cannot be used, or
+    a chat ``caller`` may not make, count as losing them.
     """
-    held = _limits(files, target)
-    if held is None:
+    files = manager.files
+    try:
+        held = files.limits_of(target)
+        remade: dict[str, Any] = await copied_limits(
+            manager, files.limits_of(caller), caller, target, channel
+        )
+    except OSError:
         return True
-    if held - (_limits(files, caller) or set()):
+    if _items(held) - _items(remade):
         return True
-    offer = _offer(files, target)
-    if offer is None:
-        return False
-    caller_offer = _offer(files, caller)
-    return caller_offer is None or bool(caller_offer - offer)
+    return tool_sets.offers_more(
+        remade.get("tools"),
+        target,
+        tool_names(),
+        other_people=not manager.owner_only(channel, target),
+    )
 
 
 async def _wipe_card(
-    manager: SessionManager, caller: str, target: str, *, delete: bool
+    manager: SessionManager, caller: str, target: str, loses_limits: _LosesLimits | None
 ) -> WipeCard | None:
     """The card ``caller`` wiping ``target`` needs, or None for none.
 
     No card where the tools refuse the wipe or allow it outright: no such session,
     a guarded one, a squad's refusal, or one the caller made and the owner never
-    typed into. A delete also gets a card when ``target`` has limits the caller
-    would not copy into a new chat.
+    typed into. A delete passes ``loses_limits``, and also gets a card when
+    ``target`` has limits a chat the caller makes again would not get.
     """
-    if await manager.channel(target) is None:
+    channel = await manager.channel(target)
+    if channel is None:
         return None
     if await manager.shielded(target):
         return None
     if await manager.squads.reach_problem(caller, target, wipes=True):
         return None
-    if delete and _loses_limits(manager.files, caller, target):
+    if loses_limits is not None and await loses_limits(caller, target, channel):
         return WipeCard(WIPE_RULE, LIMITS_REASON)
     if await manager.made_unasked(target, caller):
         return None
@@ -122,18 +119,26 @@ async def _schedule_card(
         clears = await is_fresh(call.arguments.get("schedule_id"))
     else:
         clears = False
-    if clears and await _wipe_card(manager, caller, target, delete=False):
+    if clears and await _wipe_card(manager, caller, target, None):
         return WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
     return None
 
 
-def session_wipe_rule(manager: SessionManager, is_fresh: IsFresh) -> WipeRule:
+def session_wipe_rule(
+    manager: SessionManager,
+    is_fresh: IsFresh,
+    tool_sets: ToolSets,
+    tool_names: Callable[[], list[str]],
+) -> WipeRule:
     """Build the gate's rule for calls that wipe a session the agent did not make.
 
     Args:
         manager: The session manager that knows each session's maker and guard.
         is_fresh: Whether an enabled schedule id wipes its target before each fire.
+        tool_sets: Answers which tools each session is offered, from the real lists.
+        tool_names: Every registered tool's name.
     """
+    loses_limits = partial(_loses_limits, manager, tool_sets, tool_names)
 
     async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
         if call.name == SCHEDULE_TOOL:
@@ -147,7 +152,10 @@ def session_wipe_rule(manager: SessionManager, is_fresh: IsFresh) -> WipeRule:
         if action == "delete" and not deletable(thread_key):
             return None  # the tool refuses it
         return await _wipe_card(
-            manager, context.thread_key, thread_key, delete=action == "delete"
+            manager,
+            context.thread_key,
+            thread_key,
+            loses_limits if action == "delete" else None,
         )
 
     return rule

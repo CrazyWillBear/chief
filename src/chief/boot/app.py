@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from chief.adapters.base import LEAD
+from chief.adapters.imessage_send import run_imsg_subprocess
+from chief.agent.chat_reply import register_reply_tool
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -92,7 +94,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
-from chief.recipients import recipients_of
+from chief.recipients import REPLY, recipients_of
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
@@ -105,7 +107,7 @@ from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
+from chief.tools.shell.service import ShellService
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +122,6 @@ async def _build_agent_core(
     gate: Gate,
     skills: SkillLibrary,
     shell_service: ShellService,
-    shell_guards: tuple[ShellGuard, ...],
     history: InstanceHistory,
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron."""
@@ -145,7 +146,6 @@ async def _build_agent_core(
         return [mail_message(row) for row in rows]
 
     files = SessionFiles()
-    tool_sets = ToolSets(files)
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -159,6 +159,12 @@ async def _build_agent_core(
             with_auto=files.with_auto,
             unusable=files.unusable,
         ),
+    )
+    tool_sets = ToolSets(
+        files,
+        config.tool_profiles,
+        gate.policy.rules.mcp_servers,
+        hooks.tool_lists,
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -205,6 +211,8 @@ async def _build_agent_core(
         # A subagent's calls are gated on its parent's thread, unannounced.
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
+        # A subagent takes its parent's offers too, then its own narrower filter.
+        other_people = not audience(channel, thread_key)
 
         def says_who() -> bool:
             # A subagent runs these without saying who asks, so what a cut-off
@@ -217,10 +225,12 @@ async def _build_agent_core(
             SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
             GROUP_CHAT: lambda: not manager.squads.isolated(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
+            REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
         }
-        # A subagent takes its parent's offers too, then its own narrower filter.
         offered = OfferScope(
-            registry, offers, admits=partial(tool_sets.admits, thread_key)
+            registry,
+            offers,
+            admits=partial(tool_sets.admits, thread_key, other_people=other_people),
         )
         gated = GatedTools(
             registry=SubagentScope(offered) if subagent else offered,
@@ -232,12 +242,18 @@ async def _build_agent_core(
             park=park if channel in (WEB_CHANNEL, IMESSAGE_CHANNEL) else None,
             on_always=gate.allow_always,
             here=files,
+            others=other_people,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
             post_tool=post_tool,
             scope=scope,
             outright=outright,
-            wipe_rule=session_wipe_rule(manager, fresh_schedule),
+            wipe_rule=session_wipe_rule(
+                manager,
+                fresh_schedule,
+                tool_sets,
+                lambda: [spec.name for spec in registry.specs()],
+            ),
             lead_rule=judged_lead,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
@@ -286,10 +302,11 @@ async def _build_agent_core(
         inflight=inflight,
     )
 
-    async def text_owner(thread: str, text: str) -> None:
+    async def send_imessage(thread: str, text: str) -> None:
         await dispatcher.adapter(IMESSAGE_CHANNEL).send(thread, text)
 
-    register_text_owner_tool(registry, audience, text_owner)
+    register_text_owner_tool(registry, audience, send_imessage)
+    register_reply_tool(registry, audience, send_imessage, run_imsg_subprocess)
     pointer = card_pointer(dispatcher, primary)
     notify_owner = owner_notifier(dispatcher, primary)
     screen.outage.attach(notify_owner)
@@ -308,11 +325,9 @@ async def _build_agent_core(
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
-    run_command = guarded_runner(shell_service, shell_guards)
-
     async def run_scheduled(thread: str, command: str) -> dict[str, Any]:
         with restart.outside_turn():
-            return await run_command(thread, command)
+            return await shell_service.run(thread, command)
 
     cron = CronService(
         factory,
@@ -338,6 +353,7 @@ async def _build_agent_core(
         skills_poller,
         hooks,
         cards,
+        tool_sets,
         post_tool,
         ask,
         tools_factory,
@@ -380,7 +396,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     open_cards = OpenCardStore(factory)
     gate = build_gate(config, rules, ledger=open_cards)
-    shell_guards: tuple[ShellGuard, ...] = ()  # for the tool and cron's runner
     # chief_home, not the cwd: history must never land in a code checkout.
     history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
     await history.ensure()
@@ -392,7 +407,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         gate,
         skills,
         shell_service,
-        shell_guards,
         history,
     )
 
@@ -420,9 +434,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         agents_dir=config.agents_dir,
         root=root,
+        tool_sets=core.tool_sets,
         tool_profiles=config.tool_profiles,
+        mcp_servers=mcp_servers,
         channel_defaults=config.stream_channel_defaults,
-        shell_guards=shell_guards,
         blocked=blocked,
         sealed=sealed,
         model_aliases=model_aliases,

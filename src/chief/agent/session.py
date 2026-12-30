@@ -31,7 +31,12 @@ from chief.agent.inbox import (
 )
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
-from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
+from chief.agent.prompt import (
+    INSTRUCTIONS_PATH,
+    SOUL_PATH,
+    assemble_system,
+    read_owner_file,
+)
 from chief.agent.reply_reminder import TALK, Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import tool_message, user_message
@@ -47,7 +52,6 @@ from chief.hooks import (
     HookRegistry,
     TurnContext,
     assemble_hook_messages,
-    assemble_system,
     run_post_turn,
     tool_screener,
 )
@@ -56,6 +60,7 @@ from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
 from chief.provider.images import HOOK_KEY, INJECTED_KEY, NOTICE_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
+from chief.skills import LOAD_SKILL
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -141,6 +146,7 @@ class Session:
         compactor: Compactor | None = None,
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
+        owner_only: bool = False,
         soul_reader: Callable[[], str] | None = None,
         instructions_reader: Callable[[], str] | None = None,
         skills_reader: Callable[[], str] | None = None,
@@ -184,6 +190,8 @@ class Session:
             compactor: Compacts long transcripts, if any.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from.
+            owner_only: Whether nobody but the owner reads the thread; without it
+                no context hook runs.
             soul_reader: Returns the soul text, read fresh each turn. Defaults
                 to ``data/memory/Soul.md``.
             instructions_reader: Returns the instructions text, read fresh each
@@ -261,6 +269,7 @@ class Session:
         self._compactor = compactor
         self._gate: RestartGate = restart_gate or NullGate()
         self._origin_channel = origin_channel
+        self._owner_only = owner_only
         self._read_soul = soul_reader or partial(read_owner_file, SOUL_PATH)
         self._read_instructions = instructions_reader or partial(
             read_owner_file, INSTRUCTIONS_PATH
@@ -851,6 +860,7 @@ class Session:
             thread_key=self.thread_key,
             channel=self._origin_channel,
             is_group=is_group,
+            owner_only=self._owner_only,
         )
 
     async def _assemble_system(self, turn: TurnContext) -> str:
@@ -863,11 +873,16 @@ class Session:
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
-            skills_reader=self._read_skills,
+            skills_reader=self._offered_skills,
             turn=turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )
+
+    def _offered_skills(self) -> str:
+        """List the skills, unless this chat can't load one."""
+        offered = any(spec.name == LOAD_SKILL for spec in self._tools.specs())
+        return self._read_skills() if offered else ""
 
     def _base_system(self) -> str:
         """Add what is true of this thread alone to the base prompt."""

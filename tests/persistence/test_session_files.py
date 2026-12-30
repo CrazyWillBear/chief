@@ -8,13 +8,12 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 import pytest
 import yaml
 
-from chief.config_history import write_private
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     LOCKED_TOOLS,
@@ -26,6 +25,7 @@ from chief.persistence.session_files import (
     session_dir,
     sweep_orphans,
 )
+from chief.private_file import write_private
 
 MAX = SESSION_INSTRUCTIONS_MAX_CHARS
 OVERSIZE_MARKER = (
@@ -142,7 +142,7 @@ def test_a_failed_write_leaves_the_old_file_and_no_temp(
     def boom(*args: object, **kwargs: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.config_history.os.replace", boom)
+    monkeypatch.setattr("chief.private_file.os.replace", boom)
     with pytest.raises(OSError):
         files.set("cli:t", "model", "b")
     assert yaml.safe_load((path / SETTINGS_FILE).read_bytes()) == {"model": "a"}
@@ -340,7 +340,7 @@ def test_a_failed_set_tool_write_changes_nothing(
     def boom(*args: object, **kwargs: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.config_history.os.replace", boom)
+    monkeypatch.setattr("chief.private_file.os.replace", boom)
     with pytest.raises(OSError):
         files.set_tool("cli:t", "shell", "ask")
     assert path.read_bytes() == before
@@ -854,6 +854,52 @@ def test_set_tools_off_round_trips_and_clears_when_no_name_is_off(
     assert files.tools("cli:t") is None
     text = (session_dir("cli:t", tmp_path) / SETTINGS_FILE).read_text()
     assert yaml.safe_load(text) == {}
+
+
+def test_set_tools_list_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    assert files.tools("cli:t") == {"set": "texting"}
+    files.set_tools_list("cli:t", ["texting", "research"])
+    assert files.tools("cli:t") == {"set": ["texting", "research"]}
+    files.set_tools_list("cli:t", [])
+    assert files.tools("cli:t") is None
+
+
+def test_clearing_the_tool_list_drops_the_tools_added_on_top(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    files.set_tool("cli:t", "shell", "on")
+    files.set_tool("cli:t", "web_fetch", "off")
+    files.set_tools_list("cli:t", [])
+    assert files.tools("cli:t") == {"off": {"web_fetch": OWNER_HOLDER}}
+
+
+def test_set_tool_writes_an_extra_on_top_of_a_list(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    files.set_tool("cli:t", "shell", "on")
+    assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
+    files.set_tool("cli:t", "shell", "off")
+    assert files.tools("cli:t") == {"set": "texting", "off": {"shell": OWNER_HOLDER}}
+
+
+@pytest.mark.parametrize("first", ["on", "off", None])
+def test_set_tool_ask_keeps_a_tool_on_top_of_a_list(
+    tmp_path: Path, first: Literal["on", "off"] | None
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    if first is not None:
+        files.set_tool("cli:t", "shell", first)
+    files.set_tool("cli:t", "shell", "ask")
+    assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
+    assert files.rules("cli:t", "ask") == ("shell",)
+
+
+def test_a_tools_set_must_name_a_list(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools: {set: []}\n")
+    assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS
 
 
 def test_a_bad_tools_value_locks_the_thread_until_it_is_fixed(tmp_path: Path) -> None:

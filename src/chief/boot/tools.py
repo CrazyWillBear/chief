@@ -40,13 +40,18 @@ from chief.monitors.tools import register_monitor_tools
 from chief.peers.envelope import PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
+from chief.persistence.session_files import (
+    INSTRUCTIONS_FILE,
+    SETTINGS_FILE,
+    session_dir,
+)
+from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
-from chief.tools import ToolRegistry
+from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
 from chief.tools.shell.network import (
     CORE_NETWORK_COMMANDS,
@@ -54,7 +59,7 @@ from chief.tools.shell.network import (
     NetworkRules,
 )
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
-from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
+from chief.tools.shell.service import ShellService, register_shell_tool
 
 
 async def build_shell(
@@ -136,8 +141,9 @@ def register_native_tools(
     shell_service: ShellService,
     agents_dir: Path,
     root: Path,
+    tool_sets: ToolSets,
     tool_profiles: Mapping[str, ToolProfile],
-    shell_guards: Sequence[ShellGuard] = (),
+    mcp_servers: Mapping[str, str],
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
@@ -167,10 +173,11 @@ def register_native_tools(
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
+        tool_sets: Answers which tools each session is offered.
         tool_profiles: Configured ``tool_profiles`` for ``spawn_agent``.
+        mcp_servers: Each MCP tool's server name (live), for ``spawn_agent``.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
-        shell_guards: Guards the ``shell`` tool consults.
         model_aliases: Configured ``provider_aliases`` keys that
             ``switch_model``, ``session`` and ``spawn_agent``'s ``model``
             validate against.
@@ -202,7 +209,7 @@ def register_native_tools(
         on_tools_changed=(
             None if router is None else partial(_tell_tools_changed, router)
         ),
-        tool_sets=ToolSets(manager.files),
+        tool_sets=tool_sets,
         channel_defaults=channel_defaults,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
@@ -212,8 +219,24 @@ def register_native_tools(
 
     register_monitor_tools(registry, monitor_service, squads)
     register_cron_tools(registry, cron_service, ask=ask, squads=squads)
-    register_file_tools(registry, root, blocked, sealed)
-    register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
+
+    def own_folder(context: ToolContext | None) -> Path | None:
+        """The folder a chat with other people is held to."""
+        if context is None:
+            raise PermissionError("file tools need to know which chat is calling")
+        if owner_audience(context.channel, context.thread_key, owner_handles):
+            return None
+        return root / session_dir(context.thread_key)
+
+    register_file_tools(
+        registry,
+        root,
+        blocked,
+        sealed,
+        confine=own_folder,
+        kept=(SETTINGS_FILE, INSTRUCTIONS_FILE),
+    )
+    register_shell_tool(registry, shell_service, network=network)
     register_restart_tool(registry, restart_request, audit)
     register_update_tool(
         registry,
@@ -236,4 +259,5 @@ def register_native_tools(
             model_aliases=model_aliases,
             default_model=lambda: manager.default_model,
             tool_profiles=tool_profiles,
+            mcp_servers=mcp_servers,
         )

@@ -7,6 +7,7 @@ import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,19 +16,24 @@ import pytest
 
 from chief.adapters import imessage, imessage_held, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
-from chief.adapters.imessage import PROBLEM, IMessageAdapter
+from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
 from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
 from chief.adapters.imessage_store import open_ro
+from chief.agent.chat_reply import register_reply_tool
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
 from chief.agent.text_owner import Unconfirmed
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.dispatch import Dispatcher
+from chief.handover import DESKTOP_CLOSED
 from chief.persistence.store import MessageStore
-from chief.provider.base import ProviderError
+from chief.policy import owner_audience
+from chief.provider.base import ProviderError, ToolCall
+from chief.recipients import REPLY
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 from tests.node_js import needs_node, run_js
 from tests.restart.test_inflight import leftovers, make_dispatcher, msg
@@ -452,6 +458,7 @@ async def test_a_held_text_goes_only_to_who_is_the_owner_now(tmp_path: Path) -> 
     """The handle may have been removed while the desktop was closed."""
     harness = Harness(tmp_path)
     harness.closed = True
+    harness.owner_handles = (OWNER, "+15550002222")
     closed = harness.adapter()
     await closed.send(OWNER, "private")
     await closed.send("+15550002222", "for the new phone")
@@ -466,6 +473,32 @@ async def test_a_held_text_goes_only_to_who_is_the_owner_now(tmp_path: Path) -> 
     await adapter.stop()
     assert [argv[0] for _, argv in harness.jxa_calls] == ["+15550002222"]
     assert harness.told == []
+
+
+async def test_with_the_desktop_closed_reply_says_it_did_not_send(
+    tmp_path: Path,
+) -> None:
+    """A held text to anyone but the owner would be dropped later, unsaid."""
+    harness = Harness(tmp_path)
+    harness.closed = True
+    registry = ToolRegistry()
+
+    async def no_imsg(*argv: str) -> str:
+        raise AssertionError(argv)
+
+    register_reply_tool(
+        registry,
+        partial(owner_audience, owner_handles=harness.owner_handles),
+        harness.adapter().send,
+        no_imsg,
+    )
+    result = await registry.dispatch(
+        ToolCall(id="c1", name=REPLY, arguments={"text": "hi"}),
+        ToolContext("+15559998888", "imessage"),
+    )
+    assert result.startswith("error: reply did not send: ")
+    assert DESKTOP_CLOSED in result
+    assert not (tmp_path / "state" / HELD).exists()
 
 
 async def test_first_boot_starts_at_head_no_replay(tmp_path: Path) -> None:

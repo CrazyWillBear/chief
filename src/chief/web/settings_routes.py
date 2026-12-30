@@ -5,10 +5,10 @@ arguments, and the chat's auto mode.
 
 Each tool is On, Ask me each time, or Off. Off is the owner's ``tools`` entry
 (``OWNER_HOLDER``); Ask is an ``ask`` rule under the tool's bare name. The reporting
-tools are always On and never change here. A chat whose settings cannot be used, has
-a tool set, or has a bad tools block shows its tools as they are, and changes none of
-them. A change the owner makes here is the owner typing in the chat, so it is recorded
-as such.
+tools are always On in the owner's own chat and never change there; in a chat with
+other people the list decides them too. A chat whose settings cannot be used, or has a
+bad tools block, shows its tools as they are, and changes none of them. A change the
+owner makes here is the owner typing in the chat, so it is recorded as such.
 """
 
 from collections.abc import Callable, Mapping
@@ -18,13 +18,31 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
+from chief.agent.tool_sets import (
+    ToolSets,
+    always_offered,
+    steer_words,
+)
+from chief.config.schema import FULL
 from chief.mcpclient.manager import mcp_offered
 from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
+from chief.policy import Audience
 
 STATES = ("on", "ask", "off")
 REPORTS_BACK = "Reports back, so it stays on."
 NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+
+
+def _note(fixed: bool, offered: bool) -> str | None:
+    """Say why a tool's row reads as it does, if it needs saying."""
+    if fixed:
+        return REPORTS_BACK
+    return None if offered else NOT_OFFERED
+
+
+def _kept(other_people: bool) -> str:
+    """Name what a chat is still offered when its tools setting can't be used."""
+    return "nothing is" if other_people else "only the reporting tools are"
 
 
 def build_settings_routes(
@@ -32,6 +50,7 @@ def build_settings_routes(
     tool_sets: ToolSets,
     tool_names: Callable[[], list[str]],
     tool_servers: Mapping[str, str],
+    audience: Audience,
 ) -> list[Route]:
     """Build the routes that read and set a chat's tools, rules and auto mode.
 
@@ -40,13 +59,14 @@ def build_settings_routes(
         tool_sets: Reads which tools a chat has switched off, and by whom.
         tool_names: Every registered tool name the panel lists.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
+        audience: Tells whether a chat's surface is the owner's alone.
 
     Returns:
         The ``GET /settings`` route and the ``POST`` routes that change it.
     """
     files = manager.files
 
-    def notices(thread: str) -> list[str]:
+    def notices(thread: str, other_people: bool) -> list[str]:
         """Say why a chat's tools cannot be changed here, one line each."""
         messages = []
         path = files.settings_path(thread)
@@ -58,13 +78,36 @@ def build_settings_routes(
         block = files.tools(thread)
         if block is LOCKED_TOOLS:
             messages.append(
-                "This chat's tools setting is bad, so only the reporting tools are "
-                f"offered. Fix {path} to change its tools here."
+                f"This chat's tools setting is bad, so {_kept(other_people)} offered. "
+                f"Fix {path} to change its tools here."
             )
-        elif block is not None and "set" in block:
+        return messages
+
+    def list_notices(thread: str, other_people: bool) -> list[str]:
+        """Say what the select can't: lists that are skipped, or several of them."""
+        skipped = tool_sets.skipped(thread, other_people=other_people)
+        chosen = tool_sets.chosen(thread, other_people=other_people)
+        effect = "it is skipped"
+        if skipped == chosen:
+            effect = (
+                "nothing is offered"
+                if other_people
+                else "only the reporting tools and any switched on here are offered"
+            )
+        messages = [
+            f"Tool list '{name}' is not defined, or has no allow, so {effect}."
+            for name in skipped
+        ]
+        if len(chosen) > 1:
+            path = files.settings_path(thread)
             messages.append(
-                "This chat uses a tool set, so its tools can't be changed here yet."
+                "This chat has several tool lists, which add up. "
+                f"Change them in {path}."
             )
+            if other_people and (words := tool_sets.steerable(chosen)):
+                messages.append(
+                    f"Together they let its people steer: {', '.join(words)}."
+                )
         return messages
 
     def listed(thread: str) -> list[str]:
@@ -73,16 +116,39 @@ def build_settings_routes(
         named = [*tool_sets.off(thread), *filter(_is_name, files.rules(thread, "ask"))]
         return [*names, *dict.fromkeys(name for name in named if name not in names)]
 
-    def rows(thread: str) -> list[dict[str, object]]:
+    def list_options(thread: str, other_people: bool) -> dict[str, object]:
+        """The Tool list select: its options, and the one the chat is on."""
+        chosen = tool_sets.chosen(thread, other_people=other_people)
+        options: list[dict[str, object]] = []
+        if not other_people:
+            # Saved as no list, so a chat with others made from this one takes texting.
+            options.append({"value": "", "label": "Everything"})
+        for name in tool_sets.list_names():
+            if name == FULL and not other_people:
+                continue
+            option: dict[str, object] = {"value": name, "label": name}
+            if other_people and (words := tool_sets.steerable([name])):
+                option["warn"] = words
+            options.append(option)
+        everything = chosen == [FULL] and not other_people
+        current = "" if everything else " and ".join(chosen)
+        return {"options": options, "current": current, "several": len(chosen) > 1}
+
+    async def others(thread: str) -> bool:
+        """Whether a chat reaches anyone but the owner; unknown counts as others."""
+        channel = await manager.channel(thread)
+        return channel is None or not audience(channel, thread)
+
+    def rows(thread: str, other_people: bool) -> list[dict[str, object]]:
         """Each listed tool, with what the chat really does with it."""
         mcp = manager.mcp
         blocked = files.blocked(thread) is not None
-        frozen = bool(notices(thread))
+        frozen = bool(notices(thread, other_people))
         off = tool_sets.off(thread)
         asked = files.rules(thread, "ask")
         out: list[dict[str, object]] = []
         for name in listed(thread):
-            fixed = name in REPORTING_TOOLS
+            fixed = always_offered(name, other_people=other_people)
             offered = fixed or mcp_offered(
                 name,
                 opt_in=mcp.opt_in,
@@ -90,7 +156,8 @@ def build_settings_routes(
                 shown=mcp.shown(thread),
                 hidden=mcp.hidden(thread),
             )
-            if not (offered and tool_sets.admits(thread, name)):
+            admitted = tool_sets.admits(thread, name, other_people=other_people)
+            if not (offered and admitted):
                 state = "off"
             elif blocked or name in asked:
                 state = "ask"
@@ -105,19 +172,24 @@ def build_settings_routes(
                     "holder": off.get(name),
                     "editable": not (frozen or fixed or not offered),
                     "fixed": fixed,
-                    "note": REPORTS_BACK if fixed else None if offered else NOT_OFFERED,
+                    "note": _note(fixed, offered),
                 }
             )
+            if other_people and (words := steer_words(name, tool_servers)):
+                out[-1]["warn"] = [words]
         return out
 
     async def get_settings(request: Request) -> Response:
         thread = request.query_params.get("thread", "")
         if await manager.channel(thread) is None:
             return PlainTextResponse("unknown chat", status_code=404)
+        other_people = await others(thread)
         return JSONResponse(
             {
-                "notices": notices(thread),
-                "tools": rows(thread),
+                "notices": notices(thread, other_people)
+                + list_notices(thread, other_people),
+                "lists": list_options(thread, other_people),
+                "tools": rows(thread, other_people),
                 "always_here": list(files.rules(thread, "allow")),
                 "ask_rules": [r for r in files.rules(thread, "ask") if not _is_name(r)],
                 "auto": files.auto(thread),
@@ -134,13 +206,34 @@ def build_settings_routes(
         await manager.mark_owner_typed(thread)
         return PlainTextResponse("", status_code=200)
 
+    async def set_list(request: Request) -> Response:
+        body = await request.json()
+        thread = str(body.get("thread") or "")
+        name = body.get("list")
+        if await manager.channel(thread) is None:
+            return PlainTextResponse("unknown chat", status_code=404)
+        if name not in ["", *tool_sets.list_names()]:
+            return PlainTextResponse("unknown tool list", status_code=400)
+        chosen = tool_sets.chosen(thread, other_people=await others(thread))
+        if len(chosen) > 1:
+            return PlainTextResponse(
+                "this chat has several tool lists; change them in its settings file",
+                status_code=409,
+            )
+        names = [name] if name else []
+        return await saved(thread, lambda: tool_sets.set_list(thread, names))
+
     async def set_tool(request: Request) -> Response:
         body = await request.json()
         thread = str(body.get("thread") or "")
         tool, state = body.get("tool"), body.get("state")
         if await manager.channel(thread) is None:
             return PlainTextResponse("unknown chat", status_code=404)
-        row = next((row for row in rows(thread) if row["name"] == tool), None)
+        other_people = await others(thread)
+        row = next(
+            (row for row in rows(thread, other_people) if row["name"] == tool),
+            None,
+        )
         if row is None:
             return PlainTextResponse("unknown tool", status_code=404)
         if state not in STATES:
@@ -149,7 +242,9 @@ def build_settings_routes(
             return PlainTextResponse(f"{tool} is always on", status_code=400)
         if not row["editable"]:
             return PlainTextResponse("this tool can't be changed here", status_code=409)
-        return await saved(thread, lambda: files.set_tool(thread, tool, state))
+        return await saved(
+            thread, lambda: files.set_tool(thread, tool, state, extra=other_people)
+        )
 
     async def forget(request: Request) -> Response:
         body = await request.json()
@@ -175,6 +270,7 @@ def build_settings_routes(
 
     return [
         Route("/settings", get_settings, methods=["GET"]),
+        Route("/settings/list", set_list, methods=["POST"]),
         Route("/settings/tool", set_tool, methods=["POST"]),
         Route("/settings/forget", forget, methods=["POST"]),
         Route("/settings/auto", set_auto_mode, methods=["POST"]),

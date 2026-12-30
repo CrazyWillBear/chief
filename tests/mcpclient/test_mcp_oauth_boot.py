@@ -14,6 +14,7 @@ import pytest
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.config import Config
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from tests.boot.test_app import (
     Streams,
     boot,
@@ -224,6 +225,10 @@ async def login_asked_from(
     app.dispatcher.register(device)
     app.dispatcher.register(web)
     await app.store.ensure_session(thread, "imessage")
+    # A chat with others is offered only what its list allows, so grant the tool.
+    folder = session_dir(thread)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / SETTINGS_FILE).write_text("tools: {on: [server_login]}\n")
     try:
         ticks = app.hub.listen()
         wake = Message(

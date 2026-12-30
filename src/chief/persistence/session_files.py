@@ -39,7 +39,7 @@ from typing import Final, Literal, NamedTuple, TypeGuard
 
 import yaml
 
-from chief.config_history import write_private
+from chief.private_file import write_private
 from chief.tools.nofollow import is_link_refusal, read_no_link
 
 logger = logging.getLogger(__name__)
@@ -57,8 +57,10 @@ KNOWN_KEYS = frozenset(
 )
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
-_TOOLS_REASON = "'tools' must map set to a name, on to tool names, off to {tool: who}"
-# What tools() returns for a bad block: only the reporting tools stay open.
+_TOOLS_REASON = (
+    "'tools' must map set to a name or names, on to tool names, off to {tool: who}"
+)
+# What tools() returns for a bad block: it names no usable list.
 LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
@@ -73,7 +75,7 @@ OWNER_HOLDER = "owner"
 _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
-    "tools": "locked to reporting tools until the file is fixed",
+    "tools": "no tool list counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
 }
 # Said with a file that cannot be used: its chat's calls ask, nothing is saved.
@@ -242,7 +244,7 @@ class SessionFiles:
         try:
             self._store(thread_key, "auto", value)
         except OSError as error:
-            self._add_problem(
+            self.add_problem(
                 thread_key, f"auto mode could not be saved for this chat: {error}"
             )
             raise
@@ -370,8 +372,30 @@ class SessionFiles:
             block.pop("off", None)
         self._store(thread_key, "tools", block or None)
 
+    def set_tools_list(self, thread_key: str, names: list[str]) -> None:
+        """Set the tool lists a chat is offered from.
+
+        [] clears them, and the tools added on top of them.
+
+        Args:
+            thread_key: The chat.
+            names: The list names; one is written as a bare name, several as a list.
+
+        Raises:
+            OSError: The chat's ``tools`` block is bad, or the write failed; the
+                old file and the cache are kept.
+        """
+        self._extendable(thread_key, "tools")
+        block = dict(self.tools(thread_key) or {})
+        if names:
+            block["set"] = names[0] if len(names) == 1 else list(names)
+        else:
+            block.pop("set", None)
+            block.pop("on", None)
+        self._store(thread_key, "tools", block or None)
+
     def limits_of(self, source: str) -> dict[str, object]:
-        """Return the limits a made chat copies from ``source``, as set.
+        """Return ``source``'s limits, which a chat it makes copies from.
 
         These are the ``ask`` rules, the ``tools`` block and the hidden MCP globs;
         a key present but bad is refused, since a copy would lose it.
@@ -400,7 +424,7 @@ class SessionFiles:
         return limits
 
     def set_limits(self, thread_key: str, limits: dict[str, object]) -> None:
-        """Write limits from :meth:`limits_of` into a thread's file.
+        """Write limits, shaped as :meth:`limits_of` gives them, into a thread's file.
 
         Raises:
             OSError: If the file cannot be saved.
@@ -426,7 +450,12 @@ class SessionFiles:
         self._store(thread_key, key, value)
 
     def set_tool(
-        self, thread_key: str, tool: str, state: Literal["on", "ask", "off"]
+        self,
+        thread_key: str,
+        tool: str,
+        state: Literal["on", "ask", "off"],
+        *,
+        extra: bool = False,
     ) -> None:
         """Set one tool to On, Ask me each time or Off, in one write.
 
@@ -436,6 +465,8 @@ class SessionFiles:
             thread_key: The chat.
             tool: The tool's name.
             state: ``"on"``, ``"ask"`` or ``"off"``.
+            extra: Whether "on" and "ask" add the tool on top of a list even when
+                the chat names none, as a chat with other people's default list needs.
 
         Raises:
             OSError: The chat's ``tools`` or ``ask`` value is bad, or the write
@@ -458,6 +489,17 @@ class SessionFiles:
             block["off"] = off
         else:
             block.pop("off", None)
+        if extra or "set" in block:
+            on = block.get("on")
+            extras = (
+                [name for name in on if name != tool] if isinstance(on, list) else []
+            )
+            if state != "off":
+                extras.append(tool)
+            if extras:
+                block["on"] = extras
+            else:
+                block.pop("on", None)
         self._store_many(thread_key, {"tools": block or None, "ask": asked or None})
 
     def _store(self, thread_key: str, key: str, value: object | None) -> None:
@@ -556,7 +598,7 @@ class SessionFiles:
             self._instr_told.discard(thread_key)
         elif thread_key not in self._instr_told:
             self._instr_told.add(thread_key)
-            self._add_problem(thread_key, problem)
+            self.add_problem(thread_key, problem)
         return text
 
     def _read_instructions(self, thread_key: str) -> tuple[str, str | None]:
@@ -595,8 +637,13 @@ class SessionFiles:
         self._problems.pop(thread_key, None)
         self._instr_told.discard(thread_key)
 
-    def _add_problem(self, thread_key: str, text: str) -> None:
-        """Queue an owner notice, after any not yet taken, so none is lost."""
+    def add_problem(self, thread_key: str, text: str) -> None:
+        """Queue an owner notice, after any not yet taken, so none is lost.
+
+        Args:
+            thread_key: The thread whose settings have the problem.
+            text: What to tell the owner.
+        """
         logger.warning(text)
         pending = self._problems.get(thread_key)
         self._problems[thread_key] = f"{pending}\n{text}" if pending else text
@@ -674,12 +721,12 @@ class SessionFiles:
                     f"{reason} — {_EFFECT.get(key, 'ignored, defaults apply')}"
                 )
         if reasons:
-            self._add_problem(thread_key, f"{path}: {'; '.join(reasons)}")
+            self.add_problem(thread_key, f"{path}: {'; '.join(reasons)}")
         return _Loaded(loaded)
 
     def _unusable(self, thread_key: str, where: Path, reason: str) -> _Loaded:
         """Say a settings file cannot be used; its calls ask until it is fixed."""
-        self._add_problem(thread_key, f"{where}: {reason} — {_UNUSABLE_EFFECT}")
+        self.add_problem(thread_key, f"{where}: {reason} — {_UNUSABLE_EFFECT}")
         return _Loaded({}, reason)
 
 
@@ -790,7 +837,7 @@ def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
     """Whether ``value`` maps only set, on and off, each to its shape."""
     if not isinstance(value, dict) or not set(value) <= {"set", "on", "off"}:
         return False
-    if "set" in value and not _text(value["set"]):
+    if "set" in value and not _list_names(value["set"]):
         return False
     on, off = value.get("on", []), value.get("off", {})
     if not isinstance(on, list) or not all(_text(name) for name in on):
@@ -801,6 +848,13 @@ def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
 def _text(value: object) -> bool:
     """Whether ``value`` is a non-empty string."""
     return isinstance(value, str) and bool(value)
+
+
+def _list_names(value: object) -> bool:
+    """Whether ``value`` is one list name, or a non-empty list of them."""
+    if isinstance(value, list):
+        return bool(value) and all(_text(name) for name in value)
+    return _text(value)
 
 
 def _valid_mcp(value: object) -> bool:

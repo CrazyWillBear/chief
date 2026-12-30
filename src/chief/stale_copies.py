@@ -1,8 +1,9 @@
-"""Telling the owner an edited copy of a shipped file is out of date.
+"""Telling the owner, once, what a release left for them to settle.
 
-Boot keeps an edited copy and says so once per shipped version (once, for a core
-file no longer shipped): the notice goes into the primary thread's history, which
-outlives a closed browser, and is sent live best effort.
+Boot keeps an edited copy of a shipped file and says so once per shipped version
+(once, for a core file no longer shipped). It also names, once per install, the
+iMessage chats that now start on ``texting``. A notice goes into the primary thread's
+history, which outlives a closed browser, and is sent live best effort.
 """
 
 import hashlib
@@ -12,6 +13,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chief.config.schema import TEXTING
+from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
+from chief.policy import is_address
+
 if TYPE_CHECKING:  # the runtime import is lazy, as in entrypoint.report_restart.
     from chief.daemon import App
 
@@ -19,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 #: Filename, in the data dir, of the shipped hash each notice was sent at.
 MARKER_FILE = "stale-copies.json"
+#: The marker's entry for the texting notice; no instance path is named so.
+_TEXTING_TOLD = "chats-on-texting"
 
 
 async def report_stale_copies(
@@ -68,6 +75,47 @@ async def report_stale_copies(
             changed = True
     if changed:
         _write_marker(marker, told)
+
+
+async def report_texting_chats(app: "App", data_dir: Path) -> None:
+    """Tell the owner once which named iMessage chats now start on ``texting``.
+
+    Those are the ones whose key is nobody's address and whose settings name no
+    tool list. Nothing about them is changed. Like an edited copy, the notice is
+    marked only once it is in the primary thread's history.
+
+    Args:
+        app: The running daemon, whose store and adapters carry the notice.
+        data_dir: Directory holding the marker.
+    """
+    marker = data_dir / MARKER_FILE
+    told = _read_marker(marker)
+    if _TEXTING_TOLD in told:
+        return
+    files = SessionFiles()
+    chats = sorted(
+        row["thread"]
+        for row in await app.store.list_sessions()
+        if row["channel"] == "imessage"
+        and not is_address(row["thread"])
+        and _names_no_list(files.tools(row["thread"]))
+    )
+    if not chats:
+        return
+    names = ", ".join(f"`{chat}`" for chat in chats)
+    text = (
+        "These iMessage chats are not a phone number, an email address or a group, "
+        f"so they count as chats with other people and now start on the `{TEXTING}` "
+        f"tool list, which has few tools: {names}. To change that, open the chat on "
+        "the web page and pick another list under Tools and rules."
+    )
+    if await _tell(app, text):
+        _write_marker(marker, {**told, _TEXTING_TOLD: "told"})
+
+
+def _names_no_list(block: dict[str, object] | None) -> bool:
+    """Whether a chat's ``tools`` block leaves its list to the default."""
+    return block is None or (block is not LOCKED_TOOLS and "set" not in block)
 
 
 async def _tell(app: "App", text: str) -> bool:

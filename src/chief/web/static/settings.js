@@ -3,7 +3,7 @@
    time" to a screen reader. The panel is for the chat it was opened for, whatever
    is selected later. */
 const setPanel = el("tools-panel"), setPane = el("set-body"),
-  setTools = el("set-tools"), setFilter = el("set-filter"),
+  setTools = el("set-tools"), setFilter = el("set-filter"), setList = el("set-list"),
   setAlwaysBlock = el("set-always-block"), setAlways = el("set-always"),
   setAskBlock = el("set-ask-block"), setAskRules = el("set-ask-rules"),
   setAuto = el("set-auto"), setNotices = el("set-notices");
@@ -21,7 +21,8 @@ function toolStates(tool){
     input.setAttribute("aria-label", full);
     input.checked = tool.state === value;
     input.disabled = !tool.editable;
-    input.onchange = () => saveSetting("/settings/tool", {tool: tool.name, state: value});
+    input.onchange = () => value === "off" || agreed(tool.warn)
+      ? saveSetting("/settings/tool", {tool: tool.name, state: value}) : loadTools();
     label.append(input, make("span", null, short));
     states.append(label);
   }
@@ -87,7 +88,20 @@ async function loadTools(){
   if (!p) return;
   renderNotices(p.notices);
   renderTools(p.tools);
+  renderList(p.lists);
   renderRules(p);
+}
+
+/* a chat with other people: say what they could steer and ask once before saving */
+const agreed = (warn) => !warn || confirm(
+  `People in this chat could steer these tools: ${warn.join(", ")}. Allow it?`);
+
+function renderList({options, current, several}){
+  setList.replaceChildren(...options.map(({value, label, warn}) =>
+    Object.assign(new Option(label, value), {warn})));
+  if (!options.some(({value}) => value === current)) setList.append(new Option(current, current));
+  setList.value = current;
+  setList.disabled = several;  // a choice here would drop the others
 }
 
 /* a change is saved for the chat the panel was opened for; the panel is then
@@ -114,5 +128,7 @@ el("set-open").onclick = () => {
 };
 el("set-close").onclick = () => setPanel.close();
 setFilter.oninput = applyFilter;
+setList.onchange = () => agreed(setList.selectedOptions[0].warn)
+  ? saveSetting("/settings/list", {list: setList.value}) : loadTools();
 setAuto.onchange = () => saveSetting("/settings/auto",
   {auto: setAuto.value === "" ? null : setAuto.value === "true"});

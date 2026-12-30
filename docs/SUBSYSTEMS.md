@@ -305,7 +305,8 @@ Cards mirror to the dashboard (#267). `card_surface` sends the question on the
 channel of the thread the card shows in (its own, a squad member's leader's, or a
 proxy's) *and* calls `dispatcher.tapped()` with an `approval` frame (with the card's
 `id` and, from `card_frame.py`, the parts the web card shows: `tool`, `title`, `args` as
-name and text pairs, `note`, `always`), so a client tapped into that thread renders it
+name and text pairs, `note`, `always`, and for a `reply` `to`, its chat, which the page
+names as the sidebar does), so a client tapped into that thread renders it
 as a card with approve/always/deny buttons and a reason field — not as ordinary chat
 text. A button `POST`s `/approve` (`{id, answer, reason}`), which calls
 `ApprovalBroker.answer`: first answer wins and the loser gets a no-op (409).
@@ -395,8 +396,11 @@ agent can show them in its own session; in another, showing needs the same owner
 approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-`session action=tools` narrows what a session is offered, in its `Settings.yaml`
-`tools` block (`agent/tool_sets.py`; keys in [CONFIG.md](./CONFIG.md)). `take` gives a
+A session is offered what any of its tool lists allows, less what is off
+(`agent/tool_sets.py`; the lists and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
+reads `server:<name>` entries against the gate's live `mcp_servers` map, and
+`HookRegistry.tool_lists` holds the lists packages register.
+`session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that
 made it, and only while that maker is not a squad member. A guarded chat refuses it, and
@@ -404,13 +408,19 @@ a caller named `owner` is refused. A tool the owner switched off is held by `own
 no session can give it back. A tool whose holder is deleted, or can no longer change the
 chat, can be given back by a session that can. The target is told once, in one note.
 A session made by `session create` or by a squad copies its maker's `ask` rules, `tools`
-block and hidden MCP globs (`limits_of`, `set_limits`): a maker whose file cannot be read,
-holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
-never written into). A `session` delete of a chat that has `ask` rules or owner-held
-tools, which a chat its maker makes again would lack, is carded (`agent/wipe_card.py`);
-a clear is not. Any delete withdraws the chat's open approval cards without a message
-and saves nothing from them (`approvals.drop`); an answer already in flight can still
-save its rule.
+block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
+whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
+never written into). A maker with other people in its chat makes only chats with other
+people, and its tool lists, even the default, are written into the new chat's `set`.
+An owner's chat makes one with other people on `texting` alone, with only `off` from its
+block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
+unless the key is a phone number, an email address, a business (`urn:...`) or a group id
+(`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
+A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
+that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
+chats' offers are compared through the configured lists. A clear is not. Any delete
+withdraws the chat's open approval cards without a message and saves nothing from them
+(`approvals.drop`); an answer already in flight can still save its rule.
 `OfferScope` (`tools/registry.py`)
 asks `ToolSets.admits` at each call, so a change applies to the next model call.
 
@@ -745,19 +755,19 @@ parent's thread, audit `subagent` field, no announcements), filtered, plus
 spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
 allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
 `ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
-globs, empty = all), `allow` admits it (empty = all), and neither the
+globs and `server:<name>` entries, empty = all), `allow` admits it (empty = all), and neither the
 profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
 It reads the spec when the filter runs, so late MCP tools are classified too;
 a name with no spec passes, for the registry's own unknown-tool refusal. A
 pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
-`ToolFilterError` (the same check, `config.coerce_profiles.list_problem`,
+`ToolFilterError` (the same check, `config.coerce.list_problem`,
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`group_chat`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
-subagent can never spawn further subagents, restart the daemon, act for its parent in a
-squad, post, change its task board, finish its job or text the owner, even if its
-frontmatter names them. A restart
+`group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the
+filters**, so a subagent can never spawn further subagents, restart the daemon, act for
+its parent in a squad, post, change its task board, finish its job, text the owner or
+reply in its parent's chat, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or a filtered agent could never

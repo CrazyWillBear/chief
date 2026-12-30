@@ -3,6 +3,7 @@
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_OWNER, TEXT_OWNER_RULE
 from chief.policy import INTERNAL_CHANNELS
+from chief.recipients import REPLY
 
 _MEMBER = (
     "The owner may write to you in this chat: answer here and do what they ask, even "
@@ -84,7 +85,12 @@ def _own_chat(
     if member:
         return _MEMBER
     if not owner_only:
-        return f"Someone other than the owner is in this '{channel}' thread."
+        text = f"Someone other than the owner is in this '{channel}' thread."
+        if channel == IMESSAGE_CHANNEL:
+            text += (
+                f" Answer them with the {REPLY} tool; they never see a normal reply."
+            )
+        return text
     if proxied:
         return ""
     if channel == IMESSAGE_CHANNEL:

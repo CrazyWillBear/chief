@@ -64,8 +64,9 @@ def desktop_note() -> str:
     if not desktop_closed():
         return ""
     return (
-        f"\n\n{DESKTOP_CLOSED} It is closed now. Texts you send wait until then and "
-        "go out by themselves, so don't send one twice."
+        f"\n\n{DESKTOP_CLOSED} It is closed now. Texts you send the owner wait "
+        "until then and go out by themselves, so don't send one twice. Texts to "
+        "anyone else fail."
     )
 
 

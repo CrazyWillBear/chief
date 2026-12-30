@@ -1,5 +1,6 @@
 """The settings panel's routes: each tool's state, always-here rules, auto mode."""
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -7,10 +8,14 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.config.schema import ToolProfile
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.policy import owner_audience
 from tests.web.test_web import WebParts, build_app, login
 
 MCP_TOOL = "mcp_google_list_events"
+OWNER = "+15550009999"
+STRANGER = "+15559990000"
 
 
 @pytest.fixture
@@ -166,20 +171,215 @@ async def test_a_bad_tools_block_shows_every_tool_off_and_cannot_change_them(
     assert path.read_text() == "tools: [not, a, block]\n"
 
 
-async def test_a_chat_with_a_tool_set_shows_the_other_tools_off(
+async def test_a_chat_with_a_tool_list_shows_the_rest_off_until_the_owner_adds_them(
     panel: WebParts, tmp_path: Path
 ) -> None:
     await _signed_in(panel)
     path = session_dir("web:a", tmp_path) / SETTINGS_FILE
     path.parent.mkdir(parents=True)
-    path.write_text("tools: {set: research, on: [read_file]}\n")
+    path.write_text("tools: {set: texting, on: [read_file]}\n")
 
     body = await _panel(panel)
 
     assert _states(body) == {"read_file": "on", "shell": "off", MCP_TOOL: "off"}
-    assert any("tool set" in notice for notice in body["notices"])
-    assert _rows(body)["shell"]["editable"] is False
-    assert await _tool(panel, "off", tool="read_file") == 409
+    assert _rows(body)["shell"]["editable"] is True
+    assert await _tool(panel, "on", tool="shell") == 200
+    assert _states(await _panel(panel))["shell"] == "on"
+
+
+@pytest.mark.parametrize("before", [[], ["on"]], ids=["unlisted", "on"])
+async def test_ask_offers_a_tool_the_chats_list_lacks(
+    engine: AsyncEngine, tmp_path: Path, before: list[str]
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    for state in [*before, "ask"]:
+        body = {"thread": STRANGER, "tool": "shell", "state": state}
+        assert (await parts[0].post("/settings/tool", json=body)).status_code == 200
+
+    assert _states((await _get(parts, STRANGER)).json())["shell"] == "ask"
+
+
+async def test_the_tool_list_select_offers_everything_then_the_named_lists(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    body = await _panel(panel)
+    assert body["lists"] == {
+        "options": [
+            {"value": "", "label": "Everything"},
+            *(
+                {"value": name, "label": name}
+                for name in ("basic", "developer", "file-ops", "texting")
+            ),
+        ],
+        "current": "",
+        "several": False,
+    }
+
+
+async def test_a_chat_with_other_people_starts_on_the_texting_list(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    body = (await _get(parts, STRANGER)).json()
+
+    assert body["lists"]["current"] == "texting"
+    options = {option["value"]: option for option in body["lists"]["options"]}
+    assert list(options) == ["basic", "developer", "file-ops", "full", "texting"]
+    assert [name for name in options if "warn" not in options[name]] == ["texting"]
+    assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
+    assert _rows(body)["shell"]["warn"] == [
+        "terminal commands, which reach past this chat"
+    ]
+    assert _rows(body)[MCP_TOOL]["warn"] == [
+        "running actions on this machine or in your chats"
+    ]
+
+    turned_on = await parts[0].post(
+        "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}
+    )
+
+    assert turned_on.status_code == 200
+    assert _states((await _get(parts, STRANGER)).json())["shell"] == "on"
+
+
+async def test_a_steerable_list_carries_a_warning_only_for_a_chat_with_other_people(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles={"files": ToolProfile(allow=("read_file",))},
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    async def options(thread: str) -> dict[str, dict[str, Any]]:
+        body = (await _get(parts, thread)).json()
+        return {option["value"]: option for option in body["lists"]["options"]}
+
+    others = await options(STRANGER)
+    assert others["files"]["warn"] == ["reading files in its own folder"]
+    assert "warn" not in others["texting"]
+    owners = await options("web:a")
+    assert "files" in owners
+    assert not any("warn" in option for option in owners.values())
+
+
+async def test_choosing_a_tool_list_writes_the_set_and_refuses_an_unknown_one(
+    panel: WebParts, tmp_path: Path
+) -> None:
+    await _signed_in(panel)
+    response = await panel[0].post(
+        "/settings/list", json={"thread": "web:a", "list": "texting"}
+    )
+    assert response.status_code == 200
+    assert (await _panel(panel))["lists"]["current"] == "texting"
+    refused = await panel[0].post(
+        "/settings/list", json={"thread": "web:a", "list": "nosuch"}
+    )
+    assert refused.status_code == 400
+
+
+async def test_a_tool_list_the_config_does_not_define_is_named_in_a_notice(
+    panel: WebParts, tmp_path: Path
+) -> None:
+    await _signed_in(panel)
+    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text("tools: {set: nosuch}\n")
+
+    body = await _panel(panel)
+
+    assert any("'nosuch' is not defined" in notice for notice in body["notices"])
+    assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
+
+
+async def test_a_list_that_is_skipped_is_named_while_the_others_count(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    panel[4].files.set_tools_list("web:a", ["nosuch", "texting"])
+
+    notices = (await _panel(panel))["notices"]
+
+    assert any(
+        "'nosuch' is not defined" in notice and "it is skipped" in notice
+        for notice in notices
+    )
+
+
+async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    files = parts[4].files
+    files.set_tools_list(STRANGER, ["texting", "file-ops"])
+
+    body = (await _get(parts, STRANGER)).json()
+    chosen = await parts[0].post(
+        "/settings/list", json={"thread": STRANGER, "list": "texting"}
+    )
+    switched = await parts[0].post(
+        "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}
+    )
+
+    assert body["lists"]["current"] == "texting and file-ops"
+    assert body["lists"]["several"] is True
+    # The warning is for what the lists give together.
+    assert any("writing files in its own folder" in n for n in body["notices"])
+    assert chosen.status_code == 409
+    assert switched.status_code == 200
+    assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
+
+
+@pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
+async def test_a_bad_list_in_a_chat_with_other_people_offers_nothing(
+    engine: AsyncEngine, tmp_path: Path, tools: str
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    path = session_dir(STRANGER, tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    # An ask rule lists send_msg, which this app does not register.
+    path.write_text(f"tools: {tools}\n")
+    parts[4].files.add_rule(STRANGER, "ask", "send_msg")
+
+    body = (await _get(parts, STRANGER)).json()
+
+    assert set(_states(body).values()) == {"off"}
+    assert any("nothing is offered" in notice for notice in body["notices"])
+
+
+async def test_send_msg_can_be_switched_off_in_a_chat_with_other_people(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    # An ask rule lists send_msg, which this app does not register.
+    parts[4].files.add_rule(STRANGER, "ask", "send_msg")
+    row = _rows((await _get(parts, STRANGER)).json())["send_msg"]
+    assert (row["state"], row["fixed"], row["note"]) == ("ask", False, None)
+
+    body = {"thread": STRANGER, "tool": "send_msg", "state": "off"}
+    assert (await parts[0].post("/settings/tool", json=body)).status_code == 200
+    assert _states((await _get(parts, STRANGER)).json())["send_msg"] == "off"
 
 
 async def test_an_unusable_settings_file_asks_every_call_and_cannot_change(

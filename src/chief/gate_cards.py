@@ -32,6 +32,7 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
+from chief.recipients import REPLY
 from chief.tools import ToolContext
 
 # Raises a card (context, question by card number, call) and blocks for the answer.
@@ -100,6 +101,8 @@ class CardFlow:
         scope_value: Reads a hook-scoped call's current value.
         here: The session store "always" saves this chat's rule to; None if the
             chat has none, so such a rule cannot be saved.
+        here_only: Whether the chat reaches other people, so "always" only ever
+            saves to this chat.
     """
 
     policy: GatePolicy
@@ -113,6 +116,7 @@ class CardFlow:
     run_networked: Callable[[ToolCall, str], Awaitable[str]]
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
     here: SessionFiles | None = None
+    here_only: bool = False
 
     async def raise_card(self, carded: Carded) -> str:
         """Card a call: park it, or block for the answer and finish it.
@@ -160,6 +164,7 @@ class CardFlow:
         """Build the card's question, taking its number when it has one."""
         call = carded.call
         subagent = self.context.subagent is not None
+        to = self.context.thread_key if call.name == REPLY else ""
         if carded.network is not None:
             command = call.arguments.get("command", "")
             saves = tuple(self.policy.shell_rules(command) or ())
@@ -172,6 +177,7 @@ class CardFlow:
                 saves=saves,
                 reason=carded.reason,
                 subagent=subagent,
+                here_only=self.here_only,
             )
         if carded.rule is not None:
             return partial(
@@ -180,6 +186,7 @@ class CardFlow:
                 once_only=True,
                 reason=carded.reason,
                 subagent=subagent,
+                to=to,
             )
         saved = self.policy.rule_for(call, carded.scope)
         return partial(
@@ -191,6 +198,8 @@ class CardFlow:
             unnamed_copy=saved is None and self.policy.copy_unnamed(call),
             reason=carded.reason,
             subagent=subagent,
+            to=to,
+            here_only=self.here_only,
         )
 
     async def _moved(self, carded: Carded) -> Carded | None:
@@ -241,7 +250,7 @@ class CardFlow:
         """Save the rules an "always" answer names; False if one could not be saved."""
         try:
             for rule in self._rules_to_save(carded, answer):
-                if answer is Approval.HERE:
+                if answer is Approval.HERE or self.here_only:
                     self._save_here(rule)
                 else:
                     self.on_always(rule)

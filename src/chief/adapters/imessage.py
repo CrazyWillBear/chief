@@ -38,6 +38,7 @@ from chief.adapters.imessage_store import (
 )
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
 from chief.agent.text_owner import Unconfirmed
+from chief.handover import DESKTOP_CLOSED
 from chief.policy import owner_audience
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ class IMessageAdapter(Adapter):
             track: Records a message in flight as it is enqueued.
             stash: Stashes the owner's photos for a model to see.
             closed: Whether Messages can't run, with chief's desktop closed: nothing
-                is read, and what is sent is held for a chief that can.
+                is read, and texts to the owner are held for a chief that can.
             mark_read: Moves a thread's read mark to an epoch time. Each poll calls it
                 for an owner's one-to-one thread whose recent texts the owner has
                 read; None to skip.
@@ -182,16 +183,21 @@ class IMessageAdapter(Adapter):
         await self._fifo.stop()
 
     async def send(self, thread_key: str, text: str) -> None:
-        """Send a message to a handle, or keep it while Messages can't.
+        """Send a message to a handle; while Messages can't, keep one to the owner.
 
         Args:
             thread_key: Handle to send to.
             text: Message body.
 
         Raises:
+            RuntimeError: If the send fails, or Messages can't run and the handle
+                isn't the owner's.
             Unconfirmed: Messages took it but did not say in time that it is out.
         """
         if self._closed:
+            # Held, it would be dropped later, after its sender was told it went.
+            if not self._is_owner(thread_key):
+                raise RuntimeError(DESKTOP_CLOSED)
             self._held.add(thread_key, text)
             return
         if await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text)) == TIMED_OUT:
@@ -211,10 +217,13 @@ class IMessageAdapter(Adapter):
     async def _send_one_held(self, thread_key: str, text: str) -> None:
         # Nothing is auto-sent to anyone else (docs/SECURITY.md), and whose handle it
         # is may have changed since it was written.
-        if owner_audience(self.name, thread_key, tuple(self._owner_handles)):
+        if self._is_owner(thread_key):
             await self.send(thread_key, text)
         else:
             logger.warning("dropped a held text: %s isn't the owner's", thread_key)
+
+    def _is_owner(self, thread_key: str) -> bool:
+        return owner_audience(self.name, thread_key, tuple(self._owner_handles))
 
     async def _give_up(self, held: HeldText) -> bool:
         why = (

@@ -6,6 +6,8 @@ import json
 from asyncio import Future, new_event_loop
 from typing import Any
 
+import pytest
+
 from chief.agent.mcp_hide import glob_question
 from chief.approvals import Approval, Card
 from chief.card_frame import card_frame, tagged
@@ -28,7 +30,8 @@ def card(question: str, card_id: int = 3) -> Any:
     # The frame as the stream sends it: strict JSON, or the page drops it.
     sent = json.dumps(frame_of(question, card_id), allow_nan=False)
     return run_js(
-        read("tools_pure.js")
+        read("buffers_pure.js")
+        + read("tools_pure.js")
         + f"process.stdout.write(JSON.stringify(cardParts({sent})));"
     )
 
@@ -57,6 +60,20 @@ def test_a_card_shows_the_call_as_it_is_and_what_always_saves() -> None:
         "note": "Either always answer will cover 'shell(git *)'.",
         "always": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("chat", "shown"),
+    [
+        ("+15550100", "+15550100"),
+        ("0a1b" * 8, f"Group 0a1b ({'0a1b' * 8})"),
+        ("a\u202eb@example.com", "a\\u{202e}b@example.com"),
+    ],
+    ids=["named-by-handle", "named-otherwise", "hidden-character"],
+)
+def test_a_reply_card_names_its_chat_as_the_sidebar_does(chat: str, shown: str) -> None:
+    parts = gate("reply", {"text": "hi"}, to=chat)
+    assert parts["detail"] == [["to chat", shown], ["text", "hi"]]
 
 
 def test_a_once_only_card_offers_no_always() -> None:

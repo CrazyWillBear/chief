@@ -13,7 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
-from chief.agent.prompt import read_owner_file
+from chief.agent.prompt import (
+    INSTRUCTIONS_INTRO,
+    SESSION_INSTRUCTIONS_INTRO,
+    SKILLS_INTRO,
+    SOUL_INTRO,
+    read_owner_file,
+)
 from chief.agent.session import INTERRUPTED_RESULT, Session
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
@@ -22,12 +28,6 @@ from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry, TurnContext
 from chief.hooks.pretool import CURRENT_TURN
-from chief.hooks.runner import (
-    INSTRUCTIONS_INTRO,
-    SESSION_INSTRUCTIONS_INTRO,
-    SKILLS_INTRO,
-    SOUL_INTRO,
-)
 from chief.peers.envelope import PeerMessage, mail_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
@@ -52,7 +52,8 @@ from chief.provider.base import (
 )
 from chief.provider.sampling import SamplingPolicy
 from chief.restart.controller import RestartController
-from chief.tools import Tool, ToolRegistry
+from chief.skills import LOAD_SKILL, SkillLibrary, register_skill_tools
+from chief.tools import OfferScope, Tool, ToolDispatcher, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
@@ -113,6 +114,13 @@ class Charging(NoSquads):
         return "1@site"
 
 
+def skill_registry() -> ToolRegistry:
+    """A registry with load_skill, so the prompt lists the skills."""
+    registry = ToolRegistry()
+    register_skill_tools(registry, SkillLibrary(Path("skills")))
+    return registry
+
+
 def make_manager(
     provider: Provider,
     store: MessageStore,
@@ -121,7 +129,7 @@ def make_manager(
     instructions_reader: Any = None,
     skills_reader: Any = None,
     on_turn_end: Any = None,
-    registry: ToolRegistry | None = None,
+    registry: ToolDispatcher | None = None,
     compactor: Compactor | None = None,
     budget: Budget | None = None,
     squads: SquadLink | None = None,
@@ -206,6 +214,7 @@ async def test_system_sections_in_fixed_order(store: MessageStore) -> None:
         soul_reader=lambda: "S",
         instructions_reader=lambda: "I",
         skills_reader=lambda: "- greet: Greet.",
+        registry=skill_registry(),
     )
     _write_session_instructions("cli:t", "T")
     session = await manager.get_or_create("cli:t", "cli")
@@ -227,6 +236,24 @@ async def test_system_sections_in_fixed_order(store: MessageStore) -> None:
     ]
     found = [content.index(anchor) for anchor in anchors]
     assert found == sorted(set(found)), "sections out of order"
+
+
+async def test_the_prompt_lists_skills_only_while_load_skill_is_offered(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    offered = [True]
+    tools = OfferScope(skill_registry(), {LOAD_SKILL: lambda: offered[0]})
+    manager = make_manager(
+        provider, store, skills_reader=lambda: "- greet: Greet.", registry=tools
+    )
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("one", noop_delta, sender="owner")
+    offered[0] = False
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    prompts = [call[0]["content"] for call in provider.calls]
+    assert ["<skills>" in prompt for prompt in prompts] == [True, False]
 
 
 async def test_missing_files_produce_no_sections(store: MessageStore) -> None:

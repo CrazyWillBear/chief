@@ -11,7 +11,10 @@ SESSION_SPEC = ToolSpec(
         "a thread whose surface reaches only the owner, `(owner, primary)` "
         "the one to forward to the owner through. "
         "action=create needs `thread_key` (plus optional `channel`, defaulting "
-        "to this thread's channel); it pre-registers the thread row so it shows "
+        "to this thread's channel, or to web when this is an iMessage thread "
+        "and the key is not a phone number, email, business (urn:...) or group "
+        "id; pass `channel` for a named SMS sender such as AMAZON, whose key "
+        "looks just like a chat name); it pre-registers the thread row so it shows "
         "up in list and the web cockpit. Optional overrides seed the thread: "
         "`policy` its live stream policy (deltas/tools booleans, results one "
         "of lazy|inline|off, send_guard), `model` its model (a configured alias "
@@ -67,7 +70,7 @@ SESSION_SPEC = ToolSpec(
             "thread_key": {"type": "string"},
             "channel": {
                 "type": "string",
-                "description": "channel for create; defaults to this thread's",
+                "description": "channel for create; see action=create for its default",
             },
             "policy": {
                 "type": "object",

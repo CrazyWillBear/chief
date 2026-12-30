@@ -15,6 +15,7 @@ configured default; else :data:`COARSE`. :func:`guard_audience` reads
 enforcement point for that field.
 """
 
+import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
@@ -159,10 +160,37 @@ def resolve(
 
 
 INTERNAL_CHANNELS = ("web", "cli")
+# How the keys the web page and the terminal open start, whatever channel is stored.
+INTERNAL_PREFIXES = tuple(f"{channel}:" for channel in INTERNAL_CHANNELS)
 
 # ``(channel, thread) -> True`` when the thread's surface reaches only the
 # owner; :func:`owner_audience` bound to the configured owner handles.
 Audience = Callable[[str, str], bool]
+
+
+# An iMessage group's thread key is its opaque 32-char hex chat id; a 1:1 key is a
+# phone number or email handle. Groups send through imsg, not the core adapter.
+GROUP_THREAD = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
+
+
+# A phone number (a short code included), an email address, a business in Messages,
+# or a group's `chat` id. The digit counts keep out chat names like `365` and `chat2`.
+_ADDRESS = re.compile(r"\+?\d{5,}|[^@\s:]+@[^@\s:]+|urn:.+|chat\d{9,}", re.IGNORECASE)
+# Without its dashes, a date would pass for a phone number.
+_DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
+_PHONE_PUNCTUATION = re.compile(r"[\s().-]")
+
+
+def is_address(thread_key: str) -> bool:
+    """Tell whether a thread key is a phone number, email, business or group id.
+
+    Args:
+        thread_key: The thread key.
+    """
+    if _DATE.fullmatch(thread_key):
+        return False
+    bare = _PHONE_PUNCTUATION.sub("", thread_key)
+    return bool(_ADDRESS.fullmatch(bare) or GROUP_THREAD.match(thread_key))
 
 
 def owner_audience(channel: str, thread: str, owner_handles: tuple[str, ...]) -> bool:
