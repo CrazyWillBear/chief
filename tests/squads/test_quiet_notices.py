@@ -449,6 +449,15 @@ async def test_heard_from_matches_the_member_and_its_notices_exactly(
     assert await scene.store.heard_from(A, LEAD) == scene.now + 2
 
 
+async def test_a_held_call_notice_is_chiefs_report_not_the_member_hearing_from_it(
+    scene: Scene,
+) -> None:
+    # The gate reports a stranger member's held call to its leader; that is not the
+    # member speaking, so a quiet notice for the member still is due.
+    await scene.mail(f"{A} (held call #1)", LEAD, scene.now)
+    assert await scene.store.heard_from(A, LEAD) is None
+
+
 async def test_the_owners_typed_turn_is_stamped_and_is_not_work(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -14,6 +14,9 @@ def _utcnow() -> datetime:
 # The sender of chief's own mail, and the label of words from a session.
 CHIEF = "chief"
 PEER = "peer"
+# Between a stranger member and its call number: the sender of chief's notice of a
+# call the gate held, which reads as the member's own mail but is not.
+HELD_CALL = " (held call #"
 
 
 class Base(DeclarativeBase):

@@ -186,7 +186,10 @@ async def test_a_stranger_members_calls_and_the_turns_it_wakes_are_not_charged(
         assert len(await mail_between(app, STRANGER, LEAD)) == 1
         await stranger_wakes(app, STRANGER_IN)
         assert await charges(app, STRANGER) == [(0.5, False), (0.6, False)]
-        assert not any(charged for _, charged in await charges(app, LEAD))
+        # The leader's typed turn and the turn the stranger's finish woke, uncharged.
+        leader = await charges(app, LEAD)
+        assert [cost for cost, _ in leader[:3]] == [0.2, 0.3, 0.4]
+        assert not any(charged for _, charged in leader)
 
 
 async def test_a_stranger_members_held_call_reaches_its_leader_as_untrusted(
