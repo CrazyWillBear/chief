@@ -80,6 +80,8 @@ class Card:
     question: str
     future: asyncio.Future[Resolution]
     channel: str = ""
+    # The tool call the card asks about, said in a status's reason.
+    call: str = ""
     opened: float = field(default_factory=time.monotonic)
     shown_in: str = field(init=False)
     shown_as: str = field(init=False)
@@ -222,7 +224,9 @@ class ApprovalBroker:
         """
         loop = asyncio.get_running_loop()
         card_id = await self._ledger.open(thread_key, call)
-        card = Card(card_id, thread_key, question(card_id), loop.create_future())
+        card = Card(
+            card_id, thread_key, question(card_id), loop.create_future(), call=call
+        )
         self._cards[card_id] = card
         self._start_expiry(card)
 

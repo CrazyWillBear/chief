@@ -8,12 +8,18 @@ from chief.agent.session import Session
 
 StoreWipe = Callable[[str], Awaitable[None]]
 
-#: Who asks for a wipe; only the owner may wipe a guarded session.
+#: Who asks for a wipe; only the owner may clear a guarded session.
 Actor = Literal["owner", "agent", "schedule"]
+
+#: What the owner is told when a guard keeps a session from being deleted.
+UNGUARD_FIRST = "it is guarded; unguard it first"
+
+#: What anyone is told who tries to delete Main.
+MAIN_STAYS = "Main can never be deleted"
 
 
 class ShieldedError(Exception):
-    """A session is guarded, so only the owner may delete or clear it."""
+    """A session is guarded, which refuses this wipe."""
 
     def __init__(self, thread_key: str) -> None:
         """Phrase the refusal.

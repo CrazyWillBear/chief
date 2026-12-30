@@ -135,7 +135,7 @@ async def test_a_recycled_name_does_not_inherit_the_right_to_wipe(
     await store.ensure_session("web:agent", "web")
     await store.ensure_session("web:mine", "web")
     await manager.set_made_by("web:mine", "web:agent")
-    await manager.delete("web:agent", actor="owner")
+    await manager.delete("web:agent")
     await store.ensure_session("web:agent", "web")
     rule = session_wipe_rule(manager, no_fresh_schedules)
     assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(WIPE_RULE)

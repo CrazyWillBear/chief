@@ -92,8 +92,8 @@ async def test_a_post_is_judged_only_from_a_verified_session_without_a_squad(
 ) -> None:
     await store.ensure_session("web:a", "web")
     context = ToolContext("web:a", "web")
-    post = ToolCall(id="1", name="squad_post", arguments={"text": "done"})
-    read = ToolCall(id="2", name="squad_post", arguments={})
+    post = ToolCall(id="1", name="group_chat", arguments={"text": "done"})
+    read = ToolCall(id="2", name="group_chat", arguments={})
     assert not await stores_as_lead(store, on_web, NoSquads(), post, context)
     await store.set_verified("web:a", True)
     assert await stores_as_lead(store, on_web, NoSquads(), post, context)

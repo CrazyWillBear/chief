@@ -16,13 +16,20 @@ from chief.agent.mcp_globs import McpGlobs
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
-from chief.agent.squad_link import NoSquads, SquadLink
-from chief.agent.text_owner import IMESSAGE_CHANNEL, only_text_owner
+from chief.agent.squad_link import DeleteRefusedError, NoSquads, SquadLink
+from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_REPLY, only_text_owner
 from chief.agent.timestamps import tool_message
-from chief.agent.wipe import Actor, ShieldedError, StoreWipe, wipe_thread
+from chief.agent.wipe import (
+    MAIN_STAYS,
+    Actor,
+    ShieldedError,
+    StoreWipe,
+    wipe_thread,
+)
 from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry
+from chief.owner import deletable
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -129,8 +136,10 @@ class SessionManager:
         self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
+        self._on_clear: list[Callable[[str], None]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
+        self._on_busy: Callable[[str], None] = lambda thread_key: None
         self._on_listing: Callable[[], None] = lambda: None
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
@@ -179,15 +188,21 @@ class SessionManager:
                 standing_reader=partial(self._standing, thread_key, origin or channel),
                 # Through self: the squad service is attached later.
                 tasks_reader=lambda: self._squads.open_tasks(thread_key),
+                mail_messages=lambda rows: self._squads.mail_messages(thread_key, rows),
                 stop_text=lambda: self._squads.stop_text(thread_key),
                 # Through self: the page's callback is attached after boot.
                 on_activity=lambda: self._on_activity(thread_key),
+                on_busy=lambda: self._on_busy(thread_key),
                 charged_to=partial(self.charged_to, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
                 on_turn_end=self._on_turn_end,
-                text_owner=only_text_owner(origin, thread_key, self._audience),
+                reply=(
+                    TEXT_REPLY
+                    if only_text_owner(origin, thread_key, self._audience)
+                    else None
+                ),
             )
             self._sessions[thread_key] = session
             return session
@@ -317,7 +332,7 @@ class SessionManager:
         return True
 
     async def shielded(self, thread_key: str) -> bool:
-        """Tell whether a thread is guarded: only the owner may delete or clear it."""
+        """Tell whether a thread is guarded: not deleted, cleared only by the owner."""
         return await self._store.shielded(thread_key)
 
     async def set_made_by(self, thread_key: str, creator: str) -> None:
@@ -337,7 +352,7 @@ class SessionManager:
 
         Args:
             thread_key: Thread to guard or unguard.
-            shielded: Whether only the owner may delete or clear it from now on.
+            shielded: Whether it is guarded from now on.
 
         Returns:
             False for an unknown thread, which is left alone.
@@ -465,8 +480,20 @@ class SessionManager:
         """
         self._on_wipe.append(callback)
 
+    def set_on_clear(self, callback: Callable[[str], None]) -> None:
+        """Add a callback run after each successful clear, not a delete.
+
+        A cleared chat keeps its row, so its users re-check it rather than forget it.
+
+        Args:
+            callback: Called with the cleared thread key.
+        """
+        self._on_clear.append(callback)
+
     def set_on_activity(self, callback: Callable[[str], None]) -> None:
-        """Set the callback run when a session starts a turn or a tool call.
+        """Set the callback run when a session's turn or tool call moves on.
+
+        That is each start and end, and each time a turn has read mail.
 
         Late-bound like :meth:`set_on_wipe`: the squad page is built after the
         manager, and sessions made before this call read it at each event.
@@ -475,6 +502,21 @@ class SessionManager:
             callback: Called with the thread key of the session that changed.
         """
         self._on_activity = callback
+
+    def busy_threads(self) -> frozenset[str]:
+        """Return the keys of the live sessions holding their turn lock now."""
+        return frozenset(key for key, s in self._sessions.items() if s.busy)
+
+    def set_on_busy(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when a session takes or lets go of its turn lock.
+
+        Late-bound like :meth:`set_on_activity`; sessions made before this call
+        read it at each change.
+
+        Args:
+            callback: Called with the thread key of the session whose lock changed.
+        """
+        self._on_busy = callback
 
     def set_on_listing(self, callback: Callable[[], None]) -> None:
         """Set the callback run when the session list changes: a new one, a guard.
@@ -524,6 +566,7 @@ class SessionManager:
             proxied=thread_key in proxies,
             is_proxy=thread_key in proxies.values(),
             phone=phone,
+            in_squad=thread_key in await self.grouped(),
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))
@@ -576,7 +619,12 @@ class SessionManager:
         Raises:
             ShieldedError: If it is guarded and ``actor`` is not the owner.
         """
-        cleared = await self._wipe(thread_key, self._store.clear, actor)
+        cleared = await self._wipe(
+            thread_key, self._store.clear, despite_guard=actor == "owner"
+        )
+        if cleared:
+            for callback in self._on_clear:
+                callback(thread_key)
         if cleared and (session := self._sessions.get(thread_key)):
             # A hand edit to the settings file applies from a clear on.
             session.model_override = self._files.model(thread_key)
@@ -584,32 +632,35 @@ class SessionManager:
             self.mcp.load(thread_key)
         return cleared
 
-    async def delete(self, thread_key: str, *, actor: Actor = "agent") -> bool:
+    async def delete(self, thread_key: str) -> bool:
         """Delete a thread entirely.
 
         Args:
             thread_key: Thread to delete.
-            actor: Who asks for it.
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
 
         Raises:
-            DeleteRefusedError: If it leads a squad that still has members.
-            ShieldedError: If it is guarded and ``actor`` is not the owner.
+            DeleteRefusedError: If it is Main, or leads a squad that still has members.
+            ShieldedError: If it is guarded, whoever asks.
         """
+        if not deletable(thread_key):
+            raise DeleteRefusedError(MAIN_STAYS)
         async with self._squads.deleting(thread_key):
-            deleted = await self._wipe(thread_key, self._store.delete_session, actor)
+            deleted = await self._wipe(thread_key, self._store.delete_session)
             if deleted:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
             return deleted
 
-    async def _wipe(self, thread_key: str, op: StoreWipe, actor: Actor) -> bool:
+    async def _wipe(
+        self, thread_key: str, op: StoreWipe, *, despite_guard: bool = False
+    ) -> bool:
         # A session created mid-wipe would load the rows being wiped.
         async with self._create_lock:
-            if actor != "owner" and await self._store.shielded(thread_key):
+            if not despite_guard and await self._store.shielded(thread_key):
                 raise ShieldedError(thread_key)
             wiped = await wipe_thread(self._sessions, thread_key, op)
         if wiped:

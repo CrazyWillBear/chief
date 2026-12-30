@@ -58,7 +58,7 @@ class FinishedCleanup(Periodic):
         if now - done.at < KEEP_SECONDS:
             return
         try:
-            deleted = await self._manager.delete(done.thread_key, actor="schedule")
+            deleted = await self._manager.delete(done.thread_key)
         except ShieldedError:
             return  # it goes at a later pass, once the owner unguards it
         if deleted:

@@ -95,6 +95,18 @@ class SubagentPool:
         self._read_instructions = instructions_reader
         self._runs: dict[str, SubagentRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._on_change: Callable[[str], None] = lambda parent_key: None
+
+    def set_on_change(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when a run starts or is gone for good.
+
+        Late-bound like the manager's hooks: the status page is built after the
+        pool.
+
+        Args:
+            callback: Called with the parent thread key of the run that changed.
+        """
+        self._on_change = callback
 
     async def spawn(
         self,
@@ -141,6 +153,7 @@ class SubagentPool:
             waiter = asyncio.get_running_loop().create_future()
             run.waiter = waiter
         self._runs[run.id] = run
+        self._on_change(parent_key)
         job = asyncio.get_running_loop().create_task(
             drive(run, tools, self._deps, self._result, lambda: self.idle_timeout)
         )
@@ -294,5 +307,7 @@ class SubagentPool:
         return True
 
     def _forget(self, run_id: str) -> None:
-        self._runs.pop(run_id, None)
+        run = self._runs.pop(run_id, None)
         self._tasks.pop(run_id, None)
+        if run is not None:
+            self._on_change(run.parent_key)

@@ -364,12 +364,11 @@ async def test_nonweb_turn_ticks_through_real_dispatch(
                 text="ping",
             )
         )
-        tick = await asyncio.wait_for(queue.get(), timeout=5)
+        tick = await _next_of(queue, "tick")
         assert tick == {
             "type": "tick",
             "thread": "cli:home",
             "channel": "cli",
-            "preview": "hi back",
         }
     finally:
         await shutdown(app, streams)
@@ -379,7 +378,15 @@ def _drain_hub(queue: asyncio.Queue[dict[str, Any]]) -> list[dict[str, Any]]:
     frames = []
     while not queue.empty():
         frames.append(queue.get_nowait())
-    return frames
+    # Status frames come and go with each turn lock; these tests read the turn frames.
+    return [f for f in frames if f["type"] != "session_status"]
+
+
+async def _next_of(queue: asyncio.Queue[dict[str, Any]], kind: str) -> dict[str, Any]:
+    while True:
+        frame = await asyncio.wait_for(queue.get(), timeout=5)
+        if frame["type"] == kind:
+            return frame
 
 
 async def test_focused_nonweb_turn_streams_over_real_dispatch(
@@ -989,7 +996,7 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
             "/send", json={"thread": "+15551234567", "text": "you around?"}
         )
         assert resp.status_code == 202
-        tick = await asyncio.wait_for(hub.get(), timeout=5)
+        tick = await _next_of(hub, "tick")
     finally:
         await client.aclose()
         await shutdown(app, streams)
@@ -1000,7 +1007,6 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
         "type": "tick",
         "thread": "+15551234567",
         "channel": "imessage",
-        "preview": "told them",
     }
 
 

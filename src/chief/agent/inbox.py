@@ -41,6 +41,14 @@ OnInterim = Callable[[str], Awaitable[None]]
 LoadMail = Callable[[], Awaitable[list[PeerMessageRow]]]
 
 
+# Builds the user messages that rows of mail are read as.
+AsMessages = Callable[[list[PeerMessageRow]], Awaitable[list[dict[str, Any]]]]
+
+
+# Given a user message that mail is read as, for whoever has the thread on screen.
+OnMail = Callable[[dict[str, Any]], None]
+
+
 async def _no_mail() -> list[PeerMessageRow]:
     return []
 
@@ -57,6 +65,15 @@ def mail_message(row: PeerMessageRow) -> dict[str, Any]:
         ),
         MAIL_ID_KEY: row.id,
     }
+
+
+async def one_each(rows: list[PeerMessageRow]) -> list[dict[str, Any]]:
+    """Build one user message per row of mail, in order.
+
+    Args:
+        rows: The mail.
+    """
+    return [mail_message(row) for row in rows]
 
 
 class Injections(Protocol):
@@ -101,23 +118,40 @@ class Injected:
 class Inbox:
     """Offers accepted only between ``open`` and ``close``."""
 
-    def __init__(self, load_mail: LoadMail = _no_mail) -> None:
+    def __init__(
+        self,
+        load_mail: LoadMail = _no_mail,
+        as_messages: AsMessages = one_each,
+        on_read: Callable[[], None] = lambda: None,
+    ) -> None:
         """Create a closed, empty inbox.
 
         Args:
             load_mail: Loads the thread's unread mail.
+            as_messages: Builds the user messages it is read as; one per row by
+                default.
+            on_read: Called each time the running turn has read some mail.
         """
         self._load_mail = load_mail
+        self._as_messages = as_messages
+        self._on_read = on_read
         # Mail waiting for the running turn, with its hook for a turn that ends
         # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
         self._mail_read: dict[str, PeerMessageRow] = {}
+        self._on_mail: OnMail | None = None  # the running turn's
+        self._context = False  # whether a post that wakes no one here is unread
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
 
-    def open(self) -> None:
-        """Start accepting offers."""
+    def open(self, on_mail: OnMail | None = None) -> None:
+        """Start accepting offers.
+
+        Args:
+            on_mail: Given each user message the turn reads its mail as.
+        """
+        self._on_mail = on_mail
         self._open = True
 
     def offer(self, item: Injected) -> bool:
@@ -151,6 +185,13 @@ class Inbox:
             self._mail[mail_id] = on_leftover
         return True
 
+    def note_context(self) -> None:
+        """Note an unread group chat post that is not to wake this session.
+
+        A running turn reads it after its next tool batch, and is not kept going for it.
+        """
+        self._context = self._open
+
     def pending(self) -> bool:
         """Report whether any message is waiting."""
         return bool(self._items or self._mail)
@@ -160,6 +201,10 @@ class Inbox:
         read = self._mail_read.values()
         squads = {row.squad_key for row in read if row.squad_key is not None}
         return frozenset({row.sender for row in read} | squads)
+
+    def read_ids(self) -> frozenset[str]:
+        """The ids of the mail and posts this turn has read; none between turns."""
+        return frozenset(self._mail_read)
 
     async def take(self) -> list[dict[str, Any]]:
         """Drain every queued message as an arrival-stamped user message.
@@ -179,7 +224,7 @@ class Inbox:
             taken.append(
                 user_message(item.text, item.at, sender=item.sender, injected=True)
             )
-        if self._mail:
+        if self._mail or self._context:
             taken += await self.take_mail()
         return taken
 
@@ -187,14 +232,20 @@ class Inbox:
         """Read all of the thread's unread mail, noted here or not.
 
         Returns:
-            One injected user message per row, oldest first.
+            The injected user messages it is read as, oldest first.
         """
-        noted = list(self._mail)
+        noted, self._context = list(self._mail), False
         rows = await self._load_mail()
         self._mail_read.update({row.id: row for row in rows})
         for mail_id in (*noted, *(row.id for row in rows)):
             self._mail.pop(mail_id, None)
-        return [mail_message(row) for row in rows]
+        if rows:
+            self._on_read()
+        messages = await self._as_messages(rows)
+        if self._on_mail is not None:
+            for message in messages:
+                self._on_mail(message)
+        return messages
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""
@@ -204,7 +255,7 @@ class Inbox:
 
     def close(self) -> None:
         """Stop accepting and hand every untaken message back for requeueing."""
-        self._open = False
+        self._open = self._context = False
         items, self._items = self._items, []
         mail, self._mail = self._mail, {}
         self._mail_read.clear()

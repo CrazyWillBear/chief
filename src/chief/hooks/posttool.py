@@ -5,7 +5,7 @@ tool returned, and answers with one of exactly two powers:
 
 - :class:`Annotate` — prepend a name-attributed ``<hook>`` note to the payload
   (tag it untrusted, tell the model how to treat it). The payload keeps every
-  byte but its ``<hook>`` delimiters, which are neutralized so a tool result
+  byte but its block delimiters, which are neutralized so a tool result
   cannot forge a block and impersonate a screener.
 - :class:`Veto` — withhold the payload entirely; the model gets the refusal
   and the hook's reason instead.
@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from chief.hooks.runner import neutralize_hook_tags, render_block
+from chief.hooks.runner import neutralize_block_tags, render_block
 from chief.provider.base import ToolCall
 
 if TYPE_CHECKING:
@@ -119,10 +119,10 @@ async def run_post_tool(
         if isinstance(verdict, Annotate):
             notes.append((name, verdict.note))
     blocks = [render_block(name, note) for name, note in notes]
-    # The payload is attacker-influenced, so its <hook delimiters are neutralized
+    # The payload is attacker-influenced, so its block delimiters are neutralized
     # before joining; otherwise a fetched page could forge <hook source="screener">
     # and impersonate the very screener meant to flag it. Other bytes pass through.
-    return "\n\n".join([*blocks, neutralize_hook_tags(result)])
+    return "\n\n".join([*blocks, neutralize_block_tags(result)])
 
 
 def tool_screener(

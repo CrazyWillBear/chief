@@ -9,6 +9,7 @@ from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import ShieldedError
 from chief.gate import AskApproval
+from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.policy import StreamPolicy, owner_audience
 from chief.provider.model_names import UnknownModelError
@@ -76,6 +77,8 @@ def register_session_tools(
     ) -> str:
         if await manager.channel(thread_key) is None:
             thread_key = tidy_key(thread_key)
+        exists = await manager.channel(thread_key) is not None
+        channel = channel or context.channel
         # Seed-only: changing an existing thread's model goes through that
         # thread's own approval-gated switch_model, never `session`'s gate.
         seeding = bool(model or effort)
@@ -83,8 +86,12 @@ def register_session_tools(
             f"error: model/effort only seed a new thread; '{thread_key}' "
             "exists — change it with switch_model (or /effort) in that thread"
         )
-        if seeding and await manager.channel(thread_key) is not None:
+        if seeding and exists:
             return exists_error
+        if not exists and (
+            problem := manager.squads.new_key_problem(thread_key, channel)
+        ):
+            return f"error: {problem}"
         stream_policy = None
         if policy is not None:
             try:
@@ -96,7 +103,7 @@ def register_session_tools(
                 manager,
                 model_aliases,
                 thread_key,
-                channel or context.channel,
+                channel,
                 model=model or None,
                 effort=effort,
                 stream_policy=stream_policy,
@@ -119,16 +126,18 @@ def register_session_tools(
         return f"error: {problem}" if problem else None
 
     async def _delete(context: ToolContext, thread_key: str) -> str:
-        if thread_key == context.thread_key:
-            return (
-                "error: the thread you are mid-turn in can't self-delete — it "
-                "races the in-flight transcript commit; the owner must remove "
-                "it (or clear it with the /clear command)."
-            )
-        if problem := await _wipe_problem(context, thread_key):
-            return problem
+        # These send the caller to someone who may delete it; nobody may delete Main.
+        if deletable(thread_key):
+            if thread_key == context.thread_key:
+                return (
+                    "error: the thread you are mid-turn in can't self-delete — it "
+                    "races the in-flight transcript commit; the owner must remove "
+                    "it (or clear it with the /clear command)."
+                )
+            if problem := await _wipe_problem(context, thread_key):
+                return problem
         try:
-            deleted = await manager.delete(thread_key, actor="agent")
+            deleted = await manager.delete(thread_key)
         except DeleteRefusedError as refusal:
             return f"error: '{thread_key}' can't be deleted: {refusal}"
         except ShieldedError as refusal:

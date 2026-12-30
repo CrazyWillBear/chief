@@ -105,10 +105,10 @@ async def test_a_ring_of_three_sessions_is_paused() -> None:
 
 
 async def test_a_group_chat_post_that_woke_the_other_counts() -> None:
-    # Posts are sent as a squad_post turn; each one woke the other session.
+    # Posts are sent as a group_chat turn; each one woke the other session.
     pauses, _ = make()
     for _ in range(10):
-        await round_of(pauses, first=("squad_post",), second=("squad_post",))
+        await round_of(pauses, first=("group_chat",), second=("group_chat",))
     assert pauses.paused(A, B)
 
 

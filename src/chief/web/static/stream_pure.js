@@ -7,6 +7,10 @@ function nearBottom(box){
 /* text with the whitespace that streaming and storage disagree on removed */
 const squash = (text) => text.replace(/\s+/g, "");
 
+/* a group chat block's text without its tags, each a line of its own (group_text.py) */
+const groupText = (block) => block.replace(/^<group_chat[^\n]*\n/, "")
+  .replace(/\n<\/group_chat\w*>$/, "");
+
 /* what a bubble holds at its final: what streamed, unless the final extends it —
    a reply joined mid-stream (chat switch, SSE reconnect) holds only its tail.
    With tool frames off one bubble spans several model calls; the final is then

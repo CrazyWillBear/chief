@@ -74,6 +74,7 @@ class MessageStore(MailStore):
                     SessionRow.channel,
                     SessionRow.created_at,
                     SessionRow.shielded,
+                    SessionRow.error,
                     SessionRow.verified,
                     func.count(MessageRow.id),
                     func.max(MessageRow.created_at),
@@ -88,11 +89,19 @@ class MessageStore(MailStore):
                     "count": count,
                     "last": (last or created).isoformat(),
                     "shielded": bool(shielded),
+                    "error": error,
                     "verified": bool(verified),
                 }
-                for thread_key, channel, created, shielded, verified, count, last in (
-                    rows
-                )
+                for (
+                    thread_key,
+                    channel,
+                    created,
+                    shielded,
+                    error,
+                    verified,
+                    count,
+                    last,
+                ) in rows
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions
@@ -178,6 +187,12 @@ class MessageStore(MailStore):
             )
             # Mail already read was part of that transcript.
             await forget_read(db, thread_key)
+            # The error was the last turn's, which the clear wipes too.
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.thread_key == thread_key)
+                .values(error=None)
+            )
             await db.commit()
 
     async def delete_session(self, thread_key: str) -> None:

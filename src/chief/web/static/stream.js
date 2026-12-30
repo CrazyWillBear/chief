@@ -65,9 +65,8 @@ function keepUnstored(tk, rows){
   finals = [];
 }
 
-function bumpThread(thread, preview){
+function bumpThread(thread){
   rowChanges++;
-  if (preview != null) snippets[thread] = preview;
   const i = state.sessions.findIndex((s) => s.thread === thread);
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
   const [s] = state.sessions.splice(i, 1);
@@ -84,6 +83,7 @@ function paint(tk, rows){
   rows.forEach((r) => {
     if (r.role === "tool") addTool(r.call_id, r.name);
     else if (r.role === "thinking") addThinking(r.text);
+    else if (r.role === "owner") addOwner(r);
     else addMsg(r.role, r.text, r.unsent);
   });
   placeEphemeral(tk);
@@ -92,9 +92,8 @@ function paint(tk, rows){
   if (wasPinned) toBottom(); else scroller.scrollTop = top;
 }
 
-const shownRows = () => [...log.querySelectorAll(".msg.owner, .msg.chief")]
-  .filter((n) => !n.classList.contains("eph"))
-  .map((n) => ({role: n.classList.contains("owner") ? "owner" : "chief", text: n.raw}));
+const shownRows = () => [...log.querySelectorAll(".msg:not(.eph)")]
+  .map((n) => ({role: n.classList.contains("chief") ? "chief" : "owner", text: n.raw}));
 
 /* only the newest call may act, so a slow fetch can't overwrite a later one */
 async function resync(tk, repaint){
@@ -168,10 +167,11 @@ function openThread(tk){
 function onFrame(f){
   lastFrame = Date.now();
   if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
-  /* a member's card or task changed, or it began a turn: the open squad page re-reads */
+  /* a member's card, task, turn or reading moved on: the open squad page re-reads */
   if (f.type === "activity"){ refreshPage(f.thread); return; }
-  if (f.type === "tick"){ bumpThread(f.thread, f.preview); refreshPage(f.thread); }
+  if (f.type === "tick"){ bumpThread(f.thread); refreshPage(f.thread); }
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
+  if (f.type === "session_status"){ setStatus(f.thread, f); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){
@@ -205,7 +205,7 @@ function render(f){
   /* any frame but more thinking ends the thinking block; inbound/tool/thinking
      close the streaming bubble, so later text lands below them as history has it */
   if (f.type !== "thinking") liveThink = null;
-  if (f.type === "inbound"){ live = null; onInbound(f.thread, f.text); }
+  if (f.type === "inbound"){ live = null; onInbound(f); }
   else if (f.type === "tool"){ live = null; addTool(f.call_id, f.name); }
   else if (f.type === "thinking"){
     live = null; if (!liveThink) liveThink = addThinking("");

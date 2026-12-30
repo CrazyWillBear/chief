@@ -196,6 +196,27 @@ async def test_restart_turn_fires_restart_after_reply_sent(
     assert fired == [[("cli:t", "done")]]
 
 
+async def test_a_turn_reports_its_start_and_a_failure_to_the_hooks(
+    store: MessageStore,
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([ProviderError("down")]), store))
+    dispatcher.register(RecordingAdapter())
+    starts: list[str] = []
+    stops: list[tuple[str, str, bool]] = []
+
+    async def on_start(thread_key: str) -> None:
+        starts.append(thread_key)
+
+    async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        stops.append((thread_key, text, failed))
+
+    dispatcher.set_on_start(on_start)
+    dispatcher.set_on_stop(on_stop)
+    await dispatcher.handle(owner_message("hi"))
+    assert starts == ["cli:t"]
+    assert stops == [("cli:t", "error: down", True)]
+
+
 @pytest.mark.parametrize(
     ("failure", "told"),
     [
@@ -280,7 +301,7 @@ _THINKING = _frame("thinking", text="plan")
 _TOOL = _frame("tool", call_id="c1", name="read_file")
 _ENDING = [
     _frame("final", text="done"),
-    _frame("tick", channel="cli", preview="done"),
+    _frame("tick", channel="cli"),
 ]
 _DELTAS = [_frame("delta", text="do"), _frame("delta", text="ne")]
 
@@ -391,9 +412,7 @@ async def test_a_turn_puts_only_one_tick_on_an_untapped_listener(
     queue = hub.listen()
     thread = f"{channel}:main"
     await dispatcher.handle(Message(channel, sender, thread, "hi"))
-    assert _drain(queue) == [
-        {"type": "tick", "thread": thread, "channel": channel, "preview": "x" * 120}
-    ]
+    assert _drain(queue) == [{"type": "tick", "thread": thread, "channel": channel}]
 
 
 @bad_stream_policies
@@ -441,7 +460,6 @@ async def test_web_origin_turn_omits_the_rich_final(store: MessageStore) -> None
             "type": "tick",
             "thread": "web:main",
             "channel": "web",
-            "preview": "hello back",
         },
     ]
 

@@ -19,7 +19,7 @@ from chief.bus import Event
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
-from tests.squads.test_squad_daemon import on_web, squad_of_two
+from tests.squads.test_squad_daemon import on_web, settled, squad_of_two
 from tests.squads.test_squad_tool import answer, next_card
 from tests.subagents.test_subagents_async import (
     AGENT_MD,
@@ -263,10 +263,10 @@ async def test_a_member_cannot_wipe_a_squadmate_with_a_fresh_schedule(
         assert "waiting for owner approval" in await schedule(
             LEADER, **fresh, target_session="web:a"
         )
+        # The answer resumes the leader's turn, which must not take web:a's script.
+        provider._script.append(text_turn("scheduled"))
         answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
-        async with asyncio.timeout(5):
-            while not await app.cron_service.list_enabled():
-                await asyncio.sleep(0.01)
+        await settled(app, LEADER, "scheduled")
         stored = (await app.cron_service.list_enabled())[-1]
         assert stored.fresh and stored.wake_thread == "web:a"
         refused = await schedule(

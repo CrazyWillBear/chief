@@ -47,7 +47,7 @@ class SessionRow(_Stamped, Base):
     # The thread that speaks to the owner for this one; None = it does so itself.
     # Nullable for the same reason.
     proxy: Mapped[str | None] = mapped_column(String, default=None)
-    # Guarded: only the owner may delete or clear it. None = never set, which boot
+    # Guarded: not deleted, and cleared only by the owner. None = never set, which boot
     # fills in for the owner's own threads. Nullable for the same reason.
     shielded: Mapped[bool | None] = mapped_column(Boolean, default=None)
     # The thread key of the agent that created this session. None = owner-made or
@@ -55,6 +55,9 @@ class SessionRow(_Stamped, Base):
     made_by: Mapped[str | None] = mapped_column(String, default=None)
     # Set once the owner has typed into this thread. None = not yet. Nullable likewise.
     owner_typed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The owner-visible text of the error that ended the last turn; None = none.
+    # Kept until the next turn or a clear, so a restart still shows it.
+    error: Mapped[str | None] = mapped_column(String, default=None)
     # Verified: the owner vouches for it, so its messages to others are the lead's
     # (verifying also guards it). None = not verified. Nullable likewise.
     verified: Mapped[bool | None] = mapped_column(Boolean, default=None)
@@ -163,7 +166,7 @@ class OpenCardRow(Base):
 
 
 class SquadPostRow(Base):
-    """One post on a squad's message board."""
+    """One post in a squad's group chat."""
 
     __tablename__ = "squad_posts"
 

@@ -3,7 +3,7 @@
 A round is one finished turn of each session in the pair. It is empty when a
 message passed between the two since the last round (a ``send_msg`` to the
 other, or a group chat post that woke the other) and every turn of both was
-talk only: a ``send_msg`` or a ``squad_post``, nothing else. Any other tool in
+talk only: a ``send_msg`` or a ``group_chat``, nothing else. Any other tool in
 either session, or anything the owner typed into either, makes the round busy
 and breaks the row. After ``EMPTY_ROUNDS`` empty rounds in a row, the pair is
 paused until the owner resumes it. In memory only: a restart clears every pause.
@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 EMPTY_ROUNDS = 10
-TALK = frozenset({"send_msg", "squad_post"})
+TALK = frozenset({"send_msg", "group_chat"})
 
 
 @dataclass

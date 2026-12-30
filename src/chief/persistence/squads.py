@@ -3,12 +3,12 @@
 Storage only: who may lead, join or be a proxy is decided in ``chief.squads.service``.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, literal_column, select, update
 
-from chief.persistence.board import drop_orphans, give_up_seat, take_seat
+from chief.persistence.board import drop_orphans, give_up_seat, posts_among, take_seat
 from chief.persistence.db import SessionFactory
 from chief.persistence.finished import FinishedStore
 from chief.persistence.membership import join, leave
@@ -123,6 +123,16 @@ class SquadStore(SquadSettings):
             thread for s in squads.values() for thread in (s.leader, *s.members)
         )
         return list(squads.values())
+
+    async def posts_among(self, thread_key: str, ids: Sequence[str]) -> dict[str, bool]:
+        """Tell which of some mail ids are posts, and whether each woke a thread.
+
+        Args:
+            thread_key: The reading thread.
+            ids: The ids of mail and posts it reads.
+        """
+        async with self._factory() as db:
+            return await posts_among(db, thread_key, ids)
 
     async def insert(
         self,

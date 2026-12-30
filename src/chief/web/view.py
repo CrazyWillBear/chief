@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from chief.provider.images import HOOK_KEY, SYNTHETIC_KEY, UNSENT_KEY
+from chief.provider.images import GROUP_KEY, HOOK_KEY, SYNTHETIC_KEY, UNSENT_KEY
 
 
 def _content_text(content: Any) -> str:
@@ -23,7 +23,8 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Map stored wire messages to display rows the UI renders, in order.
 
     A user/assistant message with text becomes an ``{role: owner|chief, text}``
-    row, with ``unsent: True`` when it was sent nowhere. Each tool call becomes
+    row, with ``unsent: True`` when it was sent nowhere, and ``group: new|earlier``
+    when it came from the squad's group chat, not typed here. Each tool call becomes
     its own ``{role: tool, call_id, name}`` row with no args or result (see
     :func:`find_tool_call`), so the payload tracks message count, not
     tool-output size. System prompts, bare tool-result messages and
@@ -47,8 +48,15 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             rows.append({"role": "thinking", "text": thinking})
         text = _content_text(message.get("content")).strip()
         if text:
-            row = {"role": "owner" if role == "user" else "chief", "text": text}
-            rows.append({**row, "unsent": True} if message.get(UNSENT_KEY) else row)
+            row: dict[str, Any] = {
+                "role": "owner" if role == "user" else "chief",
+                "text": text,
+            }
+            if message.get(UNSENT_KEY):
+                row["unsent"] = True
+            if kind := message.get(GROUP_KEY):
+                row["group"] = kind
+            rows.append(row)
         for call in message.get("tool_calls") or []:
             function = call.get("function", {})
             rows.append(

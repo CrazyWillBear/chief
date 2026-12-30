@@ -7,10 +7,12 @@ needs the manager; the service is attached afterwards.
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
+from chief.agent.inbox import one_each
 from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
+from chief.persistence.models import PeerMessageRow
 from chief.tools import ToolContext
 
 STOPPED_TEXT = (
@@ -20,7 +22,7 @@ FINISHED_TEXT = "finished: this session's job is done, so it takes no more turns
 
 
 class DeleteRefusedError(Exception):
-    """A session can't be deleted yet; the message says what to do first."""
+    """A session can't be deleted, guarded or not; the message says why."""
 
 
 class SquadLink(Protocol):
@@ -39,6 +41,12 @@ class SquadLink(Protocol):
 
     async def open_tasks(self, thread_key: str) -> str:
         """Name a squad session's open tasks, for a message just before its turn."""
+        ...
+
+    async def mail_messages(
+        self, thread_key: str, rows: list[PeerMessageRow]
+    ) -> list[dict[str, Any]]:
+        """Build the user messages a thread reads its unread mail and posts as."""
         ...
 
     async def grouped(self) -> set[str]:
@@ -82,6 +90,10 @@ class SquadLink(Protocol):
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
         """Say why one session may not message, wake or wipe another."""
+        ...
+
+    def new_key_problem(self, thread_key: str, channel: str) -> str | None:
+        """Say why no new session may have a thread key; None when one may."""
         ...
 
     async def is_member(self, thread_key: str) -> bool:
@@ -137,6 +149,12 @@ class NoSquads:
         """Return no text."""
         return ""
 
+    async def mail_messages(
+        self, thread_key: str, rows: list[PeerMessageRow]
+    ) -> list[dict[str, Any]]:
+        """Build one message per row, as there are no posts."""
+        return await one_each(rows)
+
     async def grouped(self) -> set[str]:
         """Return no threads."""
         return set()
@@ -174,6 +192,10 @@ class NoSquads:
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
+        """Refuse nothing."""
+        return None
+
+    def new_key_problem(self, thread_key: str, channel: str) -> str | None:
         """Refuse nothing."""
         return None
 

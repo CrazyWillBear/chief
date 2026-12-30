@@ -1,6 +1,6 @@
 
-/* The squad page: one squad's members, finished sessions, tasks, board and settings,
-   shown in place of the chat. Every squad frame and each member's activity re-reads
+/* The squad page: one squad's members, finished sessions, tasks, group chat and
+   settings, shown in place of the chat. Every squad frame and each member's activity re-reads
    it, and a section repaints only when its data changed, so a draft or the focus
    survives a refresh. Every change goes through the squad routes, which refuse what
    the /squad command refuses. */
@@ -77,10 +77,12 @@ async function refreshPage(thread){
   try {
     do {
       pageDirty = false;
-      const name = state.page;
+      const name = state.page, before = rowChanges;
       const view = await getJSON(
         `/squads/page?squad=${encodeURIComponent(name)}&posts=${pagePosts}`);
       if (state.page !== name) continue;
+      if (before !== rowChanges) pageDirty = true;  /* its statuses may be older */
+      else if (view) readStatuses(view.members);
       if (view) paintPage(view);
       else if (!pageView)
         notice("Couldn\u2019t load this squad. Close and reopen it to try again.", "bad");
@@ -100,16 +102,25 @@ function paintPage(view){
   const numbers = view.tasks.map((t) => t.number);
   if (sectionChanged("head",
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
-  if (sectionChanged("members", view.members))
-    setItems(el("sp-members"), view.members.map(memberRow));
   if (sectionChanged("paused", view.paused)) paintPaused(view.paused);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
-  if (sectionChanged("posts", [view.posts, numbers, view.older])) paintPosts(view, numbers);
+  const names = view.members.map((m) => m.name);
+  if (sectionChanged("posts", [view.posts, numbers, view.older, names]))
+    paintPosts(view, numbers);
+  showWakes();
   setSettings(view.repo || "", view.landing || "",
     view.limit == null ? "" : String(view.limit));
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
-  lockPage(false);
+  lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
+}
+
+/* the members, each with the status its sidebar row has: one copy, so they agree */
+function paintMembers(){
+  if (!pageView) return;
+  const rows = pageView.members.map(({thread, name, role}) =>
+    ({thread, name, role, words: statusLine(statusOf[thread])}));
+  if (sectionChanged("members", rows)) setItems(el("sp-members"), rows.map(memberRow));
 }
 
 function paintHead(view){
@@ -133,7 +144,7 @@ function memberRow(m){
   open.type = "button"; open.dataset.key = m.thread;
   open.onclick = () => switchTo(m.thread);
   li.append(open, span("sp-role", m.role === "leader" ? "Leader" : "Member"),
-    span("sp-state", m.state));
+    span("sp-state", m.words));
   return li;
 }
 
@@ -190,6 +201,7 @@ el("sp-stop").onclick = () => {
   const v = pageView;
   if (v) sendSquad(v.stopped ? "/squads/resume" : "/squads/stop", {squad: v.name});
 };
+offerNames(el("sp-post"));
 el("sp-older").onclick = () => { pagePosts += POST_STEP; refreshPage(); };
 spForm.post.onsubmit = (e) => {
   e.preventDefault();

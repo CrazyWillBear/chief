@@ -38,17 +38,19 @@ async function sendNow(p){
   }
 }
 
-/* the owner's stored messages on screen */
-const ownerRows = () => [...log.querySelectorAll(".msg.owner:not(.eph)")];
+/* the messages the session read that are on screen, which history gives the owner's
+   role: the owner's own, and those of the group chat */
+const ownerRows = () =>
+  [...log.querySelectorAll(".msg:is(.owner,.group):not(.eph)")];
 
 /* an inbound frame: the turn took the text, so it moves into the transcript */
-function onInbound(thread, text){
-  if (settlePending(pending[thread] || [], text)) renderPending();
-  addMsg("owner", text);
+function onInbound(f){
+  if (settlePending(pending[f.thread] || [], f.text)) renderPending();
+  addOwner(f);
 }
 
 async function send(interrupt){
-  if (acceptCompletion()) return;
+  if (commandPop.take()) return;
   const text = input.value.trim(); if (!text || input.disabled) return;
   const s = sessionOf(state.current);
   if (s && s.send_guard && !await ask(
@@ -65,7 +67,7 @@ async function send(interrupt){
     : {text, mode: interrupt ? "injected" : "queued", 
       seen: ownerRows().filter((d) => d.raw === text).length};
   if (item){ (pending[tk] ||= []).push(item); renderPending(); }
-  input.value = ""; fitInput(); hidePop(); toBottom();
+  input.value = ""; fitInput(); commandPop.hide(); toBottom();
   let outcome = null, reason = "can't reach chief", settled;
   if (item) item.sent = new Promise((done) => { settled = done; });
   try {

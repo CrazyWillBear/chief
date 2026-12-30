@@ -32,7 +32,7 @@ async def member_report(
         row = rows.get(thread, {})
         model = row.get("model") or manager.default_model
         last = row.get("last") or "never"
-        state = state_of(squad, thread, manager, approvals)
+        state = _state_of(squad, thread, manager, approvals)
         lines.append(
             f"- {short_name(thread)} ({role}, model {model}): {state}; "
             f"last active {last}{_open_tasks(thread, tasks)}"
@@ -72,20 +72,12 @@ def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:
     return f"; open tasks: {named}"
 
 
-def state_of(
+def _state_of(
     squad: Squad, thread: str, manager: SessionManager, approvals: ApprovalBroker
 ) -> str:
-    """Say whether a squad's session waits on cards, works, is stopped or is idle.
+    """Say which cards a session has open, by number, for a leader to act on.
 
-    Args:
-        squad: The squad the session is in.
-        thread: The session's thread key.
-        manager: Supplies whether the session is busy, and on which tool.
-        approvals: Supplies the cards the session has open.
-
-    Returns:
-        ``held #N`` and ``waiting for approval #N``, or ``working``
-        (``, running X`` on a tool), ``stopped`` or ``idle``.
+    With none, that it works (and on which tool), is stopped or is idle.
     """
     # By who asked: a member's card is shown, and answered, in its leader's thread.
     if cards := [c for c in approvals.open_cards() if c.thread_key == thread]:

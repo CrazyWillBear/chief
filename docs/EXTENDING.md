@@ -419,8 +419,8 @@ Rules that matter:
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto
   wins.
-- Contributed text **and tool payloads** are escaped — `<hook>` delimiters are
-  entity-escaped and the source attribute is slugged. **Both may be
+- Contributed text **and tool payloads** are escaped — `<hook>` and `<group_chat>`
+  delimiters (`BLOCK_TAGS`) are entity-escaped and the source attribute is slugged. **Both may be
   attacker-influenced** (retrieved or relayed content), so the delimiter and
   attribution are trusted structure neither can forge: a fetched page cannot
   ship its own `<hook source="screener">` and impersonate the screener. Apart

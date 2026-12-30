@@ -18,8 +18,10 @@ from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
+from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH
+from chief.session_status import Board, SessionStatuses
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
@@ -41,6 +43,10 @@ HANDLED: list[Message] = []
 # Messages offered mid-turn; INJECT_TAKES decides whether the "turn" takes them.
 INJECTED: list[Message] = []
 INJECT_TAKES = [True]
+
+
+async def _idle() -> Board:
+    return Board([], [], frozenset(), frozenset())
 
 
 async def handle(message: Message) -> None:
@@ -102,6 +108,7 @@ def build_app(
         max_concurrent=4,
     )
     approvals = ApprovalBroker()
+    statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
     app = build_web_app(
         Auth("hunter2"),
         adapter,
@@ -116,6 +123,7 @@ def build_app(
         approvals,
         DEFAULT_CHANNEL_DEFAULTS,
         ("+15550009999",),
+        statuses,
         oauth,
     )
     client = httpx.AsyncClient(
@@ -389,12 +397,11 @@ async def test_hub_tick_broadcasts_to_listeners() -> None:
     """A coarse tick reaches every hub listener (the non-web observation path)."""
     hub = ObserverHub()
     queue = hub.listen()
-    hub.tick("cli:t", "cli", "hey")
+    hub.tick("cli:t", "cli")
     assert queue.get_nowait() == {
         "type": "tick",
         "thread": "cli:t",
         "channel": "cli",
-        "preview": "hey",
     }
 
 
@@ -415,7 +422,7 @@ async def test_events_streams_a_tick_to_a_connected_client(web: WebParts) -> Non
     async def feed() -> None:
         while not hub._watchers:  # wait until the route registers its listener
             await asyncio.sleep(0)
-        hub.tick("cli:home", "cli", "hi back")
+        hub.tick("cli:home", "cli")
         hub.close()
 
     feeder = asyncio.create_task(feed())
@@ -430,7 +437,7 @@ async def test_events_streams_a_tick_to_a_connected_client(web: WebParts) -> Non
     finally:
         await feeder
     assert frames == [
-        {"type": "tick", "thread": "cli:home", "channel": "cli", "preview": "hi back"},
+        {"type": "tick", "thread": "cli:home", "channel": "cli"},
     ]
 
 
@@ -619,6 +626,21 @@ async def test_monitor_list_route(web: WebParts) -> None:
 async def test_sessions_requires_auth(web: WebParts) -> None:
     client, *_ = web
     assert (await client.get("/sessions")).status_code == 401
+
+
+async def test_sessions_rows_carry_each_chats_status_and_reason(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.set_error("web:main", "error: proxy down")
+
+    rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
+    assert (rows["web:main"]["status"], rows["web:main"]["reason"]) == (
+        "error",
+        "error: proxy down",
+    )
 
 
 async def test_sessions_lists_threads_with_metadata(web: WebParts) -> None:
@@ -951,20 +973,50 @@ async def test_delete_refuses_a_busy_buffer_with_409(web: WebParts) -> None:
     assert "web:scratch" in threads
 
 
-async def test_delete_refuses_primary_and_non_web_threads(web: WebParts) -> None:
+@pytest.mark.parametrize("guarded", [True, False])
+async def test_delete_refuses_main_guarded_or_not(web: WebParts, guarded: bool) -> None:
     client, _, _, store, _, _, _ = web
     await login(client)
     await store.ensure_session("web:main", "web")
-    await store.ensure_session("imessage:+1", "imessage")
+    await store.set_shielded("web:main", guarded)
 
-    primary = await client.post("/delete", json={"thread": "web:main"})
-    assert primary.status_code == 400
-    assert (
-        await client.post("/delete", json={"thread": "imessage:+1"})
-    ).status_code == 400
+    response = await client.post("/delete", json={"thread": "web:main"})
+    assert (response.status_code, response.text) == (409, "Main can never be deleted")
+    assert await store.channel("web:main") == "web"
 
-    threads = {s["thread"] for s in await store.list_sessions()}
-    assert {"web:main", "imessage:+1"} <= threads
+
+async def test_delete_needs_a_chat(web: WebParts) -> None:
+    client, *_ = web
+    await login(client)
+    response = await client.post("/delete", json={"thread": ""})
+    assert (response.status_code, response.text) == (400, "no chat named")
+
+
+@pytest.mark.parametrize(
+    ("thread", "channel"), [("+15551234567", "imessage"), ("cli:home", "cli")]
+)
+async def test_delete_takes_an_imessage_or_terminal_chat_and_its_folder(
+    web: WebParts, thread: str, channel: str
+) -> None:
+    client, _, monitors, store, manager, _, _ = web
+    await login(client)
+    await manager.create(thread, channel)
+    await manager.set_model(thread, channel, "m")
+    assert session_dir(thread).exists()
+    await monitors.create(
+        description="replies",
+        watch_channel=channel,
+        wake_channel=channel,
+        wake_thread=thread,
+        predicate={},
+    )
+
+    response = await client.post("/delete", json={"thread": thread})
+    assert response.status_code == 200
+    assert await store.channel(thread) is None
+    assert not session_dir(thread).exists()
+    [monitor] = await monitors.list_monitors()  # its next match makes the chat anew
+    assert monitor.wake_thread == thread
 
 
 async def test_policy_requires_auth(web: WebParts) -> None:
@@ -1102,10 +1154,10 @@ async def test_policy_panel_and_route_wired_into_the_page(web: WebParts) -> None
     assert "/policy" in js and "loadPolicy" in js and "savePolicy" in js
 
 
-def test_sidebar_cannot_be_stretched_by_a_long_snippet() -> None:
-    # A flex item defaults to min-width:auto, so one long nowrap snippet (a
-    # tool call's args) widened the sidebar to thousands of px instead of
-    # ellipsizing. min-width:0 pins it to its flex-basis.
+def test_sidebar_cannot_be_stretched_by_a_long_name() -> None:
+    # A flex item defaults to min-width:auto, so one long nowrap name widened
+    # the sidebar to thousands of px instead of ellipsizing. min-width:0 pins it to
+    # its flex-basis.
     rule = STYLES.split("#buffers{", 1)[1].split("}", 1)[0]
     assert "min-width:0" in rule.replace(" ", "")
 

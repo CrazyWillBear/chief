@@ -19,6 +19,17 @@ def owner_thread(channel: str, thread: str, owner_handles: tuple[str, ...]) -> b
     return thread == _WEB_MAIN
 
 
+def deletable(thread: str) -> bool:
+    """Tell whether a thread may ever be deleted: every one but Main.
+
+    ``SessionManager.delete`` enforces it; a guard is another question.
+
+    Args:
+        thread: The thread key.
+    """
+    return thread != _WEB_MAIN
+
+
 def primary_target(config: Config) -> tuple[str, str]:
     """Pick the owner's primary channel: the iMessage self-chat, else the web UI.
 

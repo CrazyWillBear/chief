@@ -28,7 +28,7 @@ saved mail, which a `system` wake reads):
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
-| `lead` | a squad's leader, writing to its own member or mentioning it on the squad board, a proxy, writing to a session it speaks for, or a session the owner has verified (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
+| `lead` | a squad's leader, writing to its own member or mentioning it in the squad's group chat, a proxy, writing to a session it speaks for, or a session the owner has verified (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
@@ -42,8 +42,8 @@ a proxy to a session it speaks for, or from a verified session (`peers.trust.lab
 Code decides it when the message is sent, from who leads, speaks for or verifies the
 session then: a former leader or proxy, a leader writing outside its squad, and a member
 quoting the word are all `peer`.
-A leader's post on the squad board is `lead` only for the members it mentions (`@all`
-mentions all); the rest read the same post as `peer`.
+A leader's post in the group chat is `lead` only for the members it mentions
+(`@everyone` mentions all); the rest read the same post as `peer`.
 
 - **It can** say what the session was asked to do. The auto-mode judge reads the last 5
   that the session has read as it reads a subagent's brief: they stand in for the owner's
@@ -52,8 +52,8 @@ mentions all); the rest read the same post as `peer`.
   Exactly these calls are judged: a `send_msg` its sender labels `lead` (a verified session,
   a leader to its member, or a proxy to a session it speaks for); `squad` `create` or `add`
   with a `message`; `squad_task` `create` or `update` that sets a `name` or `description`,
-  which is the text of its leader-labelled go mail; and `squad_post` with `text` from a
-  verified session, a leader or a proxy. Not judged: a board read, a task's `finish` or
+  which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
+  verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
   owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
@@ -161,7 +161,7 @@ path the shell can write and then opens it must do the same, resolving with
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
-   `squad` / `squad_post` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
+   `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread.
    `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
    and its results `peer` (SUBSYSTEMS.md, the task board),
@@ -705,11 +705,16 @@ the session cookie). Code sets the label and the `from the owner` header, so a
 session's message that copies the header is still a `peer`'s. An agent's
 `squad action=add` message is the leader's, stored as `lead`, and judged.
 
-**The squad board** (`squads/board.py`) follows the same rules: code writes each post's
+**The squad's group chat** (`squads/board.py`) follows the same rules: code writes each post's
 header, close and label, so text that copies the owner's header is still a `peer`'s post.
+A session reads each post that woke it in its own `<group_chat>` block, under that
+post's label. Posts that did not wake it share one `<group_chat_earlier>` block, labelled
+`peer`, or `system` if any of them is: never `owner`, not even for the owner's own lines,
+so no member's words can read as the owner's (`squads/group_text.py`). The tags are
+escaped in every post, and in any other text as `<hook>` tags are.
 Only an owner's message may use `/squad post`, whose posts carry the owner's authority to
-every session in the squad; the same text in a schedule or a session's message posts nothing. A
-session posts only to its own squad's board. Any session's files in the shared folder
+the sessions they wake; the same text in a schedule or a session's message posts nothing. A
+session posts only to its own squad's group chat. Any session's files in the shared folder
 may relay outside text, and reading one gives it no authority.
 
 **The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
@@ -728,7 +733,7 @@ leader as `system`.
 A message to a session is stored before it is delivered: the `peer_messages` table
 holds its rendered text and the sender label the transcript will carry, both set
 by code. The text is wiped with the transcript it was read into (`clear`,
-`delete`); an unread message outlives a `clear` but not a `delete`. A board post
+`delete`); an unread message outlives a `clear` but not a `delete`. A group chat post
 belongs to its squad, so it outlives both and goes with the squad. The label is
 only as trustworthy as the database, which is read-only to the shell (see the
 shell's walls below).
@@ -1254,7 +1259,7 @@ own reply for input.
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
 15. **A squad's edge is code.** A member takes no typing from the owner, only a first
-    message and board posts, and reaches only its squad. `lead` is set from who leads
+    message and group chat posts, and reaches only its squad. `lead` is set from who leads
     when the message is sent, never from its text. A leader can escalate a held call
     but never approve one.
 

@@ -74,20 +74,18 @@ class ObserverHub:
             if watched == thread:
                 queue.put_nowait(frame)
 
-    def tick(self, thread_key: str, channel: str, preview: str) -> None:
+    def tick(self, thread_key: str, channel: str) -> None:
         """Broadcast one coarse activity tick for a completed turn.
 
         Args:
             thread_key: Thread the turn ran on.
             channel: Channel the turn ran on.
-            preview: Short text shown in the sidebar.
         """
         self.broadcast(
             {
                 "type": "tick",
                 "thread": thread_key,
                 "channel": channel,
-                "preview": preview,
             }
         )
 

@@ -11,6 +11,7 @@ from starlette.routing import Route
 from chief.adapters.base import OWNER
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, Card
+from chief.boot.session_status import build_statuses
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
@@ -26,8 +27,9 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.session_status import SessionStatuses
 from chief.squads.board import Board
-from chief.squads.board_tool import register_squad_post_tool
+from chief.squads.board_tool import register_group_chat_tool
 from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
 from chief.squads.finish_tool import register_finish_tool
@@ -62,6 +64,7 @@ class Squads:
         worktrees: The squads' worktrees, to start and close with the daemon.
         cleanup: Deletes finished sessions; to start and stop with the daemon.
         sweep: Drops departed assignees, for the boot checks.
+        statuses: Each chat's status, for the sidebar.
     """
 
     service: SquadService
@@ -70,6 +73,7 @@ class Squads:
     worktrees: Worktrees
     cleanup: FinishedCleanup
     sweep: Callable[[], Awaitable[None]]
+    statuses: SessionStatuses
 
 
 def build_squads(
@@ -97,7 +101,7 @@ def build_squads(
 
     Args:
         core: The core services; its manager, cards and dispatcher follow the
-            squads, and its registry gets the ``squad``, ``squad_post``,
+            squads, and its registry gets the ``squad``, ``group_chat``,
             ``squad_task`` and ``finish`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
@@ -144,7 +148,15 @@ def build_squads(
     # Every open page reloads its squads and chats on this: a write, or a session
     # made or deleted, changes what the sidebar shows.
     changed = partial(core.hub.broadcast, {"type": "squads"})
-    squads = SquadStore(factory, changed)
+
+    def squads_moved() -> None:
+        changed()
+        statuses.squads_changed()
+
+    squads = SquadStore(factory, squads_moved)
+    statuses = build_statuses(
+        core.manager, pool, approvals, squads, store, core.hub.broadcast
+    )
 
     def seen(thread_key: str, frame: dict[str, str]) -> None:
         # Only a squad's own sessions move its page; any other would flood every client.
@@ -210,7 +222,12 @@ def build_squads(
     notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
-    core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
+
+    def card_changed(key: str) -> None:
+        seen(key, {"type": "squads"})
+        statuses.cards_changed()
+
+    core.cards.set_placer(place, tell, card_changed)
     stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
     core.budget.set_on_squad_spend(stops.charged)
     timeout = config.hooks_timeout_seconds
@@ -235,7 +252,7 @@ def build_squads(
     )
 
     board = Board(BoardStore(factory, changed), service, router)
-    register_squad_post_tool(core.registry, board)
+    register_group_chat_tool(core.registry, board)
 
     core.manager.set_on_wipe(lambda _: changed())
     core.manager.set_on_listing(changed)
@@ -247,7 +264,7 @@ def build_squads(
     routes = [
         *build_squad_routes(service, model_aliases, approvals, carded_less),
         *build_squad_page_routes(
-            service, board, tasks, stops, core.manager, approvals, router
+            service, board, tasks, stops, core.manager, statuses, router
         ),
     ]
 
@@ -275,6 +292,7 @@ def build_squads(
     )
 
     async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        await statuses.turn_stopped(thread_key, text, failed)
         with stall.stopping(thread_key):
             try:
                 await notices.stopped(thread_key, text, failed)
@@ -284,6 +302,7 @@ def build_squads(
         await stall.turn_ended(thread_key)
 
     core.dispatcher.set_on_stop(on_stop)
+    core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)
+    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep, statuses)

@@ -8,6 +8,10 @@ from chief.persistence.squads import Squad
 
 WEB_PREFIX = "web:"
 CHIEF = "chief"  # the sender of chief's own mail
+EVERYONE = ("everyone", "all")  # an "@" and either of these names the whole squad
+OWNER_NAME = "owner"
+# A session or squad called one of these would read as someone else.
+_KEPT_NAMES = {*EVERYONE, OWNER_NAME, f"the {OWNER_NAME}", "you"}
 POST_CHARS = 8_000  # the longest post, and task description
 CARD_WARNING = (
     "auto mode does not cover this squad, so expect more approval cards: install "
@@ -67,7 +71,7 @@ def clean_name(name: str) -> str:
         It with runs of whitespace collapsed.
 
     Raises:
-        SquadError: If a command could not name it later.
+        SquadError: If a command could not name it later, or chief uses it itself.
     """
     name = " ".join(name.split())
     if not name:
@@ -77,6 +81,8 @@ def clean_name(name: str) -> str:
             f"{name!r} can't be a new name: it may not start with '-' or contain "
             "':' or '\"'"
         )
+    if name.casefold() in _KEPT_NAMES:
+        raise SquadError(f"{name!r} can't be a new name: chief uses that name itself")
     if not nameable(WEB_PREFIX + name):
         raise SquadError("that name is too long")
     return name
