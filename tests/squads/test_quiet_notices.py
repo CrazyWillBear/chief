@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.adapters.base import OWNER, SYSTEM, Message
+from chief.adapters.base import OWNER, PEER, SYSTEM, Message
 from chief.agent.activity import Activity, read_activity
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
@@ -80,6 +80,10 @@ class Outbox:
     ) -> None:
         self.sent.append(message)
         await self.store.save_mail(mail_row(message, rendered, label))
+
+    async def label(self, sender: str, to: str) -> str:
+        """The label a web session's words get: these sessions are the owner's."""
+        return PEER
 
     async def announce(self, sender: str, post_id: str, to: Sequence[str]) -> list[str]:
         """Record a wake for a row the caller has already saved."""

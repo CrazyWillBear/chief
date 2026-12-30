@@ -10,14 +10,22 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
+from chief.adapters.base import SYSTEM, Message
+from chief.boot.app import App
+from chief.persistence.models import PeerMessageRow
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_imessage_approvals_boot import fake_messages
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER
 from tests.squads.test_squad_cards import form
 from tests.squads.test_squad_daemon import wakes_done
+
+LEAD = "web:lead"
+LEAD_GO = "LEAD-GO"
+STRANGER_TASK = "STRANGER-TASK"
 
 
 async def until(predicate: Callable[[], bool]) -> None:
@@ -70,3 +78,57 @@ async def test_a_chat_with_others_gets_its_first_message_on_its_own_channel(
             if "STRANGER-GO" in json.dumps(call)
         ]
         assert offered and "reply" in offered[0] and "shell" not in offered[0]
+
+
+def _member_call(call: object) -> bool:
+    """Whether a model call is the member's own turn, not the leader's."""
+    text = json.dumps(call)
+    return STRANGER_TASK in text and LEAD_GO not in text
+
+
+async def mail_between(app: App, sender: str, recipient: str) -> list[PeerMessageRow]:
+    """Every saved message from one session to another, read or not."""
+    async with app.store._factory() as db:
+        rows = await db.scalars(
+            select(PeerMessageRow).where(
+                PeerMessageRow.sender == sender, PeerMessageRow.recipient == recipient
+            )
+        )
+        return list(rows)
+
+
+async def test_a_stranger_members_stop_notice_reaches_its_leader_as_untrusted(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = FakeProvider([])
+    # The leader's route comes first: its later turns still carry LEAD_GO.
+    provider.route(
+        LEAD_GO,
+        [
+            tool_turn("send_msg", {"to": STRANGER, "text": STRANGER_TASK}),
+            text_turn("sent"),
+            text_turn("noted"),
+        ],
+    )
+    provider.route(STRANGER_TASK, [text_turn("hello")])
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await form(app)
+        await app.store.ensure_session(STRANGER, "imessage")
+        off = {"squad": "site", "talk": False}
+        assert (await client.post("/squads/members-talk", json=off)).status_code == 200
+        joined = {"squad": "site", "session": STRANGER}
+        assert (await client.post("/squads/add", json=joined)).status_code == 200
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        # The leader's own calls carry LEAD_GO too; the member's do not.
+        await until(lambda: any(_member_call(c) for c in provider.calls))
+        await wakes_done(app)
+        # One stop notice, stored as the stranger's untrusted words, not as a peer's.
+        notices = await mail_between(app, STRANGER, LEAD)
+        assert [n.sender_label for n in notices] == [SYSTEM]
+        assert "[untrusted content " in notices[0].text

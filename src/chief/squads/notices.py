@@ -22,7 +22,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
 
-from chief.adapters.base import OWNER, PEER
+from chief.adapters.base import OWNER, PEER, SYSTEM
 from chief.agent.activity import Activity, read_activity
 from chief.agent.manager import SessionManager
 from chief.agent.session import Session
@@ -30,6 +30,7 @@ from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
 from chief.peers.envelope import CHIEF, PeerMessage, mail_row, new_id, render
 from chief.peers.router import PeerRouter
+from chief.peers.trust import as_result
 from chief.periodic import Periodic
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
@@ -210,6 +211,8 @@ class StopNotices:
         briefer = OWNER if squad is not None and thread_key in squad.temporary else None
         if not await self._store.owes_report(thread_key, hearer, report_as, briefer):
             return None
+        # A stranger's stop carries its words, so it is stored as untrusted text.
+        label = as_result(await self._router.label(thread_key, hearer))
         await send_notice(
             self._router,
             self._manager,
@@ -219,6 +222,7 @@ class StopNotices:
             _body(
                 _noun(_member_squad_key(squad, thread_key)), thread_key, reason, text
             ),
+            label,
         )
         return hearer
 
@@ -436,6 +440,7 @@ async def send_notice(
     squad_key: str | None,
     report_as: str,
     body: str,
+    label: str = PEER,
 ) -> None:
     """Send the session that hears of a member a notice from that member.
 
@@ -446,13 +451,16 @@ async def send_notice(
         squad_key: The squad the member belongs to, if it is a member.
         report_as: The sender the notice carries.
         body: The notice's text.
+        label: The sender label it is stored with. ``SYSTEM`` frames the body as
+            untrusted, for a member whose surface reaches a non-owner.
     """
     channel = await manager.channel(hearer)
     if channel is None:
         logger.warning("no channel for %s; notice dropped", hearer)
         return
     message = PeerMessage(new_id(), report_as, hearer, body, squad_key=squad_key)
-    await router.deliver(message, channel, render(message, "chief"), PEER)
+    rendered = render(message, "chief", untrusted=label == SYSTEM)
+    await router.deliver(message, channel, rendered, label)
 
 
 def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:
