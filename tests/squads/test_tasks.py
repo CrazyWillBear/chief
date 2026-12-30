@@ -7,13 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
+from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.service import SquadService
 from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CHIEF, SquadError
+from chief.squads.text import SquadError
 from tests.squads.test_board import LEAD, A, B, FakeRouter, router
 from tests.squads.test_service import manager, squads, told, woken
 

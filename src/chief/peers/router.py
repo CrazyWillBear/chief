@@ -25,6 +25,7 @@ from chief.adapters.base import LEAD, OWNER, PEER, SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import (
+    CHIEF,
     PeerMessage,
     addressing_of,
     direct_row,
@@ -41,7 +42,6 @@ from chief.persistence.models import Base, DirectRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.recipients import Recipients
-from chief.squads.text import CHIEF
 
 REPLY_REFUSED = "error: reply_to must be the id of a message, like m-0a1b2c3d"
 

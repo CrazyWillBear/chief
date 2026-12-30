@@ -19,7 +19,7 @@ from chief.gate_surface import owner_notifier
 from chief.home import code_dir
 from chief.hooks.pretool import covered, keeps_cards
 from chief.owner import primary_target
-from chief.peers.envelope import PeerMessage, new_id, render
+from chief.peers.envelope import CHIEF, PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.board import BoardStore
 from chief.persistence.db import SessionFactory
@@ -43,7 +43,7 @@ from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
 from chief.squads.task_tool import register_squad_task_tool
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CHIEF, short_name
+from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool

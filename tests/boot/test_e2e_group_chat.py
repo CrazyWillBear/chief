@@ -336,7 +336,7 @@ async def test_a_quiet_line_names_chief_or_the_whole_session(
 
     await page.evaluate(
         """() => {
-            addOwner({text: "stopped", mail: "chief"});
+            addOwner({text: "stopped", mail: "chief", notice: true});
             addOwner({text: "hi", mail: "web:Paris, France"});
         }"""
     )

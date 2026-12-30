@@ -5,11 +5,12 @@ from typing import Any
 
 import pytest
 
+from chief.peers.envelope import CHIEF
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.task_notes import KEPT_NOTES, NOTE_CHARS, RESULT_CHARS, notes_text
 from chief.squads.task_rules import TaskChange, changed, live, settle
-from chief.squads.text import CHIEF, SquadError
+from chief.squads.text import SquadError
 
 LEAD = "web:lead"
 A = "web:a"

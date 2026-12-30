@@ -2,11 +2,10 @@
 
 import time
 
-from chief.peers.envelope import mail_row
+from chief.peers.envelope import CHIEF, mail_row
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.squads.service import SquadService
-from chief.squads.text import CHIEF
 from tests.squads.test_service import manager, squads, told, woken
 
 __all__ = ["manager", "squads", "told", "woken"]

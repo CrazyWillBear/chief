@@ -13,13 +13,13 @@ from dataclasses import replace
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
+from chief.peers.envelope import CHIEF
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.tasks import TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import squad_of
 from chief.squads.task_mail import board_row
 from chief.squads.task_text import stall_text
-from chief.squads.text import CHIEF
 from chief.squads.view import SquadView
 
 

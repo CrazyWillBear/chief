@@ -26,14 +26,14 @@ from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
-from chief.peers.envelope import PeerMessage, mail_row, new_id, render
+from chief.peers.envelope import CHIEF, PeerMessage, mail_row, new_id, render
 from chief.peers.router import PeerRouter
 from chief.periodic import Periodic
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
 from chief.squads.stall import busy
-from chief.squads.text import CHIEF, cut_text
+from chief.squads.text import cut_text
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)

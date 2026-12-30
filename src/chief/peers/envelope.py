@@ -16,7 +16,6 @@ from typing import NamedTuple
 from chief.persistence.models import DirectRow, PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
 from chief.recipients import Recipients
-from chief.squads.text import CHIEF
 
 
 @dataclass(frozen=True)
@@ -46,6 +45,9 @@ def new_id() -> str:
     """Mint a fresh message id of the form ``m-<8 hex>``."""
     return f"m-{secrets.token_hex(4)}"
 
+
+# The sender label of chief's own mail, which a chat shows as a notice.
+CHIEF = "chief"
 
 # A message id :func:`new_id` minted (``m-``), or a group post's (``p-``).
 REPLY_ID = r"[mp]-[0-9a-f]{8}"

@@ -3,11 +3,11 @@
 from collections.abc import Iterable
 
 from chief.budget import SquadSpend
+from chief.peers.envelope import CHIEF
 from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
 
 WEB_PREFIX = "web:"
-CHIEF = "chief"  # the sender of chief's own mail
 EVERYONE = ("everyone", "all")  # an "@" and either of these names the whole squad
 OWNER_NAME = "owner"
 # A session or squad called one of these would read as someone else.

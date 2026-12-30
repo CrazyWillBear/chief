@@ -4,9 +4,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from chief.agent.timestamps import stamp
+from chief.peers.envelope import CHIEF
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
-from chief.squads.text import CHIEF, SquadError, limited, short_name
+from chief.squads.text import SquadError, limited, short_name
 
 NOTE_CHARS = 300
 RESULT_CHARS = 2_000  # a completion note, which dependent tasks receive
