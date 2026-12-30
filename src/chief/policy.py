@@ -16,7 +16,7 @@ enforcement point for that field.
 """
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 
 RESULT_MODES = ("lazy", "inline", "off")
@@ -51,23 +51,29 @@ class StreamPolicy:
         """Build a policy, filling each missing key from ``base``.
 
         Args:
-            data: Stored fields; unknown keys are ignored.
+            data: Stored fields; a key that is not a field is refused.
             base: Source for missing keys; the field defaults when None.
 
         Returns:
             The merged policy.
 
         Raises:
-            ValueError: If ``data`` is not a mapping, or ``results`` is not one
-                of ``RESULT_MODES``.
+            ValueError: If ``data`` is not a mapping, has a key that is not a
+                field, or ``results`` is not one of ``RESULT_MODES``.
         """
         if not isinstance(data, dict):
             raise ValueError(f"stream policy must be a mapping, got {data!r}")
-        # An unknown mode is refused: a typo that silently read as ``off`` would
-        # quietly kill live result loading.
+        # An unknown key or mode is refused: a typo that silently read as ``off``
+        # would quietly kill live result loading.
         base = base or cls()
+        known = {f.name for f in fields(cls)}
+        if unknown := sorted(str(k) for k in data if k not in known):
+            raise ValueError(
+                f"stream policy has unknown keys {unknown}; "
+                f"known keys are {sorted(known)}"
+            )
         merged = {f.name: getattr(base, f.name) for f in fields(cls)}
-        merged.update({k: v for k, v in data.items() if k in merged})
+        merged.update(data)
         results = merged["results"]
         if results not in RESULT_MODES:
             raise ValueError(
@@ -91,10 +97,25 @@ COARSE = StreamPolicy()
 DEFAULT_CHANNEL_DEFAULTS: dict[str, StreamPolicy] = {"imessage": RICH, "web": RICH}
 
 
+def partial_base(
+    channel: str,
+    override: dict[str, object] | None,
+    channel_defaults: Mapping[str, StreamPolicy],
+) -> StreamPolicy:
+    """The policy a partial one fills from: the override, else the channel default.
+
+    An unreadable override is passed over, so the owner can save a new one.
+    """
+    try:
+        return resolve(channel, override, channel_defaults)
+    except ValueError:
+        return resolve(channel, None, channel_defaults)
+
+
 def resolve(
     channel: str,
     override: dict[str, object] | None,
-    channel_defaults: dict[str, StreamPolicy],
+    channel_defaults: Mapping[str, StreamPolicy],
 ) -> StreamPolicy:
     """Resolve a thread's effective stream policy.
 

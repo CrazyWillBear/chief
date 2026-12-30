@@ -13,6 +13,7 @@ from chief.policy import (
     StreamPolicy,
     guard_audience,
     owner_audience,
+    partial_base,
     resolve,
 )
 
@@ -65,6 +66,20 @@ def test_from_dict_fills_what_is_missing() -> None:
     assert StreamPolicy.from_dict({"deltas": False}, base=RICH) == StreamPolicy(
         deltas=False, tools=True, results="lazy", send_guard=True
     )
+
+
+def test_from_dict_refuses_an_unknown_key_naming_it() -> None:
+    with pytest.raises(ValueError, match="bogus"):
+        StreamPolicy.from_dict({"deltas": True, "bogus": 1})
+
+
+def test_a_partial_fills_from_the_override_or_else_the_channel_default() -> None:
+    assert partial_base("web", {"results": "off"}, _DEFAULTS) == StreamPolicy.from_dict(
+        {"results": "off"}
+    )
+    assert partial_base("web", None, _DEFAULTS) == RICH
+    # An unreadable override must not block the owner from saving a new one.
+    assert partial_base("web", {"results": "nope"}, _DEFAULTS) == RICH
 
 
 def test_resolve_prefers_override_then_channel_then_coarse() -> None:

@@ -35,6 +35,7 @@ from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
+from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
@@ -121,6 +122,7 @@ def register_native_tools(
     root: Path,
     tool_profiles: Mapping[str, ToolProfile],
     shell_guards: Sequence[ShellGuard] = (),
+    channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
     model_aliases: frozenset[str] = frozenset(),
@@ -167,6 +169,7 @@ def register_native_tools(
             ``session list``.
         network: Which ``shell`` calls to hold for a network grant; None holds
             none.
+        channel_defaults: What a partial ``session`` stream policy fills from.
     """
     register_session_tools(
         registry,
@@ -175,6 +178,7 @@ def register_native_tools(
         primary=primary,
         model_aliases=model_aliases,
         ask=ask,
+        channel_defaults=channel_defaults,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
 

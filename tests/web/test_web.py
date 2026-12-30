@@ -1076,6 +1076,27 @@ async def test_policy_post_sets_an_override_that_get_reflects(
     assert data["default"] == RICH.to_dict()  # provenance: default unchanged
 
 
+async def test_policy_post_partial_fills_from_the_channel_default(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+
+    response = await client.post(
+        "/policy", json={"thread": "web:main", "policy": {"results": "off"}}
+    )
+    assert response.status_code == 200
+
+    data = (await client.get("/policy?thread=web:main")).json()
+    assert data["override"] == {
+        "deltas": True,
+        "tools": True,
+        "results": "off",
+        "send_guard": True,
+    }
+
+
 async def test_policy_post_null_clears_the_override_back_to_default(
     web: WebParts,
 ) -> None:

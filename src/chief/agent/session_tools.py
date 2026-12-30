@@ -1,5 +1,6 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
+from collections.abc import Mapping
 from typing import Any
 
 from chief.agent.manager import SessionManager
@@ -11,7 +12,12 @@ from chief.agent.wipe import ShieldedError
 from chief.gate import AskApproval
 from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
-from chief.policy import StreamPolicy, owner_audience
+from chief.policy import (
+    DEFAULT_CHANNEL_DEFAULTS,
+    StreamPolicy,
+    owner_audience,
+    partial_base,
+)
 from chief.provider.model_names import UnknownModelError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -42,6 +48,7 @@ def register_session_tools(
     primary: tuple[str, str] | None = None,
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
+    channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
 ) -> None:
     """Register the session tool (list/create/delete/clear/mcp/mcp_hide/proxy).
 
@@ -54,6 +61,8 @@ def register_session_tools(
         model_aliases: Configured model aliases ``create``'s ``model`` accepts.
         ask: Approval-card path a hide-list or proxy change raises; without it,
             ``mcp_hide`` and ``proxy`` can only report.
+        channel_defaults: The stream policy a partial ``policy`` fills from when
+            the thread has no override.
     """
 
     def _tag(channel: str, thread: str) -> str:
@@ -106,7 +115,10 @@ def register_session_tools(
         stream_policy = None
         if policy is not None:
             try:
-                stream_policy = StreamPolicy.from_dict(policy).to_dict()
+                base = partial_base(
+                    channel, await manager.stream_policy(thread_key), channel_defaults
+                )
+                stream_policy = StreamPolicy.from_dict(policy, base).to_dict()
             except ValueError as exc:
                 return f"error: invalid stream policy: {exc}"
         try:
@@ -127,6 +139,8 @@ def register_session_tools(
             await manager.set_made_by(thread_key, context.thread_key)
             return f"session '{thread_key}' registered"
         if stream_policy:
+            if await manager.stream_policy(thread_key) != stream_policy:
+                return f"error: '{thread_key}' exists; its stream policy was not saved"
             return f"session '{thread_key}' already exists — stream policy updated"
         return f"session '{thread_key}' already exists"
 
