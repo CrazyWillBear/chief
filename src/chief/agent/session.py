@@ -19,7 +19,13 @@ from functools import partial
 from typing import Any
 
 from chief.agent.activity import Activity, read_activity, typed_by_owner
-from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
+from chief.agent.compaction import (
+    Compactor,
+    CompactResult,
+    Limit,
+    announce,
+    estimate_tokens,
+)
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
     AsMessages,
@@ -144,6 +150,7 @@ class Session:
         budget: Budget | None = None,
         downgrade_model: str | None = None,
         compactor: Compactor | None = None,
+        limit_reader: Callable[[], int | None] | None = None,
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
         owner_only: bool = False,
@@ -188,6 +195,8 @@ class Session:
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
+            limit_reader: Returns the chat's own compaction limit in tokens, or
+                None to use the default; read fresh each time it is needed.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from.
             owner_only: Whether nobody but the owner reads the thread; without it
@@ -267,6 +276,7 @@ class Session:
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
+        self._limit_reader = limit_reader or (lambda: None)
         self._gate: RestartGate = restart_gate or NullGate()
         self._origin_channel = origin_channel
         self._owner_only = owner_only
@@ -918,6 +928,7 @@ class Session:
                 thread=thread,
                 tools=self._tools.specs(),
                 on_usage=on_usage,
+                own_limit=self._limit_reader(),
             )
         except CompactionError as error:
             # The history is untouched, so the turn runs on all of it. Retrying
@@ -945,6 +956,19 @@ class Session:
         )
         return (len(self._system_prompt) + len(specs)) // 4
 
+    async def usage(self) -> tuple[int, Limit] | None:
+        """Measure the transcript against the chat's compaction limit.
+
+        Returns:
+            Tokens used now and the limit they are measured against, or None
+            when compaction is not configured.
+        """
+        if self._compactor is None:
+            return None
+        return await self._compactor.usage(
+            self._messages, self.model, self._overhead, own_limit=self._limit_reader()
+        )
+
     async def context(self) -> str:
         """Describe context usage in one line, for the ``/context`` command.
 
@@ -953,11 +977,10 @@ class Session:
             calibrated to the provider's reported prompt size, against the
             compaction threshold.
         """
-        if self._compactor is None:
+        measured = await self.usage()
+        if measured is None:
             return "compaction is not configured"
-        used, limit = await self._compactor.usage(
-            self._messages, self.model, self._overhead
-        )
+        used, limit = measured
         pct = round(100 * used / limit.tokens) if limit.tokens else 0
         return (
             f"~{used // 1000}k / {limit.tokens // 1000}k tokens before compaction "
