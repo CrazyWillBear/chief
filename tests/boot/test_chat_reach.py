@@ -1,7 +1,8 @@
-"""What a chat with others can reach (#482): the floor refuses the owner's tools.
+"""What a chat with others can reach (#482): only what its tool list offers.
 
 Each test runs a stranger's turn through the whole daemon, the real gate and
-tools. The call is refused before it runs: the model gets "not available here",
+tools, in a chat on the default ``texting`` list, which offers none of the tools
+tried here. The call is refused before it runs: the model gets "not available here",
 nothing is read or written, and no card is raised.
 """
 
