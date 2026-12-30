@@ -256,8 +256,13 @@ class SessionManager:
         return [*history, *repairs]
 
     def _seed_session(self, thread_key: str, channel: str) -> None:
-        """Seed a new iMessage thread's Instructions.md from the shipped template."""
+        """Create a new thread's Instructions.md: the template for iMessage, else empty.
+
+        An empty file is left out of the prompt, so this only gives the agent a
+        file it can edit.
+        """
         if channel != IMESSAGE_CHANNEL:
+            self._files.seed_instructions(thread_key, "")
             return
         template = code_dir() / IMESSAGE_TEMPLATE
         try:
