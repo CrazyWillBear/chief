@@ -89,7 +89,7 @@ function switchTo(tk){
   if (state.current) closeDrawer();
   closePage();
   state.current = tk;
-  if (onScreen(tk)) seen(tk);
+  if (open && onScreen(tk)) seen(tk);
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
   if (open) toBottom(); else openThread(tk);

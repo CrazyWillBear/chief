@@ -7,7 +7,7 @@ import asyncio
 import time
 
 import pytest
-from playwright.async_api import Browser, Page, expect
+from playwright.async_api import Browser, Page, Route, expect
 
 from chief.boot.app import App
 from chief.web.live import mark_chat_read
@@ -197,7 +197,7 @@ async def test_leaving_a_chat_while_the_stream_is_down_does_not_mark_it_read(
     await page.context.set_offline(True)  # the reconnect attempts fail
     app.hub.close()
     await expect(page.locator("#conn")).to_have_class("down")
-    assert await _read_by_leaving(page) == ["web:main"]
+    assert await _read_by_leaving(page) == []
 
 
 async def test_leaving_a_chat_while_its_history_loads_does_not_mark_it_read(
@@ -207,7 +207,7 @@ async def test_leaving_a_chat_while_its_history_loads_does_not_mark_it_read(
     page = await _alpha_open(app, browser, base_url)
     await page.route("**/history?*", lambda route: None)  # never answered
     await page.evaluate("() => { resync('web:alpha'); }")
-    assert await _read_by_leaving(page) == ["web:main"]
+    assert await _read_by_leaving(page) == []
 
 
 async def test_leaving_a_chat_after_a_silent_stream_does_not_mark_it_read(
@@ -215,7 +215,7 @@ async def test_leaving_a_chat_after_a_silent_stream_does_not_mark_it_read(
 ) -> None:
     app, base_url = live
     page = await _alpha_open(app, browser, base_url)
-    assert await _read_by_leaving(page, silent_ms=60_000) == ["web:main"]
+    assert await _read_by_leaving(page, silent_ms=60_000) == []
 
 
 async def test_leaving_a_chat_while_the_page_is_current_marks_it_read(
@@ -223,4 +223,39 @@ async def test_leaving_a_chat_while_the_page_is_current_marks_it_read(
 ) -> None:
     app, base_url = live
     page = await _alpha_open(app, browser, base_url)
-    assert await _read_by_leaving(page) == ["web:alpha", "web:main"]
+    assert await _read_by_leaving(page) == ["web:alpha"]
+
+
+async def test_opening_a_chat_marks_it_read_only_once_its_history_shows(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    provider.route("PING", [text_turn("the answer")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").locator(".open").click()
+    await _settled(page)
+    await _reply_ticked(app, base_url, page, "web:alpha", "PING")
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+    answer = asyncio.Event()
+
+    async def held_back(route: Route) -> None:
+        await answer.wait()
+        await route.continue_()
+
+    await page.route("**/history?*", held_back)
+    reads: list[str] = []
+    page.on(
+        "request",
+        lambda r: reads.append(r.post_data or "") if r.url.endswith("/read") else None,
+    )
+    async with page.expect_request("**/history?thread=web%3Aalpha"):
+        await _row(page, "alpha").locator(".open").click()
+    await _settled(page)  # the chat list, which calls alpha unread, is in
+    assert not [read for read in reads if "web:alpha" in read]
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+
+    async with page.expect_request("**/read"):
+        answer.set()
+    await expect(page.locator("#log")).to_contain_text("the answer")
+    await expect(_row(page, "alpha")).not_to_have_class(UNREAD)
