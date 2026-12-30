@@ -160,6 +160,8 @@ def resolve(
 
 
 INTERNAL_CHANNELS = ("web", "cli")
+# How the keys the web page and the terminal open start, whatever channel is stored.
+INTERNAL_PREFIXES = tuple(f"{channel}:" for channel in INTERNAL_CHANNELS)
 
 # ``(channel, thread) -> True`` when the thread's surface reaches only the
 # owner; :func:`owner_audience` bound to the configured owner handles.

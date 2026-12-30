@@ -162,7 +162,7 @@ class SessionManager:
             session = Session(
                 thread_key=thread_key,
                 provider=self._provider,
-                tools=self._tools_factory(thread_key, channel),
+                tools=self._tools_factory(thread_key, origin or channel),
                 store=self._store,
                 model=override,
                 default_model=lambda: self._default_model,

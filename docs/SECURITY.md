@@ -655,7 +655,9 @@ which is why its row warns. Someone else's message is logged and published, neve
 dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
 
 Such a chat makes only chats with other people: `session create` and `squad` refuse to
-make an owner's chat (web, cli or an owner handle) from it. A chat it does make gets its
+make an owner's chat (web, cli or an owner handle) from it, or one keyed `web:` or
+`cli:` on any channel. A chat's tools are built for its stored channel, whichever
+channel opens it. A chat it does make gets its
 tool lists by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
 that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`. No tool

@@ -244,7 +244,14 @@ async def make_shared_maker(
 
 @pytest.mark.parametrize(
     ("key", "channel"),
-    [("web:new", "web"), ("cli:new", "cli"), (OWNER, "imessage")],
+    [
+        ("web:new", "web"),
+        ("cli:new", "cli"),
+        (OWNER, "imessage"),
+        ("web:new", "imessage"),
+        ("cli:main", "imessage"),
+        ("cli:main", "signal"),
+    ],
 )
 async def test_a_chat_with_other_people_cannot_make_an_owner_chat(
     store: MessageStore, key: str, channel: str
@@ -621,6 +628,21 @@ async def test_create_builds_a_new_threads_session_on_its_own_channel(
         context=CTX,
     )
     assert channels == ["web"]
+
+
+async def test_a_chats_tools_are_built_for_its_stored_channel(
+    store: MessageStore,
+) -> None:
+    channels: list[str] = []
+
+    def tools_factory(thread: str, channel: str) -> ToolRegistry:
+        channels.append(channel)
+        return ToolRegistry()
+
+    await store.ensure_session("cli:main", "imessage")
+    _, manager = make_registry(store, tools_factory=tools_factory)
+    await manager.get_or_create("cli:main", "cli")
+    assert channels == ["imessage"]
 
 
 async def test_delete_removes_a_thread(

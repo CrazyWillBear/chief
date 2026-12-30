@@ -6,6 +6,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import ToolSets
 from chief.config.schema import TEXTING
 from chief.hooks.pretool import SessionMadeHook
+from chief.policy import INTERNAL_PREFIXES
 from chief.provider.model_names import validate_model_name
 from chief.provider.sampling import DEFAULT
 
@@ -69,14 +70,15 @@ async def copied_limits(
         channel: That chat's channel.
 
     Raises:
-        PermissionError: If a maker with other people in its chat makes an owner's.
+        PermissionError: If a maker with other people in its chat makes an owner's,
+            or one keyed ``web:`` or ``cli:`` on any channel.
     """
     block = limits.get("tools")
     tools = dict(block) if isinstance(block, dict) else {}
     owners = manager.owner_only(channel, thread_key)
     # An unknown maker has no channel, which counts as a chat with other people.
     if not manager.owner_only(await manager.channel(maker) or "", maker):
-        if owners:
+        if owners or thread_key.startswith(INTERNAL_PREFIXES):
             raise PermissionError(
                 "this chat has other people in it, so it can't make a chat of the "
                 "owner's"
