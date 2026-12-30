@@ -59,7 +59,25 @@
         <select id="proxy"></select></label>
       <p class="pol-foot"><span id="pol-src"></span>
         <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
+      <p><button id="set-open" class="link" type="button">Tools and rules</button></p>
     </div>
+    <dialog id="tools-panel" aria-labelledby="tools-title">
+      <h2 id="tools-title">Tools and rules</h2>
+      <p class="set-help">What chief may use in this chat. "Ask me each time" asks before every call.</p>
+      <label class="set-auto-row">Auto mode for this chat
+        <select id="set-auto">
+          <option value="">Follow the default</option>
+          <option value="true">On</option>
+          <option value="false">Off</option>
+        </select></label>
+      <input id="set-filter" type="search" placeholder="Filter tools" aria-label="Filter tools">
+      <div id="set-tools"></div>
+      <h3>Always here</h3>
+      <ul id="set-always" class="set-list"></ul>
+      <div id="set-ask-block" hidden><h3>Ask before these</h3>
+        <ul id="set-ask-rules" class="set-list"></ul></div>
+      <div class="row"><button id="set-close" class="box" type="button">Close</button></div>
+    </dialog>
     <div id="scroll">
       <div id="log"></div>
       <div id="working" role="status" hidden><i class="spin"></i

@@ -21,6 +21,7 @@ from chief.adapters.socket import SocketAdapter
 from chief.agent.compaction import Compactor
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
+from chief.agent.tool_sets import ToolSets
 from chief.agent.windows import WindowResolver
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, CardLedger
@@ -56,6 +57,7 @@ from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.server import WebServer
+from chief.web.settings_routes import build_settings_routes
 
 logger = logging.getLogger(__name__)
 
@@ -271,6 +273,11 @@ def build_adapters(
             broker,
             shell_problem,
             squad_routes,
+            settings_routes=build_settings_routes(
+                core.manager,
+                ToolSets(core.manager.files),
+                lambda: [spec.name for spec in core.registry.specs()],
+            ),
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
     return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server)

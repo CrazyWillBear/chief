@@ -293,6 +293,23 @@ class SessionFiles:
         if rule not in current:
             self._store(thread_key, which, [*current, rule])
 
+    def remove_rule(self, thread_key: str, which: RuleList, rule: str) -> None:
+        """Take a rule out of one of the chat's gate lists; a rule not there is no-op.
+
+        Args:
+            thread_key: The chat.
+            which: ``"allow"`` or ``"ask"``.
+            rule: The rule to take out, as ``add_rule`` stored it.
+
+        Raises:
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        self._extendable(thread_key, which)
+        current = self.rules(thread_key, which)
+        if rule in current:
+            kept = [kept_rule for kept_rule in current if kept_rule != rule]
+            self._store(thread_key, which, kept or None)
+
     def set_mcp(
         self,
         thread_key: str,

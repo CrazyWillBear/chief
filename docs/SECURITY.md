@@ -14,7 +14,11 @@ system. Three places mint it:
   configured owner handle.
 - `adapters/socket.py` — unconditional. The local Unix socket *is* the trust
   boundary.
-- `web/app.py` — unconditional, gated only by the session cookie check.
+- `web/app.py` — unconditional, gated only by the session cookie check. Its state-changing
+  routes (the chat's Tools and rules panel under `/settings*` included) take JSON bodies
+  and are not behind any Origin check: the cookie is `SameSite=Strict`, so a cross-site
+  page sends none of them. A change through the panel counts as the owner typing in that
+  chat (`mark_owner_typed`), so it is not an agent's unasked chat.
 
 Everything downstream trusts that string. If you add a channel, you are adding a
 fourth place that can mint owner trust — treat it accordingly.

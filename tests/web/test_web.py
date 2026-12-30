@@ -11,6 +11,7 @@ from starlette.applications import Starlette
 
 from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
 from chief.agent.manager import SessionManager
+from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
@@ -19,7 +20,7 @@ from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import session_dir
+from chief.persistence.session_files import SessionFiles, session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH
 from chief.session_status import Board, SessionStatuses
@@ -28,6 +29,7 @@ from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
+from chief.web.settings_routes import build_settings_routes
 from chief.web.view import render_transcript
 from tests.agent.test_loop import echo_registry
 from tests.agent.test_session import noop_delta
@@ -71,6 +73,10 @@ def _palette() -> list[str]:
     return ["/help", "/model", "/monitors"]
 
 
+def _tool_names() -> list[str]:
+    return ["read_file", "shell"]
+
+
 WebParts = tuple[
     httpx.AsyncClient,
     WebAdapter,
@@ -88,6 +94,7 @@ def build_app(
     handle: HandleMessage = handle,
     inject: Inject = inject,
     send_now: SendNow = send_now,
+    files: SessionFiles | None = None,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it."""
     hub = ObserverHub()
@@ -107,6 +114,7 @@ def build_app(
         default_model="default-model",
         system_prompt="s",
         max_concurrent=4,
+        files=files,
     )
     approvals = ApprovalBroker()
     statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
@@ -126,6 +134,9 @@ def build_app(
         ("+15550009999",),
         statuses,
         oauth,
+        settings_routes=build_settings_routes(
+            manager, ToolSets(manager.files), _tool_names
+        ),
     )
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://web"

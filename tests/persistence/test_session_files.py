@@ -290,6 +290,22 @@ def test_allow_and_ask_rules_are_added_once_per_chat(tmp_path: Path) -> None:
     }
 
 
+def test_remove_rule_drops_one_rule_and_leaves_the_others(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.add_rule("cli:t", "allow", "shell: git push")
+    files.add_rule("cli:t", "allow", "shell: git pull")
+
+    files.remove_rule("cli:t", "allow", "shell: git push")
+    files.remove_rule("cli:t", "allow", "shell: git push")
+    assert files.rules("cli:t", "allow") == ("shell: git pull",)
+
+    files.remove_rule("cli:t", "allow", "shell: git pull")
+    assert files.rules("cli:t", "allow") == ()
+    assert "allow" not in yaml.safe_load(
+        (session_dir("cli:t", tmp_path) / SETTINGS_FILE).read_bytes()
+    )
+
+
 def test_a_hand_written_rule_that_is_not_a_list_is_ignored(tmp_path: Path) -> None:
     path = session_dir("cli:t", tmp_path)
     path.mkdir(parents=True)
