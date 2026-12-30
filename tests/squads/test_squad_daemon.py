@@ -784,3 +784,21 @@ async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_res
         assert router.paused_pairs() == []
         await heard(app, member, "the fix")
         await wakes_done(app)
+
+
+async def test_the_leader_reads_the_owners_words_to_its_member_at_its_next_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, [text_turn("noted")])
+    provider.route(MEMBER, [text_turn("on it")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.dispatcher.handle(owner("web", "web:a", "SHIP-IT-7"))
+        await wakes_done(app)
+        # The note wakes nothing: the leader has had no turn yet.
+        assert not [c for c in provider.calls if LEADER in json.dumps(c)]
+
+        await app.dispatcher.handle(owner("web", "web:lead", "how is it going"))
+        await wakes_done(app)
+        leader_turns = [c for c in provider.calls if LEADER in json.dumps(c)]
+        assert any("SHIP-IT-7" in json.dumps(c) for c in leader_turns)
