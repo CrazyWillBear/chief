@@ -8,7 +8,10 @@ description: Run or work in a squad, a team of sessions with one leader. When to
 A squad is a team of sessions with exactly one leader. Your system prompt has a
 `<squad>` section when you are in one. Read the `messaging` skill for how messages work.
 
-## Which helper
+## Which to use
+
+Work you hand off goes to subagents or to squad members: a subagent runs inside your
+own session, and a squad member is a session of its own.
 
 - **Subagent** (`spawn_agent`): quick help inside your own session. Not visible to the
   owner, gone on a restart.
@@ -16,7 +19,7 @@ A squad is a team of sessions with exactly one leader. Your system prompt has a
   worktree. Survives a restart, and leaves once it finishes.
 - **Member**: a session that stays and takes on many jobs.
 
-Use subagents unless the helpers must last, be seen, or talk to each other. Use the
+Use subagents unless the work must last, be seen, or talk to each other. Use the
 fewest sessions that fit: every message costs a turn.
 
 ## Starting one

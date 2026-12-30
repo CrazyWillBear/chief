@@ -1012,10 +1012,13 @@ async def test_imessage_thread_is_told_to_write_plain_text(
     web = await manager.get_or_create("web:t", "web")
     await web.run_turn("hi", noop_delta, sender="owner")
     assert "no markdown" not in provider.calls[2][0]["content"]
-    assert not (session_dir("web:t") / INSTRUCTIONS_FILE).exists()
+    # A non-iMessage thread gets an empty file: editable, but not shown.
+    created = session_dir("web:t") / INSTRUCTIONS_FILE
+    assert created.read_text(encoding="utf-8") == ""
+    assert SESSION_INSTRUCTIONS_INTRO not in provider.calls[2][0]["content"]
 
 
-async def test_create_seeds_an_imessage_thread_and_no_other_channel(
+async def test_create_seeds_an_imessage_thread_and_leaves_others_empty(
     store: MessageStore,
 ) -> None:
     manager = make_manager(FakeProvider([]), store)
@@ -1023,7 +1026,8 @@ async def test_create_seeds_an_imessage_thread_and_no_other_channel(
     assert await manager.create("cli:t", "cli") is True
     seeded = session_dir("+15550004444") / INSTRUCTIONS_FILE
     assert seeded.read_text(encoding="utf-8") == _shipped_style_note()
-    assert not (session_dir("cli:t") / INSTRUCTIONS_FILE).exists()
+    other = session_dir("cli:t") / INSTRUCTIONS_FILE
+    assert other.read_text(encoding="utf-8") == ""
 
 
 async def test_seeding_never_overwrites_an_existing_instructions_file(
@@ -1951,3 +1955,30 @@ async def test_an_outcome_after_a_cut_off_call_comes_after_its_answer(
     await session.run_outcome_turn(noop_delta, "system")
 
     assert _answer_follows_call(provider.calls[-1], "c1")
+
+
+async def test_prompt_labels_global_and_session_instructions_apart(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    manager = make_manager(provider, store)
+    _write_session_instructions("cli:t", "Only for this thread.")
+    session = await manager.get_or_create("cli:t", "cli")
+
+    await session.run_turn("hi", noop_delta, sender="owner")
+
+    content = provider.calls[0][0]["content"]
+    assert "global Instructions.md" in INSTRUCTIONS_INTRO
+    assert SESSION_INSTRUCTIONS_INTRO in content
+    assert "separate from the global data/memory/Instructions.md" in content
+
+
+async def test_a_deleted_session_file_is_not_recreated_for_other_channels(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    assert await manager.create("cli:t", "cli") is True
+    path = session_dir("cli:t") / INSTRUCTIONS_FILE
+    path.unlink()
+    await manager.get_or_create("cli:t", "cli")
+    assert not path.exists()

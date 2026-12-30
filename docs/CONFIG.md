@@ -329,7 +329,7 @@ Notes on specific keys:
   `/idle-compact global ...` for every thread without a setting of its own
   (`idle_global_s`, written to `config.yaml`; `0` is off, which is the default
   everywhere). A thread's own setting beats the global one. It covers every
-  thread with a session — `cli:`, cron, group and helper threads too — and a
+  thread with a session — `cli:`, cron, group and subagent threads too — and a
   global setting compacts all of them, so per-thread is the intended use. Each
   idle stretch compacts once and any turn starts a new one; a turn in flight is
   never interrupted, and an owner message that queues behind a compaction is

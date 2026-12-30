@@ -23,7 +23,7 @@ def build_statuses(
 
     Args:
         manager: Says which chats hold their turn lock.
-        pool: Says which chats have helpers running; its runs' starts and ends
+        pool: Says which chats have subagents running; its runs' starts and ends
             re-check their parent.
         approvals: The open approval cards.
         squads: The squads, and so which chats are stopped.
@@ -39,7 +39,7 @@ def build_statuses(
             squads=await squads.all(),
             cards=approvals.open_cards(),
             busy=manager.busy_threads(),
-            helpers=frozenset(r.parent_key for r in pool.live(ending=True)),
+            subagents=frozenset(r.parent_key for r in pool.live(ending=True)),
         )
 
     statuses = SessionStatuses(read_board, store.error_of, store.set_error, emit)

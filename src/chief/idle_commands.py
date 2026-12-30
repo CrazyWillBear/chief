@@ -21,7 +21,7 @@ _HINT = " — a duration is like 30m, 2h or 1h30m, at least 1m"
 THREAD_USAGE = "usage: /idle-compact [on|<duration>|off|clear]" + _HINT
 GLOBAL_USAGE = "usage: /idle-compact global [on|<duration>|off] [override]" + _HINT
 WARNING = (
-    "warning: every idle thread will compact, group chats and helper, cli and "
+    "warning: every idle thread will compact, group chats and subagents, cli and "
     "cron threads included; /idle-compact off in a thread exempts it"
 )
 
