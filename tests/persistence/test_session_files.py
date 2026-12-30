@@ -14,7 +14,6 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
-from chief.config_history import write_private
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     LOCKED_TOOLS,
@@ -26,6 +25,7 @@ from chief.persistence.session_files import (
     session_dir,
     sweep_orphans,
 )
+from chief.private_file import write_private
 
 MAX = SESSION_INSTRUCTIONS_MAX_CHARS
 OVERSIZE_MARKER = (
@@ -142,7 +142,7 @@ def test_a_failed_write_leaves_the_old_file_and_no_temp(
     def boom(*args: object, **kwargs: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.config_history.os.replace", boom)
+    monkeypatch.setattr("chief.private_file.os.replace", boom)
     with pytest.raises(OSError):
         files.set("cli:t", "model", "b")
     assert yaml.safe_load((path / SETTINGS_FILE).read_bytes()) == {"model": "a"}
@@ -340,7 +340,7 @@ def test_a_failed_set_tool_write_changes_nothing(
     def boom(*args: object, **kwargs: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.config_history.os.replace", boom)
+    monkeypatch.setattr("chief.private_file.os.replace", boom)
     with pytest.raises(OSError):
         files.set_tool("cli:t", "shell", "ask")
     assert path.read_bytes() == before

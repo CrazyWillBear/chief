@@ -20,6 +20,7 @@ BEFORE_THE_UPDATE_CHECK = {
     "chief.jsonlog",
     "chief.persistence",
     "chief.persistence.state_dir",
+    "chief.private_file",
     "chief.restart",
     "chief.restart.controller",
     "chief.restart.inflight",

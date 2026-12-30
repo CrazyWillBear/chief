@@ -640,7 +640,7 @@ def test_stale_or_corrupt_notices_are_dropped(
     assert take_notices(tmp_path) == [entry]
     write_notices(tmp_path, [entry])
     real = time.time()
-    monkeypatch.setattr("chief.subagents.notices.time.time", lambda: real + 3600)
+    monkeypatch.setattr("chief.restart.notice.time.time", lambda: real + 3600)
     assert take_notices(tmp_path) == []
     (tmp_path / "subagent_notices.json").write_text("{not json")
     assert take_notices(tmp_path) == []

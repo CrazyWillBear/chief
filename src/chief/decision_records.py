@@ -7,7 +7,6 @@ history leaves it out. This lives in core, not the package, so the path those
 share is written once, and old records go even when the package is off.
 """
 
-import asyncio
 import json
 import logging
 import os
@@ -18,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.classifier_checks import Checked
+from chief.periodic import Periodic
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
@@ -29,8 +29,8 @@ _KEEP_SECONDS = 7 * 24 * 3600
 _SWEEP_SECONDS = 3600.0
 
 
-class DecisionRecords:
-    """The record files in one folder."""
+class DecisionRecords(Periodic):
+    """The record files in one folder, swept hourly once started."""
 
     def __init__(self, folder: Path) -> None:
         """Bind to a folder; nothing is made until a record is written.
@@ -38,8 +38,8 @@ class DecisionRecords:
         Args:
             folder: Where the records are.
         """
+        super().__init__(_SWEEP_SECONDS)
         self._folder = folder
-        self._sweeper: asyncio.Task[None] | None = None
 
     def add(
         self,
@@ -125,23 +125,9 @@ class DecisionRecords:
             except OSError:
                 logger.warning("could not delete %s", path, exc_info=True)
 
-    def start(self) -> None:
-        """Sweep now and hourly until :meth:`stop`."""
-        self._sweeper = asyncio.create_task(self._sweep_forever())
-
-    async def stop(self) -> None:
-        """Cancel the sweeping and wait for it to end."""
-        if self._sweeper is not None:
-            self._sweeper.cancel()
-            try:
-                await self._sweeper
-            except asyncio.CancelledError:
-                pass
-
-    async def _sweep_forever(self) -> None:
-        while True:
-            self.sweep()
-            await asyncio.sleep(_SWEEP_SECONDS)
+    async def tick(self) -> None:
+        """Sweep once."""
+        self.sweep()
 
     def _files(self) -> list[Path]:
         try:

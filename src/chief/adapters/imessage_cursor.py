@@ -16,7 +16,7 @@ from chief.adapters.imessage_store import (
     head_rowid,
     last_rowid_sent_by,
 )
-from chief.config_history import write_private
+from chief.private_file import write_private
 
 __all__ = ["RowCursor", "Store"]
 
