@@ -143,11 +143,10 @@ async def test_owner_held_tools_the_agent_lacks_are_carded(
     "settings",
     [
         "tools:\n  set: research\n",
-        "tools:\n  on:\n    - shell\n",
         "mcp:\n  hidden:\n    - 'github_*'\n",
         "ask: web_fetch\n",
     ],
-    ids=["tools-set", "tools-on", "mcp-hidden", "bad-ask"],
+    ids=["tools-set", "mcp-hidden", "bad-ask"],
 )
 async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
     store: MessageStore, settings: str
@@ -158,6 +157,42 @@ async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
     write_settings("web:limited", settings)
     wipe = session_call("delete", "web:limited")
     assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+@pytest.mark.parametrize(
+    ("chat", "agent", "carded"),
+    [
+        # `on` narrows only with `set`; the agent's `on` must not offer more.
+        (
+            "tools:\n  set: research\n  on:\n    - shell\n    - web_fetch\n",
+            "tools:\n  set: research\n  on:\n    - shell\n",
+            False,
+        ),
+        (
+            "tools:\n  set: research\n  on:\n    - shell\n",
+            "tools:\n  set: research\n  on:\n    - shell\n    - web_fetch\n",
+            True,
+        ),
+        (
+            "tools:\n  set: research\n",
+            "tools:\n  set: research\n  on:\n    - shell\n",
+            True,
+        ),
+        ("tools:\n  on:\n    - shell\n", None, False),
+    ],
+    ids=["agent-narrower", "agent-wider-on", "agent-on-only", "on-without-set"],
+)
+async def test_the_chat_offer_is_carded_when_the_agent_would_offer_more(
+    store: MessageStore, chat: str, agent: str | None, carded: bool
+) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:offer")
+    write_settings("web:offer", chat)
+    if agent is not None:
+        write_settings("web:agent", agent)
+    result = await rule(session_call("delete", "web:offer"), AGENT)
+    assert (result == WipeCard(WIPE_RULE, LIMITS_REASON)) is carded
 
 
 async def test_a_limit_the_agent_also_has_is_not_carded(store: MessageStore) -> None:

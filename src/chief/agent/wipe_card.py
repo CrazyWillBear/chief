@@ -45,26 +45,42 @@ def _limits(files: SessionFiles, thread: str) -> set[tuple[str, str]] | None:
         files.limits_of(thread)
     except OSError:
         return None
-    block = files.tools(thread) or {}
     items = {("ask", rule) for rule in files.rules(thread, "ask")}
     items |= {("hidden", glob) for glob in files.mcp(thread, "hidden")}
     items |= {("off", tool) for tool in _owner_held(ToolSets(files).off(thread))}
-    if "set" in block:
-        items.add(("set", str(block["set"])))
-    items |= {("on", name) for name in cast(list[str], block.get("on", []))}
     return items
+
+
+def _offer(files: SessionFiles, thread: str) -> set[str] | None:
+    """The tool names a chat's ``set`` narrows its offer to, None when it has none.
+
+    ``on`` adds names to the reporting tools only under ``set``, so without one the
+    chat is not narrowed.
+    """
+    block = files.tools(thread) or {}
+    if "set" not in block:
+        return None
+    return {str(name) for name in cast(list[str], block.get("on", []))}
 
 
 def _loses_limits(files: SessionFiles, caller: str, target: str) -> bool:
     """Say whether a chat ``caller`` makes again would lack ``target``'s limits.
 
     A chat made by ``caller`` copies ``caller``'s limits, so only the ones ``caller``
-    lacks count. A ``target`` whose settings cannot be used counts as holding limits.
+    lacks count: a ``set`` the caller does not have, or an ``on`` name that the
+    caller would offer and ``target`` does not. A ``target`` whose settings cannot be
+    used counts as holding limits.
     """
     held = _limits(files, target)
     if held is None:
         return True
-    return bool(held - (_limits(files, caller) or set()))
+    if held - (_limits(files, caller) or set()):
+        return True
+    offer = _offer(files, target)
+    if offer is None:
+        return False
+    caller_offer = _offer(files, caller)
+    return caller_offer is None or bool(caller_offer - offer)
 
 
 async def _wipe_card(
