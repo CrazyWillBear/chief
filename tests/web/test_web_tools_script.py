@@ -30,6 +30,13 @@ def test_a_long_group_is_cut_short_and_a_verdict_label_kept_whole() -> None:
     assert call('groupLabel(["approval #3 → yes"])') == "Approval #3 → yes"
 
 
+def test_a_subagent_run_is_called_a_subagent() -> None:
+    assert call('liveLabel("spawn_agent")') == "Starting a subagent"
+    assert call('doneLabel("spawn_agent", 1)') == "started a subagent"
+    assert call('doneLabel("spawn_agent", 3)') == "started 3 subagents"
+    assert call("TOOL_TITLES.spawn_agent") == "Start a subagent"
+
+
 def test_a_step_hint_is_its_telling_argument_on_one_line() -> None:
     assert call('callHint({timeout: 5, command: "ls \\n -la"})') == "ls -la"
     assert call('callHint({other: "x"})') == "x"
