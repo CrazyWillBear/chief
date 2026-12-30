@@ -7,9 +7,11 @@ import pytest
 import yaml
 
 from chief import registry_apply
+from chief.config import load_config
 from chief.pkg import Package, PackageLibrary
-from chief.pkg.cli import discover, render, verify_install
+from chief.pkg.cli import _run_verify, discover, render, verify_install
 from chief.pkg.sync import clone_if_missing, pull_clone
+from chief.registry_apply import load_installed as _load_installed
 
 
 def write_package(root: Path, name: str, description: str) -> None:
@@ -300,8 +302,6 @@ def test_verify_install_finds_what_config_yaml_lacks(
 def test_load_installed_absent_or_blank_is_quietly_empty(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from chief.registry_apply import load_installed as _load_installed
-
     blank = tmp_path / "installed.yaml"
     blank.write_text("")
     with caplog.at_level("ERROR"):
@@ -341,9 +341,6 @@ def test_verify_fails_a_manifest_declared_server_that_never_reached_config(
     # wired into config.yaml cannot come up, and the install postcondition
     # reports that instead of reporting success. Driven through the CLI's own
     # verify path over real on-disk manifest/registry/config files.
-    from chief.config import load_config
-    from chief.pkg.cli import _run_verify
-
     monkeypatch.chdir(tmp_path)
     pkg = tmp_path / "packages" / "mcpfixture"
     pkg.mkdir(parents=True)
