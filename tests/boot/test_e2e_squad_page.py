@@ -5,6 +5,7 @@ stubbed. Opt-in: marked ``browser`` like the other squad tests.
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from playwright.async_api import Browser, Page, Route, expect
@@ -457,7 +458,7 @@ async def test_the_tab_row_scrolls_sideways_but_not_down(
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("width", [1280, 390])
 async def test_the_squad_page_at_each_width_and_theme(
-    live: tuple[App, str], browser: Browser, width: int, theme: str
+    live: tuple[App, str], browser: Browser, width: int, theme: Literal["light", "dark"]
 ) -> None:
     """Keeps the page's screenshots for review when CHIEF_E2E_SHOTS is set."""
     app, base_url = live

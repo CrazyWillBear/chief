@@ -219,7 +219,7 @@ class Dispatcher:
         self._bus = bus
         self._hub = hub
         self._approvals = approvals
-        self._refusal_notices: set[asyncio.Task[bool]] = set()
+        self._refusal_notices: set[asyncio.Task[None]] = set()
         self._strangers = strangers
         self._restart = restart
         self._channel_defaults = channel_defaults or {}
