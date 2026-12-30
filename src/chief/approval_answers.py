@@ -15,7 +15,7 @@ class Approval(Enum):
 
 # "always everywhere" is checked before "always" so the longer phrase wins.
 _EVERYWHERE_ANSWERS = frozenset({"always everywhere"})
-_ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
+_ALWAYS_ANSWERS = frozenset({"always", "always allow", "always here", "a", "aa"})
 _YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
 DENY_ANSWERS = frozenset({"no", "n", "deny"})
 _NUMBERED_WORDS = _EVERYWHERE_ANSWERS | _ALWAYS_ANSWERS | _YES_ANSWERS | DENY_ANSWERS

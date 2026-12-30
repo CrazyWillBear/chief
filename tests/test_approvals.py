@@ -46,6 +46,7 @@ def test_parse_answer_maps_verdicts() -> None:
     [
         (" YES 1 ", Approval.ONCE),
         ("always 1", Approval.HERE),
+        ("always here 1", Approval.HERE),
         ("always everywhere 1", Approval.EVERYWHERE),
         ("no 1", Approval.DENY),
     ],
@@ -121,6 +122,18 @@ async def test_answer_card_matches_by_question_and_keeps_reason(
     assert broker.answer_card("cli:other", "run it?", text) is False
     assert broker.answer_card("cli:t", "run it?\n", text) is True
     assert await card.future == expected
+
+
+async def test_drop_withdraws_the_open_cards_of_one_thread_only() -> None:
+    broker = ApprovalBroker()
+    gone = await broker.park("cli:gone", lambda n: "ok?", send)
+    kept = await broker.park("cli:t", lambda n: "ok?", send)
+
+    broker.drop("cli:gone")
+
+    assert gone.future.result() is Settled.WITHDRAWN
+    assert broker.resolve("cli:gone", "yes 1") is False  # a late answer saves nothing
+    assert broker.pending("cli:t") == [kept]
 
 
 async def test_ask_times_out_closed_and_drops_the_card() -> None:

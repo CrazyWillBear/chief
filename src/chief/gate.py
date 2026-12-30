@@ -229,13 +229,16 @@ class GatedTools:
             return await self._clear(call, "read_only", judged=judged)
         if saved := self._policy.saved_rule(call, scope):
             return await self._clear(call, f"rule:{saved}", judged=judged)
-        # A judged (lead) call never skips the hooks on an "allow" rule of this chat.
-        if rule is not None and not judged and rule in self._here_rules("allow"):
+        # A judged (lead) call never skips the hooks on an "allow" rule of this chat;
+        # once they abstain, that rule clears it.
+        if not judged and self._here_allows(rule):
             return await self._clear(call, f"here:{rule}")
         hooked = await self._ask_hooks(call)
         if hooked is None:
             if judged and await self._is_outright(call):
                 return await self._clear(call, "core:allow", judged=True)
+            if self._here_allows(rule):
+                return await self._clear(call, f"here:{rule}", judged=judged)
             # The card already shows the call; a second line would double it.
             return await self._cards.raise_card(Carded(call, scope=scope))
         package, ruling = hooked
@@ -251,6 +254,16 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call, judged=judged)
+
+    def _here_allows(self, rule: str | None) -> bool:
+        """Whether this chat's "allow" rules name ``rule``."""
+        return rule is not None and rule in self._here_rules("allow")
+
+    async def _run_by_rule(self, call: ToolCall, cwd: str) -> str:
+        """Run a networked call that a saved rule grants, without a card."""
+        self._record(call, "network:rule")
+        await self._announce_call(call, denied=False)
+        return await self._run_networked(call, cwd)
 
     def _blocked_here(self) -> str | None:
         """Why every call in this chat asks, when its settings cannot be used."""
@@ -328,11 +341,10 @@ class GatedTools:
         if reason := self._asked_shell(command):
             carded = Carded(call, network=cwd, reason=reason, rule=ASK_HERE)
             return await self._cards.raise_card(carded)
-        here = frozenset() if judged else self._here_rules("allow")
-        if self._policy.shell_allowed(command, here):
-            self._record(call, "network:rule")
-            await self._announce_call(call, denied=False)
-            return await self._run_networked(call, cwd)
+        here = self._here_rules("allow")
+        # A judged (lead) command goes to the hooks first, as its calls do.
+        if not judged and self._policy.shell_allowed(command, here):
+            return await self._run_by_rule(call, cwd)
         hooked = await self._ask_hooks(call)
         package, ruling = hooked or (None, Ruling(Verdict.ASK))
         verdict = ruling.verdict
@@ -343,6 +355,8 @@ class GatedTools:
             if denied:
                 return hook_denied(call.name, package, ruling.reason)
             return await self._run_networked(call, cwd)
+        if hooked is None and self._policy.shell_allowed(command, here):
+            return await self._run_by_rule(call, cwd)
         carded = Carded(call, via=package, network=cwd, reason=ruling.reason)
         return await self._cards.raise_card(carded)
 

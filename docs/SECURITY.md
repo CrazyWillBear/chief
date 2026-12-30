@@ -166,6 +166,9 @@ path the shell can write and then opens it must do the same, resolving with
      sandboxed shell cannot write them either; the file tools hit the floor.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
+   - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
+     settings file cannot be used: a matching call cards before the lists and hooks,
+     once only, and no hook clears it.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
@@ -209,6 +212,8 @@ path the shell can write and then opens it must do the same, resolving with
 6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
    a tool in `gate.always_scope` runs when the rule rendered from this call is
    in `approved`.
+   A chat's `allow` rule (`here:<rule>`) clears the call the same way, before the hooks.
+   A judged lead call gets the hooks first, and that rule clears it only once they abstain.
 7. **`pre_tool` hooks** (`hooks/pretool.py`) — only what is left. ALLOW runs it
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
    its announce suffix names the package), ASK cards it
@@ -385,7 +390,7 @@ Setting `read_only=True` on a tool is a security change. Treat it as one.
 
 "Always everywhere" adds a rule to the live set on `GatePolicy` and to
 `gate.approved` in `config.yaml` (grammar: docs/CONFIG.md). "Always here" (typed
-`always`, or ❤️ on iMessage) adds it to the chat's own `allow` list in its
+`always` or `always here`, or ❤️ on iMessage) adds it to the chat's own `allow` list in its
 `Settings.yaml`, which the gate reads only for that chat. A member's card, shown
 in its leader's chat, saves to the member's chat. A save that would leave the
 file unreadable (over 8000 chars) is refused, and the call runs once with a

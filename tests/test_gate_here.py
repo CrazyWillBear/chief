@@ -124,6 +124,40 @@ async def test_a_leader_call_with_an_allow_here_rule_still_goes_to_the_hooks(
     assert "ran:" not in result
 
 
+async def test_a_leader_call_with_an_allow_here_rule_runs_once_the_hooks_abstain(
+    tmp_path: Path,
+) -> None:
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "gray" else None
+
+    here = _here(tmp_path, allow=("gray",))
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, here=here, lead_rule=judged_lead, settled=[]
+    )
+    result = await gated.dispatch(_gray())
+    assert questions == []
+    assert result == "ran:x"
+
+
+async def test_a_leader_call_the_hooks_ask_about_still_cards_despite_allow_here(
+    tmp_path: Path,
+) -> None:
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "gray" else None
+
+    here = _here(tmp_path, allow=("gray",))
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        here=here,
+        lead_rule=judged_lead,
+        pre_tool=fixed_decider(Verdict.ASK),
+        settled=[],
+    )
+    await gated.dispatch(_gray())
+    assert len(questions) == 1
+
+
 async def test_always_here_saves_the_rule_to_this_chat_only(tmp_path: Path) -> None:
     here = _here(tmp_path)
     promoted: list[str] = []
@@ -236,6 +270,21 @@ async def test_an_allow_here_network_part_gets_the_network_without_a_card(
     tmp_path: Path,
 ) -> None:
     net = _Net(tmp_path, here=_here(tmp_path, allow=("shell: git push",)))
+    assert await net.gate.dispatch(_PUSH) == "net:/w"
+    assert net.questions == []
+
+
+async def test_a_leader_network_part_runs_once_the_hooks_abstain(
+    tmp_path: Path,
+) -> None:
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "shell" else None
+
+    net = _Net(
+        tmp_path,
+        here=_here(tmp_path, allow=("shell: git push",)),
+        lead_rule=judged_lead,
+    )
     assert await net.gate.dispatch(_PUSH) == "net:/w"
     assert net.questions == []
 

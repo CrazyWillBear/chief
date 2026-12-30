@@ -271,6 +271,7 @@ async def _build_agent_core(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
     manager.set_on_wipe(monitors.forget_wake)
+    manager.set_on_delete(gate.approvals.drop)
 
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)

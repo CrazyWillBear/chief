@@ -579,7 +579,10 @@ class Dispatcher:
             try:
                 if message.sender == OWNER:
                     self._owner_typed(message.thread_key)
-                    await self._manager.mark_owner_typed(message.thread_key)
+                    if message.text.startswith("/"):
+                        # A command never reaches the transcript; ordinary
+                        # messages mark it there, card answers mark nothing.
+                        await self._manager.mark_owner_typed(message.thread_key)
                 await self._route(message, ticket)
             except Exception:
                 if not self._stopping:
@@ -603,6 +606,9 @@ class Dispatcher:
         # Behind the boot's replays of this thread, as any new message is.
         if (resuming := self._held.get(thread_key)) is not None:
             await resuming.wait()
+        # A deleted thread must not come back: its outcome has nowhere to go.
+        if await self._manager.channel(thread_key) is None:
+            return
         session = await self._manager.get_or_create(thread_key, channel)
         # Recorded like any message the dispatcher holds, so a death before the
         # turn runs still owes it after the reboot (``replay``).

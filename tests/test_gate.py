@@ -1412,6 +1412,7 @@ class _Net:
         pre_tool: PreTool | None = None,
         parks: bool = True,
         here: SessionFiles | None = None,
+        lead_rule: LeadRule | None = None,
     ) -> None:
         self.command = _SHELL
         self.runs: list[str | None] = []
@@ -1465,6 +1466,7 @@ class _Net:
             on_always=on_always,
             pre_tool=pre_tool,
             here=here,
+            lead_rule=lead_rule,
         )
 
     def outcomes(self) -> list[str]:

@@ -373,10 +373,13 @@ a caller named `owner` is refused. A tool the owner switched off is held by `own
 no session can give it back. A tool whose holder is deleted, or can no longer change the
 chat, can be given back by a session that can. The target is told once, in one note.
 A session made by `session create` or by a squad copies its maker's `ask` rules and
-`tools` block (`limits_of`, `set_limits`): a maker whose file cannot be read makes no
-session, and a copy that cannot be saved is an error, though the session is kept without
-those limits. A `session` delete of a chat that has `ask` rules or owner-held tools, which
-a chat its maker makes again would lack, is carded (`agent/wipe_card.py`); a clear is not.
+`tools` block (`limits_of`, `set_limits`): a maker whose file cannot be read, or a limits
+copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
+never written into). A `session` delete of a chat that has `ask` rules or owner-held
+tools, which a chat its maker makes again would lack, is carded (`agent/wipe_card.py`);
+a clear is not. Any delete withdraws the chat's open approval cards without a message
+and saves nothing from them (`approvals.drop`); an answer already in flight can still
+save its rule.
 `OfferScope` (`tools/registry.py`)
 asks `ToolSets.admits` at each call, so a change applies to the next model call.
 
