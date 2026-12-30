@@ -118,6 +118,23 @@ async def test_a_limit_below_the_smallest_that_works_is_refused(
     assert manager.files.autocompact("web:a") is None
 
 
+@pytest.mark.parametrize("text", ["0", "default 0"])
+async def test_zero_is_refused_naming_the_smallest_that_works(
+    store: MessageStore, home: Path, text: str
+) -> None:
+    manager = manager_for(store, home)
+    session = await manager.get_or_create("web:a", "web")
+    measured = await session.usage()
+    assert measured is not None
+
+    assert await say(manager, text) == (
+        "error: the smallest limit that works for this chat is "
+        f"{measured[1].floor // 1000}k; nothing changed."
+    )
+    assert manager.files.autocompact("web:a") is None
+    assert not (home / "config.yaml").exists()
+
+
 async def test_bare_autocompact_shows_the_limit_its_source_and_the_amount_used(
     store: MessageStore, home: Path
 ) -> None:
@@ -235,7 +252,7 @@ async def test_a_non_owner_changes_nothing(
     assert "300k tokens before compaction" in await session.context()
 
 
-@pytest.mark.parametrize("text", ["banana", "0", "1.5m", "default banana", "default 0"])
+@pytest.mark.parametrize("text", ["banana", "1.5m", "default banana"])
 async def test_a_bad_amount_gets_the_usage_line_and_changes_nothing(
     store: MessageStore, home: Path, text: str
 ) -> None:

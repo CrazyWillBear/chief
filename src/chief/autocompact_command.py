@@ -77,7 +77,7 @@ class AutocompactCommand:
             return await self._status(message)
         if words[0] == "default":
             return await self._default(words[1:], message)
-        if len(words) == 1 and (tokens := parse_tokens(words[0])):
+        if len(words) == 1 and (tokens := parse_tokens(words[0])) is not None:
             return await self._chat(tokens, message)
         return USAGE
 
@@ -117,30 +117,31 @@ class AutocompactCommand:
         if not words:
             return await self._chat(None, message)
         if words == ["clear"]:
-            return await self._set_default(0, message)
-        if len(words) == 1 and (tokens := parse_tokens(words[0])):
+            return await self._set_default(None, message)
+        if len(words) == 1 and (tokens := parse_tokens(words[0])) is not None:
             return await self._set_default(tokens, message)
         return USAGE
 
-    async def _set_default(self, tokens: int, message: Message) -> str:
-        """Save the default in config.yaml and live; 0 restores the built-in one."""
+    async def _set_default(self, tokens: int | None, message: Message) -> str:
+        """Save the default in config.yaml and live, or with None clear it."""
         if message.sender != OWNER:
             return OWNER_ONLY
         measured = await self._usage(message)
         if measured is None:
             return NOT_CONFIGURED
-        if tokens and tokens < measured[1].floor:
+        if tokens is not None and tokens < measured[1].floor:
             return _too_small(measured[1])
-        if (error := save_compaction("limit_tokens", tokens)) is not None:
+        saved = tokens or 0  # 0 in config.yaml means no number is set
+        if (error := save_compaction("limit_tokens", saved)) is not None:
             return error
-        self._manager.set_default_autocompact(tokens)
+        self._manager.set_default_autocompact(saved)
         lead = (
             f"Default limit is now {_format(tokens)} tokens."
             if tokens
             else "Default limit reset to the built-in default."
         )
         return await self._confirm(
-            message, f"{lead} {await self._own_count()}", new_default=tokens
+            message, f"{lead} {await self._own_count()}", new_default=saved
         )
 
     async def _own_count(self) -> str:
