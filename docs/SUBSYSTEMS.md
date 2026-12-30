@@ -886,10 +886,12 @@ refused message), the dispatcher's owner-said hook, set in `boot/squads.py`, sav
 for the leader: `The owner wrote to …`, with the text cut at 2,000
 characters. A message from outside the squad to a member gives the leader one line, `… wrote
 to web:a, web:b: <start of the text>`, saved in the same batch as the copies; a blind copy is
-never named, and no note goes when the leader or a squadmate is involved. A note is peer mail
+never named, and no note goes when the leader or a squadmate is involved. A sender whose
+chat reaches someone other than the owner is named, not quoted. A note is peer mail
 with `wake` false (`_WAKES` in `persistence/mail.py`): the leader reads it at its next turn,
 a turn already running may read it, but it starts no turn and is not unread for a stop or
-quiet notice.
+quiet notice. It is saved as the owner's text enters a turn, so a restart right then can
+leave the same note twice.
 
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for
