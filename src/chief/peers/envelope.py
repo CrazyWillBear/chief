@@ -59,16 +59,19 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
     )
 
 
-def session_label(thread_key: str) -> str:
+def session_label(thread_key: str, lead: bool = False) -> str:
     """Name a session sender for the message header.
 
     Args:
         thread_key: The sending session's thread_key.
+        lead: Whether the sender speaks for the owner (a verified session or a
+            squad's leader); the header then says so.
 
     Returns:
         The header label.
     """
-    return f"session {thread_key}"
+    speaks = ", which speaks for the owner" if lead else ""
+    return f"session {thread_key}{speaks}"
 
 
 def subagent_label(run_id: str, agent_name: str) -> str:

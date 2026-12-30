@@ -31,7 +31,7 @@ SUBAGENT_NEVER = frozenset(
         "restart",
         "update",
         "squad",
-        "squad_post",
+        "group_chat",
         "squad_task",
         "finish",
         "text_owner",

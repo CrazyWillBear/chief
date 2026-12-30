@@ -236,6 +236,7 @@ async def amain() -> None:
         from chief.boot.app import build_app
         from chief.config import load_config
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
+        from chief.restart.dropped_cards import tell_dropped
         from chief.restart.resume import resume_plan
 
         # Core's skills and classifiers, and each bundled package's classifiers:
@@ -255,6 +256,8 @@ async def amain() -> None:
         _lock = acquire_instance_lock(config.db_path.parent / "chief.lock")
         bring_back_records(config, code_dir())
         app = await build_app(config)
+        # Before anything can park a card: the ones the last process left open.
+        dropped = await app.open_cards.left_open()
         # The messages the last process died holding. Their threads are held
         # before any adapter starts, so nothing sent since overtakes them.
         plan = resume_plan(app.inflight.take_interrupted() if app.inflight else [])
@@ -276,19 +279,29 @@ async def amain() -> None:
         loop.add_signal_handler(sig, stop.set)
     # Held on to until shutdown; each releases its thread when done.
     resuming = await resume_messages(app, plan)
+    # Held on to until shutdown: a card told here is forgotten, so not repeated.
+    dropping = asyncio.create_task(
+        tell_dropped(
+            dropped,
+            ledger=app.open_cards,
+            cards=app.cards,
+            channel=app.store.channel,
+            deliver=app.dispatcher.deliver_outcome,
+        )
+    )
     # Held on to until shutdown: the stale-copy notice follows the resumed turns.
     telling = asyncio.create_task(
         tell_after_resumes(app, config.db_path.parent, kept, resuming)
     )
     await stop.wait()
-    # The notice goes first: a cancelled resume counts as finished, and the
-    # notice must not follow it. A resumed turn still running is cut off like
-    # any other; its record survives the cancel, and the next boot gives up on
-    # it (one retry).
+    # Before anything is cancelled: a card closed by a cancel must keep its row.
+    app.cards.approvals.begin_stop()
+    # The notice goes first, so it cannot follow a resumed turn that stops early.
+    # A resumed turn still running is cut off by app.stop like any other; its
+    # record survives, and the next boot gives up on it (one retry).
     telling.cancel()
-    for task in resuming:
-        task.cancel()
-    await asyncio.wait({telling})
+    dropping.cancel()
+    await asyncio.wait({telling, dropping})
     await app.stop()
     logger.info("chief stopped")
 

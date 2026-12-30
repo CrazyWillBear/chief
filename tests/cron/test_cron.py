@@ -105,7 +105,7 @@ class Rig:
                 self.held.remove(finish)
 
     async def _ask(
-        self, context: ToolContext, question: Callable[[int], str]
+        self, context: ToolContext, question: Callable[[int], str], call: str
     ) -> Approval:
         self.cards.append(question(1))
         return self.answer
@@ -453,6 +453,95 @@ async def test_a_fresh_schedule_clears_its_thread_before_waking_it(
         [failure] = [r for r in caplog.records if r.levelname == "ERROR"]
         assert failure.getMessage().startswith("schedule 1: clearing briefs failed")
         assert failure.exc_info is not None and failure.exc_info[1] is clears
+
+
+async def test_a_fresh_schedule_may_not_aim_at_a_guarded_session(rig: Rig) -> None:
+    for thread in ("briefs", "safe"):
+        await rig.store.ensure_session(thread, "cli")
+    await rig.store.set_shielded("safe", True)
+    aimed = {**PROMPT, "target_session": "safe"}
+    refused = await rig.tool("create", **aimed, fresh=True)
+    assert refused == (
+        "error: safe is guarded, so a fresh schedule can't clear it; aim it at another "
+        "session, or ask the owner to unguard safe with /session unguard"
+    )
+    assert await rig.service.list_enabled() == []
+
+    await rig.tool("create", **PROMPT, target_session="briefs", fresh=True)
+    moved = await rig.tool("retarget", schedule_id=1, target_session="safe")
+    assert moved == refused
+    [row] = await rig.service.list_enabled()
+    assert row.wake_thread == "briefs"
+
+    # Only the wipe is refused: a plain schedule wakes a guarded session.
+    assert "created" in await rig.tool("create", **aimed)
+    await rig.store.set_shielded("safe", False)
+    assert "created" in await rig.tool("create", **aimed, fresh=True)
+
+
+async def test_a_schedule_whose_target_is_guarded_later_fires_without_the_wipe(
+    rig: Rig,
+) -> None:
+    manager = make_manager(FakeProvider([]), rig.store)
+    notices: list[str] = []
+
+    async def notify(text: str) -> bool:
+        notices.append(text)
+        return True
+
+    rig.boot(clear_session=manager.refresh, notify=notify)
+    said = [{"role": "user", "content": "keep me"}]
+    await rig.store.ensure_session("briefs", "cli")
+    await rig.add("briefs", fresh=True)
+    await rig.store.append("briefs", said)
+    await manager.set_shielded("briefs", True)
+    await rig.tick()
+    for _ in range(2):
+        assert await rig.tick(minutes=1) == ["briefs"]
+    assert await rig.store.load("briefs") == said
+    # Once, not at every fire.
+    notice = "schedule #1 ran without clearing briefs: it is guarded."
+    assert notices == [notice]
+
+    await manager.set_shielded("briefs", False)
+    assert await rig.tick(minutes=1) == ["briefs"]
+    assert await rig.store.load("briefs") == []
+    await manager.set_shielded("briefs", True)
+    await rig.tick(minutes=1)
+    assert notices == [notice, notice]  # guarded anew
+
+
+async def test_a_guard_notice_that_is_not_recorded_is_tried_again(rig: Rig) -> None:
+    manager = make_manager(FakeProvider([]), rig.store)
+    recorded = [False, True]
+    notices: list[str] = []
+
+    async def notify(text: str) -> bool:
+        notices.append(text)
+        return recorded.pop(0)
+
+    rig.boot(clear_session=manager.refresh, notify=notify)
+    await rig.store.ensure_session("briefs", "cli")
+    await manager.set_shielded("briefs", True)
+    await rig.add("briefs", fresh=True)
+    await rig.tick()
+    for _ in range(3):
+        assert await rig.tick(minutes=1) == ["briefs"]
+    assert len(notices) == 2  # the first was not recorded; the second was, once
+
+
+async def test_a_failed_guard_notice_does_not_stop_the_fire(rig: Rig) -> None:
+    manager = make_manager(FakeProvider([]), rig.store)
+
+    async def notify(text: str) -> bool:
+        raise RuntimeError("no channel")
+
+    rig.boot(clear_session=manager.refresh, notify=notify)
+    await rig.store.ensure_session("briefs", "cli")
+    await manager.set_shielded("briefs", True)
+    await rig.add("briefs", fresh=True)
+    await rig.tick()
+    assert await rig.tick(minutes=1) == ["briefs"]
 
 
 async def test_the_tool_creates_lists_and_deletes(rig: Rig) -> None:

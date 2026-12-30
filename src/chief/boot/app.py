@@ -27,11 +27,13 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
+from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
+from chief.boot.persistence import build_persistence
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
@@ -41,7 +43,6 @@ from chief.boot.wiring import (
     build_adapters,
     build_compactor,
     build_gate,
-    build_persistence,
     build_provider,
 )
 from chief.budget import Budget
@@ -74,8 +75,13 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
-from chief.peers.trust import between_owner_threads
+from chief.peers.trust import (
+    LEAD_CAPABLE_TOOLS,
+    between_owner_threads,
+    stores_as_lead,
+)
 from chief.persistence.db import SessionFactory
+from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
@@ -121,9 +127,13 @@ async def _build_agent_core(
     hub = ObserverHub()
     registry = ToolRegistry()
 
-    # ``manager`` is assigned below in this scope; these read it per call.
+    # ``manager`` and ``cron`` are assigned below in this scope; these read them
+    # per call.
     async def seat(thread_key: str) -> SquadSeat | None:
         return await manager.squads.seat(thread_key)
+
+    async def fresh_schedule(schedule_id: Any) -> bool:
+        return await cron.is_fresh(schedule_id)
 
     async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
         rows = await store.read_mail(thread_key, LEAD, limit)
@@ -141,13 +151,22 @@ async def _build_agent_core(
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     primary = primary_target(config)
 
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        # A card for a lead's message the judge stopped saves no rule: "always" is once.
+        if await stores_as_lead(store, audience, manager.squads, call, context):
+            return "lead message"
+        return None
+
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         if in_shared_folder(await seat(context.thread_key), call):
+            return True
+        rules = gate.policy.rules
+        if rules.messages_owner(call) or call.name in LEAD_CAPABLE_TOOLS:
             return True
         if await between_owner_threads(store, audience, call, context):
             return True
         folder = await manager.squads.worktree(context.thread_key)
-        return folder is not None and gate.policy.rules.writes_into(call, folder)
+        return folder is not None and rules.writes_into(call, folder)
 
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
@@ -180,6 +199,8 @@ async def _build_agent_core(
             post_tool=post_tool,
             scope=scope,
             outright=outright,
+            wipe_rule=session_wipe_rule(manager, fresh_schedule),
+            lead_rule=judged_lead,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
@@ -239,12 +260,17 @@ async def _build_agent_core(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
     manager.set_on_wipe(monitors.forget_wake)
+
+    async def record_owner_notice(text: str) -> bool:
+        return await dispatcher.post_notice(*primary, text)
+
     cron = CronService(
         factory,
         dispatcher.handle,
         parse_quiet_hours(config.quiet_hours),
         run_command=guarded_runner(shell_service, shell_guards),
         clear_session=manager.refresh,
+        notify=record_owner_notice,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     skills_poller = SkillsPoller(skills)
@@ -302,7 +328,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_offline=offline,
         mcp_servers=mcp_servers,
     )
-    gate = build_gate(config, rules)
+    open_cards = OpenCardStore(factory)
+    gate = build_gate(config, rules, ledger=open_cards)
     shell_guards: tuple[ShellGuard, ...] = ()  # for the tool and cron's runner
     # chief_home, not the cwd: history must never land in a code checkout.
     history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
@@ -388,7 +415,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)
     sessions = SessionCommand(
-        core.manager, squads.service, core.dispatcher, model_aliases
+        core.manager,
+        squads.service,
+        core.dispatcher,
+        model_aliases,
+        peers.router.resume,
     )
     commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():
@@ -405,6 +436,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         gate.approvals,
         broker,
         squads.routes,
+        squads.statuses,
         sandbox.problem,
     )
 
@@ -436,6 +468,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         worktrees=squads.worktrees,
         cleanup=squads.cleanup,
+        statuses=squads.statuses,
+        cards=core.cards,
+        open_cards=open_cards,
         peers=peers,
         history=history,
         inflight=core.inflight,

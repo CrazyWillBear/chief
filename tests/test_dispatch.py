@@ -39,7 +39,15 @@ from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
+from tests.fakes import (
+    CapturingAdapter,
+    FakeProvider,
+    Turn,
+    bad_stream_policies,
+    store_stream_policy,
+    text_turn,
+    tool_turn,
+)
 from tests.restart.test_inflight import boot
 
 
@@ -188,6 +196,27 @@ async def test_restart_turn_fires_restart_after_reply_sent(
     assert fired == [[("cli:t", "done")]]
 
 
+async def test_a_turn_reports_its_start_and_a_failure_to_the_hooks(
+    store: MessageStore,
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([ProviderError("down")]), store))
+    dispatcher.register(RecordingAdapter())
+    starts: list[str] = []
+    stops: list[tuple[str, str, bool]] = []
+
+    async def on_start(thread_key: str) -> None:
+        starts.append(thread_key)
+
+    async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        stops.append((thread_key, text, failed))
+
+    dispatcher.set_on_start(on_start)
+    dispatcher.set_on_stop(on_stop)
+    await dispatcher.handle(owner_message("hi"))
+    assert starts == ["cli:t"]
+    assert stops == [("cli:t", "error: down", True)]
+
+
 @pytest.mark.parametrize(
     ("failure", "told"),
     [
@@ -272,7 +301,7 @@ _THINKING = _frame("thinking", text="plan")
 _TOOL = _frame("tool", call_id="c1", name="read_file")
 _ENDING = [
     _frame("final", text="done"),
-    _frame("tick", channel="cli", preview="done"),
+    _frame("tick", channel="cli"),
 ]
 _DELTAS = [_frame("delta", text="do"), _frame("delta", text="ne")]
 
@@ -383,16 +412,19 @@ async def test_a_turn_puts_only_one_tick_on_an_untapped_listener(
     queue = hub.listen()
     thread = f"{channel}:main"
     await dispatcher.handle(Message(channel, sender, thread, "hi"))
-    assert _drain(queue) == [
-        {"type": "tick", "thread": thread, "channel": channel, "preview": "x" * 120}
-    ]
+    assert _drain(queue) == [{"type": "tick", "thread": thread, "channel": channel}]
 
 
+@bad_stream_policies
 async def test_a_bad_stream_policy_still_runs_the_turn(
-    store: MessageStore, caplog: pytest.LogCaptureFixture
+    engine: AsyncEngine,
+    store: MessageStore,
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
 ) -> None:
     """The channel's default stands in, so the message still gets its answer."""
-    await store.ensure_session("cli:t", "cli", {"results": "nonsense"})
+    await store.ensure_session("cli:t", "cli")
+    await store_stream_policy(engine, "cli:t", stored)
     hub = ObserverHub()
     dispatcher = Dispatcher(
         make_manager(FakeProvider([text_turn("hello back")]), store),
@@ -428,7 +460,6 @@ async def test_web_origin_turn_omits_the_rich_final(store: MessageStore) -> None
             "type": "tick",
             "thread": "web:main",
             "channel": "web",
-            "preview": "hello back",
         },
     ]
 
@@ -541,6 +572,30 @@ async def test_deliver_outcome_stores_the_pair_before_firing_a_pending_restart(
     stored = await store.load("cli:t")  # what the next boot reads; no turn is owed
     assert [m["role"] for m in stored] == ["assistant", "tool"]
     assert provider.calls == []
+
+
+async def test_deliver_outcome_waits_behind_a_thread_held_for_its_resume(
+    store: MessageStore,
+) -> None:
+    adapter = RecordingAdapter()
+    provider = FakeProvider([text_turn("noted")])
+    dispatcher = Dispatcher(
+        make_manager(provider, store),
+        restart=RestartController(restart=lambda: None),
+    )
+    dispatcher.register(adapter)
+    dispatcher.hold(["cli:t"])
+
+    delivering = asyncio.create_task(
+        dispatcher.deliver_outcome("cli", "cli:t", _outcome())
+    )
+    await asyncio.sleep(0.01)
+    assert not delivering.done() and provider.calls == []
+    assert await store.load("cli:t") == []  # the replay's turn comes first
+
+    dispatcher.release("cli:t")
+    await asyncio.wait_for(delivering, 5)
+    assert adapter.sent == [("cli:t", "noted")]
 
 
 async def test_deliver_outcome_runs_a_turn_with_no_user_message(
@@ -1140,3 +1195,19 @@ async def test_a_message_sent_now_is_replayed_if_chief_stops_during_its_lookup(
     assert urgent.cancelled()
     held = InflightLog(tmp_path).take_interrupted()
     assert [turn.text for turn in held] == ["start", "urgent"]
+
+
+async def test_an_answer_during_a_stop_is_refused_with_a_notice_and_runs_no_turn(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([])
+    approvals = ApprovalBroker()
+    dispatcher = Dispatcher(make_manager(provider, store), approvals=approvals)
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+    approvals.begin_stop()
+    assert dispatcher.resolve_approval(owner_message("yes 1")) is True
+    await asyncio.sleep(0.05)  # the notice is posted in the background
+    assert not card.future.done()  # the call does not run
+    assert provider.calls == []
+    texts = [str(m["content"]) for m in await store.load("cli:t")]
+    assert any("was not taken and the call did not run" in t for t in texts)

@@ -6,7 +6,12 @@ import pytest
 
 from chief.agent.inbox import Inbox, Injected
 from chief.agent.loop import run_turn
-from chief.agent.text_owner import REMINDER, TEXT_OWNER, register_text_owner_tool
+from chief.agent.text_owner import (
+    REMINDER,
+    TEXT_OWNER,
+    TEXT_REPLY,
+    register_text_owner_tool,
+)
 from chief.hooks.context import TurnResult
 from chief.provider.base import (
     Completion,
@@ -432,7 +437,7 @@ class _Phone:
             tools=_Bound(registry, ToolContext("+1555", "imessage")),
             on_delta=self.sink,
             on_commit=commit,
-            **{"text_owner": True, "undelivered": True, **options},
+            **{"reply": TEXT_REPLY, "undelivered": True, **options},
         )
 
     def reminders(self) -> list[bool]:
@@ -585,7 +590,7 @@ async def test_no_reminder_once_the_turn_must_stop() -> None:
 
 async def test_a_thread_whose_reply_is_sent_gets_no_reminder_or_mark() -> None:
     phone = _Phone([text_turn("hi")])
-    await phone.run(text_owner=False)
+    await phone.run(reply=None)
     assert phone.reminders() == [False]
     assert phone.messages[1] == {"role": "assistant", "content": "hi"}
 

@@ -538,3 +538,51 @@ async def test_deleting_a_member_session_unassigns_it_and_tells_the_leader(
         assert any("unassigned from #1" in body for body in notices)
         await turn(app, LEAD, "list")
         assert "(a)" not in (await results(app, LEAD))[-1]
+
+
+async def test_a_verified_members_result_is_stored_as_peer(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = stops_with_an_open_task(
+        text_turn("noted"),
+        member=[
+            tool("update", number=1, status="done", note="drafted"),
+            text_turn("all done"),
+        ],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await app.store.set_verified(A, True)
+        await assign(app)
+        await settled(app)
+        [(sender, report)] = await bodies(app, LEAD)
+        assert sender == "peer" and "Result: drafted" in report
+
+
+async def test_a_verified_temporary_members_finish_is_stored_as_peer(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    job = "web:job"
+    provider = FakeProvider([])
+    provider.route(
+        "You are temporary",
+        [tool_turn("finish", {"result": "42 files"}), text_turn("bye")],
+    )
+    add = {"action": "add", "session": "job", "message": "count", "temporary": True}
+    provider.route(
+        IS[LEAD],
+        [
+            tool_turn("squad", add),
+            tool("create", name="count", assignees=["job"]),
+            *[text_turn("ok") for _ in range(3)],
+        ],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        app.dispatcher.hold([job])  # until the leader has made its task
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
+        await app.store.set_verified(job, True)  # the session exists only now
+        app.dispatcher.release(job)
+        await settled(app)
+        [(sender, report)] = [
+            row for row in await bodies(app, LEAD) if "42 files" in row[1]
+        ]
+        assert sender == "peer"

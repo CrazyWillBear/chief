@@ -1,17 +1,15 @@
 """Native tool: text the owner from their own iMessage thread.
 
-On such a thread it is the only way the agent's words reach the phone: the tool
-loop (:mod:`chief.agent.loop`) reminds a turn that would end with no text since
-it started or since a message last joined it, and the dispatcher sends none of
-the turn's own words.
+On such a thread it is the only way the agent's words reach the phone: a turn that
+would end with no text is reminded (:mod:`chief.agent.reply_reminder`), and the
+dispatcher sends none of the turn's own words.
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Any
 
+from chief.agent.reply_reminder import Reply, reminder
 from chief.policy import Audience
 from chief.provider.base import ToolSpec
-from chief.provider.images import INJECTED_KEY
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 IMESSAGE_CHANNEL = "imessage"
@@ -25,15 +23,11 @@ TEXT_OWNER_RULE = (
     "reaches them, your final reply included."
 )
 
-# Injected, so it joins the running turn instead of opening a new one.
-REMINDER: dict[str, Any] = {
-    "role": "user",
-    "content": (
-        "The owner got no text about your latest input, because no text_owner call "
-        "has gone through since it arrived. If that was intended, end your turn again."
-    ),
-    INJECTED_KEY: True,
-}
+REMINDER = reminder(
+    "The owner got no text about your latest input, because no text_owner call "
+    "has gone through since it arrived. If that was intended, end your turn again."
+)
+TEXT_REPLY = Reply(tool=TEXT_OWNER, sent=TEXTED, reminder=REMINDER)
 
 _SPEC = ToolSpec(
     name=TEXT_OWNER,

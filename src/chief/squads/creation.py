@@ -62,9 +62,9 @@ class SquadCreation(SquadProxies):
                 if member is None
                 else await self._seats.joining(squads, member, leader=seat.thread_key)
             )
-            await self._seats.fill(seat, model, effort)
+            await self._seats.fill(seat, model, effort, origin)
             if joining is not None:
-                await self._seats.fill(joining, None, None)
+                await self._seats.fill(joining, None, None, origin)
             if proxy is not None:
                 through = Seat(*proxy, created=False)
                 proxies = await self._store.proxies()
@@ -89,6 +89,7 @@ class SquadCreation(SquadProxies):
         temporary: bool = False,
         ask_first: Callable[[str], Awaitable[bool]] | None = None,
         approved: Squad | None = None,
+        origin: str | None = None,
     ) -> Seat:
         """Add a session to a squad, creating it if it doesn't exist.
 
@@ -102,6 +103,8 @@ class SquadCreation(SquadProxies):
             ask_first: Whether the owner must approve an existing session's
                 joining, by its thread key; None when they need not, or have.
             approved: The squad as the owner's card showed it, if there was one.
+            origin: The agent thread adding it, if an agent is; a session it creates
+                records that agent as its maker.
 
         Returns:
             The session that joined.
@@ -125,7 +128,7 @@ class SquadCreation(SquadProxies):
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"
                 )
-            await self._seats.fill(seat, model, effort)
+            await self._seats.fill(seat, model, effort, origin)
             await self._store.add_member(
                 found.id, seat.thread_key, seat.made, temporary
             )

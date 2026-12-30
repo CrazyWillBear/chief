@@ -7,6 +7,8 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.agent.wipe import ShieldedError
+from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
@@ -26,8 +28,6 @@ from chief.squads.wake import Wake, wake_held
 
 WEB_CHANNEL = "web"
 LEADER_CHANNELS = (WEB_CHANNEL, IMESSAGE_CHANNEL)
-# The web page's permanent chat: made on demand, but never disposable.
-_WEB_MAIN = "web:main"
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,26 @@ class Seat:
     @property
     def made(self) -> bool:
         """Whether the squad may delete the session along with itself."""
-        return self.created and self.thread_key != _WEB_MAIN
+        return self.created and deletable(self.thread_key)
+
+
+def new_key_problem(thread_key: str, channel: str) -> str | None:
+    """Say why no new session may have a thread key; None when one may.
+
+    Only a web session's name is checked: other keys follow rules of their own.
+
+    Args:
+        thread_key: The key asked for.
+        channel: The channel the session would be on.
+    """
+    bare = channel == WEB_CHANNEL and ":" not in thread_key
+    if not (thread_key.startswith(WEB_PREFIX) or bare):
+        return None
+    try:
+        clean_name(short_name(thread_key))
+    except SquadError as problem:
+        return str(problem)
+    return None
 
 
 class Seats:
@@ -150,13 +169,21 @@ class Seats:
                 return True
         return False
 
-    async def fill(self, seat: Seat, model: str | None, effort: str | None) -> None:
+    async def fill(
+        self,
+        seat: Seat,
+        model: str | None,
+        effort: str | None,
+        creator: str | None = None,
+    ) -> None:
         """Make sure a seat's session exists, once every check has passed.
 
         Args:
             seat: The seat from :meth:`find`.
             model: A new session's model.
             effort: A new session's reasoning effort.
+            creator: The agent thread creating the squad, if an agent is; a new
+                session records it as its maker.
 
         Raises:
             SquadError: If the model is unknown or the name was just taken.
@@ -172,15 +199,17 @@ class Seats:
         )
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
+        if created and creator is not None:
+            await self._manager.set_made_by(seat.thread_key, creator)
 
     async def delete(self, threads: Iterable[str]) -> Deletion:
-        """Delete sessions a squad made, except any that has become a leader.
+        """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
 
         Returns:
-            Which sessions went, and which could not be deleted.
+            Which sessions went, which could not be deleted, and which are guarded.
         """
         result = Deletion([], [])
         for thread_key in threads:
@@ -188,6 +217,9 @@ class Seats:
                 gone = await self._manager.delete(thread_key)
             except DeleteRefusedError:  # it began leading another squad just now
                 gone = False
+            except ShieldedError:
+                result.shielded.append(thread_key)
+                continue
             (result.sessions if gone else result.kept).append(thread_key)
         return result
 

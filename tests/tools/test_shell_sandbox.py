@@ -179,6 +179,33 @@ def test_linux_network_prefix_keeps_every_other_wall(
     assert str(sock) in _pairs(prefix, "--ro-bind")
 
 
+def test_macos_offline_denies_apple_events_and_launching_apps(tmp_path: Path) -> None:
+    prefix = sandbox_prefix((), platform="darwin", which=_which)
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny appleevent-send)" in profile
+    assert "(deny lsopen)" in profile
+
+
+def test_macos_network_prefix_leaves_apple_events_and_apps_open(
+    tmp_path: Path,
+) -> None:
+    prefix = sandbox_prefix((), platform="darwin", which=_which, network=True)
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny appleevent-send)" not in profile
+    assert "(deny lsopen)" not in profile
+
+
+@pytest.mark.parametrize("network", [False, True])
+def test_macos_prefix_denies_launchd_jobs_either_way(
+    tmp_path: Path, network: bool
+) -> None:
+    # launchctl submit or bootstrap starts a command outside the walls, as
+    # systemd-run does on Linux, so the grant never reopens it.
+    prefix = sandbox_prefix((), platform="darwin", which=_which, network=network)
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny job-creation)" in profile
+
+
 def test_macos_network_prefix_keeps_the_socket_deny(tmp_path: Path) -> None:
     prefix = sandbox_prefix(
         (tmp_path / "secrets",),
@@ -867,7 +894,9 @@ def _judge(*verdicts: Verdict | None) -> PreTool:
     return decide
 
 
-async def _no_card(context: ToolContext, question: Callable[[int], str]) -> Approval:
+async def _no_card(
+    context: ToolContext, question: Callable[[int], str], call: str
+) -> Approval:
     raise AssertionError("the judge decides; no card")
 
 

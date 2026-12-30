@@ -1,6 +1,33 @@
-"""Where chief reaches the owner when nobody has just spoken to it."""
+"""Which threads are the owner's own, and where chief reaches the owner."""
 
 from chief.config import Config
+from chief.policy import owner_audience
+
+_WEB_MAIN = "web:main"
+
+
+def owner_thread(channel: str, thread: str, owner_handles: tuple[str, ...]) -> bool:
+    """Tell whether a thread is Main or the owner's own iMessage thread.
+
+    Args:
+        channel: The thread's channel.
+        thread: The thread key.
+        owner_handles: The owner's iMessage handles.
+    """
+    if channel == "imessage":
+        return owner_audience(channel, thread, owner_handles)
+    return thread == _WEB_MAIN
+
+
+def deletable(thread: str) -> bool:
+    """Tell whether a thread may ever be deleted: every one but Main.
+
+    ``SessionManager.delete`` enforces it; a guard is another question.
+
+    Args:
+        thread: The thread key.
+    """
+    return thread != _WEB_MAIN
 
 
 def primary_target(config: Config) -> tuple[str, str]:
@@ -14,4 +41,4 @@ def primary_target(config: Config) -> tuple[str, str]:
     """
     if config.imessage_enabled and config.imessage_owner_handles:
         return "imessage", config.imessage_owner_handles[0]
-    return "web", "web:main"
+    return "web", _WEB_MAIN

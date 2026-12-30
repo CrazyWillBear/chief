@@ -362,12 +362,11 @@ async def test_nonweb_turn_ticks_through_real_dispatch(
                 text="ping",
             )
         )
-        tick = await asyncio.wait_for(queue.get(), timeout=5)
+        tick = await _next_of(queue, "tick")
         assert tick == {
             "type": "tick",
             "thread": "cli:home",
             "channel": "cli",
-            "preview": "hi back",
         }
     finally:
         await shutdown(app, streams)
@@ -377,7 +376,15 @@ def _drain_hub(queue: asyncio.Queue[dict[str, Any]]) -> list[dict[str, Any]]:
     frames = []
     while not queue.empty():
         frames.append(queue.get_nowait())
-    return frames
+    # Status frames come and go with each turn lock; these tests read the turn frames.
+    return [f for f in frames if f["type"] != "session_status"]
+
+
+async def _next_of(queue: asyncio.Queue[dict[str, Any]], kind: str) -> dict[str, Any]:
+    while True:
+        frame = await asyncio.wait_for(queue.get(), timeout=5)
+        if frame["type"] == kind:
+            return frame
 
 
 async def test_focused_nonweb_turn_streams_over_real_dispatch(
@@ -783,6 +790,20 @@ async def test_carded_call_parks_and_its_result_arrives_as_a_new_turn(
         ]
 
 
+async def test_an_approve_during_a_stop_is_refused_and_the_call_does_not_run(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([tool_turn("schedule", DAILY_CHECKIN), text_turn("asked")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await web_send(client, "remind me daily")
+        await next_reply(frames)
+        app.dispatcher._approvals.begin_stop()  # type: ignore[union-attr]
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 409
+        assert "was not taken" in resp.text
+        assert await app.cron_service.list_enabled() == []
+
+
 async def test_denied_parked_card_delivers_denied_and_reason_via_web(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -973,7 +994,7 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
             "/send", json={"thread": "+15551234567", "text": "you around?"}
         )
         assert resp.status_code == 202
-        tick = await asyncio.wait_for(hub.get(), timeout=5)
+        tick = await _next_of(hub, "tick")
     finally:
         await client.aclose()
         await shutdown(app, streams)
@@ -984,7 +1005,6 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
         "type": "tick",
         "thread": "+15551234567",
         "channel": "imessage",
-        "preview": "told them",
     }
 
 

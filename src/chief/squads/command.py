@@ -13,7 +13,7 @@ from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import SquadError, repo_text, short_name
+from chief.squads.text import SquadError, repo_text, short_name, skipped_note
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
@@ -247,4 +247,4 @@ class SquadCommand:
         if gone.kept:
             kept = ", ".join(map(short_name, gone.kept))
             reply += f"; could not delete {kept}, now busy or leading another squad"
-        return reply
+        return reply + skipped_note(gone.shielded)

@@ -8,7 +8,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 
-from chief.adapters.base import Message
+from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
 from chief.config import OFF, AliasSpec, ConfigError, merge_config
 from chief.cron.service import CronService
@@ -180,8 +180,11 @@ class CommandSet:
         return f"cancelled {args}"
 
     async def _clear(self, args: str, message: Message) -> str:
-        """Wipe THIS thread's transcript and reset its live session."""
-        if not await self._manager.clear(message.thread_key):
+        """Wipe THIS thread's transcript and reset its live session; owner only."""
+        if message.sender != OWNER:
+            return "error: only the owner can /clear a thread."
+        cleared = await self._manager.clear(message.thread_key, actor="owner")
+        if not cleared:
             return "a turn is still running here; /clear again once it finishes"
         return "cleared this thread's history"
 

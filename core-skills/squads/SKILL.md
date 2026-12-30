@@ -1,6 +1,6 @@
 ---
 name: squads
-description: Run or work in a squad, a team of sessions with one leader. When to use one, starting members, tasks and notes, the board, notices and held calls, worktrees and landing work, proxies, winding down.
+description: Run or work in a squad, a team of sessions with one leader. When to use one, starting members, tasks and notes, the group chat, notices and held calls, worktrees and landing work, proxies, winding down.
 ---
 
 # Squads
@@ -41,10 +41,11 @@ existing chat in which the owner turned auto mode off.
 doing. Trust it over asking for status.
 
 - **`send_msg`**: one session needs to act or answer.
-- **`squad_post`**: what others should know. Every post wakes the leader. `@name` wakes
-  that member; the rest read it on their next turn. `@all` is for the leader.
-  `squad_post before=<id>` reads older posts. Put long things in the shared folder
-  and post where they are.
+- **`group_chat`**: the squad's group chat, only for what the whole squad needs.
+  `@name` wakes that session and `@everyone` wakes all of them; the rest read it on
+  their next turn. A post from the owner that names no one wakes the leader, who answers
+  it there. `group_chat before=<id>` reads older posts. Put long things in the shared
+  folder and post where they are.
 - **`squad_task`**: optional. Use it only when work has an order or many parts.
   Assigning wakes the assignee at once; a task waits until what it depends on is done.
   Members mark their own task
@@ -78,8 +79,8 @@ hear of the stop under "Notices and held calls".
 The leader is told when a member stops: finished, error, a held call, waiting for
 approval, or subagents still running. You need not poll. Only finished and error are
 final. A notice comes only if the member has read something from you since it last
-wrote to you. So after a message, a post or a finished task, no notice follows until you
-write to it again. A progress note on a task is not writing to you, so the notice still
+wrote to you. So after a message, a post that names you or a finished task, no notice
+follows until you write to it again. A progress note on a task is not writing to you, so the notice still
 comes. If a member went idle without a result (`squad action=members`), ask it for one.
 Check a result before passing it on.
 
@@ -125,4 +126,5 @@ worth keeping is committed and landed, delete schedules and monitors aimed at sq
 sessions (`schedule action=list`, `monitor action=list`), then
 `squad action=delete`. It asks the owner on a card, and again before deleting the
 sessions made for the squad. To drop one member, `squad action=remove session=<name>`.
-The shared folder stays, and a worktree with unmerged work is kept.
+The shared folder stays, and a worktree with unmerged work is kept, as is one with files
+git ignores, other than installed dependencies and caches.

@@ -58,8 +58,11 @@ class StreamPolicy:
             The merged policy.
 
         Raises:
-            ValueError: If ``results`` is not one of ``RESULT_MODES``.
+            ValueError: If ``data`` is not a mapping, or ``results`` is not one
+                of ``RESULT_MODES``.
         """
+        if not isinstance(data, dict):
+            raise ValueError(f"stream policy must be a mapping, got {data!r}")
         # An unknown mode is refused: a typo that silently read as ``off`` would
         # quietly kill live result loading.
         base = base or cls()

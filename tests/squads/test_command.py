@@ -160,6 +160,19 @@ async def test_list_json_is_the_squads_as_data(
     assert [squad["name"] for squad in peer] == ["site"]
 
 
+async def test_delete_says_how_many_guarded_sessions_it_skipped(
+    command: SquadCommand, manager: SessionManager
+) -> None:
+    await run(command, "new site --leader lead --members one,two,three")
+    for thread in ("web:one", "web:two"):
+        await manager.set_shielded(thread, True)
+    assert await run(command, "delete site --sessions") == (
+        "squad site deleted, with the sessions made for it: three; "
+        "skipped 2 guarded: one, two"
+    )
+    assert await manager.channel("web:one") == "web"
+
+
 async def test_delete_keeps_sessions_unless_told_otherwise(
     command: SquadCommand, manager: SessionManager
 ) -> None:

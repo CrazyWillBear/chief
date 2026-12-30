@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from chief.adapters.base import SYSTEM
+from chief.peers.trust import as_result
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskStore
@@ -210,7 +211,7 @@ class TaskBoard:
             return board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
         if after[target].status != "done":
             return None
-        label = await self._messenger.label(actor, squad.leader)
+        label = as_result(await self._messenger.label(actor, squad.leader))
         text = "\n".join(
             [outcome(before, after, target), f"Result: {change.note_text}"]
         )

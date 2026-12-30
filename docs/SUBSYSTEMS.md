@@ -37,19 +37,20 @@ file-length cap):
 |---|---|
 | `GET /` | login page or chat page |
 | `POST /login` | sets cookie, 303 to `/` |
-| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
+| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; finished sessions are left out |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); finished sessions are left out |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
-| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members, tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000 |
+| `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
+| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
-| `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
-| `POST /squads/post` | `{squad, text}`: the owner's post to the board; it wakes the leader and the members it names |
+| `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
+| `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
@@ -73,8 +74,15 @@ fails closed twice, and with no password **no HTTP listener is built at all**.
 ### Buffer switcher
 
 Server side, `manager.list_sessions()` returns `{thread, channel, model, pinned,
-count, last}` per thread, newest-activity first, falling back to creation time for
+shielded, count, last}` per thread, newest-activity first, falling back to creation time for
 empty threads. `model` is the thread's override, null on the default.
+
+Each chat is one line: a round icon, its name, its time and a dot when it has something
+unread. No reply preview. The icon holds the name's first letter, or the channel's mark
+for a chat other than a web one (named for screen readers).
+Its buttons (`×`, pin, `⋯`) show on hover or keyboard focus. On touch only `⋯` shows:
+its menu holds pin, the guard, delete and then the moves, and a pinned chat shows a pin
+mark.
 
 Each stored chat's row has a pin control. Pinned chats lead the list, and pinned
 and unpinned each stay newest first; `sidebarOrder()` (`buffers_pure.js`) is the
@@ -84,10 +92,38 @@ every device, outlives a restart and `/clear`, and goes with a deleted thread. I
 is display only: no turn reads it and the agent has no tool for it. `POST /pin`
 broadcasts a `pin` frame so every open page re-orders at once.
 
-A squad is one unit in that list: a header (its name, `+` for a new session, `×`
-to delete) over its leader, then its members, marked "Squad leader" or "Squad
-member" for screen readers. A pinned leader lifts the whole group. A member's own
-pin is kept but idle while it is grouped, and applies again once it leaves.
+A ring around the icon shows what the chat is doing (`static/status_icon.js`): Needs you
+(an open card it is showing; amber with a question badge), Error (its last turn failed,
+kept until the next turn starts; red with a warning badge), Working (its turn lock is
+held; a green arc, turning unless motion is reduced, shown after a second), Stopped
+(in a stopped squad; grey with a pause badge), Waiting (a held card, a card shown
+elsewhere, or helpers running; grey dashes) or, with no ring, Idle.
+`src/chief/session_status.py` computes it in that order, with a reason;
+`boot/session_status.py` feeds it from the turn lock, helper pool, approval cards,
+squads and the stored error. A `session_status` frame carries each change, and
+`GET /sessions` gives the current value on load. The status and reason show in words, in one shared tip
+(`#tip`), on hovering the icon or reaching its row by keyboard; Escape hides it. A
+touch screen has them first in the row's `⋯` menu, and screen readers get them too.
+
+A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu guards
+or unguards it. See [Guarded sessions](#guarded-sessions). A verified chat (`verified`)
+also has a check mark beside the shield: the shared tip says "Verified" on hover, and
+screen readers get the word.
+
+A squad is one unit in that list: a header (a fold button, its name, `+` for a new
+session, `×` to delete; on touch those last two are in a `⋯` menu) over its leader,
+then its members, marked "Squad leader" or "Squad member" for screen readers. A
+pinned leader lifts the whole group. A member's own pin is kept but idle while it is
+grouped, and applies again once it leaves.
+
+A squad folds to its header, and stays folded in that browser (`folded` in
+`localStorage`, by squad key). The folded header shows the icons of up to three of its
+chats that are not idle, ranked Needs you, Error, Working, Stopped, Waiting and in squad
+order within each (`byUrgency()`), then "+N" for the rest; an icon says its chat's name
+and status, and opens it. The header keeps the stopped mark, shows a dot when a
+chat in it has something unread, and is filled like the open chat's row while that chat
+is one of its own. Beside the icons, and on a narrow screen, Stopped shows only its pause
+mark and keeps its word for screen readers.
 
 Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
 chat on another to make a squad led by the one dropped on; drop a chat on a header
@@ -107,22 +143,50 @@ Finished sessions leave the list for a folded "Finished" one under it, newest fi
 each labelled with its squad. One opens read-only: its input is hidden and a note says
 when it goes. A finished chat's name stays taken until it is deleted.
 
-Client side: a chat from another channel names it under the title. A `×` delete
-control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
-the Nth chat from the top. A new chat is named by its first message and exists
-only in the page until then. An iMessage group is **read-only** (input hidden,
+Client side: every chat but `web:main` has a delete (`×` on hover, and in the `⋯` menu
+on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
+that one still watched, or with a schedule, comes back empty when someone texts it or
+the schedule runs, since monitors and schedules aimed at a deleted chat are kept.
+`Alt+1..9` opens the
+Nth chat shown, from the top. A new chat is named by its first message, less what a name
+can't hold (`chatKey`, `static/buffers_pure.js`), and exists only in the page until then. An iMessage group is **read-only** (input hidden,
 banner shown), having no core send path. A squad member's chat shows a note that
 links to its leader; its input stays, for slash commands; sending in any other chat
 whose surface reaches a non-owner asks first (`send_guard`).
 
-Deletion is guarded twice: the route rejects anything not prefixed `web:` and
-rejects `web:main` outright (400), then `manager.delete()` returns `False` if the
-thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
+Main can never be deleted, guarded or not. `SessionManager.delete` alone enforces it
+(`owner.deletable`), with `DeleteRefusedError`, for the page, the route, `/session delete`
+and the `session` tool, whose delete of Main raises no card. The route rejects an empty
+key (400); every refusal of `manager.delete()` (Main, a guarded thread's `ShieldedError`,
+`False` for one mid-turn) surfaces as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
 empties the live one in place, so a message that lands mid-wipe starts on an empty
 history. It is the single guard shared by
-the `session` tool, `/prune`, and the web console. A squad's leader is refused with
+the `session` tool, `/session delete`, `/prune`, and the web console, and it refuses a
+[guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
+
+### Guarded sessions
+
+Nobody deletes a guarded session, the owner included, until the owner unguards it. Only
+the owner may clear one, with `/clear`. The code says `shielded`, people read "guarded". It is a column of the
+session's row, so a clear keeps it and a deleted session's name does not. `/session
+guard|unguard <name>` and `POST /shield` set it through `SessionManager.set_shielded`;
+the agent has no tool for it. Compacting, messages and squads work as on any session.
+
+`SessionManager.delete` raises `ShieldedError` for a guarded session. `clear` takes an
+`actor` (`owner`, `agent` or `schedule`) and raises it for anyone but the owner. The
+default is `agent`, so a caller that does not say it acts for the owner is refused.
+
+- `/prune` and a squad's delete spare guarded chats, and say how many.
+- The weekly cleanup of finished sessions skips a guarded one, which stays listed.
+- A `fresh` schedule can't be made for, or moved to, a guarded session. One whose target
+  is guarded later still fires, without the wipe, and the owner is told once per daemon
+  run (`cron/firing.py`).
+
+Main and the owner's iMessage thread (`owner.owner_thread`) are guarded when their row is
+made. Boot also guards any such row from before the column existed (NULL); a row the
+owner has unguarded holds `false` and is left alone.
 
 ### Squad page
 
@@ -130,23 +194,40 @@ Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) shows
 page in place of the chat; `switchTo` returns to the chat, which stays under the page.
 The page reads `GET /squads/page` and re-reads on the `squads` frame, on a member's
 `activity` and `tick`. Its sections: the state line (Stopped, with Stop or Resume);
-Members (idle, working with the tool it runs, its call held, waiting for approval, or
-stopped; each links to its thread; finished temporary sessions are folded below,
-read-only); Tasks
+Members (each with the status and reason its sidebar row has; each links to its thread;
+finished temporary sessions are folded below, read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
 a task opens to its result and notes, newest last, and its form adds a note);
-Board (posts, the owner's post form, older posts 50 at a time); Settings (repo,
+Group chat (posts, the owner's post form, older posts 50 at a time); Settings (repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
-"N waiting on you" badge on a squad while a card waits on the owner, and a "Stopped"
-tag.
+"Stopped" tag on the squad.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another
 squad blanks the page and disables its controls until that squad has been read
 (`clearPage`), so one squad's settings can't be saved onto the next. Posts and task text
 go through `setMarkdown`, which builds nodes and never uses `innerHTML`, so HTML shows
-as text. A `#N` in a post or task links to task N (`taskRefs`,
-`static/squad_page_pure.js`).
+as text.
+
+The sidebar and the page can't disagree about a status: both routes take it from
+`SessionStatuses.listing()`, and the page draws both from its one copy (`statusOf`).
+
+A `#N` in a post or task links to task N (`taskRefs`, `static/squad_page_pure.js`).
+
+In the group chat's message box, typing `@` offers the squad's sessions and `everyone`
+(`static/squad_mentions.js`), but not `owner`, which wakes nobody. The popup is the
+composer's own (`completion`, `static/main.js`). A line under the box says whom the
+message will wake (`wakeHint`), and names stand out in the posts. The page reads names
+by its own copy of the rules in `squads/mentions.py` (`mentionRefs`,
+`static/squad_page_pure.js`); a test holds the two to the same answers.
+
+New posts show as they are made. The owner's own say "You", by the post's `owner` flag;
+what the sessions read still says "the owner". A post says which of the sessions it woke are working
+on an answer (`paintAnswering`). The server decides that: a post's `answering` in
+`GET /squads/page` names the sessions it woke whose running turn has read it and that have
+not posted since, so a reload shows the same. An `activity` frame makes the page re-read
+as a turn starts, reads posts and ends. A session that posts after a message came but
+before reading it is not named: the mark can be missing in that rare case, never wrong.
 
 ### Live stream
 
@@ -163,7 +244,8 @@ Two frame shapes reach the browser:
 - A **web-origin** turn streams `delta`/`final` frames — `WebAdapter` (the
   origin channel for `web:` threads) calls `hub.to_watchers` from its
   `send`/`send_delta`, reaching only the client tapped into that thread. Its
-  `inbound` (at turn start, or when an injected message is taken), `tool` and
+  `inbound` (at turn start, or when the turn takes an injected message or reads mail;
+  `group` as in a [history row](#the-group-chat)), `tool` and
   `thinking` frames come via `Dispatcher.tapped()`, as for any thread.
 - A **slash command's answer** is a `command` frame (`{thread, command,
   text}`) via `tapped()` on every channel, never a `final` — so the client
@@ -175,16 +257,16 @@ Two frame shapes reach the browser:
   nobody is watching. Out-of-turn cards (see Approvals surface below) reach a
   tapped thread the same way. **Every** completed turn, on every channel, also
   emits one coarse `hub.tick()` frame (`{type, thread, channel, preview}`) so
-  the cockpit can track a thread it isn't tapped into (sidebar reorder/unread/
-  snippet) without mirroring its whole transcript.
+  the cockpit can track a thread it isn't tapped into (sidebar reorder/unread)
+  without mirroring its whole transcript.
 
-A `tick` bumps the thread to the top of the sidebar, marks it unread, and shows
-the reply preview as a snippet; a `tick` for an unknown thread triggers a
-session reload.
+A `tick` bumps the thread to the top of the sidebar and marks it unread; one for an
+unknown thread triggers a session reload. The page shows no `preview`.
 
 A squad's own sessions also send an `activity` frame (`{type, thread}`) when a turn
-or a tool call starts or ends, so an open squad page re-reads. The hub sends it only
-for squad sessions (`boot/squads.py` `seen`): any other would reach every client.
+or a tool call starts or ends, and when a turn has read mail or posts, so an open squad
+page re-reads. The hub sends it only for squad sessions (`boot/squads.py` `seen`): any
+other would reach every client.
 
 ### Approvals surface
 
@@ -617,7 +699,7 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`squad_post`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
+`group_chat`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
 subagent can never spawn further subagents, restart the daemon, act for its parent in a
 squad, post, change its task board, finish its job or text the owner, even if its
 frontmatter names them. A restart
@@ -634,11 +716,20 @@ returns an error string.
 
 `send_msg(to, text, reply_to?)` (`peers/tools.py`) → `PeerRouter`
 (`peers/router.py`). The router checks scope (no self-sends, a known
-`thread_key`, only your own `sub:` runs, a subagent only to its parent), counts
-the pair in `PairCounter` (`peers/loopguard.py`; past
-`peers.loop_warn_count` in `peers.loop_window_s`, both sides get the warning
-text — the sender in its tool result, the receiver under the message), audits
-`peer_message`, and delivers.
+`thread_key`, only your own `sub:` runs, a subagent only to its parent). A
+session's messages to its own subagent are counted in `PairCounter`
+(`peers/loopguard.py`; past `peers.loop_warn_count` in `peers.loop_window_s`,
+both sides get the warning text). Messages between two sessions are not warned:
+instead `Pauses` (`peers/pauses.py`) counts rounds. A round is one finished turn
+of each session in the pair. It is empty when a message passed between them since
+the last round (a `send_msg` to the other, or a group chat post that woke the
+other) and both turns used only `send_msg` or `group_chat`. Any other tool, or
+owner input into either session, breaks the row. After 10 empty rounds in a row
+the pair is paused: its mail is kept but not woken, a sender is told its message
+was kept, and the owner is told once with both names. `/session resume a b` or the
+squad page lifts it. Clearing or deleting a session drops its pairs. Pauses live
+in memory, so a restart clears them. The router audits `peer_message` and
+delivers.
 
 **Delivery is a saved row.** `deliver` writes the rendered message to the
 `peer_messages` table before it wakes anyone; "delivered" means "this session has
@@ -672,8 +763,8 @@ to another takes its label there too, then goes through `PeerRouter.deliver`;
 a wake's own turn runs as `system` either way, since one may read both. Core allows
 the call outright when both threads reach only the owner (`between_owner_threads`).
 
-A squad's board posts are read the same way: `MessageStore.unread_mail` merges them in
-(see [the board](#the-squad-board)). `MailStore` (`persistence/mail.py`), a base class
+A squad's group chat posts are read the same way: `MessageStore.unread_mail` merges them in
+(see [the group chat](#the-group-chat)). `MailStore` (`persistence/mail.py`), a base class
 of `MessageStore`, holds these reads.
 
 The envelope
@@ -717,7 +808,8 @@ how to run one. The rules above are enforced in code, not by that skill, and
 `DeleteRefusedError` for a leader with members, so the web route, the `session` tool
 and `/squad` all refuse with the same three choices: promote a member, create a new
 leader, or delete the squad. The service lock is held across that delete, so never
-call `manager.delete` while holding it. `/prune` skips every session in a squad.
+call `manager.delete` while holding it. `/prune` skips every session in a squad, and
+a squad's own delete skips a [guarded](#guarded-sessions) one.
 Losing its last member, by `/squad remove` or a deleted session, deletes a squad;
 `MessageStore.delete_session` drops the member row in the same commit.
 
@@ -757,9 +849,9 @@ in `boot/squads.py`, runs `StopNotices` (`notices.py`), then the stall reminder'
 (see "The stall reminder" below). `StopNotices` sends the leader one message from
 `chief`, saved as peer mail with the member's final text (cut at 2,000
 characters). It is owed only when the member has read something from the leader since
-the leader last heard from it: mail, or a board post of the leader's that woke the
-member. The leader hears from the member by a message or any post of the member's, or
-by a notice for the same open work. It is not sent while an outcome is queued or the
+the leader last heard from it: mail, or a group chat post of the leader's that woke
+the member. The leader hears from the member by a message or a post of the member's that
+woke it, or by a notice for the same open work. It is not sent while an outcome is queued or the
 member has unread mail, or while its squad is stopped.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
@@ -815,8 +907,10 @@ repo, never for another's (`ChangeLock` hands on the keys of the squads changed)
 starts one sync per squad in the background for what the last process left undone.
 Shutdown kills any squad git still running, so a repo that hangs never holds it up.
 A worktree nobody uses any more is
-removed only when it is clean and another branch, local or remote, holds its commits;
-ignored files go with it. Code never merges or pushes. The git itself is in
+removed only when it is clean, another branch, local or remote, holds its commits, and
+git ignores nothing in it but what tools make again (`.venv`, `node_modules`, caches).
+Any other ignored file keeps it, and the reason names the first few. Code never merges
+or pushes. The git itself is in
 `repo_git.py`: always in the shell's sandbox, so with no working sandbox a repo is
 refused. A repo may not overlap chief's code, the instance or a blocked path. A repo
 can be changed but not cleared.
@@ -850,7 +944,7 @@ the next one asks the owner. `squads.max_concurrent` caps member turns running a
 across all members. A member's turn takes it in place of the global session cap, so
 the owner's turns never wait on it. `squads.max_subagents` caps member subagent turns
 running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
-(3) of them. No subagent is offered `squad`, `squad_post`, `squad_task` or a squad's
+(3) of them. No subagent is offered `squad`, `group_chat`, `squad_task` or a squad's
 `finish`.
 
 From a shell, `chief squad <words>` and `chief session <words>` send the same words
@@ -861,14 +955,14 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
 runs again at the next boot. A member takes no typing, so with `--squad` the message
-is saved as mail from the owner instead) and `delete <name>`. It refuses the owner's
-`web:main` and a leader with members, through the same rules as the web route.
+is saved as mail from the owner instead) and `delete <name>`. It refuses
+Main and a leader with members, through the same rules as the web route.
 Both commands parse their words with the shared `verbs.py`.
 
 **Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag
 (`SquadStops`, `stopping.py`). Each member's running turn ends at its next tool step,
 through the loop's stop hook, and a subagent of a stopped member ends as stopped too,
-so no further model call is made. Nothing is cancelled. A message, board post or
+so no further model call is made. Nothing is cancelled. A message, group chat post or
 schedule sent to a stopped member stays in its transcript, and its turn replies
 `STOPPED_TEXT` without a call. `SessionManager.refresh` leaves a stopped member's
 transcript alone. The leader is never held and is told of the stop. Resume clears the
@@ -906,24 +1000,45 @@ notice follows that turn. Only when the thread still holds an unanswered tool ca
 sent live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not
 retried. The monthly budget still counts every call once, member or not.
 
-### The squad board
+### The group chat
 
-Each squad has one message board, which every one of its sessions reads.
-`squad_post(text)` (`squads/board_tool.py`) posts to it from any squad session, and
+Each squad has one group chat, which every one of its sessions reads.
+`group_chat(text)` (`squads/board_tool.py`) posts to it from any squad session, and
 `/squad post <squad> <text>` posts as the owner, from any thread. `Board`
 (`squads/board.py`) holds the rules for both.
 
-- **Who wakes.** The leader, unless it is the author, and each `@name` in the text.
-  `@all` wakes everyone and is for the leader and the owner only. An unknown name,
-  `@all` from a member, or a post over `POST_CHARS` (8,000) is refused with the reason,
-  and nothing is stored. The reply names who was woken.
+- **Who wakes.** Each `@name` in the text (`squads/mentions.py`), whoever wrote it.
+  `@everyone` and `@all` both name the whole squad, for any author. `@owner` is a name
+  too, offered to sessions only, and wakes nobody: the owner reads every post. All three
+  win over a session called that; a new web session or squad can't take one of these
+  names, or `the owner` or `you`, whether a command, a tool or the page makes it (`clean_name`,
+  `squads/text.py`). Sessions that already have such a name go on working. A post of the owner's that names no
+  session wakes the leader, so someone always answers; a session's wakes nobody. An
+  unknown name or a post over `POST_CHARS` (8,000) is refused with the reason, and
+  nothing is stored. The reply says who will answer in a turn of their own, or, when
+  nobody was woken, that the post is the answer and the turn can end.
+- **How many.** One turn makes at most `TURN_POSTS` (3) posts, and never the same text
+  twice; `group_chat` refuses the rest, counted from the turn's own transcript. Both
+  start over at each message of the owner's that the turn reads as theirs (typed, or a
+  post that woke the session), so each can be answered; another session's post starts
+  nothing over. The refusal does not end the turn: only the model, the budget, a stopped
+  squad or the loop's 100 model calls (`MAX_ITERATIONS`) do.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
-  session in the middle of a turn that the post wakes reads it after its next tool
-  batch, like mail.
+  session in the middle of a turn reads it after its next tool batch, like mail; only a
+  post that names it keeps a turn going that would have ended.
 - **Labels** are fixed when the post is stored: the owner's is `owner` for everyone; a
-  leader's is `lead` for those it mentions and `peer` for the rest; a member's is
-  `peer`.
-- **Reading back.** `squad_post` with no text returns the newest 10 posts, and
+  leader's or a verified session's is `lead` for those it mentions and `peer` for the
+  rest; any other member's is `peer`. With auto mode on, a post that can be `lead` is
+  judged first (SECURITY.md).
+- **How it reads.** `SquadView.mail_messages` (`squads/group_text.py`) turns a reader's
+  unread posts into blocks. Each post that woke it is a `<group_chat>` block: who is in
+  the chat, who wrote it and whom it mentions, the post, and where to answer. The posts
+  that did not wake it come before, in one `<group_chat_earlier>` block under the lowest
+  label of any of them, never `owner`. Both are marked `GROUP_KEY`, so `/history` rows
+  and `inbound` frames say `group: new` or `group: earlier`, and the session's own chat
+  shows each as a quiet line that opens to its text (`addOwner`, `static/main.js`),
+  never as something the owner typed there.
+- **Reading back.** `group_chat` with no text returns the newest 10 posts, and
   `before=<post id>` the 10 before that one.
 
 A post is stored once, in `squad_posts` (`persistence/board.py`). `squad_wakes` holds
@@ -933,7 +1048,7 @@ stop notice reads); `squad_readers` holds how far each session has read.
 transcript, so a crash neither loses nor repeats one. At boot
 `wake_unread` wakes only sessions with an unread post that was to wake them. A session
 that joins starts `RECENT_POSTS` (10) back and is not woken for them. `clear` keeps the
-board and what is unread; deleting the squad deletes the board.
+group chat and what is unread; deleting the squad deletes the posts.
 
 **The shared folder**, `data/squads/<squad key>/` (`squads/shared.py`), is for anything
 too long to post. Each squad session's `<squad>` section names it. It is named by the
@@ -971,7 +1086,7 @@ and label `owner`, header `from the owner`, no untrusted frame (`SquadService.br
   kept and the leader told where. `SessionManager.stop_text` ends its running turn with
   no further model call and answers any later one with `FINISHED_TEXT`.
 - **Seven days later** `FinishedCleanup` (`cleanup.py`, an hourly `Periodic` loop)
-  deletes the chat; one that is busy waits for the next pass. Each pass also repeats the
+  deletes the chat; one that is busy waits for the next pass, a guarded one stays. Each pass also repeats the
   tidying above, for a death right after the commit. Until then the chat can be read,
   even when the squad is gone, and `/prune` leaves it alone.
 

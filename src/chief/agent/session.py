@@ -19,10 +19,18 @@ from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
-from chief.agent.inbox import Inbox, Injected, OnInterim
+from chief.agent.inbox import (
+    AsMessages,
+    Inbox,
+    Injected,
+    OnInterim,
+    OnMail,
+    one_each,
+)
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
+from chief.agent.reply_reminder import Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
@@ -31,6 +39,7 @@ from chief.agent.turn_budget import (
     refuse_over_budget,
     settle_budget,
 )
+from chief.agent.turn_lock import TurnLock
 from chief.budget import Budget, BudgetState
 from chief.hooks import (
     HookRegistry,
@@ -135,7 +144,9 @@ class Session:
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
         on_activity: Callable[[], None] | None = None,
-        text_owner: bool = False,
+        on_busy: Callable[[], None] | None = None,
+        reply: Reply | None = None,
+        mail_messages: AsMessages = one_each,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -193,10 +204,15 @@ class Session:
                 carries; None charges none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
-            on_activity: Called whenever the session starts a turn, or starts or
-                ends a tool call, so a page showing it can be refreshed.
-            text_owner: Only the ``text_owner`` tool reaches the owner on this
-                thread, so the loop reminds a silent turn.
+            on_activity: Called whenever the session starts or ends a turn or a
+                tool call, or a turn has read mail, so a page showing it can be
+                refreshed.
+            on_busy: Called whenever the turn lock is taken or let go (turns,
+                compaction, clear), so a status page can show it is working.
+            reply: The tool that alone reaches the owner on this thread, so the
+                loop reminds a silent turn; None where the turn's text does.
+            mail_messages: Builds the user messages the thread's unread mail is
+                read as; one per message by default.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -208,12 +224,12 @@ class Session:
         self._stop_text = stop_text or _never_stopped
         self._charged_to = charged_to or _never_charged
         self.effort = effort
-        self._text_owner = text_owner
+        self._reply = reply
         self._provider = provider
         self._tools = tools
         self._store = store
         self._system_prompt = system_prompt
-        self._lock = asyncio.Lock()
+        self._lock = TurnLock(on_busy or (lambda: None))
         self._semaphore = turn_semaphore
         self._member_slot = member_slot
         # The tool the running call is in, for the squad view; None between calls.
@@ -237,7 +253,9 @@ class Session:
         # Set while a forced compaction holds the lock, so a message that queues
         # behind it can be told why it waits.
         self._compacting = False
-        self._inbox = Inbox(partial(store.unread_mail, thread_key))
+        self._inbox = Inbox(
+            partial(store.unread_mail, thread_key), mail_messages, self._on_activity
+        )
         # Closed approval cards' messages, appended when the lock next frees.
         self._outcomes: list[dict[str, Any]] = []
         self.restart(history)
@@ -277,6 +295,11 @@ class Session:
         return self._lock.locked()
 
     @property
+    def mail_read(self) -> frozenset[str]:
+        """The ids of the mail and posts the running turn has read; empty when idle."""
+        return self._inbox.read_ids()
+
+    @property
     def lock(self) -> asyncio.Lock:
         """The per-turn lock; a wipe holds it so no turn starts mid-write."""
         return self._lock
@@ -309,6 +332,10 @@ class Session:
         """
         return self._inbox.offer_mail(mail_id, on_leftover)
 
+    def note_context(self) -> None:
+        """Have the in-flight turn, if any, read a post not meant to wake it."""
+        self._inbox.note_context()
+
     async def run_turn(
         self,
         user_text: str,
@@ -325,7 +352,7 @@ class Session:
         at: float | None = None,
         images: tuple[str, ...] = (),
         is_group: bool | None = None,
-        on_mail: Callable[[str], None] | None = None,
+        on_mail: OnMail | None = None,
     ) -> TurnResult:
         """Queue one user turn and run it once it holds the thread.
 
@@ -358,7 +385,7 @@ class Session:
             images: Photo paths the turn carries (``provider.images``).
             is_group: Whether the channel knows this is a group chat (None when
                 unknown), carried to the context hooks.
-            on_mail: Given the text of each message of mail the turn starts with.
+            on_mail: Given each user message the turn reads its mail as.
 
         Returns:
             The turn's result, once the model finishes its reply.
@@ -413,7 +440,7 @@ class Session:
         is_group: bool | None = None,
         ticket: TurnTicket | None = None,
         resume: bool = False,
-        on_mail: Callable[[str], None] | None = None,
+        on_mail: OnMail | None = None,
     ) -> TurnResult | None:
         """Run the turn a thread's queued outcomes or unread mail are owed.
 
@@ -435,7 +462,7 @@ class Session:
             resume: A boot's replay or a squad's resume: with nothing queued,
                 run the turn a transcript still owes because its last message
                 was never answered.
-            on_mail: Given the text of each message of mail the turn starts with.
+            on_mail: Given each user message the turn reads its mail as.
 
         Returns:
             The turn's result, or None when an earlier turn already took the
@@ -494,7 +521,7 @@ class Session:
         on_reasoning: OnDelta | None,
         ticket: TurnTicket | None,
         is_group: bool | None,
-        on_mail: Callable[[str], None] | None,
+        on_mail: OnMail | None,
         mail_opens: bool = False,
     ) -> TurnResult:
         """Run one turn that holds the thread's lock, once the cap admits it."""
@@ -510,7 +537,7 @@ class Session:
             # imessage poll) once the reply — and the inbound cursor — are
             # durable too, never here where the reply is still un-sent.
             await self._gate.enter_turn()
-            self._inbox.open()
+            self._inbox.open(on_mail)
             try:
                 self._on_activity()
                 if on_begin is not None:
@@ -520,9 +547,6 @@ class Session:
                 woken_by = (
                     self._inbox.mail_from() if mail and mail_opens else frozenset()
                 )
-                if on_mail is not None:
-                    for message in mail:
-                        on_mail(message["content"])
                 if mail and mail_opens:
                     del mail[0][INJECTED_KEY]
                     user_text = "\n\n".join(m["content"] for m in mail)
@@ -546,6 +570,7 @@ class Session:
                     self._inbox.close()
                 finally:
                     self._gate.leave_turn()
+                    self._on_activity()
                     # Last, so a cancelled stamp can't strand the gate.
                     await self._stamp_turn_end()
                     await self._record_change(user_text)
@@ -672,7 +697,7 @@ class Session:
                 on_usage=on_usage,
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
-                text_owner=self._text_owner,
+                reply=self._reply,
             )
         except BaseException:
             # A provider/network raise mid-turn must not orphan the turn: the

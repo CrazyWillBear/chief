@@ -1,26 +1,27 @@
-"""A squad's message board: who a post wakes, as whose words, and reading it back."""
+"""A squad's group chat: who a post wakes, as whose words, and reading it back."""
 
-import re
 import secrets
 import time
 from collections.abc import Sequence
 from typing import Protocol
 
 from chief.adapters.base import OWNER, SYSTEM
+from chief.agent.reply_reminder import GROUP_CHAT, POSTED
 from chief.agent.timestamps import stamp
 from chief.peers.envelope import PeerMessage, render, session_label
 from chief.persistence.board import BoardStore
 from chief.persistence.models import SquadPostRow
-from chief.persistence.squads import Squad
+from chief.squads.mentions import mentioned
 from chief.squads.roster import find, squad_for
 from chief.squads.shared import shared_dir
 from chief.squads.text import POST_CHARS, SquadError, short_name, short_names
 from chief.squads.view import SquadView
 
 PAGE_POSTS = 10
-_ALL = "all"
-# Code holds an @ that names no one: a decorator, a package scope.
-_CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.DOTALL)
+_READ = (
+    "the owner and everyone in the squad can read it. You have answered: end your "
+    "turn unless you have other work."
+)
 
 
 class Messenger(Protocol):
@@ -31,43 +32,17 @@ class Messenger(Protocol):
         ...
 
     async def announce(
-        self, sender: str, post_id: str, to: Sequence[str]
-    ) -> str | None:
-        """Wake sessions for a stored post; return any loop warning."""
+        self,
+        sender: str,
+        post_id: str,
+        to: Sequence[str],
+        readers: Sequence[str] = (),
+    ) -> list[str]:
+        """Wake sessions for a stored post; return those it kept from waking.
+
+        ``readers`` are not woken, and read it at their next step if working.
+        """
         ...
-
-
-def mentioned(text: str, squad: Squad, may_all: bool) -> list[str]:
-    """Find the sessions a post names with ``@``, outside code.
-
-    Args:
-        text: The post.
-        squad: The squad whose sessions may be named.
-        may_all: Whether the author may use ``@all``.
-
-    Returns:
-        Their thread keys, each once, in the order named.
-
-    Raises:
-        SquadError: For a name that is not in the squad, or a refused ``@all``.
-    """
-    everyone = [squad.leader, *squad.members]
-    names = {name: [key] for key in everyone for name in (key, short_name(key))}
-    names[_ALL] = everyone
-    known = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    mention = re.compile(rf"(?<![\w./+-])@(?:({known})(?![\w-]|[.:/]\w)|(\w[\w.:/-]*))")
-    found: dict[str, None] = {}
-    for name, unknown in mention.findall(_CODE.sub(" ", text)):
-        if unknown:
-            valid = ", ".join(f"@{short_name(key)}" for key in everyone)
-            raise SquadError(
-                f"@{unknown.rstrip('.:/-')} is not in squad {squad.name}; the names "
-                f"are {valid}. Put an @ that names no one in `backticks`"
-            )
-        if name == _ALL and not may_all:
-            raise SquadError("only the leader or the owner can use @all")
-        found.update(dict.fromkeys(names[name]))
-    return list(found)
 
 
 class Board:
@@ -95,7 +70,7 @@ class Board:
             text: The post.
 
         Returns:
-            What was posted and whom it woke, with any loop warning.
+            What was posted, whom it woke or kept from waking, and what comes next.
 
         Raises:
             SquadError: If the session is in no squad or the post is refused.
@@ -110,7 +85,7 @@ class Board:
             text: The post.
 
         Returns:
-            What was posted and whom it woke.
+            What was posted and who will answer.
 
         Raises:
             SquadError: If there is no such squad or the post is refused.
@@ -134,13 +109,15 @@ class Board:
         # One more than a page, to know whether an older one is left.
         posts = await self._store.page(squad.id, PAGE_POSTS + 1, before)
         if posts is None:
-            raise SquadError(f"there is no post {before} on squad {squad.name}'s board")
+            raise SquadError(
+                f"there is no post {before} in squad {squad.name}'s group chat"
+            )
         shown = posts[-PAGE_POSTS:]
         if not shown:
             return "no posts" if before is None else f"no posts before {before}"
         lines = [f"{stamp(post.created_at)} {post.text}" for post in shown]
         if len(posts) > len(shown):
-            lines.append(f"older posts: squad_post with before={shown[0].key}")
+            lines.append(f"older posts: {GROUP_CHAT} with before={shown[0].key}")
         return "\n\n".join(lines)
 
     async def recent(
@@ -174,8 +151,10 @@ class Board:
                     f"{len(text):,}; put it in a file in the squad's shared folder, "
                     f"{shared_dir(squad.key)}, and post where it is"
                 )
-            named = mentioned(text, squad, may_all=author in (None, squad.leader))
-            wakes = [k for k in dict.fromkeys([squad.leader, *named]) if k != author]
+            named = mentioned(text, squad, from_owner=author is None)
+            wakes = [key for key in named if key != author]
+            if author is None and not wakes:  # so someone always answers the owner
+                wakes = [squad.leader]
             label = await self._label(author, squad.leader)
             source = "the owner" if author is None else session_label(author)
             # Minted after the text was written, so no text can fake its end.
@@ -188,7 +167,7 @@ class Board:
                 label=label,
                 text=render(
                     message,
-                    f"{source} on the squad board",
+                    f"{source} in the squad's group chat",
                     untrusted=label == SYSTEM,
                 ),
                 created_at=time.time(),
@@ -196,13 +175,31 @@ class Board:
             await self._store.insert(
                 row, {key: await self._label(author, key) for key in wakes}
             )
-        warning = await self._messenger.announce(author or OWNER, post_id, wakes)
-        woke = short_names(wakes) if wakes else "no one"
-        done = f"posted {post_id} on squad {squad.name}'s board; woke {woke}"
-        # The owner is not a session that could be looping.
-        return f"{done}\n{warning}" if warning and author else done
+        others = {squad.leader, *squad.members}.difference(wakes, [author])
+        kept = await self._messenger.announce(
+            author or OWNER, post_id, wakes, sorted(others)
+        )
+        result = f"{POSTED}{post_id}; {_next([k for k in wakes if k not in kept])}"
+        if kept:
+            result += (
+                f"\nkept for {short_names(kept)}, not woken: paused with you until the "
+                "owner resumes them, so don't wait for an answer"
+            )
+        return result
 
     async def _label(self, author: str | None, reader: str) -> str:
         if author is None:
             return OWNER
         return await self._messenger.label(author, reader)
+
+
+def _next(woken: list[str]) -> str:
+    """Say what follows a post, so its author does not post again to make sure."""
+    match woken:
+        case []:
+            return _READ
+        case [one]:
+            return f"{short_name(one)} was woken and will answer in its own turn."
+        case _:
+            names = short_names(woken)
+            return f"{names} were woken and will each answer in their own turn."

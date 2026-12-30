@@ -6,7 +6,7 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.notices import card_items
 from chief.squads.outcomes import Deletion
-from chief.squads.text import short_name, short_names
+from chief.squads.text import short_name, short_names, skipped_note
 
 
 async def member_report(
@@ -32,7 +32,7 @@ async def member_report(
         row = rows.get(thread, {})
         model = row.get("model") or manager.default_model
         last = row.get("last") or "never"
-        state = state_of(squad, thread, manager, approvals)
+        state = _state_of(squad, thread, manager, approvals)
         lines.append(
             f"- {short_name(thread)} ({role}, model {model}): {state}; "
             f"last active {last}{_open_tasks(thread, tasks)}"
@@ -45,12 +45,13 @@ def roles(squad: Squad) -> list[tuple[str, str]]:
     return [(squad.leader, "leader"), *((key, "member") for key in squad.members)]
 
 
-def deletion_report(squad: Squad, deletion: Deletion) -> str:
+def deletion_report(squad: Squad, deletion: Deletion, shielded: list[str]) -> str:
     """Say which of a deleted squad's sessions went with it and which stay.
 
     Args:
         squad: The squad as it was.
         deletion: What was deleted with it.
+        shielded: The guarded sessions the owner was not asked about.
     """
     kept = [
         key for key in (squad.leader, *squad.members) if key not in deletion.sessions
@@ -58,7 +59,8 @@ def deletion_report(squad: Squad, deletion: Deletion) -> str:
     text = f"deleted squad {squad.name}"
     if deletion.sessions:
         text += f" and sessions {short_names(deletion.sessions)}"
-    return f"{text}; kept {short_names(kept)}"
+    note = skipped_note([*shielded, *deletion.shielded])
+    return f"{text}; kept {short_names(kept)}{note}"
 
 
 def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:
@@ -70,20 +72,12 @@ def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:
     return f"; open tasks: {named}"
 
 
-def state_of(
+def _state_of(
     squad: Squad, thread: str, manager: SessionManager, approvals: ApprovalBroker
 ) -> str:
-    """Say whether a squad's session waits on cards, works, is stopped or is idle.
+    """Say which cards a session has open, by number, for a leader to act on.
 
-    Args:
-        squad: The squad the session is in.
-        thread: The session's thread key.
-        manager: Supplies whether the session is busy, and on which tool.
-        approvals: Supplies the cards the session has open.
-
-    Returns:
-        ``held #N`` and ``waiting for approval #N``, or ``working``
-        (``, running X`` on a tool), ``stopped`` or ``idle``.
+    With none, that it works (and on which tool), is stopped or is idle.
     """
     # By who asked: a member's card is shown, and answered, in its leader's thread.
     if cards := [c for c in approvals.open_cards() if c.thread_key == thread]:

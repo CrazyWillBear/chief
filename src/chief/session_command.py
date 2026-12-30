@@ -3,15 +3,17 @@
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Protocol
 
 from chief.adapters.base import OWNER, Message
-from chief.agent.manager import SessionManager
+from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.restart_gate import TurnTicket
 from chief.agent.seeding import create_seeded
 from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
-from chief.persistence.session_files import deletable
+from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.provider.model_names import UnknownModelError
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
@@ -42,6 +44,7 @@ class SessionCommand:
         squads: SquadService,
         turns: Turns,
         model_aliases: frozenset[str],
+        resume_pair: Callable[[str, str], Awaitable[str]],
     ) -> None:
         """Bind the command to the sessions.
 
@@ -50,11 +53,13 @@ class SessionCommand:
             squads: Says which sessions belong to a squad.
             turns: Runs a ``--message`` as a turn in its new session.
             model_aliases: Model aliases a new session may use.
+            resume_pair: Lifts the peer pause on two sessions' thread keys.
         """
         self._manager = manager
         self._squads = squads
         self._turns = turns
         self._aliases = model_aliases
+        self._resume_pair = resume_pair
         self._turns_running: set[asyncio.Task[None]] = set()
         self._closed = False
         self._verbs = {
@@ -68,6 +73,11 @@ class SessionCommand:
                 {"squad": True, "model": True, "effort": True, "message": True},
             ),
             "delete": Verb(self._delete, "delete <name>", 1, 1),
+            "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
+            "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
+            "verify": Verb(partial(self._verify, True), "verify <name>", 1, 1),
+            "unverify": Verb(partial(self._verify, False), "unverify <name>", 1, 1),
+            "resume": Verb(self._resume, "resume <a> <b>", 2, 2),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -87,18 +97,15 @@ class SessionCommand:
             message,
             change="change sessions",
             note="quote spaced names",
-            refusals=(SquadError, UnknownModelError, DeleteRefusedError),
+            refusals=(SquadError, UnknownModelError, DeleteRefusedError, VerifiedError),
         )
 
     async def aclose(self) -> None:
-        """Cancel the turns still running and start no more (daemon shutdown).
+        """Start no more turns (daemon shutdown).
 
-        A cancelled turn keeps its record, so the next boot runs it again.
+        The running ones end through ``Dispatcher.aclose``, which stops them.
         """
         self._closed = True
-        for task in list(self._turns_running):
-            task.cancel()
-        await asyncio.gather(*self._turns_running, return_exceptions=True)
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
         rows = await self._manager.list_sessions()
@@ -112,6 +119,7 @@ class SessionCommand:
                         "messages": r["count"],
                         "last": r["last"],
                         "squad": r["thread"] in grouped,
+                        "guarded": r["shielded"],
                     }
                     for r in rows
                 ]
@@ -119,7 +127,11 @@ class SessionCommand:
         if not rows:
             return "no sessions"
         return "\n".join(
-            session_line(r, " (in a squad)" if r["thread"] in grouped else "")
+            session_line(
+                r,
+                (" (in a squad)" if r["thread"] in grouped else "")
+                + (" (guarded)" if r["shielded"] else ""),
+            )
             for r in rows
         )
 
@@ -182,13 +194,56 @@ class SessionCommand:
         await self._squads.add(squad, thread, model=model, effort=effort)
         return True
 
+    async def _find(self, name: str) -> str:
+        """Return the one session ``name`` means: its key, or a web bare name.
+
+        Every verb that acts on a session looks it up here, so guarding and
+        deleting can never reach different sessions.
+
+        Raises:
+            SquadError: No session, or two (``dup`` and ``web:dup``).
+        """
+        found = [
+            thread
+            for thread in (name, WEB_PREFIX + name)
+            if await self._manager.channel(thread) is not None
+        ]
+        if not found:
+            raise SquadError(f"no session called '{short_name(name)}'")
+        if len(found) == 2:
+            raise SquadError(
+                f"'{name}' could mean {found[0]} or {found[1]}; "
+                "name the one you mean by its full key"
+            )
+        return found[0]
+
+    async def _resume(self, parsed: Parsed, message: Message) -> str:
+        a, b = parsed.words
+        return await self._resume_pair(await self._find(a), await self._find(b))
+
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
-        thread = WEB_PREFIX + short_name(name)
-        if not deletable(thread):
-            return "error: this chat can't be deleted"
-        if await self._manager.channel(thread) is None:
-            return f"error: no session called '{short_name(thread)}'"
-        if not await self._manager.delete(thread):
+        thread = await self._find(name)
+        try:
+            deleted = await self._manager.delete(thread)
+        except ShieldedError:
+            return f"error: {UNGUARD_FIRST}"
+        if not deleted:
             return busy_error(thread)
         return f"session {short_name(thread)} deleted"
+
+    async def _shield(self, shielded: bool, parsed: Parsed, message: Message) -> str:
+        [name] = parsed.words
+        thread = await self._find(name)
+        if not await self._manager.set_shielded(thread, shielded):
+            raise SquadError(f"no session called '{short_name(thread)}'")
+        state = "guarded" if shielded else "not guarded"
+        return f"session {short_name(thread)} is {state}"
+
+    async def _verify(self, verified: bool, parsed: Parsed, message: Message) -> str:
+        [name] = parsed.words
+        thread = await self._find(name)
+        if not await self._manager.set_verified(thread, verified):
+            raise SquadError(f"no session called '{short_name(thread)}'")
+        state = "verified" if verified else "not verified"
+        return f"session {short_name(thread)} is {state}"

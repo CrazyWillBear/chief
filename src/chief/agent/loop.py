@@ -18,7 +18,7 @@ from chief.agent.model_call import (
     is_empty,
     stream_once,
 )
-from chief.agent.text_owner import REMINDER, TEXT_OWNER, TEXTED
+from chief.agent.reply_reminder import Owed, Reply
 from chief.agent.timestamps import tool_message
 from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
@@ -79,7 +79,7 @@ async def run_turn(
     effort: str | None = None,
     undelivered: bool = False,
     start: int | None = None,
-    text_owner: bool = False,
+    reply: Reply | None = None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -116,12 +116,11 @@ async def run_turn(
             model that text tagged ``not-delivered``.
         start: Index in ``messages`` of the message that started this turn;
             the last one by default.
-        text_owner: Only ``text_owner`` reaches the owner here: every message
-            is stored as unsent, and a turn about to end without one successful
-            call since the last messages were taken from ``injections`` (or
-            since it started) gets a :data:`REMINDER`, at most one per batch
-            taken. Neither the reminder nor a plain text answer to it is stored
-            or streamed, nor is an empty first answer stored.
+        reply: The tool that alone reaches the owner here, None where the turn's
+            text does. With one, every message is stored as unsent. A turn about to
+            end with an answer still owed (:class:`Owed`) gets a reminder. Neither
+            the reminder nor a plain text answer to it is stored or streamed, nor
+            is an empty first answer stored.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -135,11 +134,13 @@ async def run_turn(
     last_prompt = 0
     seen_calls: dict[tuple[str, str], int] = {}
     turn = Turn(messages, max(0, len(messages) - 1) if start is None else start)
-    reply = last_text = ""
+    answer = last_text = ""
     notes: list[str] = []
     rejected: str | None = None
 
-    answered = texted = reminded = False
+    answered = False
+    owed = Owed(reply)
+    owed.took(messages[turn.start :])
     reminder: list[dict[str, Any]] = []  # sent with the next call only
 
     def finish(
@@ -178,8 +179,7 @@ async def run_turn(
         # A spent budget pays for no reminder, and the last iteration leaves no
         # call to send one with.
         can_remind = (
-            text_owner
-            and not (texted or reminded)
+            bool(owed.due())
             and iteration < max_iterations - 1
             and not (stop is not None and await stop())
         )
@@ -195,9 +195,9 @@ async def run_turn(
             await _stream_held(completion, on_delta, on_reasoning)
         reminder = []
         if not dropped:
-            reply, last_text = completion.text, completion.text or last_text
+            answer, last_text = completion.text, completion.text or last_text
             last_prompt = completion.usage.prompt_tokens
-            message = assistant_message(completion, unsent=text_owner)
+            message = assistant_message(completion, unsent=reply is not None)
             messages.append(message)
             if on_commit is not None:
                 await on_commit(message)
@@ -207,26 +207,28 @@ async def run_turn(
         if not completion.tool_calls:
             if inbox is None or not inbox.pending():
                 if not can_remind:
-                    return finish(reply, prompt_tokens=last_prompt)
-                reminded, reminder = True, [REMINDER]
+                    return finish(answer, prompt_tokens=last_prompt)
+                reminder = owed.remind()
                 continue
             if on_interim is not None and completion.text and not dropped:
                 await on_interim(completion.text)
-        elif await _dispatch_calls(
-            completion.tool_calls,
-            tools,
-            turn,
-            seen_calls,
-            post_tool,
-            on_commit,
-            on_tool,
-            on_tool_result,
-        ):
-            texted = True
+        else:
+            await _dispatch_calls(
+                completion.tool_calls,
+                tools,
+                turn,
+                seen_calls,
+                owed,
+                post_tool,
+                on_commit,
+                on_tool,
+                on_tool_result,
+            )
         if inbox is not None:
-            for user_message in await inbox.take():
+            joined = await inbox.take()
+            owed.took(joined)
+            for user_message in joined:
                 messages.append(user_message)
-                texted = reminded = False  # a new batch is owed its own text
                 if on_commit is not None:
                     await on_commit(user_message)
             inbox.committed()
@@ -252,13 +254,13 @@ async def _dispatch_calls(
     tools: ToolDispatcher,
     turn: Turn,
     seen_calls: dict[tuple[str, str], int],
+    owed: Owed,
     post_tool: PostTool | None,
     on_commit: OnCommit | None,
     on_tool: OnTool | None,
     on_tool_result: OnToolResult | None,
-) -> bool:
-    """Run a tool batch; report whether it texted the owner."""
-    texted = False
+) -> None:
+    """Run a tool batch, noting the answers it sent."""
     for call in calls:
         if on_tool is not None:
             await on_tool(call)
@@ -283,7 +285,7 @@ async def _dispatch_calls(
                 result = await tools.dispatch(call)
             finally:
                 CURRENT_TURN.reset(token)
-            texted = texted or (call.name, result) == (TEXT_OWNER, TEXTED)
+            owed.ran(call.name, result)
             if post_tool is not None:
                 result = await post_tool(call, result)
         message = tool_message(call.id, result)
@@ -292,4 +294,3 @@ async def _dispatch_calls(
             await on_commit(message)
         if on_tool_result is not None:
             await on_tool_result(call, result)
-    return texted

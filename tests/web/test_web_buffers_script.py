@@ -4,7 +4,10 @@ node, page wiring as text. Skipped without node."""
 import json
 from typing import Any
 
+import pytest
+
 from chief.persistence.session_files import session_dir, tidy_key
+from chief.squads.text import _KEPT_NAMES, clean_name
 from chief.web.assets import CHAT_PAGE, read
 from tests.node_js import needs_node, run_js
 
@@ -16,15 +19,12 @@ def call(expr: str) -> Any:
     return run_js(read("buffers_pure.js") + program)
 
 
-def test_only_web_scratch_buffers_offer_delete_matching_the_server() -> None:
+def test_every_unguarded_chat_but_main_offers_delete_matching_the_server() -> None:
     assert call('deletable({thread: "web:scratch", channel: "web"})')
+    assert call('deletable({thread: "+15551234567", channel: "imessage"})')
+    assert call('deletable({thread: "cli:home", channel: "cli"})')
     assert not call('deletable({thread: "web:main", channel: "web"})')
-    assert not call('deletable({thread: "+15551234567", channel: "imessage"})')
-
-
-def test_a_sidebar_snippet_drops_markdown_marks_and_line_breaks() -> None:
-    text = "## Done\\n\\n**Disk** is `fine` \\u2014 [see](http://x)\\n- a"
-    assert call(f'plainSnippet("{text}")') == "Done Disk is fine — see a"
+    assert not call('deletable({thread: "web:a", channel: "web", shielded: true})')
 
 
 def test_a_new_chat_is_named_by_its_first_message() -> None:
@@ -49,6 +49,34 @@ def test_a_new_chats_name_is_one_the_server_never_tidies() -> None:
     for space in ("\\x1c", "\\x85", "\\u00a0", "\\ufeff", "\\t "):
         key = call(f'chatKey(" a{space}b ", [])')
         assert key == tidy_key(key) == "web:a b"
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Remind me: buy milk", "Remind me buy milk"),
+        ('Say "hello" to Sam', "Say hello to Sam"),
+        ("- buy milk", "buy milk"),
+        ("a\u200bb \u00ad\ue000c", "ab c"),
+        ('":"', "Chat"),
+        ("Owner!", "Chat"),
+        ("The  owner", "Chat"),
+        ("everyone", "Chat"),
+        ("ALL", "Chat"),
+        ("You!", "Chat"),
+        ("all hands", "all hands"),
+    ],
+)
+def test_a_first_message_names_a_chat_as_the_server_allows(
+    text: str, name: str
+) -> None:
+    """Else that message would be refused, for a name its sender never chose."""
+    key = call(f"chatKey({json.dumps(text)}, [])")
+    assert key == f"web:{name}" == f"web:{clean_name(name)}"
+
+
+def test_the_page_keeps_the_same_names_as_the_server() -> None:
+    assert set(call("KEPT_NAMES")) == _KEPT_NAMES
 
 
 def test_a_chat_can_never_be_named_onto_the_primary_or_a_draft() -> None:
@@ -176,3 +204,46 @@ def test_a_member_dropped_on_a_lone_chat_goes_to_the_service_to_refuse() -> None
         "path": "create",
         "body": {"leader": "web:y", "member": "web:a"},
     }
+
+
+def test_a_status_says_its_words_and_an_unknown_one_says_none() -> None:
+    assert call('statusWords({status: "needs_you", reason: "x"})') == "Needs you"
+    assert call('statusWords({status: "idle", reason: ""})') == "Idle"
+    assert call("statusWords(undefined)") == ""
+
+
+def test_a_status_line_gives_the_reason_and_says_error_once() -> None:
+    assert call('statusLine({status: "waiting", reason: "x"})') == "Waiting: x"
+    assert call('statusLine({status: "working", reason: ""})') == "Working"
+    assert call('statusLine({status: "error", reason: "error: down"})') == "Error: down"
+    assert call('statusLine({status: "idle", reason: ""})') == "Idle"
+    assert call("statusLine(undefined)") == ""
+
+
+def ranked(*statuses: str | None) -> list[str]:
+    """The order of chats a, b, c... with these statuses; None is one never read."""
+    threads = [chr(ord("a") + i) for i in range(len(statuses))]
+    known = {t: {"status": s} for t, s in zip(threads, statuses, strict=True) if s}
+    shown: list[str] = call(f"byUrgency({json.dumps(threads)}, {json.dumps(known)})")
+    return shown
+
+
+def test_a_folded_squad_leads_with_the_most_urgent_chats() -> None:
+    assert ranked("waiting", "stopped", "working", "error", "needs_you") == [
+        *("e", "d", "c", "b", "a")
+    ]
+    assert ranked("working", "working", "working", "needs_you")[0] == "d"
+
+
+def test_chats_of_the_same_status_keep_their_squads_order() -> None:
+    assert ranked("working", "error", "working", "error") == ["b", "d", "a", "c"]
+
+
+def test_a_folded_squad_leaves_out_idle_chats() -> None:
+    assert ranked("idle", "working", None) == ["b"]
+
+
+def test_an_icon_letter_is_the_first_character_even_of_an_emoji_name() -> None:
+    assert call('initialOf("Plan")') == "P"
+    assert call('initialOf("🙂 hi")') == "🙂"
+    assert call('initialOf("")') == "?"

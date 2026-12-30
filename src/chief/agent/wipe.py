@@ -2,10 +2,32 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Literal
 
 from chief.agent.session import Session
 
 StoreWipe = Callable[[str], Awaitable[None]]
+
+#: Who asks for a wipe; only the owner may clear a guarded session.
+Actor = Literal["owner", "agent", "schedule"]
+
+#: What the owner is told when a guard keeps a session from being deleted.
+UNGUARD_FIRST = "it is guarded; unguard it first"
+
+#: What anyone is told who tries to delete Main.
+MAIN_STAYS = "Main can never be deleted"
+
+
+class ShieldedError(Exception):
+    """A session is guarded, which refuses this wipe."""
+
+    def __init__(self, thread_key: str) -> None:
+        """Phrase the refusal.
+
+        Args:
+            thread_key: The guarded session.
+        """
+        super().__init__(f"{thread_key} is guarded; only the owner can remove it.")
 
 
 async def wipe_thread(

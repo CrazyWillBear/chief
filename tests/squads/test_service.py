@@ -215,6 +215,38 @@ async def test_the_primary_thread_leads_but_never_joins(squads: SquadService) ->
     assert (await state(squads))["shop"] == ("web:main", [])
 
 
+async def test_a_squad_an_agent_creates_records_that_agent_as_the_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "newlead", member="newa", origin="web:chat")
+    assert await manager.made_unasked("web:newlead", "web:chat")
+    assert await manager.made_unasked("web:newa", "web:chat")
+
+
+async def test_a_session_an_agent_adds_records_that_agent_as_the_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "ownlead")
+    await squads.add("site", "newa", origin="web:chat")
+    assert await manager.made_unasked("web:newa", "web:chat")
+
+
+async def test_an_existing_session_an_agent_adds_is_never_its_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "ownlead")
+    await squads.add("site", "b", origin="web:chat")
+    assert not await manager.made_unasked("web:b", "web:chat")
+
+
+async def test_a_squad_the_owner_creates_records_no_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "ownlead", member="owna")
+    assert not await manager.made_unasked("web:ownlead", "web:chat")
+    assert not await manager.made_unasked("web:owna", "web:chat")
+
+
 async def test_add_creates_a_session_with_its_model_and_effort(
     squads: SquadService, manager: SessionManager
 ) -> None:
@@ -379,12 +411,60 @@ async def test_delete_with_sessions_waits_for_a_busy_one(
     assert await state(squads) == {"site": ("web:lead", ["web:new"])}
 
 
+async def test_delete_with_sessions_spares_the_guarded_ones(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "boss")
+    for name in ("new", "gone"):
+        await squads.add("site", name)
+    for thread in ("web:boss", "web:new"):
+        await manager.set_shielded(thread, True)
+    # One that stays does not have to be idle.
+    session = await manager.get_or_create("web:new", "web")
+    async with session.lock:
+        deletion = await squads.delete("site", sessions=True)
+    assert deletion.sessions == ["web:gone"]
+    assert (deletion.shielded, deletion.kept) == (["web:boss", "web:new"], [])
+    assert await state(squads) == {}
+    assert await manager.channel("web:boss") == await manager.channel("web:new")
+
+
+async def test_a_session_guarded_during_the_delete_is_spared_too(
+    squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "new")
+    remove = squads._store.delete
+
+    async def then_guard(squad_id: int) -> None:
+        await remove(squad_id)
+        await manager.set_shielded("web:new", True)
+
+    monkeypatch.setattr(squads._store, "delete", then_guard)
+    deletion = await squads.delete("site", sessions=True)
+    assert (deletion.sessions, deletion.shielded) == ([], ["web:new"])
+    assert await manager.channel("web:new") == "web"
+
+
+async def test_a_guarded_session_joins_leads_and_leaves_as_any_other(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    for thread in ("web:a", "web:b"):
+        await manager.set_shielded(thread, True)
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    await squads.set_leader("site", "a")
+    await squads.remove("site", "b")
+    assert await state(squads) == {"site": ("web:a", ["web:lead"])}
+
+
 async def test_web_main_is_never_counted_as_made_for_a_squad(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
     # With an iMessage primary, web:main is an ordinary chat that may not exist yet.
     squads = make_service(engine, manager, told, [], primary=HANDLE)
-    assert await manager.delete("web:main")
+    await manager._store.delete_session("web:main")  # as if never opened
     await squads.create("site", "lead")
     await squads.add("site", "main")
     assert (await squads.delete("site", sessions=True)).sessions == []
@@ -417,9 +497,11 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     [squad] = await squads.all()
     for block in (leader, member):
         assert f"Shared folder: {shared_dir(squad.key)}." in block
-        assert "squad_post" in block
-    assert "Waking members is your job" in leader
-    assert "Waking members" not in member
+        assert "group_chat" in block
+        assert "only what the whole squad needs" in block
+        assert "@everyone" in block and "No acknowledgements" in block
+    assert "names no one wakes you" in leader and "answer it" not in leader
+    assert "names no one wakes you" not in member
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 
 
@@ -603,7 +685,7 @@ async def test_delete_can_keep_the_leader_it_is_asked_to(
 ) -> None:
     await squads.create("site", None)
     await squads.add("site", "new")
-    deletion = await squads.delete("site", sessions=True, keep="web:site-lead")
+    deletion = await squads.delete("site", sessions=True, keep=("web:site-lead",))
     assert deletion.sessions == ["web:new"]
     assert await manager.channel("web:site-lead") == "web"
 

@@ -2,8 +2,8 @@
 
 The routes hold no rules: each calls one service method. A refusal is the
 service's own text, shown to the owner as a 409. Success is a 200, empty unless a
-session lost its proxy by joining a squad or auto mode does not cover a new squad:
-then its text says so.
+session lost its proxy by joining a squad, auto mode does not cover a new squad, or a
+delete skipped guarded chats: then its text says so.
 """
 
 from collections.abc import Awaitable, Callable
@@ -19,7 +19,7 @@ from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import CARD_WARNING, SquadError, kept_notice
+from chief.squads.text import CARD_WARNING, SquadError, kept_notice, skipped_note
 
 Body = dict[str, Any]
 
@@ -49,7 +49,13 @@ def build_squad_routes(
         cards = approvals.open_cards()
         views = [_view(squad, cards) for squad in await squads.all()]
         finished = [
-            {"thread": done.thread_key, "squad": done.squad, "at": done.at}
+            {
+                "thread": done.thread_key,
+                "squad": done.squad,
+                "at": done.at,
+                "shielded": await squads.shielded(done.thread_key),
+                "verified": await squads.verified(done.thread_key),
+            }
             for done in await squads.finished_sessions()
         ]
         return JSONResponse(
@@ -117,12 +123,14 @@ def build_squad_routes(
             )
         )
 
-    async def delete(body: Body) -> None:
+    async def delete(body: Body) -> str:
         gone = await squads.delete(
             text_of(body, "squad"), sessions=body.get("sessions") is True
         )
+        skipped = skipped_note(gone.shielded)
         if gone.kept:  # the squad is deleted; these chats stayed, as they were busy
-            raise SquadError(kept_notice(gone.kept))
+            raise SquadError(kept_notice(gone.kept) + skipped)
+        return skipped and f"Deleted the squad{skipped}"
 
     return [
         Route("/squads", listing, methods=["GET"]),

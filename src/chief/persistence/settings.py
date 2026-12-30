@@ -1,5 +1,6 @@
 """Per-thread settings: the columns of a thread's session row."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -33,13 +34,20 @@ def _idle_state(row: SessionRow) -> IdleState:
 class SessionSettings:
     """Reads and writes one thread's settings, one commit per operation."""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        owner_thread: Callable[[str, str], bool] = lambda channel, thread: False,
+    ) -> None:
         """Bind the store to a session factory.
 
         Args:
             session_factory: Opens one database session per operation.
+            owner_thread: Tells from a channel and thread key whether it is the
+                owner's own thread, which starts out guarded.
         """
         self._factory = session_factory
+        self._owner_thread = owner_thread
 
     async def channel(self, thread_key: str) -> str | None:
         """Look up a thread's origin channel, the first device that spoke on it.
@@ -60,6 +68,9 @@ class SessionSettings:
 
         Returns:
             The override, or None if there is none.
+
+        Raises:
+            ValueError: If what is stored is not JSON.
         """
         return await self._row_value(thread_key, SessionRow.stream_policy)
 
@@ -74,13 +85,89 @@ class SessionSettings:
         """
         await self._set_row_value(thread_key, SessionRow.stream_policy, policy)
 
+    async def shielded(self, thread_key: str) -> bool:
+        """Tell whether a thread is guarded: not deleted, and cleared only by the owner.
+
+        Args:
+            thread_key: The thread's key.
+        """
+        return bool(await self._row_value(thread_key, SessionRow.shielded))
+
+    async def set_shielded(self, thread_key: str, shielded: bool) -> None:
+        """Guard or unguard a thread.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            shielded: Whether it is guarded from now on.
+        """
+        await self._set_row_value(thread_key, SessionRow.shielded, shielded)
+
+    async def set_made_by(self, thread_key: str, creator: str) -> None:
+        """Record the agent thread that created a session.
+
+        Args:
+            thread_key: The new session's key; a thread with no row is ignored.
+            creator: The creating agent's thread key.
+        """
+        await self._set_row_value(thread_key, SessionRow.made_by, creator)
+
+    async def made_unasked(self, thread_key: str, creator: str) -> bool:
+        """Tell whether this agent made a session and the owner never typed in it.
+
+        Args:
+            thread_key: The session's key.
+            creator: The agent's thread key.
+        """
+        async with self._factory() as db:
+            row = await db.get(SessionRow, thread_key)
+            return row is not None and row.made_by == creator and not row.owner_typed
+
+    async def verified(self, thread_key: str) -> bool:
+        """Tell whether the owner has verified a thread.
+
+        Args:
+            thread_key: The thread's key.
+        """
+        return bool(await self._row_value(thread_key, SessionRow.verified))
+
+    async def set_verified(self, thread_key: str, verified: bool) -> None:
+        """Verify or unverify a thread; the caller has checked it may be.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            verified: Whether it is verified from now on.
+        """
+        await self._set_row_value(thread_key, SessionRow.verified, verified)
+
+    async def start_owner_threads(self) -> None:
+        """Give the owner's own threads their first flags, once per thread.
+
+        Only a flag still NULL is set. A thread the owner unguarded before verified
+        existed stays unguarded and unverified; any other owner thread is guarded
+        and verified.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(SessionRow).where(SessionRow.verified.is_(None))
+            )
+            for row in rows:
+                if not self._owner_thread(row.channel, row.thread_key):
+                    continue
+                if row.shielded is False:
+                    row.verified = False
+                else:
+                    row.shielded = True
+                    row.verified = True
+            await db.commit()
+
     async def _row_value[T](
         self, thread_key: str, column: InstrumentedAttribute[T]
     ) -> T | None:
         """One column of a thread's session row; None when it has no row."""
         async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            value: T | None = getattr(row, column.key) if row else None
+            value: T | None = await db.scalar(
+                select(column).where(SessionRow.thread_key == thread_key)
+            )
             return value
 
     async def _set_row_value[T](
@@ -115,6 +202,26 @@ class SessionSettings:
                 the global setting.
         """
         await self._set_row_value(thread_key, SessionRow.idle_compact_s, seconds)
+
+    async def set_error(self, thread_key: str, text: str | None) -> None:
+        """Keep the error that ended a thread's turn, or clear it with None.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            text: The owner-visible error text, or None once a turn has run.
+        """
+        await self._set_row_value(thread_key, SessionRow.error, text)
+
+    async def error_of(self, thread_key: str) -> str | None:
+        """Read the error a thread's last turn ended with, if any.
+
+        Args:
+            thread_key: The thread's key.
+
+        Returns:
+            The error text, or None for no error or no session row.
+        """
+        return await self._row_value(thread_key, SessionRow.error)
 
     async def mark_turn_ended(self, thread_key: str, at: datetime) -> None:
         """Start a thread's idle timer over: a turn just ended.

@@ -7,7 +7,7 @@ as a message from chief.
 
 import json
 
-from chief.gate_text import call_text
+from chief.gate_text import HELD, call_text
 from chief.provider.base import ToolCall
 
 # The leader decides on what it reads, so it sees far more than an announce line.
@@ -26,7 +26,7 @@ def held_text(card_id: int, reason: str) -> str:
     """
     why = f" because of: {reason}" if reason else ""
     return (
-        f"held (#{card_id}){why}. It has not run. Your squad's leader was notified "
+        f"{HELD}{card_id}){why}. It has not run. Your squad's leader was notified "
         "and may message you another way to do it, or ask the owner to approve it; "
         "you'll be told the result. Do not retry it or reach the same effect "
         "another way on your own; carry on with any work that does not need it."
@@ -87,6 +87,24 @@ def leader_expired(member: str, card_id: int) -> str:
     return (
         f"The held call #{card_id} by {_line(member)} expired: nobody escalated it "
         "within 48h, so it did not run."
+    )
+
+
+def leader_dropped(member: str, card_id: int, call: str) -> str:
+    """Build the message that tells a leader a restart cut a held call short.
+
+    Args:
+        member: The member's thread key.
+        card_id: The call's number.
+        call: The call, by tool name and arguments.
+
+    Returns:
+        The message.
+    """
+    return (
+        f"The held call #{card_id} by {_line(member)} did not run: chief restarted "
+        f"before the owner answered it ({_line(call)}). If it is still wanted, "
+        "have the member try it again."
     )
 
 

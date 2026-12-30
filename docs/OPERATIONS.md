@@ -167,7 +167,7 @@ chief run        # foreground, instead of the service
 chief cli        # chat with chief in the terminal
 chief wizard     # re-run the first-run wizard
 chief squad ...  # squads, as /squad in chat (list [--json], new, add, remove, delete)
-chief session ...  # web sessions, as /session in chat (list [--json], new, delete)
+chief session ...  # web sessions, as /session in chat (list [--json], new, delete, guard, unguard)
 chief uninstall  # remove service + launcher; --purge-data removes data too
 ```
 
@@ -215,7 +215,8 @@ with its age. It only lists: answer a card in its own thread (`yes N` / `no N`,
 or its buttons). The card of a squad member, or of a session with a
 proxy, says `(answer in <thread>)`, its leader's or proxy's: answer it there instead. A
 member's call still held for its leader is not listed: you are asked only if the leader
-escalates it. Cards live in memory, so a restart drops any still open.
+escalates it. A restart keeps each still-open card; the next boot tells the session
+what became of it (approved, denied, or did not run). See SECURITY.md.
 
 ## One chat for many sessions: `/proxy`
 

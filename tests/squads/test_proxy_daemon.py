@@ -39,7 +39,13 @@ from tests.squads.test_squad_daemon import (
     squad_of_two,
     state,
 )
-from tests.squads.test_squad_tool import answer, next_card, results, turn
+from tests.squads.test_squad_tool import (
+    answer,
+    next_card,
+    results,
+    turn,
+    until,
+)
 
 WORKER, MAIN, OTHER = "web:lead", "web:main", "web:other"
 
@@ -420,12 +426,23 @@ async def test_deleting_the_proxy_brings_the_cards_back_and_tells_the_owner(
         await on_web(app, "/proxy other", WORKER)
         await wake_worker(app, "go")
         assert [card.shown_in for card in cards(app)] == [OTHER]
-        await app.dispatcher.handle(owner("web", MAIN, "DELETE-GO"))
+        # MAIN did not make OTHER, so its delete waits on the owner's card first.
+        deleting = turn(app, MAIN, "DELETE-GO")
+        answer(app, MAIN, f"yes {await next_card(app, MAIN)}")
+        await deleting
+        await until(lambda: [c.shown_in for c in cards(app)] == [WORKER])
         [card] = cards(app)
         assert card.shown_in == WORKER and card.shown_as == card.question
         assert await proxies(app) == {}
-        [notice, _done] = [text for thread, text in said(web) if thread == MAIN]
-        assert notice.startswith("other was deleted, and it spoke to you for lead")
+
+        # The wipe runs after the owner's approval, so its notice may come after
+        # the turn's closing reply.
+        def told() -> list[str]:
+            return [text for thread, text in said(web) if thread == MAIN]
+
+        await until(lambda: len(told()) == 2)
+        notice = "other was deleted, and it spoke to you for lead"
+        assert any(text.startswith(notice) for text in told())
 
 
 async def test_a_proxy_survives_a_restart(tmp_path: Path, sock_path: Path) -> None:

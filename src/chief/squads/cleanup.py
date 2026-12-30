@@ -1,9 +1,10 @@
-"""Deletes each finished temporary session a week after it finished."""
+"""Deletes each finished temporary session a week after it finished, unless guarded."""
 
 import logging
 import time
 
 from chief.agent.manager import SessionManager
+from chief.agent.wipe import ShieldedError
 from chief.periodic import Periodic
 from chief.persistence.finished import Finished, FinishedStore
 from chief.squads.finishing import Tidy
@@ -56,5 +57,9 @@ class FinishedCleanup(Periodic):
         await self._tidy(done.thread_key)
         if now - done.at < KEEP_SECONDS:
             return
-        if await self._manager.delete(done.thread_key):
+        try:
+            deleted = await self._manager.delete(done.thread_key)
+        except ShieldedError:
+            return  # it goes at a later pass, once the owner unguards it
+        if deleted:
             logger.info("deleted %s, which finished a week ago", done.thread_key)

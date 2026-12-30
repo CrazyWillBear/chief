@@ -5,7 +5,7 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 
 from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
@@ -210,26 +210,28 @@ class SquadService(SquadCreation):
         squad: str,
         *,
         sessions: bool = False,
-        keep: str | None = None,
+        keep: Collection[str] = (),
         approved: Squad | None = None,
     ) -> Deletion:
-        """Delete a squad; its sessions stay unless asked otherwise.
+        """Delete a squad; its sessions stay unless asked, and a guarded one always.
 
         Args:
             squad: The squad's name.
             sessions: Also delete the sessions in it that were created for it.
-            keep: A session to leave alone even if it was created for the squad.
+            keep: Sessions to leave alone even if created for the squad.
             approved: The squad as the owner's card showed it, if there was one.
 
         Returns:
-            Which sessions went, and which could not be deleted.
+            Which sessions went, which could not be deleted, and which are guarded.
 
         Raises:
             SquadError: If there is no such squad, it is not as approved, or a
                 session to delete is mid-turn; nothing is deleted then.
         """
         async with self.changing(squad, approved) as (_, found):
-            made = [key for key in made_by(found) if sessions and key != keep]
+            made = [key for key in made_by(found) if sessions and key not in keep]
+            shielded = [key for key in made if await self._manager.shielded(key)]
+            made = [key for key in made if key not in shielded]
             if busy := [short_name(key) for key in made if self._seats.busy(key)]:
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"
@@ -239,9 +241,26 @@ class SquadService(SquadCreation):
                 await self._worktrees.hand_over(found.key, self._primary)
             await self._store.delete(found.id)
         result = await self._seats.delete(made)
+        result.shielded[:0] = shielded
         if found.stopped:
             await self._seats.wake(found.members)
         return result
+
+    async def shielded(self, thread_key: str) -> bool:
+        """Tell whether a session is guarded.
+
+        Args:
+            thread_key: The session.
+        """
+        return await self._manager.shielded(thread_key)
+
+    async def verified(self, thread_key: str) -> bool:
+        """Tell whether the owner has verified a session.
+
+        Args:
+            thread_key: The session.
+        """
+        return await self._manager.verified(thread_key)
 
     async def brief(self, thread_key: str, text: str) -> None:
         """Start a member on the owner's own words; never call it with anyone else's.

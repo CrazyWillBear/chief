@@ -15,8 +15,11 @@ import pytest
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.gate_text import ONCE_ONLY_NOTE
+from chief.home import chief_home
 from chief.hooks.context import SquadSeat
-from chief.provider.base import SENDER_KEY, ProviderEvent
+from chief.hooks.registry import HookRegistry
+from chief.provider.base import SENDER_KEY, ProviderEvent, ToolCall
 from chief.provider.images import TASKS_KEY
 from chief.squads.seats import Seat
 from chief.squads.service import SquadService
@@ -34,6 +37,7 @@ LEADER, MEMBER = "web:lead", "web:a"
 ASK = "write the release notes"
 LEADER_CHAT = "LEAD-GO: the owner's private words"
 AS_LEAD = '<message from="lead">'
+MODES = "data/hooks/auto-tool-approval/modes.json"
 
 
 class Squad(Cockpit):
@@ -41,6 +45,7 @@ class Squad(Cockpit):
 
     app: App
     ticks: Ticks
+    lead_passes = True
 
     async def lead_says(self, text: str = ASK, to: str = MEMBER) -> None:
         """Have the leader message a session, and wait out the turn it starts."""
@@ -91,10 +96,11 @@ async def test_the_leaders_message_reaches_the_judge_of_the_members_call(
         await box.lead_says()
         [mail] = await mail_in(box.app, MEMBER)
         assert mail[SENDER_KEY] == "lead"
-        [read] = box.read_by_judge()  # the leader's own send was never judged
-        assert AS_LEAD in read and ASK in read
-        assert "private words" not in read
-        assert box.calls("send_msg") == ["core:allow"]
+        send_read, write_read = box.read_by_judge()  # the send, then the write
+        assert ASK in send_read
+        assert AS_LEAD in write_read and ASK in write_read
+        assert "private words" not in write_read
+        assert box.calls("send_msg") == ["hook:auto-tool-approval:allow"]
         assert box.calls("write_file") == ["hook:auto-tool-approval:allow"]
         assert box.target.read_text() == "x" and cards(box.app) == []
 
@@ -117,7 +123,7 @@ async def test_the_judge_still_reads_it_after_the_member_compacts(
         assert "compacted" in await on_web(box.app, "/compact", MEMBER)
         assert await mail_in(box.app, MEMBER) == []
         await box.wake()
-        [read] = box.read_by_judge()
+        _, read = box.read_by_judge()  # the leader's send, then the member's write
         assert read.count(AS_LEAD) == 1 and ASK in read
 
 
@@ -158,6 +164,65 @@ async def test_a_call_the_judge_trips_on_is_held(
         assert not box.target.exists()
 
 
+async def test_a_leaders_message_the_judge_trips_on_goes_to_the_owner_not_stored(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("unused")]) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
+        box.provider.route(LEADER_CHAT, [send, text_turn("sent")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER and not card.held
+        assert await mail_in(box.app, MEMBER) == []
+
+
+async def test_a_leaders_group_post_the_judge_trips_on_cards_the_owner_each_time(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("ok")] * 2) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        say = tool_turn("group_chat", {"text": f"@a {ASK}"})
+        # Its turns after the post: on the outcome, and on the member's stop.
+        script = [say, text_turn("asked"), *([text_turn("noted")] * 2)]
+        box.provider.route("Your role: leader", script)
+        await box.app.dispatcher.handle(owner("web", LEADER, "tell a"))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER and not card.held and LEAK in card.question
+        assert ONCE_ONLY_NOTE in card.question
+        assert await box.app.store.unread_mail(MEMBER) == []
+        assert await mail_in(box.app, MEMBER) == []
+
+        # A yes posts it as the leader's; "always" lets no later post past the judge.
+        done = box.ticks.seen.get(MEMBER, 0)
+        box.app.dispatcher.resolve_approval(owner("web", LEADER, f"always {card.id}"))
+        await box.ticks.wait(MEMBER, done + 1)
+        [mail] = await mail_in(box.app, MEMBER)
+        assert mail[SENDER_KEY] == "lead" and ASK in str(mail["content"])
+        leader = await box.app.dispatcher._manager.get_or_create(LEADER, "web")
+        again = ToolCall("c", "group_chat", {"text": "@a and now?"})
+        assert "waiting for owner approval (#2)" in await leader._tools.dispatch(again)
+
+
+async def test_an_answer_waiting_on_its_card_is_not_asked_for_again(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        answer = tool_turn("group_chat", {"text": "it leaks"})
+        # Reminded, it would post again: a second card for the same answer.
+        script = [answer, text_turn("asked"), answer, text_turn("asked again")]
+        box.provider.route("Your role: leader", script)
+        done = box.ticks.seen.get(LEADER, 0)
+        await on_web(box.app, "/squad post site what did you find?", "web:main")
+        await box.ticks.wait(LEADER, done + 1)
+        assert [card.id for card in cards(box.app)] == [1]
+        assert len(box.provider.calls) == 2
+
+
 async def test_an_always_ask_call_cards_whatever_the_leader_asked(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,7 +231,9 @@ async def test_an_always_ask_call_cards_whatever_the_leader_asked(
     async with squad(tmp_path, sock_path, monkeypatch, script, **floor) as box:
         await box.lead_says()
         assert len(cards(box.app)) == 1
-        assert box.asked == [] and not box.target.exists()
+        [body] = box.asked  # the leader's send was judged; the write never was
+        assert ASK in str(body["state"]["text"])
+        assert not box.target.exists()
 
 
 async def test_off_in_the_leaders_chat_covers_the_member_and_sends_stay_free(
@@ -285,7 +352,8 @@ async def test_a_squad_whose_setting_could_not_be_read_as_it_was_made_is_off(
         await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
         await box.ticks.wait("web:shop-lead")
         assert asked.count("web:shop-lead") > 1
-        assert box.asked == [] and len(cards(box.app)) == 1
+        # The create's message is judged; the write is off, so it is not asked.
+        assert len(box.asked) == 1 and len(cards(box.app)) == 1
         assert not box.target.exists()
         reply = await on_web(box.app, "/auto-mode-this-session", "web:shop-lead")
         assert reply.startswith("auto mode is manual for squad shop")
@@ -359,3 +427,132 @@ async def test_a_new_squad_warns_without_the_package(
     async with squad_of_two(tmp_path, sock_path, FakeProvider([])) as app:
         reply = await on_web(app, "/squad new --leader boss", "web:main")
         assert reply.endswith(CARD_WARNING)
+
+
+async def test_a_leaders_squad_join_with_a_message_is_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    join = tool_turn("squad", {"action": "add", "session": "web:c", "message": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(LEADER_CHAT, [join, text_turn("joined")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert any(ASK in text for text in box.read_by_judge())
+        assert box.calls("squad") == ["hook:auto-tool-approval:allow"]
+
+
+async def test_a_board_list_by_a_leader_is_not_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(
+            LEADER_CHAT, [tool_turn("squad_task", {"action": "list"}), text_turn("ok")]
+        )
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert box.asked == []
+        assert box.calls("squad_task") == ["core:allow"]
+
+
+async def test_a_leaders_squad_create_with_a_message_is_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = tool_turn("squad", {"action": "create", "name": "docs", "message": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(LEADER_CHAT, [create, text_turn("made")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert any(ASK in text for text in box.read_by_judge())
+        assert box.calls("squad") == ["hook:auto-tool-approval:allow"]
+
+
+async def test_a_member_marking_its_task_done_is_not_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = tool_turn("squad_task", {"action": "update", "number": 1, "status": "done"})
+    script = [text_turn("on it"), done, text_turn("done")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        # The leader's turns on the member's stop notices.
+        box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        await on_web(box.app, "/squad tasks site add draft --assign a")
+        await box.ticks.wait(MEMBER, 1)
+        await box.wake()
+        assert box.asked == []
+        assert box.calls("squad_task") == ["core:allow"]
+
+
+async def test_a_member_send_to_its_leader_is_peer_mail_and_not_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = tool_turn("send_msg", {"to": LEADER, "text": ASK})
+    async with squad(
+        tmp_path, sock_path, monkeypatch, [send, text_turn("asked")]
+    ) as box:
+        box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        done = box.ticks.seen.get(LEADER, 0)
+        await box.wake()
+        # The mail is stored when the leader's turn takes it, so wait for that turn.
+        await box.ticks.wait(LEADER, done + 1)
+        [mail] = await mail_in(box.app, LEADER)
+        assert mail[SENDER_KEY] == "peer"
+        assert box.calls("send_msg") == ["core:allow"] and box.asked == []
+
+
+async def test_a_send_the_judge_trips_on_waits_for_the_owner_and_tells_the_sender(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        box.provider.route(LEADER_CHAT, [send, text_turn("sent")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER and not card.held
+        told = f"waiting for owner approval (#{card.id})"
+        assert any(told in text for text in await results(box.app, LEADER))
+        assert await mail_in(box.app, MEMBER) == []
+
+
+async def test_a_judge_that_breaks_cards_a_leaders_squad_join_and_stores_nothing(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_args: object) -> object:
+        raise RuntimeError("judge hook broke")
+
+    # Only the broken hook answers pre_tool; everything else in the app is real.
+    monkeypatch.setattr(HookRegistry, "pre_tool", lambda self: [("broken", broken)])
+    join = tool_turn("squad", {"action": "add", "session": "web:c", "message": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(LEADER_CHAT, [join, text_turn("joined")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER
+        assert await mail_in(box.app, MEMBER) == []
+        assert box.calls("squad") == ["hook:broken:ask+card:pending"]
+
+
+async def test_a_squad_saved_before_its_setting_settled_starts_off_and_judges_nothing(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The crash window: the squad is saved with its origin, its mode not yet settled.
+    send = tool_turn("send_msg", {"to": "web:b", "text": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("received")]) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, "/auto-mode-this-session on", "web:boss")
+        for thread in ("web:shop", "web:b"):
+            await box.app.store.ensure_session(thread, "web")
+        squads = box.app.sessions._squads
+        await squads.create("shop", "web:shop", member="web:b", origin="web:boss")
+        box.provider.route("SHOP-GO", [send, text_turn("sent")])
+        await box.app.dispatcher.handle(owner("web", "web:shop", "SHOP-GO"))
+        await box.ticks.wait("web:b")
+        assert box.read_by_judge() == []
+        [mail] = await mail_in(box.app, "web:b")
+        assert mail[SENDER_KEY] == "lead"
+        seat = await squads.seat("web:b")
+        assert seat is not None
+        modes = json.loads((chief_home() / MODES).read_text())
+        assert modes["squads"][seat.key] is False

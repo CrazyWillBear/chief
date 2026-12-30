@@ -23,7 +23,7 @@ The core stays small on purpose:
   each other (`session`, `spawn_agent`, `send_msg`).
 - **Squads**: a team of sessions led by one. Drag chats together on the web page,
   use `/squad`, or ask Chief. The leader is the point of contact; members share a
-  message board and an optional task board, can each have a git worktree, and
+  group chat and an optional task board, can each have a git worktree, and
   their approval cards show in the leader's chat.
 - **Event bus, monitors, and schedules**: a monitor on a channel (a regex, a
   yes/no judgment, or a classifier) wakes the agent on matching events; cron and
@@ -114,7 +114,7 @@ chief update     # switch to the newest release
 chief stop       # stop the daemon (chief start brings it back)
 chief run        # run in the foreground instead of the service
 chief squad      # squads, as /squad in chat (try: chief squad list --json)
-chief session    # web sessions, as /session in chat (new, list, delete)
+chief session    # web sessions, as /session in chat (new, list, delete, guard, unguard)
 chief cli        # chat with Chief in the terminal
 chief wizard     # re-run the first-run wizard
 chief uninstall  # remove service + launcher; --purge-data removes data too

@@ -22,12 +22,20 @@ INJECTED_KEY = "injected"
 # The ``peer_messages`` row a user message was read from: storing the message
 # marks that row delivered, in the same commit (``MessageStore.append``).
 MAIL_ID_KEY = "mail_id"
+# Set on an approval card's outcome message: the card whose ``open_cards`` row is
+# forgotten in the same commit that stores the outcome (``MessageStore.append``).
+CARD_ID_KEY = "card_id"
 # Set on a context-hook message: host-written automated context, never shown as
 # the owner's words; the key itself is never sent to a model.
 HOOK_KEY = "hook"
 # Set beside ``HOOK_KEY`` on the message naming a squad session's open tasks and
 # their notes. Any member can write a note, so no pre_tool hook is shown it.
 TASKS_KEY = "tasks"
+# Set on a squad's group chat block (``chief.squads.group_text``), to which kind it
+# is: GROUP_NEW for a post that woke the reader, GROUP_EARLIER for the context before.
+GROUP_KEY = "group"
+GROUP_NEW = "new"
+GROUP_EARLIER = "earlier"
 # Set on an assistant message chief wrote, not the model (an approval outcome's
 # tool call): its value is the cockpit label. It starts a turn like a user
 # message does, and a model is never shown it.
@@ -43,6 +51,8 @@ STORED_ONLY_KEYS = (
     TASKS_KEY,
     SYNTHETIC_KEY,
     MAIL_ID_KEY,
+    GROUP_KEY,
+    CARD_ID_KEY,
     UNSENT_KEY,
 )
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is
