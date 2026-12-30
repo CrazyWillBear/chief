@@ -1139,6 +1139,44 @@ async def test_a_new_leader_gives_back_a_tool_held_by_a_deleted_session(
     assert ToolSets(manager.files).off("cli:member") == {}
 
 
+async def test_a_session_cannot_give_back_a_tool_it_is_not_offered(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    # X lacks shell (A took it), then makes Y: Y copies A's hold. X must not
+    # free shell on Y, since that would hand back a tool X does not have.
+    registry, manager = make_registry(store)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:self", {"shell": "cli:a"})
+    await manager.set_made_by("cli:member", "cli:self")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:a"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
+    )
+    assert "not yours to give back" in result
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:a"}
+
+
+async def test_a_session_cannot_give_back_a_lapsed_hold_to_its_maker(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    # Z was made by X and leads X's squad; A's hold on X lapsed with the squad.
+    # Z may change X's tools, but not hand them back to the session that made Z.
+    squads = _Leads({"cli:x": "cli:z"})
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:x", "cli")
+    await store.ensure_session("cli:z", "cli")
+    await manager.set_made_by("cli:z", "cli:x")
+    ToolSets(manager.files).set_off("cli:x", {"shell": "cli:a"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:x", give_back=["shell"]),
+        context=ToolContext(thread_key="cli:z", channel="cli"),
+    )
+    assert "not yours to give back" in result
+    assert ToolSets(manager.files).off("cli:x") == {"shell": "cli:a"}
+
+
 async def test_a_session_cannot_change_its_own_tools(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

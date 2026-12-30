@@ -303,20 +303,25 @@ def register_session_tools(
                 took.append(name)
             elif holder != context.thread_key:
                 refused.append(f"{name} is already taken by {holder}")
+        maker = await manager.made_by(context.thread_key)
+        own = tool_sets.off(context.thread_key)
         for name in returning:
             holder = off.get(name)
+            if holder is None:
+                continue
             # A holder that is gone, or can no longer change this, lost its hold.
+            # Then the caller must itself be offered the tool, and must not hand
+            # it back to the session that made the caller.
+            lapsed = holder != OWNER_HOLDER and (
+                await manager.channel(holder) is None
+                or not await _may_change(holder, thread_key)
+            )
             if holder == context.thread_key or (
-                holder is not None
-                and holder != OWNER_HOLDER
-                and (
-                    await manager.channel(holder) is None
-                    or not await _may_change(holder, thread_key)
-                )
+                lapsed and name not in own and thread_key != maker
             ):
                 del off[name]
                 given.append(name)
-            elif holder is not None:
+            else:
                 refused.append(f"{name} is not yours to give back")
         if not (took or given):
             if refused:

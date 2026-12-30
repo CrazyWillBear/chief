@@ -115,3 +115,66 @@ async def test_a_leader_takes_a_tool_from_its_member_until_it_is_given_back(
         assert "shell" in names(provider.tool_specs[-1])
     finally:
         await shutdown(app, streams)
+
+
+MAKER, MADE, CHILD = "cli:maker", "cli:x", "cli:y"
+
+
+def tool_results(provider: FakeProvider) -> list[str]:
+    return [
+        str(m["content"])
+        for messages in provider.calls
+        for m in messages
+        if m["role"] == "tool"
+    ]
+
+
+async def test_a_session_cannot_give_back_a_tool_taken_from_its_maker(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # MAKER takes shell from X, which then makes Y: Y copies the hold. X does
+    # not have shell, so it must not be able to give shell back on Y.
+    provider = FakeProvider([])
+    provider.route(
+        "MAKERTURN",
+        [
+            tool_turn("session", {"action": "create", "thread_key": MADE}, "a1"),
+            text_turn("made"),
+            tool_turn(
+                "session",
+                {"action": "tools", "thread_key": MADE, "take": ["shell"]},
+                "a2",
+            ),
+            text_turn("took it"),
+        ],
+    )
+    provider.route(
+        "XSESS",
+        [
+            tool_turn("session", {"action": "create", "thread_key": CHILD}, "x1"),
+            text_turn("made child"),
+            tool_turn(
+                "session",
+                {"action": "tools", "thread_key": CHILD, "give_back": ["shell"]},
+                "x2",
+            ),
+            text_turn("tried"),
+        ],
+    )
+    app, streams = await boot(make_config(tmp_path, sock_path), provider)
+    ticks = Ticks(app)
+    try:
+        await app.dispatcher.handle(turn(MAKER, "MAKERTURN make X"))
+        await ticks.wait(MAKER)
+        await app.dispatcher.handle(turn(MAKER, "MAKERTURN take shell from X"))
+        await ticks.wait(MAKER, 2)
+        await app.dispatcher.handle(turn(MADE, "XSESS make the child"))
+        await ticks.wait(MADE)
+        await app.dispatcher.handle(turn(MADE, "XSESS give shell to the child"))
+        await ticks.wait(MADE, 2)
+        results = tool_results(provider)
+        assert any("took shell" in r for r in results)
+        assert any("not yours to give back" in r for r in results)
+        assert not any("gave back" in r for r in results)
+    finally:
+        await shutdown(app, streams)

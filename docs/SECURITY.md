@@ -82,6 +82,9 @@ A leader's post in the group chat is `lead` only for the members it mentions
   its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
   and the reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every
   session keeps. Each change is audited (`session_tools`) and the chat is told once.
+  A give-back of a tool whose taker has lost its hold needs the caller to be offered
+  that tool itself, and never goes to the session that made the caller. A take does not
+  reach chats the session had already made: each copied its maker's holds when made.
   Showing MCP tools in another session (`session action=mcp`) raises an owner approval
   card, as hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
 - **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
