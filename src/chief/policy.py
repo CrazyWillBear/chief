@@ -69,16 +69,31 @@ class StreamPolicy:
         merged = {f.name: getattr(base, f.name) for f in fields(cls)}
         merged.update({k: v for k, v in data.items() if k in merged})
         results = merged["results"]
+        # YAML 1.1 reads a bare ``off`` as False; the docs promise it means off.
+        if results is False:
+            results = "off"
         if results not in RESULT_MODES:
             raise ValueError(
                 f"stream policy results must be one of {RESULT_MODES}, got {results!r}"
             )
         return cls(
-            deltas=bool(merged["deltas"]),
-            tools=bool(merged["tools"]),
+            deltas=_switch("deltas", merged["deltas"]),
+            tools=_switch("tools", merged["tools"]),
             results=str(results),
-            send_guard=bool(merged["send_guard"]),
+            send_guard=_switch("send_guard", merged["send_guard"]),
         )
+
+
+def _switch(field: str, value: object) -> bool:
+    """Read an on/off field: a bool, or the quoted word ``on`` or ``off``.
+
+    ``bool("off")`` is True, so a quoted switch must be read by its word.
+    """
+    if not isinstance(value, str):
+        return bool(value)
+    if value in ("on", "off"):
+        return value == "on"
+    raise ValueError(f"stream policy {field} must be on or off, got {value!r}")
 
 
 RICH = StreamPolicy(deltas=True, tools=True, results="lazy", send_guard=True)

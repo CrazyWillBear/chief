@@ -91,6 +91,25 @@ def test_coerce_rejects_a_bad_results_mode_naming_the_channel() -> None:
         coerce.stream_channel_defaults({"cli": {"results": "nope"}})
 
 
+def test_a_quoted_on_off_switch_is_read_as_on_or_off() -> None:
+    assert StreamPolicy.from_dict({"deltas": "off"}).deltas is False
+    assert StreamPolicy.from_dict({"tools": "on"}).tools is True
+
+
+def test_a_numeric_switch_keeps_reading_as_a_bool() -> None:
+    assert StreamPolicy.from_dict({"deltas": 0}).deltas is False
+    assert StreamPolicy.from_dict({"deltas": 1}).deltas is True
+
+
+def test_a_switch_that_is_neither_on_nor_off_is_refused() -> None:
+    with pytest.raises(ValueError, match="deltas must be on or off, got 'maybe'"):
+        StreamPolicy.from_dict({"deltas": "maybe"})
+
+
+def test_a_bare_off_results_mode_is_off() -> None:
+    assert StreamPolicy.from_dict({"results": False}).results == "off"
+
+
 async def test_persisted_override_survives_a_fresh_store(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
