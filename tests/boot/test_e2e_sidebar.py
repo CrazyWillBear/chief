@@ -4,6 +4,7 @@ daemon. Only the LLM is stubbed. Opt-in: marked ``browser`` like the cockpit tes
 """
 
 import re
+import time
 
 import pytest
 from playwright.async_api import Browser, Locator, Page, expect
@@ -103,6 +104,8 @@ async def test_a_stale_page_cannot_delete_a_guarded_chat(
 ) -> None:
     app, base_url = live
     await _seed(app, "web:alpha")
+    # The page's read of the chat it opens would send a frame and refetch: keep it still
+    await app.store.set_read_to("web:alpha", time.time() + 3600)
     page = await signed_in(browser, base_url)
     await _settled(page)
     await app.store.set_shielded("web:alpha", True)  # below the manager: no frame

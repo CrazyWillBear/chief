@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from chief.persistence.db import SessionFactory
@@ -175,6 +175,47 @@ class SessionSettings:
                     row.shielded = True
                     row.verified = True
             await db.commit()
+
+    async def start_read_marks(self) -> None:
+        """Mark every chat that has no read mark as read up to now.
+
+        Run at boot, so chats from before the mark existed stay read while anything
+        written after this point is unread.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.read_to.is_(None))
+                .values(read_to=datetime.now(UTC))
+            )
+            await db.commit()
+
+    async def set_read_to(self, thread_key: str, at: float) -> bool:
+        """Move a chat's read mark forward to an epoch time; never back.
+
+        Args:
+            thread_key: The thread's key.
+            at: Epoch seconds the owner has read up to.
+
+        Returns:
+            True when the mark moved; False when the chat has no row or the mark is
+            already at or past ``at``.
+        """
+        moment = datetime.fromtimestamp(at, UTC)
+        async with self._factory() as db:
+            # One conditional write: a read of the mark then a write of it would let
+            # an older move overwrite a newer one that landed in between.
+            moved = await db.scalar(
+                update(SessionRow)
+                .where(
+                    SessionRow.thread_key == thread_key,
+                    or_(SessionRow.read_to.is_(None), SessionRow.read_to < moment),
+                )
+                .values(read_to=moment)
+                .returning(SessionRow.thread_key)
+            )
+            await db.commit()
+            return moved is not None
 
     async def _row_value[T](
         self, thread_key: str, column: InstrumentedAttribute[T]

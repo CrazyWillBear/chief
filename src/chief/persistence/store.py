@@ -49,6 +49,8 @@ class MessageStore(MailStore):
                         stream_policy=stream_policy,
                         shielded=owner,
                         verified=owner,
+                        # The epoch: a new chat is unread from its first message.
+                        read_to=datetime.fromtimestamp(0, UTC),
                     )
                 )
                 await db.commit()
@@ -313,3 +315,22 @@ class MessageStore(MailStore):
                 .order_by(MessageRow.id)
             )
             return [dict(row.message) for row in rows]
+
+    async def unseen(self) -> dict[str, list[dict[str, Any]]]:
+        """Each chat's messages newer than its read mark, oldest first.
+
+        Returns:
+            Thread key to its unread wire messages; chats with none are absent.
+        """
+        async with self._factory() as db:
+            # A NULL mark compares false, so a chat with no mark has nothing unseen.
+            rows = await db.execute(
+                select(MessageRow.thread_key, MessageRow.message)
+                .join(SessionRow, SessionRow.thread_key == MessageRow.thread_key)
+                .where(MessageRow.created_at > SessionRow.read_to)
+                .order_by(MessageRow.id)
+            )
+            unseen: dict[str, list[dict[str, Any]]] = {}
+            for thread_key, message in rows:
+                unseen.setdefault(thread_key, []).append(dict(message))
+            return unseen

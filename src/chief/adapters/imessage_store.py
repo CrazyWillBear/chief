@@ -51,6 +51,18 @@ POLL_QUERY = (
     "GROUP BY message.ROWID ORDER BY message.ROWID ASC LIMIT ?"
 )
 HEAD_QUERY = "SELECT COALESCE(MAX(ROWID), 0) FROM message"
+# Chief's newest sends to the owner's one-to-one chat (style 45), read newest first.
+READ_QUERY = (
+    "SELECT message.date_read, message.date FROM message "
+    "JOIN chat_message_join ON chat_message_join.message_id = message.ROWID "
+    "JOIN chat ON chat.ROWID = chat_message_join.chat_id "
+    "WHERE chat.chat_identifier = ? AND chat.style = 45 AND message.is_from_me = 1 "
+    "ORDER BY message.ROWID DESC LIMIT ?"
+)
+# Bounds the scan every poll. A read stamp past these sends goes unseen, so the
+# mark stops advancing until one of the newest sends is read.
+# ponytail: a fixed scan window, not a per-chat cursor; upgrade if reads lag.
+READ_SCAN_LIMIT = 20
 OWN_TEXT_QUERY = (
     "SELECT text, attributedBody FROM message WHERE guid = ? AND is_from_me = 1"
 )
@@ -243,6 +255,24 @@ def target_guid(associated: str) -> str:
     if associated.startswith("p:"):
         return associated.partition("/")[2]
     return associated
+
+
+def read_up_to(db_path: Path, handle: str) -> float | None:
+    """Find how far the owner has read chief's texts in their one-to-one chat.
+
+    Args:
+        db_path: Chief's own ``chat.db``; the owner's copy is never read here.
+        handle: The owner's handle, which names the one-to-one chat.
+
+    Returns:
+        When the newest of chief's recent sends the owner has read was sent, in
+        epoch seconds; None when none of the recent sends has a read stamp.
+    """
+    with open_ro(db_path) as conn:
+        for date_read, date in conn.execute(READ_QUERY, (handle, READ_SCAN_LIMIT)):
+            if date_read:
+                return sent_at(date or 0)
+    return None
 
 
 def own_text(db_path: Path, guid: str) -> str | None:

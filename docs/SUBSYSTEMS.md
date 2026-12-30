@@ -40,10 +40,11 @@ file-length cap):
 | `POST /login` | sets cookie, 303 to `/` |
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); finished sessions are left out |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
+| `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
 | `GET /settings` | `?thread=`: the Tools and rules panel's state for a chat: `notices` (why a setting is frozen: a bad settings file, a bad `tools` block, a tool set), `tools` (each `{name, group, state: on\|ask\|off, holder, editable, fixed, note}`: `holder` the session that took an off tool, `owner` for the owner's; `group` is `Built in` or the MCP server; `fixed` marks a reporting tool, always on), `always_here` (the `allow` rules), `ask_rules` (the `ask` rules that are not a tool name), `auto` (true, false or null for the default), `auto_locked` (true when the chat's settings file cannot be used, so auto mode is off and its choices are dimmed; the notice names the file's path); 404 for an unknown chat |
 | `POST /settings/tool` | `{thread, tool, state}` with state `on`, `ask` (an `ask` rule under the tool's name) or `off` (the `tools` block's `off`, held by `owner`); one file write per change (`SessionFiles.set_tool`). 200; 400 for a bad state or a reporting tool (always on); 404 for an unknown chat or tool; 409 with the reason when the chat's settings are frozen (a bad file or `tools` block, a tool set, an MCP tool the chat does not offer) or the write fails. Counts as the owner typing in the chat |
 | `POST /settings/forget` | `{thread, rule, list}`: take a rule out of `list` (`allow` for "Always here" ×, `ask` for an ask rule with args); 200; 400 for any other `list`; 404 for an unknown chat. Counts as the owner typing |
@@ -172,6 +173,28 @@ the `session` tool, `/session delete`, `/prune`, and the web console, and it ref
 [guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 
+### Read marks
+
+A chat's read mark lives on the server: `sessions.read_to` is how far the owner has read
+it, and it only moves forward (`MessageStore.set_read_to`). Messages after it are unseen.
+`GET /sessions` sets `unread` on a row only when `has_news` (`web/view.py`) finds a chief
+text the owner was sent among them: a reply, a notice chief wrote, or a `text_owner` text
+that reached the phone. The owner's own text, mail from other sessions, tool calls, squad
+group context, a failed text, text that went nowhere (`unsent`) and the `(no reply)`
+placeholder of a turn that answered nothing are not news. A new chat starts at the epoch,
+so its first message counts; a chat that predates the mark is marked read at boot
+(`start_read_marks`).
+
+The owner reads a chat when it is open in a visible tab with no squad page over it:
+on opening it, when news arrives in it, and when its tab comes back into view with news
+waiting. Each read posts `POST /read` at server time, so the mark is the same whichever
+tab sent it. A mark that moves sends a `read` frame, and every open tab refetches
+`GET /sessions` and takes its `unread`. On the phone, iMessage moves the mark two ways
+(see [LIFECYCLE](LIFECYCLE.md), the iMessage steps): the `date_read` stamp on chief's
+texts, and the owner's own text to chief, which counts as read up to when it was sent.
+The page never guesses the dot from a `tick` or a `read` frame: it refetches
+`GET /sessions` and uses its `unread`.
+
 ### Guarded sessions
 
 Nobody deletes a guarded session, the owner included, until the owner unguards it. Only
@@ -267,8 +290,9 @@ Two frame shapes reach the browser:
   the cockpit can track a thread it isn't tapped into (sidebar reorder/unread)
   without mirroring its whole transcript.
 
-A `tick` bumps the thread to the top of the sidebar and marks it unread; one for an
-unknown thread triggers a session reload. The page shows no `preview`.
+A `tick` bumps the thread to the top of the sidebar and reloads `GET /sessions`, whose
+`unread` (see [Read marks](#read-marks)) sets the dot; an unknown thread gets the same
+reload. The page shows no `preview`.
 
 A squad's own sessions also send an `activity` frame (`{type, thread}`) when a turn
 or a tool call starts or ends, and when a turn has read mail or posts, so an open squad

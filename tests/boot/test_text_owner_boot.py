@@ -7,6 +7,7 @@ turn, the store and the dispatcher are the real ones.
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from chief.restart.inflight import InflightLog
 from chief.restart.resume import resume_interrupted, resume_plan
 from chief.subagents import tool_filter
 from chief.tools import OfferScope
-from chief.web.view import render_transcript
+from chief.web.view import has_news, render_transcript
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import DAILY_CHECKIN, boot, make_config, shutdown
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -209,6 +210,36 @@ async def test_texts_reach_the_phone_in_order_and_the_final_text_does_not(
     # Every scripted call was the thread's own: no judge ran for a text.
     assert len(provider.calls) == 4
     assert TEXT_OWNER_RULE in provider.calls[0][0]["content"]
+
+
+async def test_the_final_text_sent_nowhere_is_not_news_once_the_texts_are_read(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider(
+        [
+            texts("on it"),
+            tool_turn("read_file", {"path": "README.md"}, "r1"),
+            texts("done", "t2"),
+            text_turn("told them"),
+        ]
+    )
+    sent_at: list[float] = []
+    send = CapturingAdapter.send
+
+    async def stamped(self: CapturingAdapter, thread_key: str, text: str) -> None:
+        sent_at.append(time.time())
+        await send(self, thread_key, text)
+
+    monkeypatch.setattr(CapturingAdapter, "send", stamped)
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        assert [text for _, text in device.sent] == ["on it", "done"]
+        # The owner's phone read the last text that reached them.
+        await app.store.set_read_to(OWNER_HANDLE, sent_at[-1])
+        unseen = (await app.store.unseen())[OWNER_HANDLE]
+        # The closing text was stored after that send and never reached the phone.
+        assert unseen[-1]["content"] == "told them"
+        assert not has_news(unseen)
 
 
 async def on_schedule(app: App) -> None:

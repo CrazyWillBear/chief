@@ -1,0 +1,132 @@
+"""Browser e2e for the unread dots (#521): a reply, a read in another tab or on the
+phone, and a turn that leaves nothing new to read, through Chromium against a real
+daemon. Only the LLM is stubbed. Opt-in: marked ``browser`` like the sidebar tests.
+"""
+
+import asyncio
+import time
+
+import pytest
+from playwright.async_api import Browser, Page, expect
+
+from chief.boot.app import App
+from chief.web.live import mark_chat_read
+from tests.boot.test_e2e_sidebar import UNREAD, _reply_in, _settled
+from tests.boot.test_e2e_squads import _row, _seed, browser, live, provider, signed_in
+from tests.fakes import FakeProvider, text_turn, tool_turn
+
+__all__ = ["browser", "live", "provider"]  # fixtures
+
+pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+
+
+async def _reply_ticked(
+    app: App, base_url: str, page: Page, thread: str, text: str
+) -> None:
+    """Send the owner's text to a chat and return once its turn has ended on the hub."""
+    ticks = app.hub.listen()
+    try:
+        await _reply_in(page, base_url, thread, text)
+        while True:
+            frame = await asyncio.wait_for(ticks.get(), timeout=10)
+            if frame["type"] == "tick" and frame["thread"] == thread:
+                return
+    finally:
+        app.hub.drop(ticks)
+
+
+async def test_a_reply_stays_unread_through_a_reload(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    provider.route("PING", [text_turn("the answer")])
+    provider.route("PONG", [text_turn("main answer")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").locator(".open").click()
+    await _settled(page)
+    await _reply_ticked(app, base_url, page, "web:alpha", "PING")
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+    # Main takes the newest message, so the reload opens it and leaves alpha shut
+    await _reply_ticked(app, base_url, page, "web:main", "PONG")
+    await page.reload()
+    await _settled(page)
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+
+
+async def test_a_read_elsewhere_keeps_a_dot_that_newer_news_earned(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    provider.route("PING", [text_turn("the answer")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").locator(".open").click()
+    await _settled(page)
+    before = time.time()
+    await _reply_ticked(app, base_url, page, "web:alpha", "PING")
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+    # The owner read up to before the reply, so the reply is still news
+    async with page.expect_response(
+        lambda r: r.url.endswith("/sessions"), timeout=10_000
+    ):
+        await mark_chat_read(app.store, app.hub, "web:alpha", before)
+    await _settled(page)
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+
+
+async def test_reading_a_chat_in_another_tab_clears_its_dot(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    provider.route("PING", [text_turn("the answer")])
+    watcher = await signed_in(browser, base_url)
+    await _row(watcher, "Main").locator(".open").click()
+    await _settled(watcher)
+    await _reply_ticked(app, base_url, watcher, "web:alpha", "PING")
+    await expect(_row(watcher, "alpha")).to_have_class(UNREAD)
+
+    reader = await signed_in(browser, base_url)
+    await _row(reader, "Main").locator(".open").click()
+    await _row(reader, "alpha").locator(".open").click()
+    await expect(_row(watcher, "alpha")).not_to_have_class(UNREAD)
+
+
+async def test_a_reply_that_lands_in_the_open_chat_is_read(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    provider.route("PING", [text_turn("the answer")])
+    provider.route("PONG", [text_turn("main answer")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await _settled(page)
+    async with page.expect_response(lambda r: r.url.endswith("/read"), timeout=10_000):
+        await _reply_ticked(app, base_url, page, "web:alpha", "PING")
+    await expect(page.locator("#log")).to_contain_text("the answer")
+    await _reply_ticked(app, base_url, page, "web:main", "PONG")
+    await page.reload()
+    await _settled(page)
+    await expect(_row(page, "alpha")).not_to_have_class(UNREAD)
+
+
+async def test_a_turn_with_only_a_tool_call_leaves_no_dot(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:main")
+    # the tool's result goes back to the model, which answers with no text
+    provider.route(
+        "WAIT", [tool_turn("read_file", {"path": "nope.txt"}), text_turn("")]
+    )
+    provider.route("PING", [text_turn("the answer")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").locator(".open").click()
+    await _settled(page)
+    await _reply_ticked(app, base_url, page, "web:alpha", "WAIT")
+    # beta's tick follows alpha's on this stream, so its dot means alpha's was read
+    await _reply_ticked(app, base_url, page, "web:beta", "PING")
+    await expect(_row(page, "beta")).to_have_class(UNREAD)
+    await expect(_row(page, "alpha")).not_to_have_class(UNREAD)

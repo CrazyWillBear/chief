@@ -1249,3 +1249,56 @@ async def test_a_login_password_that_is_not_utf8_is_refused_not_a_500(
         "/login", content=body, headers={"content-type": content_type}
     )
     assert response.status_code == 401
+
+
+async def _unread(client: httpx.AsyncClient, thread: str) -> bool:
+    rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
+    return bool(rows[thread]["unread"])
+
+
+async def test_read_requires_auth(web: WebParts) -> None:
+    client, *_ = web
+    response = await client.post("/read", json={"thread": "web:main"})
+    assert response.status_code == 401
+
+
+async def test_sessions_flags_a_chat_unread_only_for_a_reply(web: WebParts) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", [{"role": "user", "content": "hi"}])
+    assert not await _unread(client, "web:main")
+
+    await store.append("web:main", [{"role": "assistant", "content": "done"}])
+    assert await _unread(client, "web:main")
+
+
+async def test_read_clears_the_dot_and_tells_every_tab(web: WebParts) -> None:
+    client, _, _, store, _, hub, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", [{"role": "assistant", "content": "done"}])
+    queue = hub.listen()
+
+    response = await client.post("/read", json={"thread": "web:main"})
+
+    assert response.status_code == 200
+    assert not await _unread(client, "web:main")
+    frames = []
+    while not queue.empty():
+        frames.append(queue.get_nowait())
+    assert {"type": "read", "thread": "web:main"} in frames
+
+
+async def test_a_read_mark_survives_a_restart(
+    web: WebParts, engine: AsyncEngine
+) -> None:
+    client, _, _, store, *_ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", [{"role": "assistant", "content": "done"}])
+    await client.post("/read", json={"thread": "web:main"})
+
+    _, (restarted, *_rest) = build_app(engine)
+    await login(restarted)
+    assert not await _unread(restarted, "web:main")

@@ -71,11 +71,13 @@ function keepUnstored(tk, rows){
 function bumpThread(thread){
   rowChanges++;
   const i = state.sessions.findIndex((s) => s.thread === thread);
-  if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
-  const [s] = state.sessions.splice(i, 1);
-  s.last = new Date().toISOString(); state.sessions.unshift(s);  /* newest first */
-  if (thread !== state.current || state.page) unread.add(thread);  /* out of sight */
-  renderBuffers();
+  if (i >= 0){
+    const [s] = state.sessions.splice(i, 1);
+    s.last = new Date().toISOString(); state.sessions.unshift(s);  /* newest first */
+    renderBuffers();
+  }
+  /* whether this is news is the server's call, from the read marks: refetch */
+  loadSessions();
 }
 
 function paint(tk, rows){
@@ -113,6 +115,8 @@ async function resync(tk, repaint){
   } else notice("Couldn\u2019t load this chat. Chief may be restarting.", "bad");
   const from = rows ? firstUnstored(frames, rows, shown) : 0;
   frames.forEach((f, i) => { track(f); if (i >= from) render(f); });
+  /* the history is stored now, so what has come in on screen is read */
+  if (rows && onScreen(tk)) seen(tk);
   /* a turn ended meanwhile: this history may predate it */
   if (frames.some((f) => f.type === "tick")) resync(tk);
 }
@@ -158,6 +162,10 @@ function checkStale(){
 }
 setInterval(checkStale, 5000);
 document.addEventListener("visibilitychange", checkStale);
+/* back in view with news waiting in the open chat: the refetch marks it read */
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && unread.has(state.current)) loadSessions();
+});
 addEventListener("online", checkStale);
 
 function openThread(tk){
@@ -170,6 +178,8 @@ function openThread(tk){
 function onFrame(f){
   lastFrame = Date.now();
   if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
+  /* a chat was read in some tab, or on the phone: the server says what is still unread */
+  if (f.type === "read"){ loadSessions(); return; }
   /* a member's card, task, turn or reading moved on: the open squad page re-reads */
   if (f.type === "activity"){ refreshPage(f.thread); return; }
   if (f.type === "tick"){ bumpThread(f.thread); refreshPage(f.thread); }
