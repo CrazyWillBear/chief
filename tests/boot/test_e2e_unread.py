@@ -12,7 +12,17 @@ from playwright.async_api import Browser, Page, Route, expect
 from chief.boot.app import App
 from chief.web.live import mark_chat_read
 from tests.boot.test_e2e_sidebar import UNREAD, _reply_in, _settled
-from tests.boot.test_e2e_squads import _row, _seed, browser, live, provider, signed_in
+from tests.boot.test_e2e_squads import (
+    _crew,
+    _row,
+    _seed,
+    _squad,
+    _squads,
+    browser,
+    live,
+    provider,
+    signed_in,
+)
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
 __all__ = ["browser", "live", "provider"]  # fixtures
@@ -292,3 +302,26 @@ async def test_clicking_the_open_chat_while_the_stream_is_down_does_not_read_it(
     assert await _read_by_opening(page, "alpha") == ["web:alpha"]
     await _stream_down(app, page)
     assert await _read_by_opening(page, "alpha") == []
+
+
+async def test_a_squad_deleted_while_the_stream_is_down_does_not_read_the_chat_behind(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:beta")
+    page = await _alpha_open(app, browser, base_url)
+    await _crew(app)
+    await page.evaluate("loadSessions()")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-members li")).to_have_count(2)
+    await _stream_down(app, page)
+    news = {"role": "assistant", "content": "the news"}
+    await app.store.append("web:alpha", [news])
+    [crew] = await _squads(app).all()
+    await _squads(app).delete(crew.id)
+    reads: list[str] = []
+    page.on("request", lambda r: reads.append(r.url) if "/read" in r.url else None)
+    await page.evaluate("loadSessions()")
+    await expect(page.locator("#toast")).to_have_text("crew was deleted.")
+    assert await page.evaluate("onScreen('web:alpha')")
+    assert reads == []
