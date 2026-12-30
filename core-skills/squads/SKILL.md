@@ -42,8 +42,10 @@ existing chat in which the owner turned auto mode off.
 
 The owner can keep a standing brief for the squad in its Settings tab. Chief gives it
 to the leader and every member on each turn, after the global instructions and before
-each session's own. Treat it as the owner's: a file write to it from you needs the
-owner's approval, and the shell can't write it. If it's wrong, tell the owner rather
+each session's own. The file is `squads/<folder>/Instructions.md` in the instance, where
+`<folder>` is the last part of the shared folder's path; text past 8000 characters is
+cut, with a visible marker. Treat it as the owner's: a file write to it from you needs
+the owner's approval, and the shell can't write it. If it's wrong, tell the owner rather
 than working around it. Deleting the squad deletes it.
 
 ## Running it
