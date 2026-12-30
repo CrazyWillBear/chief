@@ -1,6 +1,7 @@
 """Proxy notices: a session with a proxy has its stop and quiet notices sent there."""
 
 import time
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -17,7 +18,7 @@ from chief.subagents.pool import SubagentPool
 from tests.squads.test_board import LEAD, A
 from tests.squads.test_quiet_notices import QUIET, FakeSession, Outbox, squad_store
 from tests.squads.test_service import manager
-from tests.squads.test_tell_on_stop import NoOutcomes, NoSubagents
+from tests.squads.test_tell_on_stop import FakeOutcomes, FakeSubagents
 
 __all__ = ["manager", "squad_store"]
 
@@ -37,13 +38,13 @@ async def test_a_member_is_heard_by_its_leader_and_others_by_their_proxy(
     assert hearer_of(None, PLAIN, None) is None
 
 
-async def _read_from_proxy(store: MessageStore) -> None:
-    """The plain session read mail from its proxy, so it owes the proxy a report."""
+async def _read_from_proxy(store: MessageStore, who: str = PLAIN) -> None:
+    """The session read mail from its proxy, so it owes the proxy a report."""
     await store.save_mail(
         PeerMessageRow(
             id=new_id(),
             sender=PROXY,
-            recipient=PLAIN,
+            recipient=who,
             text="do it",
             sender_label="peer",
             created_at=time.time(),
@@ -72,12 +73,41 @@ async def test_a_proxied_session_that_stops_is_reported_to_its_proxy(
         store,
         manager,
         cast(PeerRouter, outbox),
-        cast(SubagentPool, NoSubagents()),
-        cast(CardOutcomes, NoOutcomes()),
+        cast(SubagentPool, FakeSubagents()),
+        cast(CardOutcomes, FakeOutcomes()),
     )
     await notices.stopped(PLAIN, "all done", False)
     [sent] = outbox.sent
     assert (sent.sender, sent.to) == (PLAIN, PROXY)
+    assert sent.text.startswith(f"Session {PLAIN} stopped")
+
+
+async def test_a_leader_that_stops_while_its_members_work_is_not_finished(
+    store: MessageStore,
+    squad_store: SquadStore,
+    manager: SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await store.ensure_session(PROXY, "web")
+    await squad_store.set_proxy(LEAD, PROXY)
+    await _read_from_proxy(store, LEAD)
+    working = SimpleNamespace(busy=True, outcome_queued=False)
+    monkeypatch.setattr(
+        manager, "peek", lambda thread: working if thread == A else None
+    )
+    outbox = Outbox(store)
+    notices = StopNotices(
+        squad_store,
+        store,
+        manager,
+        cast(PeerRouter, outbox),
+        cast(SubagentPool, FakeSubagents()),
+        cast(CardOutcomes, FakeOutcomes()),
+    )
+    await notices.stopped(LEAD, "I gave A the job", False)
+    [sent] = outbox.sent
+    assert (sent.sender, sent.to) == (f"{LEAD} (members still working)", PROXY)
+    assert f"Session {LEAD} stopped: members still working." in sent.text
 
 
 async def test_once_the_proxy_is_off_a_stop_is_not_reported(
@@ -94,8 +124,8 @@ async def test_once_the_proxy_is_off_a_stop_is_not_reported(
         store,
         manager,
         cast(PeerRouter, outbox),
-        cast(SubagentPool, NoSubagents()),
-        cast(CardOutcomes, NoOutcomes()),
+        cast(SubagentPool, FakeSubagents()),
+        cast(CardOutcomes, FakeOutcomes()),
     )
     await notices.stopped(PLAIN, "all done", False)
     assert outbox.sent == []
@@ -133,3 +163,4 @@ async def test_a_proxied_session_gone_quiet_is_reported_to_its_proxy(
     await notices.tick()
     [sent] = outbox.sent
     assert (sent.sender, sent.to) == (f"{PLAIN} (quiet)", PROXY)
+    assert sent.text.startswith(f"Session {PLAIN} has been quiet")

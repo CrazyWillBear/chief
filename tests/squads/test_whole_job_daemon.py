@@ -119,7 +119,7 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
     box.lead_passes = True  # the leader's adds pass; the members' writes trip
     settings = {**judged(tmp_path, monkeypatch, box), "gate_approved": ()}
     # The leader is the owner chat's proxy, so each of its stops is a turn there.
-    first.route(f"Member {SITE_LEAD} stopped", [text_turn("noted")] * 8)
+    first.route(f"Session {SITE_LEAD} stopped", [text_turn("noted")] * 8)
     first.route(
         IS_LEAD,
         [

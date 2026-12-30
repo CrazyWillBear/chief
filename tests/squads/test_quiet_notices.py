@@ -33,6 +33,7 @@ __all__ = ["manager"]
 
 MIN = 60
 QUIET = 10 * MIN
+PROXY = "web:proxy"
 
 
 @dataclass
@@ -45,6 +46,7 @@ class FakeSession:
     seen: float | None = None
     worked: float | None = None
     typed: bool = False
+    outcome_queued: bool = False
     # Answers for the next reads, in order; after them, the fields above.
     reads: list[Activity] = field(default_factory=list)
 
@@ -88,6 +90,7 @@ class Outbox:
 class Scene:
     now: float
     session: FakeSession
+    leader: FakeSession
     cards: list[Card]
     subagents: set[str]
     outbox: Outbox
@@ -132,13 +135,13 @@ def scene(
 ) -> Scene:
     now = time.time()
     session = FakeSession()
+    leader = FakeSession()
+    sessions = {A: session, LEAD: leader}
     cards: list[Card] = []
     subagents: set[str] = set()
     outbox = Outbox(store)
     clock = [now]
-    monkeypatch.setattr(
-        manager, "peek", lambda thread: session if thread == A else None
-    )
+    monkeypatch.setattr(manager, "peek", sessions.get)
     notices = QuietNotices(
         squad_store,
         store,
@@ -149,7 +152,7 @@ def scene(
         QUIET,
         clock=lambda: clock[0],
     )
-    return Scene(now, session, cards, subagents, outbox, notices, clock, store)
+    return Scene(now, session, leader, cards, subagents, outbox, notices, clock, store)
 
 
 def _card(thread: str, card_id: int, *, told: bool = False, held: bool = False) -> Card:
@@ -548,3 +551,42 @@ async def test_a_member_that_left_its_squad_is_dropped_from_the_quiet_check(
     await restarted.tick(after=12 * MIN)
     assert A not in restarted.notices._transcripts
     assert A not in restarted.notices._told
+
+
+async def _proxied_leader(
+    scene: Scene, squad_store: SquadStore, store: MessageStore
+) -> None:
+    """A leader with a proxy, quiet for longer than the limit, after its work."""
+    await store.ensure_session(PROXY, "web")
+    await squad_store.set_proxy(LEAD, PROXY)
+    scene.leader.seen = scene.leader.worked = scene.now - 11 * MIN
+
+
+async def test_a_stopped_leader_is_quiet_only_once_its_members_are_idle(
+    scene: Scene, squad_store: SquadStore, store: MessageStore
+) -> None:
+    await _proxied_leader(scene, squad_store, store)
+    scene.session.running = True
+    scene.session.seen = scene.now - MIN
+    await scene.tick()
+    assert scene.outbox.sent == []  # its member is at work: the leader waits on it
+    scene.session.running = False
+    await scene.tick()
+    [sent] = scene.outbox.sent
+    assert (sent.sender, sent.to) == (f"{LEAD} (quiet)", PROXY)
+    await scene.tick()  # the notice is the leader's latest word: no repeat
+    assert len(scene.outbox.sent) == 1
+
+
+async def test_a_leader_hung_mid_turn_is_reported_while_its_members_work(
+    scene: Scene, squad_store: SquadStore, store: MessageStore
+) -> None:
+    await _proxied_leader(scene, squad_store, store)
+    scene.leader.running = True
+    scene.session.running = True
+    scene.session.seen = scene.now - MIN
+    await scene.tick()
+    [sent] = scene.outbox.sent
+    assert sent.to == PROXY
+    assert sent.text.startswith(f"Session {LEAD} has been quiet")
+    assert "waiting on the model" in sent.text

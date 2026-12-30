@@ -116,13 +116,8 @@ class StallReminder:
         """Whether a thread is running, stopping, or waits on subagents or a card."""
         return any(
             key in self._stopping
-            or self._running(key)
+            or self._manager.in_turn(key)
             or self._has_subagents(key)
             or any(not card.held for card in self._cards(key))
             for key in keys
         )
-
-    def _running(self, key: str) -> bool:
-        """Whether a thread's session has a turn in flight, or an outcome to run one."""
-        session = self._manager.peek(key)
-        return session is not None and (session.busy or session.outcome_queued)

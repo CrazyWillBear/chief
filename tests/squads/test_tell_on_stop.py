@@ -29,14 +29,24 @@ TARGET = "web:target"
 ASKER = "web:asker"
 
 
-class NoOutcomes:
-    def waiting(self, thread_key: str) -> list[object]:
-        return []
+class FakeOutcomes:
+    """The target's parked cards; a test adds or clears them."""
+
+    def __init__(self) -> None:
+        self.cards: list[SimpleNamespace] = []
+
+    def waiting(self, thread_key: str) -> list[SimpleNamespace]:
+        return self.cards
 
 
-class NoSubagents:
+class FakeSubagents:
+    """Whether the target has subagents running; a test sets it."""
+
+    def __init__(self) -> None:
+        self.running = False
+
     def live(self, thread_key: str, ending: bool = False) -> bool:
-        return False
+        return self.running
 
 
 @dataclass
@@ -45,11 +55,20 @@ class Stops:
     squads: SquadStore
     manager: SessionManager
     outbox: Outbox
+    outcomes: FakeOutcomes
+    subagents: FakeSubagents
     notices: StopNotices
 
     def restarted(self) -> StopNotices:
         """A stop-notice check built as after a restart, on the same database."""
-        return _notices(self.squads, self.store, self.manager, self.outbox)
+        return _notices(
+            self.squads,
+            self.store,
+            self.manager,
+            self.outbox,
+            self.outcomes,
+            self.subagents,
+        )
 
     async def stop(self, thread: str = TARGET, *, failed: bool = False) -> None:
         await self.notices.stopped(thread, "final words", failed)
@@ -75,15 +94,20 @@ class Stops:
 
 
 def _notices(
-    squads: SquadStore, store: MessageStore, manager: SessionManager, outbox: Outbox
+    squads: SquadStore,
+    store: MessageStore,
+    manager: SessionManager,
+    outbox: Outbox,
+    outcomes: FakeOutcomes,
+    subagents: FakeSubagents,
 ) -> StopNotices:
     return StopNotices(
         squads,
         store,
         manager,
         cast(PeerRouter, outbox),
-        cast(SubagentPool, NoSubagents()),
-        cast(CardOutcomes, NoOutcomes()),
+        cast(SubagentPool, subagents),
+        cast(CardOutcomes, outcomes),
     )
 
 
@@ -94,8 +118,9 @@ async def stops(
     await store.ensure_session(TARGET, "web")
     await store.ensure_session(ASKER, "web")
     outbox = Outbox(store)
-    notices = _notices(squad_store, store, manager, outbox)
-    return Stops(store, squad_store, manager, outbox, notices)
+    outcomes, subagents = FakeOutcomes(), FakeSubagents()
+    notices = _notices(squad_store, store, manager, outbox, outcomes, subagents)
+    return Stops(store, squad_store, manager, outbox, outcomes, subagents, notices)
 
 
 async def test_an_asker_is_told_once_when_the_target_next_stops(stops: Stops) -> None:
@@ -139,6 +164,30 @@ async def test_a_pause_is_not_a_stop_and_the_ask_waits_for_the_real_one(
     await stops.stop()
     assert stops.outbox.announced == []
     monkeypatch.setattr(manager, "peek", lambda thread: None)
+    await stops.stop()
+    assert len(stops.outbox.announced) == 1
+
+
+async def test_a_pause_with_an_open_card_answers_no_ask_until_the_real_stop(
+    stops: Stops,
+) -> None:
+    await stops.ask()
+    stops.outcomes.cards.append(SimpleNamespace(id=7, held=False))
+    await stops.stop()  # the card is still open: a pause, not a stop
+    assert stops.outbox.announced == []
+    stops.outcomes.cards.clear()
+    await stops.stop()
+    assert [to for *_, to in stops.outbox.announced] == [[ASKER]]
+
+
+async def test_a_pause_with_subagents_running_answers_no_ask_until_the_real_stop(
+    stops: Stops,
+) -> None:
+    await stops.ask()
+    stops.subagents.running = True
+    await stops.stop()
+    assert stops.outbox.announced == []
+    stops.subagents.running = False
     await stops.stop()
     assert len(stops.outbox.announced) == 1
 

@@ -862,8 +862,10 @@ member has unread mail, or while its squad is stopped. A session with no squad b
 proxy (`hearer_of`) sends its stop to the proxy instead, and nothing once the proxy is off.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
-answered, `subagents still running`. It is not the final report, which is `finished` or
-`error` and comes when that work clears.
+answered, `subagents still running`. A leader is not finished while a member is at work: its
+stop says `members still working`. It is not the final report, which is `finished` or
+`error` and comes when that work clears. The notice says `Member X` for a squad member
+and `Session X` for a session a proxy hears of.
 
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for
@@ -878,9 +880,10 @@ or its last tool call other than a talk call), or it stopped without a word. A t
 yet begun (waiting for a free member slot) is not quiet. The notice comes from
 `"<member> (quiet)"`, names what it does and any call or approval the leader was not
 already told of (a card told of another leader still counts as untold). It is not sent
-for a turn the owner typed to the member, for a member of a stopped squad, or for a
-member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied session's notices
-go to its proxy the same way, once it has one.
+for a turn the owner typed to the member, for a member of a stopped squad, for a
+stopped leader while a member of its squad is at work, or for a member quiet longer
+than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied session's notices go to its proxy
+the same way, once it has one, and say `Session X`.
 
 **A sender can ask to be told once when a session stops.** `send_msg` with `tell_on_stop`
 (`peer_messages.tell_on_stop`, nullable) marks the message. When the target next stops,

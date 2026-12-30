@@ -327,7 +327,7 @@ async def test_a_proxys_message_is_the_task_the_judge_reads_and_nothing_else_is(
         await on_web(box.app, "/squad new shop --leader boss")
         # Stops that reach the owner's chat as its proxy's notice: a turn there.
         for thread in (WORKER, "web:boss"):
-            box.provider.route(f"Member {thread} stopped", [text_turn("noted")] * 4)
+            box.provider.route(f"Session {thread} stopped", [text_turn("noted")] * 4)
         for thread, task in (
             (WORKER, "TASK-ONE write the notes"),
             ("web:boss", "TASK-TWO write the prices"),

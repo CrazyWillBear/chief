@@ -68,6 +68,19 @@ def _member_squad_key(squad: Squad | None, thread: str) -> str | None:
     return squad.key if squad is not None and thread in squad.members else None
 
 
+def _noun(squad_key: str | None) -> str:
+    """Call a session "Member" only when it is a squad member, else "Session"."""
+    return "Member" if squad_key is not None else "Session"
+
+
+async def _members_working(manager: SessionManager, squad: Squad) -> bool:
+    """Whether a squad's member is at work: in a turn, or with mail still to read."""
+    for member in squad.members:
+        if manager.in_turn(member) or await manager.has_unread_mail(member):
+            return True
+    return False
+
+
 class StopNotices:
     """Tells who hears of a session's stop, and anyone who asked to be told of it."""
 
@@ -112,6 +125,13 @@ class StopNotices:
             return
         open_items = self._open_items(thread_key)
         squad = squad_of(await self._squads.all(), thread_key)
+        # A leader is not finished while its members work on what it gave them.
+        if (
+            squad is not None
+            and squad.leader == thread_key
+            and await _members_working(self._manager, squad)
+        ):
+            open_items.append("members still working")
         if await self._manager.has_unread_mail(thread_key):
             return
         # A held turn of a stopped squad is no stop; a finished session's is.
@@ -121,7 +141,9 @@ class StopNotices:
         # and a notice now would swallow the "finished" one after the resume.
         if not stopped:
             told = await self._notify(thread_key, squad, open_items, text, failed)
-        if not stopped or await self._squads.finished.get(thread_key) is not None:
+        # Open work makes this a pause, not the stop an asker waits for.
+        finished = await self._squads.finished.get(thread_key) is not None
+        if not open_items and (not stopped or finished):
             await self._answer_asks(thread_key, failed, told)
 
     async def _notify(
@@ -153,7 +175,9 @@ class StopNotices:
             hearer,
             _member_squad_key(squad, thread_key),
             report_as,
-            _body(thread_key, reason, text),
+            _body(
+                _noun(_member_squad_key(squad, thread_key)), thread_key, reason, text
+            ),
         )
         return hearer
 
@@ -201,8 +225,9 @@ class QuietNotices(Periodic):
     it is running a tool or waiting on the model, or it stopped after work the
     leader never heard of. The notice is sent once per quiet spell: the next one
     waits until the member acts again. Nothing is sent for a member of a stopped
-    squad, for a turn the owner typed to it, for a turn not yet begun, or when the
-    leader was already told of a call the member waits on.
+    squad, for a turn the owner typed to it, for a turn not yet begun, for a
+    stopped leader while its members work, or when the leader was already told of
+    a call the member waits on.
     """
 
     def __init__(
@@ -261,10 +286,16 @@ class QuietNotices(Periodic):
             hearer = hearer_of(squad, member, proxies.get(member))
             if hearer is not None:
                 key = _member_squad_key(squad, member)
-                await self._check(member, hearer, key, now)
+                # A leader waits on its members: it is not quiet while they work.
+                waits = (
+                    squad is not None
+                    and squad.leader == member
+                    and await _members_working(self._manager, squad)
+                )
+                await self._check(member, hearer, key, waits, now)
 
     async def _check(
-        self, member: str, hearer: str, squad_key: str | None, now: float
+        self, member: str, hearer: str, squad_key: str | None, waits: bool, now: float
     ) -> None:
         if await self._manager.stopped(member):
             return
@@ -280,6 +311,8 @@ class QuietNotices(Periodic):
             return
         # A turn still waiting for a free member slot has not begun.
         if session is not None and session.busy and not activity.running:
+            return
+        if waits and not activity.running:
             return
         if activity.running:
             # Its last output is the mark: one notice per quiet spell.
@@ -313,7 +346,8 @@ class QuietNotices(Periodic):
         minutes = int((now - activity.seen) // 60)
         unit = "minute" if minutes == 1 else "minutes"
         body = (
-            f"Member {member} has been quiet for {minutes} {unit}: {reason}.\n"
+            f"{_noun(squad_key)} {member} has been quiet for {minutes} {unit}: "
+            f"{reason}.\n"
             "(Automatic notice. Nothing more is sent until it acts again.)"
         )
         await send_notice(
@@ -384,10 +418,10 @@ def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:
     return items
 
 
-def _body(thread_key: str, reason: str, text: str) -> str:
+def _body(who: str, thread_key: str, reason: str, text: str) -> str:
     shown = text if len(text) <= _NOTICE_TEXT_CHARS else text[:_NOTICE_TEXT_CHARS] + "…"
     return (
-        f"Member {thread_key} stopped: {reason}.\n"
+        f"{who} {thread_key} stopped: {reason}.\n"
         f"Its final text:\n{shown or '(none)'}\n"
         "(Automatic notice. Message it only if there is more for it to do.)"
     )
