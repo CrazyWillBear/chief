@@ -158,6 +158,8 @@ class OpenCardRow(Base):
     # The call the card asks about, as a restart's notice names it.
     call: Mapped[str] = mapped_column(String)
     held: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The owner's verdict once given ("once", "always", "deny"); None until then.
+    answer: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadPostRow(Base):

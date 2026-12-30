@@ -18,6 +18,7 @@ from chief.card_surface import CardSurface
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
 from chief.gate_cards import Parked
+from chief.gate_outcomes import Outcome, unsaved
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -111,9 +112,26 @@ def approval_parker(
     # Referenced here so a follow-up isn't collected while its card is open.
     follow_ups: set[asyncio.Task[None]] = set()
 
-    async def follow_up(ctx: ToolContext, card: Card, settle: Settle) -> None:
+    async def tell(ctx: ToolContext, card: Card, outcome: Outcome) -> None:
+        outcomes.record(ctx.thread_key, card.id, outcome.text)
+        await deliver(ctx.channel, ctx.thread_key, outcome_pair(card.id, outcome))
+
+    async def follow_up(
+        ctx: ToolContext, card: Card, call: str, settle: Settle
+    ) -> None:
         try:
             resolution = await card.future
+            if isinstance(resolution, Answer):
+                # The answer is saved before the card shows closed or the call runs.
+                try:
+                    await cards.approvals.keep(card.id, resolution.verdict)
+                except Exception:
+                    logger.exception("could not save the answer to card #%d", card.id)
+                    failed = unsaved(card.id, call)
+                    if not card.held:
+                        cards.closed(card, failed.verdict)
+                    await tell(ctx, card, failed)
+                    return
             closed = (
                 resolution.verdict if isinstance(resolution, Answer) else resolution
             )
@@ -122,12 +140,12 @@ def approval_parker(
             elif resolution is Settled.EXPIRED:
                 await cards.lapsed(card)
             outcome = await settle(card.id, resolution)
-            outcomes.record(ctx.thread_key, card.id, outcome.text)
-            # A withdrawn card is chief's own doing: nothing to tell its thread.
-            if resolution is not Settled.WITHDRAWN:
-                await deliver(
-                    ctx.channel, ctx.thread_key, outcome_pair(card.id, outcome)
-                )
+            if resolution is Settled.WITHDRAWN:
+                # Chief's own doing: nothing to tell its thread, so forget the card.
+                outcomes.record(ctx.thread_key, card.id, outcome.text)
+                await cards.approvals.finish(card.id)
+            else:
+                await tell(ctx, card, outcome)
         except Exception:
             logger.exception(
                 "parked approval #%d on %s failed", card.id, ctx.thread_key
@@ -146,7 +164,7 @@ def approval_parker(
         send = cards.sender(ctx, notice)
         card = await cards.approvals.park(ctx.thread_key, question, send, call=call)
         outcomes.parked(card)
-        task = asyncio.create_task(follow_up(ctx, card, settle))
+        task = asyncio.create_task(follow_up(ctx, card, call, settle))
         follow_ups.add(task)
         task.add_done_callback(follow_ups.discard)
         return Parked(card.id, card.held)
