@@ -874,7 +874,11 @@ work (in a turn, with mail unread, with subagents running, or with a card open, 
 or not): its stop says `members still working`. The check is `busy` (`stall.py`),
 which the stall reminder also uses. It is not the final report, which is `finished`
 or `error` and comes when that work clears. The notice says `Member X` for a squad member
-and `Session X` for a session a proxy hears of.
+and `Session X` for a session a proxy hears of. That work clears in a member's stop, which
+re-judges its leader (`settled`, called from `on_stop` after the member's own stop): the
+leader's stop is then the final one, and its `tell_on_stop` askers are told. The leader's
+pending stop is held in memory only, so a restart drops it and its askers are told by the
+next stop of the leader.
 
 **A leader is noted what reaches its members.** When the owner's text is accepted into a
 member's thread (a new turn, or text joining a running one; not a slash command, nor a

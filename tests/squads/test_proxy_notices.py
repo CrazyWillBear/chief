@@ -1,8 +1,9 @@
 """Proxy notices: a session with a proxy has its stop and quiet notices sent there."""
 
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -19,12 +20,17 @@ from chief.subagents.pool import SubagentPool
 from tests.squads.test_board import LEAD, A
 from tests.squads.test_quiet_notices import QUIET, FakeSession, Outbox, squad_store
 from tests.squads.test_service import manager
-from tests.squads.test_tell_on_stop import FakeOutcomes, FakeSubagents
+from tests.squads.test_tell_on_stop import (
+    FakeOutcomes,
+    FakeSubagents,
+    everything_idle,
+)
 
 __all__ = ["manager", "squad_store"]
 
 PROXY = "web:proxy"
 PLAIN = "web:plain"
+ASKER = "web:asker"
 MIN = 60
 
 
@@ -77,6 +83,7 @@ async def test_a_proxied_session_that_stops_is_reported_to_its_proxy(
         cast(SubagentPool, FakeSubagents()),
         cast(CardOutcomes, FakeOutcomes()),
         lambda _: [],
+        everything_idle,
     )
     await notices.stopped(PLAIN, "all done", False)
     [sent] = outbox.sent
@@ -106,6 +113,7 @@ async def test_a_leader_that_stops_while_its_members_work_is_not_finished(
         cast(SubagentPool, FakeSubagents()),
         cast(CardOutcomes, FakeOutcomes()),
         lambda _: [],
+        everything_idle,
     )
     await notices.stopped(LEAD, "I gave A the job", False)
     [sent] = outbox.sent
@@ -140,6 +148,7 @@ async def test_a_leader_is_not_finished_while_a_member_waits_on_subagents_or_a_c
         cast(SubagentPool, subagents),
         cast(CardOutcomes, FakeOutcomes()),
         lambda key: held if key == A else [],
+        everything_idle,
     )
     await notices.stopped(LEAD, "I gave A the job", False)
     [sent] = outbox.sent
@@ -163,6 +172,7 @@ async def test_once_the_proxy_is_off_a_stop_is_not_reported(
         cast(SubagentPool, FakeSubagents()),
         cast(CardOutcomes, FakeOutcomes()),
         lambda _: [],
+        everything_idle,
     )
     await notices.stopped(PLAIN, "all done", False)
     assert outbox.sent == []
@@ -201,3 +211,51 @@ async def test_a_proxied_session_gone_quiet_is_reported_to_its_proxy(
     [sent] = outbox.sent
     assert (sent.sender, sent.to) == (f"{PLAIN} (quiet)", PROXY)
     assert sent.text.startswith(f"Session {PLAIN} has been quiet")
+
+
+async def test_an_asker_of_a_leader_stopped_mid_work_is_told_once_it_finishes(
+    store: MessageStore,
+    squad_store: SquadStore,
+    manager: SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await store.ensure_session(PROXY, "web")
+    await store.ensure_session(ASKER, "web")
+    await squad_store.set_proxy(LEAD, PROXY)
+    await _read_from_proxy(store, LEAD)
+    await store.save_mail(
+        PeerMessageRow(
+            id=new_id(),
+            sender=ASKER,
+            recipient=LEAD,
+            text="status?",
+            sender_label="peer",
+            created_at=time.time(),
+            delivered_at=time.time(),
+            tell_on_stop=True,
+        )
+    )
+    working: dict[str, Any] = {A: SimpleNamespace(busy=True, outcome_queued=False)}
+    monkeypatch.setattr(manager, "peek", lambda thread: working.get(thread))
+
+    async def idle(keys: Sequence[str]) -> bool:
+        return not any(key in working for key in keys)
+
+    outbox = Outbox(store)
+    notices = StopNotices(
+        squad_store,
+        store,
+        manager,
+        cast(PeerRouter, outbox),
+        cast(SubagentPool, FakeSubagents()),
+        cast(CardOutcomes, FakeOutcomes()),
+        lambda _: [],
+        cast(Callable[[Sequence[str]], Awaitable[bool]], idle),
+    )
+    await notices.stopped(LEAD, "I gave A the job", False)
+    assert outbox.announced == []
+    working.clear()
+    await notices.stopped(A, "done", False)
+    await notices.settled(A)
+    await notices.settled(A)
+    assert [to for *_, to in outbox.announced] == [[ASKER]]

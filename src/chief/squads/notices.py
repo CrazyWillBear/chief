@@ -18,7 +18,7 @@ squad.
 
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from chief.adapters.base import OWNER, PEER
 from chief.agent.activity import Activity, read_activity
@@ -101,6 +101,7 @@ class StopNotices:
         pool: SubagentPool,
         outcomes: CardOutcomes,
         cards: Callable[[str], Sequence[Card]],
+        idle: Callable[[Sequence[str]], Awaitable[bool]],
     ) -> None:
         """Wire the notices to the services they read and send through.
 
@@ -112,6 +113,7 @@ class StopNotices:
             pool: Lists a member's live subagents.
             outcomes: Lists a member's parked cards that have no outcome yet.
             cards: Lists a member's open cards, as the stall reminder does.
+            idle: Says whether nothing in the squad is running or waiting.
         """
         self._squads = squads
         self._store = store
@@ -120,6 +122,10 @@ class StopNotices:
         self._pool = pool
         self._outcomes = outcomes
         self._cards = cards
+        self._idle = idle
+        # A leader whose stop waited on its members, with the stop it had: it is
+        # judged again by settled(). Memory only, so a restart drops it.
+        self._waiting: dict[str, tuple[str, bool]] = {}
 
     async def stopped(self, thread_key: str, text: str, failed: bool) -> None:
         """Send the session's hearer a notice if this stop owes one, and tell asks.
@@ -137,14 +143,13 @@ class StopNotices:
         open_items = self._open_items(thread_key)
         squad = squad_of(await self._squads.all(), thread_key)
         # A leader is not finished while its members work on what it gave them.
-        if (
-            squad is not None
-            and squad.leader == thread_key
-            and await _members_working(
+        if squad is not None and squad.leader == thread_key:
+            self._waiting.pop(thread_key, None)
+            if await _members_working(
                 self._manager, self._subagents_live, self._cards, squad
-            )
-        ):
-            open_items.append("members still working")
+            ):
+                open_items.append("members still working")
+                self._waiting[thread_key] = (text, failed)
         if await self._manager.has_unread_mail(thread_key):
             return
         # A held turn of a stopped squad is no stop; a finished session's is.
@@ -158,6 +163,20 @@ class StopNotices:
         finished = await self._squads.finished.get(thread_key) is not None
         if not open_items and (not stopped or finished):
             await self._answer_asks(thread_key, failed, told)
+
+    async def settled(self, member: str) -> None:
+        """Judge again a leader whose stop waited on this member, once all are idle.
+
+        Args:
+            member: A session whose stop has just been handled.
+        """
+        squad = squad_of(await self._squads.all(), member)
+        if squad is None or squad.leader == member or squad.leader not in self._waiting:
+            return
+        if not await self._idle([squad.leader, *squad.members]):
+            return
+        text, failed = self._waiting.pop(squad.leader)
+        await self.stopped(squad.leader, text, failed)
 
     async def _notify(
         self,

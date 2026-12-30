@@ -94,6 +94,11 @@ class Stops:
         return [r for r in await self.store.unread_mail(asker) if r.sender == CHIEF]
 
 
+async def everything_idle(keys: Sequence[str]) -> bool:
+    """A squad with nothing running or waiting, for the stop notices' settling."""
+    return True
+
+
 def _notices(
     squads: SquadStore,
     store: MessageStore,
@@ -110,6 +115,7 @@ def _notices(
         cast(SubagentPool, subagents),
         cast(CardOutcomes, outcomes),
         cast(Callable[[str], Sequence[Card]], outcomes.waiting),
+        everything_idle,
     )
 
 

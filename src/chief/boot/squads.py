@@ -235,10 +235,6 @@ def build_squads(
     def has_subagents(thread_key: str) -> bool:
         return bool(pool.live(thread_key, ending=True))
 
-    notices = StopNotices(
-        squads, store, core.manager, router, pool, outcomes, open_cards
-    )
-
     def card_changed(key: str) -> None:
         seen(key, {"type": "squads"})
         statuses.cards_changed()
@@ -304,6 +300,9 @@ def build_squads(
         open_cards,
         has_subagents,
     )
+    notices = StopNotices(
+        squads, store, core.manager, router, pool, outcomes, open_cards, stall.idle
+    )
     quiet = (
         QuietNotices(
             squads,
@@ -325,6 +324,10 @@ def build_squads(
                 await notices.stopped(thread_key, text, failed)
             except Exception:
                 logger.exception("could not send the stop notice of %s", thread_key)
+        try:
+            await notices.settled(thread_key)
+        except Exception:
+            logger.exception("could not settle the stop of %s's leader", thread_key)
         # After the notice, whose turn may leave nothing to remind the leader of.
         await stall.turn_ended(thread_key)
 
