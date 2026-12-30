@@ -714,9 +714,15 @@ returns an error string.
 
 ## Peers — `src/chief/peers/`
 
-`send_msg(to, text, reply_to?)` (`peers/tools.py`) → `PeerRouter`
-(`peers/router.py`). The router checks scope (no self-sends, a known
-`thread_key`, only your own `sub:` runs, a subagent only to its parent). A
+`send_msg(to, text, reply_to?, cc?, bcc?)` (`peers/tools.py`) → `recipients_of`
+(`chief/recipients.py`, the one reader of the arguments) → `PeerRouter.send`
+(`peers/router.py`). `to` is a thread key or a list; `cc` and `bcc` make one copy
+per session, all under one shared id. Each header names the `to` and `cc` (a `bcc`
+copy says it was blind), never the other blind copies (`peers/envelope.py`). The
+router labels every copy, then saves them all in one transaction before any is
+woken. It checks scope (no self-sends, a known `thread_key`, only your own `sub:`
+runs, a subagent only to its parent, and a message to a subagent is never copied
+to anyone else). A
 session's messages to its own subagent are counted in `PairCounter`
 (`peers/loopguard.py`; past `peers.loop_warn_count` in `peers.loop_window_s`,
 both sides get the warning text). Messages between two sessions are not warned:
@@ -759,7 +765,7 @@ message is sent: `lead` from a squad's leader to its own member and from a proxy
 session it speaks for, `peer` from any other
 thread that reaches only the owner, else `system` (a non-owner thread, whose text is
 also framed untrusted, or a subagent). Anything else that delivers one session's words
-to another takes its label there too, then goes through `PeerRouter.deliver`;
+to another takes its label there too, then goes through `PeerRouter.send`;
 a wake's own turn runs as `system` either way, since one may read both. Core allows
 the call outright when both threads reach only the owner (`between_owner_threads`).
 
@@ -852,11 +858,43 @@ characters). It is owed only when the member has read something from the leader 
 the leader last heard from it: mail, or a group chat post of the leader's that woke
 the member. The leader hears from the member by a message or a post of the member's that
 woke it, or by a notice for the same open work. It is not sent while an outcome is queued or the
-member has unread mail, or while its squad is stopped.
+member has unread mail, or while its squad is stopped. A session with no squad but a
+proxy (`hearer_of`) sends its stop to the proxy instead, and nothing once the proxy is off.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
-answered, `subagents still running`. It is not the final report, which is `finished` or
-`error` and comes when that work clears.
+answered, `subagents still running`. A leader is not finished while a member is at work: its
+stop says `members still working`. It is not the final report, which is `finished` or
+`error` and comes when that work clears. The notice says `Member X` for a squad member
+and `Session X` for a session a proxy hears of.
+
+**A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
+member once a minute. A member is quiet when no output has arrived for
+`squads.quiet_minutes` (default 10; `0` is off). Output is any streamed text or
+reasoning, or a tool result arriving. A live session keeps its own stamps (`Session.activity`);
+a member with no live session, as after a restart, is read from its transcript
+(`agent/activity.py`; that read is kept until the transcript grows), and no session is
+loaded just to look. A member that runs a tool or waits on the model is quiet since its
+last output, and gets one notice per quiet spell: output starts the next one. A stopped
+member is reported when it has not told its leader since its last work (its turn's start,
+or its last tool call other than a talk call), or it stopped without a word. A turn not
+yet begun (waiting for a free member slot) is not quiet. The notice comes from
+`"<member> (quiet)"`, names what it does and any call or approval the leader was not
+already told of (a card told of another leader still counts as untold). It is not sent
+for a turn the owner typed to the member, for a member of a stopped squad, for a
+stopped leader while a member of its squad is at work, or for a member quiet longer
+than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied session's notices go to its proxy
+the same way, once it has one, and say `Session X`.
+
+**A sender can ask to be told once when a session stops.** `send_msg` with `tell_on_stop`
+(`peer_messages.tell_on_stop`, nullable) marks the message. When the target next stops,
+`StopNotices` sends each asker one `chief` notice that names the stop and its reason
+(finished or error), not the target's words, and clears the flag in the same write that
+saves the notice. The flag counts once the target has read the message (`delivered_at`).
+A held turn in a stopped squad, a pause with an outcome queued, and unread mail are not
+stops; a temporary session that finishes is. An asker that is also the target's hearer
+gets the stop notice only. A subagent can't set the flag or be a target of it. Deleting
+either session before the stop sends nothing and leaves no flag behind. Restarts neither
+repeat nor lose a due notice, since the flag lives in the database.
 
 **The owner can type to members, and a squad's edge is closed.** `SquadView`
 (`view.py`) answers both questions from the stored rows, and everything outside

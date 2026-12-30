@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from chief.persistence.db import SessionFactory, make_session_factory
 from chief.persistence.models import PeerMessageRow
@@ -162,3 +163,17 @@ async def test_the_last_instructions_read_outlive_a_compaction_but_not_a_clear(
     assert await last(2) == ["m-5", "m-6"]
     await store.clear("cli:b")
     assert await last(5) == []
+
+
+async def test_a_batch_of_mail_is_saved_whole_or_not_at_all(
+    store: MessageStore,
+) -> None:
+    with pytest.raises(IntegrityError):
+        await store.save_mails([mail("m-1.0"), mail("m-1.0")])
+    assert await unread(store) == []
+
+
+async def test_a_batch_of_mail_is_saved_to_each_recipient(store: MessageStore) -> None:
+    await store.save_mails([mail("m-2.0"), mail("m-2.1", to="cli:c")])
+    assert await unread(store) == ["m-2.0"]
+    assert await unread(store, "cli:c") == ["m-2.1"]

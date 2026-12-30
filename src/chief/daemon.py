@@ -27,6 +27,7 @@ from chief.session_command import SessionCommand
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.squads.cleanup import FinishedCleanup
+from chief.squads.notices import QuietNotices
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
@@ -80,6 +81,7 @@ class App:
     sessions: SessionCommand
     worktrees: Worktrees
     cleanup: FinishedCleanup
+    quiet: QuietNotices | None
     statuses: SessionStatuses
     cards: CardSurface
     open_cards: OpenCardStore
@@ -103,6 +105,8 @@ class App:
         self.cron_service.start()
         self.idle_service.start()
         self.cleanup.start()
+        if self.quiet is not None:
+            self.quiet.start()
         self.skills_poller.start()
         self.decisions.start()
         if self.web_server is not None:
@@ -138,6 +142,8 @@ class App:
         await self.cron_service.stop()
         await self.idle_service.stop()
         await self.cleanup.stop()
+        if self.quiet is not None:
+            await self.quiet.stop()
         await self.skills_poller.stop()
         await self.decisions.stop()
         if self.peers is not None:

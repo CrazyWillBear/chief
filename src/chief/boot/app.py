@@ -470,6 +470,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         worktrees=squads.worktrees,
         cleanup=squads.cleanup,
+        quiet=squads.quiet,
         statuses=squads.statuses,
         cards=core.cards,
         open_cards=open_cards,

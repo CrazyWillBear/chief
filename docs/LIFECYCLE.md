@@ -375,7 +375,7 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    since — owner messages (`Dispatcher.try_inject`: a web interrupt; `send_now`: a
    queued message the web UI moves into the running turn, which gives up its own
    turn once taken; or an iMessage text taken at its poll stage while the
-   thread's turn runs) and peer messages (`PeerRouter.deliver`) share the session's inbox — as user messages,
+   thread's turn runs) and peer messages (`PeerRouter.send`) share the session's inbox — as user messages,
    each stamped with its own arrival time (`Injected.at`), not the tool
    boundary's (which it adds as its read time when the tool call kept it waiting
    past `BACKLOG_SECONDS`). The Anthropic wire folds such a user message into

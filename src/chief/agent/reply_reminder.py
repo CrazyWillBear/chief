@@ -16,6 +16,7 @@ from chief.provider.images import GROUP_EARLIER, GROUP_KEY, HOOK_KEY, INJECTED_K
 
 GROUP_CHAT = "group_chat"
 POSTED = "posted "  # how the group_chat tool's result starts for a new post
+TALK = frozenset({"send_msg", GROUP_CHAT})  # calls that only talk, do no work
 
 
 def reminder(text: str) -> dict[str, Any]:

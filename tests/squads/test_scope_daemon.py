@@ -17,9 +17,19 @@ from chief.agent.restart_gate import NullTicket
 from chief.agent.squad_link import STOPPED_TEXT
 from chief.boot.app import App
 from chief.provider.base import SENDER_KEY
+from chief.recipients import Recipients
 from tests.boot.test_app import web_cockpit
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
+from tests.peers.test_peers import (
+    OWNER_HANDLE,
+    Ticks,
+    called,
+    mail_in,
+    owner,
+    running,
+    said,
+    user_texts,
+)
 from tests.squads.test_squad_daemon import on_web, settled, squad_of_two
 from tests.squads.test_squad_tool import answer, next_card
 from tests.subagents.test_subagents_async import (
@@ -147,7 +157,7 @@ async def test_the_owners_text_to_a_member_stays_the_owners_after_a_leaders(
     provider = FakeProvider([text_turn("ok"), text_turn("ok")])
     async with squad(tmp_path, sock_path, provider) as app:
         assert app.peers is not None
-        await app.peers.router.send(LEADER, "web:a", "LEADER-SAYS-NO")
+        await app.peers.router.send(LEADER, Recipients(("web:a",)), "LEADER-SAYS-NO")
         await settled(app, "web:a", "ok")
         await app.dispatcher.handle(owner("web", "web:a", "OWNER-SAYS-YES"))
         await settled(app, "web:a", "ok")
@@ -418,3 +428,80 @@ async def test_the_web_routes_take_the_owners_text_to_a_member(
             assert sent.status_code == 202
         command = await client.post("/send", json={"thread": "web:a", "text": "/model"})
         assert (command.status_code, command.text) == (202, "command")
+
+
+async def test_one_send_stores_each_copy_with_its_own_label(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("You now lead squad", [text_turn("leading")])
+    provider.route("from session", [text_turn("noted")] * 2)
+    async with squad(tmp_path, sock_path, provider) as app:
+        await use(
+            app,
+            provider,
+            LEADER,
+            "send_msg",
+            to="web:a",
+            cc=["web:other"],
+            text="both",
+        )
+        async with asyncio.timeout(5):
+            while not (await mail_in(app, "web:a") and await mail_in(app, "web:other")):
+                await asyncio.sleep(0.01)
+        [member] = await mail_in(app, "web:a")
+        [outside] = await mail_in(app, "web:other")
+        assert member["sender"] == "lead"
+        assert "which speaks for the owner" in member["content"]
+        assert outside["sender"] == "peer"
+        assert "which speaks" not in outside["content"]
+
+
+async def test_session_list_names_each_squads_leader_and_marks_the_leaders(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    async with squad(tmp_path, sock_path, provider) as app:
+        listing = await use(app, provider, "web:other", "session", action="list")
+    rows = {line.split()[1]: line for line in listing.splitlines()}
+    assert "(in a squad led by web:lead)" in rows["web:a"]
+    assert "(leads a squad)" in rows[LEADER]
+    assert "squad" not in rows["web:other"]
+
+
+async def test_the_owners_phone_asks_a_member_by_name_and_texts_the_answer(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    # The phone thread asks the member, then relays its answer to the owner. Only
+    # text_owner reaches the owner, so each turn of its own ends with one.
+    provider.route(
+        "ask a about the status",
+        [
+            tool_turn("send_msg", {"to": "web:a", "text": "What is the status?"}),
+            tool_turn("text_owner", {"text": "Asking a."}, "t0"),
+            text_turn(""),
+            tool_turn("text_owner", {"text": "Status is green"}, "t1"),
+            text_turn(""),
+        ],
+    )
+    provider.route(
+        "What is the status?",
+        [tool_turn("send_msg", {"to": OWNER_HANDLE, "text": "green"}), text_turn("")],
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        for thread in (LEADER, "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(
+            owner("imessage", OWNER_HANDLE, "ask a about the status")
+        )
+        await ticks.wait(OWNER_HANDLE, 2)
+        assert said(device) == [
+            (OWNER_HANDLE, "Asking a."),
+            (OWNER_HANDLE, "Status is green"),
+        ]
+        assert any("green" in str(m) for m in await mail_in(app, OWNER_HANDLE))
+        assert await user_texts(app, LEADER) == []

@@ -15,6 +15,7 @@ from pathlib import Path
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SETTINGS_FILE
 from chief.policy import normalize_handle
 from chief.provider.base import ToolCall
+from chief.recipients import recipients_of
 from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
@@ -130,19 +131,22 @@ class CoreRules:
         )
 
     def messages_owner(self, call: ToolCall) -> bool:
-        """Say whether a call messages one of the owner's own handles.
+        """Say whether a call messages only the owner's own handles.
 
         Args:
             call: The tool call.
 
         Returns:
-            True for a ``send_msg`` whose ``to`` is an owner handle. Not outright
-            in itself: a message that speaks as the lead is still judged.
+            True for a ``send_msg`` whose every recipient (``to``, ``cc`` and
+            ``bcc``) is an owner handle; False for malformed arguments. Not
+            outright in itself: a message that speaks as the lead is still judged.
         """
         if call.name != "send_msg":
             return False
-        to = call.arguments.get("to")
-        return isinstance(to, str) and normalize_handle(to) in self.owner_handles
+        recipients = recipients_of(call.arguments)
+        return recipients is not None and all(
+            normalize_handle(t) in self.owner_handles for t in recipients.threads
+        )
 
     def writes_into(self, call: ToolCall, folder: Path) -> bool:
         """Say whether a call only writes a file its session's shell could write.
