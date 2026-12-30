@@ -7,12 +7,13 @@ import pytest
 from chief.adapters.base import OWNER, Message
 from chief.agent.compaction import DEFAULT_RATIO, Compactor
 from chief.agent.manager import SessionManager
-from chief.autocompact_command import USAGE, AutocompactCommand, parse_tokens
+from chief.agent.windows import WindowResolver
+from chief.autocompact_command import USAGE, AutocompactCommand, parse_limit
 from chief.config import load_config
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.tools import ToolRegistry
-from tests.agent.test_compaction import FixedWindow, chat
+from tests.agent.test_compaction import chat
 from tests.fakes import FakeProvider
 
 
@@ -29,13 +30,19 @@ def manager_for(
     *,
     window: int | None = 10_000_000,
     ratio: float = DEFAULT_RATIO,
+    windows: dict[str, int] | None = None,
 ) -> SessionManager:
     provider = FakeProvider([])
     compactor = None
     if window is not None:
-        compactor = Compactor(
-            provider, "m", FixedWindow(window), ratio=ratio, keep_recent=4
+        resolver = WindowResolver(
+            windows={"m": window, **(windows or {})},
+            default_window=window,
+            aliases=[],
+            base_url="",
+            api_key="",
         )
+        compactor = Compactor(provider, "m", resolver, ratio=ratio, keep_recent=4)
     return SessionManager(
         provider=provider,
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -67,13 +74,51 @@ async def say(
         ("0", 0),
     ],
 )
-def test_parse_tokens_reads_plain_k_and_m_amounts(text: str, tokens: int) -> None:
-    assert parse_tokens(text) == tokens
+def test_parse_limit_reads_plain_k_and_m_amounts(text: str, tokens: int) -> None:
+    assert parse_limit(text) == tokens
 
 
-@pytest.mark.parametrize("text", ["", "banana", "1.5m", "100kk", "-5"])
-def test_parse_tokens_rejects_anything_else(text: str) -> None:
-    assert parse_tokens(text) is None
+@pytest.mark.parametrize(
+    ("text", "share"),
+    [
+        ("40%", 0.4),
+        ("0.4", 0.4),
+        (".4", 0.4),
+        ("0.4%", 0.004),
+        ("12.5%", 0.125),
+        ("100%", 1.0),
+    ],
+)
+def test_parse_limit_reads_a_percent_or_a_decimal_as_a_share(
+    text: str, share: float
+) -> None:
+    limit = parse_limit(text)
+    assert (limit, type(limit)) == (share, float)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "banana",
+        "1.5m",
+        "100kk",
+        "-5",
+        "0%",
+        "0.0",
+        "-40%",
+        "-0.4",
+        "101%",
+        "1.0",
+        "1.5",
+        "%",
+        "40%%",
+        "40%k",
+        "9" * 400 + "%",
+    ],
+)
+def test_parse_limit_rejects_anything_else(text: str) -> None:
+    assert parse_limit(text) is None
 
 
 @pytest.mark.parametrize(
@@ -86,6 +131,79 @@ async def test_a_chat_limit_is_stored_and_confirmed(
     reply = await say(manager, text)
     assert reply == f"This chat is now shortened at {shown} tokens."
     assert manager.files.autocompact("web:a") == 100_000
+
+
+@pytest.mark.parametrize("text", ["40%", "0.4"])
+async def test_a_chat_share_is_stored_as_a_share_and_shown_with_its_tokens(
+    store: MessageStore, home: Path, text: str
+) -> None:
+    manager = manager_for(store, home, window=1_000_000)
+
+    reply = await say(manager, text)
+
+    assert reply == "This chat is now shortened at 40% of the window, 400k tokens."
+    assert manager.files.autocompact("web:a") == 0.4
+    assert (await say(manager, "")).startswith(
+        "Compacts at 40% of the window, 400k tokens, set for this chat."
+    )
+
+
+async def test_a_chat_share_follows_the_chat_to_a_model_with_another_window(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=1_000_000, windows={"small": 200_000})
+    await say(manager, "40%")
+
+    await manager.set_model("web:a", "web", "small")
+
+    assert (await say(manager, "")).startswith(
+        "Compacts at 40% of the window, 80k tokens, set for this chat."
+    )
+
+
+async def test_a_default_share_of_40_percent_really_applies(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=1_000_000)
+    await manager.get_or_create("web:a", "web")
+
+    reply = await say(manager, "default 40%")
+
+    assert reply == (
+        "Default limit is now 40% of the window, 400k tokens. "
+        "0 of 1 chats keep their own."
+    )
+    assert load_config(home / "config.yaml").compaction_limit == 0.4
+    assert (await say(manager, "")).startswith(
+        "Compacts at 40% of the window, 400k tokens, the default."
+    )
+
+
+async def test_a_share_above_80_percent_uses_80_and_says_so(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=1_000_000)
+    note = " 90% of the window is above 80% of the window, so 800k is used."
+
+    assert await say(manager, "90%") == (
+        "This chat is now shortened at 90% of the window, 900k tokens." + note
+    )
+    status = await say(manager, "")
+    assert status.startswith("Compacts at 800k tokens, set for this chat.")
+    assert status.endswith(note)
+
+
+@pytest.mark.parametrize("text", ["1%", "default 1%"])
+async def test_a_share_below_the_smallest_that_works_is_refused(
+    store: MessageStore, home: Path, text: str
+) -> None:
+    manager = manager_for(store, home, window=100_000)
+
+    assert await say(manager, text) == (
+        "error: the smallest limit that works for this chat is 8k; nothing changed."
+    )
+    assert manager.files.autocompact("web:a") is None
+    assert not (home / "config.yaml").exists()
 
 
 async def test_a_limit_above_80_percent_of_the_window_uses_80_and_says_so(
@@ -336,7 +454,19 @@ async def test_a_non_owner_changes_nothing(
     assert "300k tokens before compaction" in await session.context()
 
 
-@pytest.mark.parametrize("text", ["banana", "1.5m", "default banana"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "banana",
+        "1.5m",
+        "0%",
+        "-40%",
+        "101%",
+        "default banana",
+        "default 0%",
+        "default 101%",
+    ],
+)
 async def test_a_bad_amount_gets_the_usage_line_and_changes_nothing(
     store: MessageStore, home: Path, text: str
 ) -> None:

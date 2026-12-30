@@ -124,7 +124,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
   edits apply to existing threads on the next turn.
-- **Compaction** — the limit (`Limit`: the chat's own, else the default) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
+- **Compaction** — the limit (`Limit`: the chat's own, else the default, set as tokens or a share of the window) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model
   writes under a token cap, and its retry ladder, is `compaction_note.py`,
