@@ -489,9 +489,10 @@ stored text differs from what was sent is answerable only by number. Text typed
 in the web cockpit, on any thread, never answers one (`Message.from_cockpit`). A
 second answer is a no-op (the route reports 409).
 
-**Storage: the `open_cards` table.** A card that blocks or parks is a row until its
-outcome is stored in the transcript, and the commit that stores the outcome deletes
-the row. A restart does not drop an open row: the next boot tells the session what
+**Storage: the `open_cards` table.** Every open card is a row. A blocking card's row
+goes when the card closes: its call is still unanswered in the transcript, so a restart
+marks it interrupted. A parked card's row stays until its outcome is stored in the
+transcript, and the commit that stores the outcome deletes it. A restart does not drop an open row: the next boot tells the session what
 the row shows — "approved #N; it may have partly run", "denied #N", or that the call
 did not run — and forgets it. A row whose outcome was stored is never told again,
 even when the process stopped before that turn ended. An approved call is never run
