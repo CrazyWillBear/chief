@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.config.schema import ToolProfile
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 from chief.policy import owner_audience
-from chief.web.settings_routes import REPORTS_BACK
 from tests.web.test_web import WebParts, build_app, login
 
 MCP_TOOL = "mcp_google_list_events"
@@ -212,13 +211,16 @@ async def test_the_tool_list_select_offers_everything_then_the_named_lists(
     assert body["lists"] == {
         "options": [
             {"value": "", "label": "Everything"},
-            {"value": "texting", "label": "texting"},
+            *(
+                {"value": name, "label": name}
+                for name in ("basic", "developer", "file-ops", "texting")
+            ),
         ],
         "current": "",
     }
 
 
-async def test_a_chat_with_other_people_is_offered_texting_and_nothing_else(
+async def test_a_chat_with_other_people_starts_on_the_texting_list(
     engine: AsyncEngine, tmp_path: Path
 ) -> None:
     audience = partial(owner_audience, owner_handles=(OWNER,))
@@ -228,10 +230,10 @@ async def test_a_chat_with_other_people_is_offered_texting_and_nothing_else(
 
     body = (await _get(parts, STRANGER)).json()
 
-    assert body["lists"] == {
-        "options": [{"value": "texting", "label": "texting"}],
-        "current": "texting",
-    }
+    assert body["lists"]["current"] == "texting"
+    options = {option["value"]: option for option in body["lists"]["options"]}
+    assert list(options) == ["basic", "developer", "file-ops", "full", "texting"]
+    assert [name for name in options if "warn" not in options[name]] == ["texting"]
     assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
     assert _rows(body)["shell"]["warn"] == [
         "terminal commands, which reach past this chat"
@@ -315,7 +317,7 @@ async def test_a_list_that_is_skipped_is_named_while_the_others_count(
 
 
 @pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
-async def test_a_bad_list_in_a_chat_with_other_people_still_offers_send_msg(
+async def test_a_bad_list_in_a_chat_with_other_people_offers_nothing(
     engine: AsyncEngine, tmp_path: Path, tools: str
 ) -> None:
     audience = partial(owner_audience, owner_handles=(OWNER,))
@@ -330,11 +332,25 @@ async def test_a_bad_list_in_a_chat_with_other_people_still_offers_send_msg(
 
     body = (await _get(parts, STRANGER)).json()
 
-    row = _rows(body)["send_msg"]
-    assert row["state"] != "off"
-    assert row["note"] == REPORTS_BACK
-    assert _states(body)["shell"] == "off"
-    assert any("only send_msg is offered" in notice for notice in body["notices"])
+    assert set(_states(body).values()) == {"off"}
+    assert any("nothing is offered" in notice for notice in body["notices"])
+
+
+async def test_send_msg_can_be_switched_off_in_a_chat_with_other_people(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    # An ask rule lists send_msg, which this app does not register.
+    parts[4].files.add_rule(STRANGER, "ask", "send_msg")
+    row = _rows((await _get(parts, STRANGER)).json())["send_msg"]
+    assert (row["state"], row["fixed"], row["note"]) == ("ask", False, None)
+
+    body = {"thread": STRANGER, "tool": "send_msg", "state": "off"}
+    assert (await parts[0].post("/settings/tool", json=body)).status_code == 200
+    assert _states((await _get(parts, STRANGER)).json())["send_msg"] == "off"
 
 
 async def test_an_unusable_settings_file_asks_every_call_and_cannot_change(

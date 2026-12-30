@@ -5,10 +5,10 @@ arguments, and the chat's auto mode.
 
 Each tool is On, Ask me each time, or Off. Off is the owner's ``tools`` entry
 (``OWNER_HOLDER``); Ask is an ``ask`` rule under the tool's bare name. The reporting
-tools (only ``send_msg`` in a chat with other people) are always On and never change
-here. A chat whose settings cannot be used, or has a bad tools block, shows its tools
-as they are, and changes none of them. A change the owner makes here is the owner
-typing in the chat, so it is recorded as such.
+tools are always On in the owner's own chat and never change there; in a chat with
+other people the list decides them too. A chat whose settings cannot be used, or has a
+bad tools block, shows its tools as they are, and changes none of them. A change the
+owner makes here is the owner typing in the chat, so it is recorded as such.
 """
 
 from collections.abc import Callable, Mapping
@@ -23,6 +23,7 @@ from chief.agent.tool_sets import (
     always_offered,
     steer_words,
 )
+from chief.config.schema import FULL
 from chief.mcpclient.manager import mcp_offered
 from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
 from chief.policy import Audience
@@ -41,7 +42,7 @@ def _note(fixed: bool, offered: bool) -> str | None:
 
 def _kept(other_people: bool) -> str:
     """Name what a chat is still offered when its tools setting can't be used."""
-    return "only send_msg is" if other_people else "only the reporting tools are"
+    return "nothing is" if other_people else "only the reporting tools are"
 
 
 def build_settings_routes(
@@ -102,16 +103,21 @@ def build_settings_routes(
 
     def list_options(thread: str, other_people: bool) -> dict[str, object]:
         """The Tool list select: its options, and the one the chat is on."""
-        chosen = tool_sets.chosen(thread, other_people=other_people) or []
+        chosen = tool_sets.chosen(thread, other_people=other_people)
         options: list[dict[str, object]] = []
         if not other_people:
+            # Saved as no list, so a chat with others made from this one takes texting.
             options.append({"value": "", "label": "Everything"})
         for name in tool_sets.list_names():
+            if name == FULL and not other_people:
+                continue
             option: dict[str, object] = {"value": name, "label": name}
             if other_people and (words := tool_sets.steerable([name])):
                 option["warn"] = words
             options.append(option)
-        return {"options": options, "current": " and ".join(chosen)}
+        everything = chosen == [FULL] and not other_people
+        current = "" if everything else " and ".join(chosen)
+        return {"options": options, "current": current}
 
     async def others(thread: str) -> bool:
         """Whether a chat reaches anyone but the owner; unknown counts as others."""
@@ -154,7 +160,7 @@ def build_settings_routes(
                     "note": _note(fixed, offered),
                 }
             )
-            if other_people and (words := steer_words(name)):
+            if other_people and (words := steer_words(name, tool_servers)):
                 out[-1]["warn"] = [words]
         return out
 

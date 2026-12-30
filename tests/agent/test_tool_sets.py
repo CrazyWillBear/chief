@@ -27,7 +27,13 @@ ALL_TOOLS = (
     "text_owner",
     "reply",
     "send_msg",
+    "load_skill",
+    "withdraw_approval",
+    "spawn_agent",
+    "mcp_exa_search",
+    "mcp_mail_send",
 )
+EXA = "mcp_exa_search"
 # The tools that reach past a chat: the built-in texting list offers none of them.
 NOT_IN_TEXTING = (
     "shell",
@@ -40,6 +46,10 @@ NOT_IN_TEXTING = (
     "session",
     "squad",
     "text_owner",
+    "load_skill",
+    "withdraw_approval",
+    "spawn_agent",
+    "mcp_mail_send",
 )
 LISTS = {
     "research": ToolProfile(allow=("web_fetch",)),
@@ -55,7 +65,8 @@ def _sets(root: Path, text: str | None = None) -> ToolSets:
         path = session_dir("cli:t", root)
         path.mkdir(parents=True, exist_ok=True)
         (path / SETTINGS_FILE).write_text(text)
-    return ToolSets(SessionFiles(root), LISTS)
+    servers = {EXA: "exa", "mcp_mail_send": "mail"}
+    return ToolSets(SessionFiles(root), LISTS, servers)
 
 
 def _offered(sets: ToolSets, *, other_people: bool) -> set[str]:
@@ -189,11 +200,39 @@ def test_a_bad_tools_setting_offers_only_the_reporting_tools(tmp_path: Path) -> 
     assert sets.off("cli:t") == {}
 
 
-def test_a_chat_with_other_people_is_offered_only_reply_and_send_msg(
+BASIC = REPORTING_TOOLS | {EXA, "load_skill", "text_owner", "withdraw_approval"}
+FILE_OPS = {"read_file", "write_file", "edit_file"}
+
+
+def test_a_chat_with_other_people_is_offered_only_the_texting_list(
     tmp_path: Path,
 ) -> None:
-    sets = _sets(tmp_path)
-    assert _offered(sets, other_people=True) == {"reply", "send_msg"}
+    assert _offered(_sets(tmp_path), other_people=True) == {"reply", "send_msg", EXA}
+
+
+@pytest.mark.parametrize(
+    ("name", "offered"),
+    [
+        ("texting", {"reply", "send_msg", EXA}),
+        ("basic", BASIC),
+        ("file-ops", FILE_OPS),
+        ("developer", BASIC | FILE_OPS | {"shell", "spawn_agent"}),
+        ("full", set(ALL_TOOLS)),
+    ],
+)
+def test_each_built_in_list_offers_its_own_tools(
+    tmp_path: Path, name: str, offered: set[str]
+) -> None:
+    sets = _sets(tmp_path, f"tools: {{set: {name}}}\n")
+    assert _offered(sets, other_people=True) == offered
+
+
+def test_a_list_without_send_msg_does_not_offer_it_to_a_chat_with_others(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "tools: {set: file-ops}\n")
+    assert not sets.admits("cli:t", "send_msg", other_people=True)
+    assert sets.admits("cli:t", "send_msg", other_people=False)
 
 
 def test_texting_leaves_out_every_tool_that_reaches_past_the_chat(
@@ -253,6 +292,14 @@ def test_reply_and_send_msg_never_warn(tmp_path: Path) -> None:
     assert ToolSets(SessionFiles(tmp_path), lists).steerable(["two"]) == []
 
 
+def test_loading_a_skill_warns_and_searching_the_web_does_not(tmp_path: Path) -> None:
+    words = steer_words("load_skill")
+    assert words is not None and "skills" in words
+    assert words in _sets(tmp_path).steerable(["basic"])
+    assert steer_words(EXA, {EXA: "exa"}) is None
+    assert steer_words(EXA, {EXA: "other"}) == STEERS_OTHER
+
+
 def test_a_pattern_warns_for_tools_not_registered_yet(tmp_path: Path) -> None:
     lists = {
         "servers": ToolProfile(allow=("mcp_*",)),
@@ -266,34 +313,40 @@ def test_a_pattern_warns_for_tools_not_registered_yet(tmp_path: Path) -> None:
 
 def test_a_chat_with_other_people_takes_its_list_by_name(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {set: research}\n")
-    assert _offered(sets, other_people=True) == {"web_fetch", "send_msg"}
+    assert _offered(sets, other_people=True) == {"web_fetch"}
 
 
-def test_a_chat_with_other_people_with_an_unknown_list_keeps_send_msg(
+def test_a_chat_with_other_people_with_no_usable_list_is_offered_nothing(
     tmp_path: Path,
 ) -> None:
     for name in ("nosuch", "bare"):
         sets = _sets(tmp_path, f"tools: {{set: {name}}}\n")
-        assert _offered(sets, other_people=True) == {"send_msg"}
+        assert _offered(sets, other_people=True) == set()
 
 
-def test_a_chat_with_other_people_refuses_reply_once_it_is_off(tmp_path: Path) -> None:
+@pytest.mark.parametrize("tool", ["reply", "send_msg"])
+def test_a_chat_with_other_people_refuses_a_tool_once_it_is_off(
+    tmp_path: Path, tool: str
+) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {"reply": "cli:owner"})
-    assert not sets.admits("cli:t", "reply", other_people=True)
-    assert sets.admits("cli:t", "send_msg", other_people=True)
+    sets.set_off("cli:t", {tool: "owner"})
+    assert not sets.admits("cli:t", tool, other_people=True)
 
 
-def test_a_locked_chat_with_other_people_keeps_send_msg(tmp_path: Path) -> None:
+def test_a_locked_chat_with_other_people_is_offered_nothing(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: 3\n")
-    assert _offered(sets, other_people=True) == {"send_msg"}
+    assert _offered(sets, other_people=True) == set()
 
 
 def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     assert sets.list_names() == [
         "all-but-shell",
+        "basic",
+        "developer",
+        "file-ops",
         "files",
+        "full",
         "research",
         "terminal",
         "texting",
@@ -303,4 +356,4 @@ def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
 def test_a_chat_with_other_people_defaults_to_the_texting_list(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     assert sets.chosen("cli:t", other_people=True) == ["texting"]
-    assert sets.chosen("cli:t", other_people=False) is None
+    assert sets.chosen("cli:t", other_people=False) == ["full"]

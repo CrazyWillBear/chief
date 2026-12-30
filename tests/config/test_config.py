@@ -907,6 +907,7 @@ def test_update_source_accepts_repo_urls_and_local_paths(
     [
         ("{p: {allow: [shell], deny: [shell]}}", "both allow and deny"),
         ("{readonly: {allow: [read_file]}}", "built in"),
+        ("{full: {allow: [read_file]}}", "built in"),
         ("{p: {allow: shell}}", "list"),
         ("{p: {allow: [1]}}", "list"),
         ("{p: {allow: ['']}}", "list"),

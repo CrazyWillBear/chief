@@ -1,24 +1,24 @@
 """Which tools a session is offered, from its Settings.yaml ``tools`` block.
 
-A chat with no ``tools`` block is offered every tool. ``set`` names a tool list,
-or several (``tool_profiles``, or the built-in ``texting``), which add up: a tool is
-offered if any of them admits it, and a list's ``deny`` counts only inside that list.
-An entry is a tool name, a glob, or ``server:<name>`` for one MCP server's tools.
-``on`` adds extra names on top of the lists, and ``off`` takes names away whatever the
-lists say, each marked with the session that took it. A list that is unknown, or has
-no ``allow``, is skipped and the owner told once; with none left, only the reporting
-tools are offered. A chat
-with other people (anyone but the owner) takes ``texting`` when it names no list, and
-always keeps ``send_msg`` in place of the reporting tools. Only the owner picks a
-chat's list, so a list may offer it anything; ``steer_words`` says what the panel
-warns about. A bad block is treated as an unknown list. The block is read live,
-so an edit applies to the next model call.
+``set`` names a tool list, or several (a built-in one, or ``tool_profiles``), which
+add up: a tool is offered if any of them admits it, and a list's ``deny`` counts only
+inside that list. An entry is a tool name, a glob, or ``server:<name>`` for one MCP
+server's tools. ``on`` adds extra names on top of the lists, and ``off`` takes names
+away whatever the lists say, each marked with the session that took it. A chat that
+names no list takes ``full``, or ``texting`` if it has other people (anyone but the
+owner) in it. A list that is unknown, or has no ``allow``, is skipped and the owner
+told once. The owner's own chat always keeps the reporting tools, which are all it is
+offered when no list is left or the block is bad; a chat with other people is then
+offered nothing. Only the owner picks a chat's lists, so they may offer it anything;
+``steer_words`` says what the panel warns about. The block is read live, so an edit
+applies to the next model call.
 """
 
 from collections.abc import Mapping
 
 from chief.agent.reply_reminder import GROUP_CHAT
-from chief.config.schema import TEXTING, ToolProfile
+from chief.config.schema import FULL, TEXTING, ToolProfile
+from chief.gate_rules import EXA_SERVER
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.tools.registry import matches
@@ -29,13 +29,14 @@ FINISH = "finish"
 SQUAD_TASK = "squad_task"
 SEND_MSG = "send_msg"
 
-# Tools a session always keeps: reporting back, and talking to the owner or a
-# peer. Taking one away would leave a session unable to report.
+# Tools an owner's session always keeps: reporting back, and talking to the owner or
+# a peer. Taking one away would leave a session unable to report.
 REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
 
+_EXA = f"server:{EXA_SERVER}"
 # Every tool but these lets the people in a chat steer the owner's machine, chats or
-# squads, so the panel warns about it: an MCP tool or one added later too.
-_NOT_STEERABLE = frozenset({REPLY, SEND_MSG})
+# squads, so the panel warns about it: another MCP tool or one added later too.
+_NOT_STEERABLE = (REPLY, SEND_MSG, _EXA)
 # What the panel warns with, for the tools with words of their own.
 _STEERS = {
     "shell": "terminal commands, which reach past this chat",
@@ -47,12 +48,27 @@ _STEERS = {
     FINISH: "squad reports",
     SQUAD_TASK: "squad reports",
     GROUP_CHAT: "group chats",
+    "load_skill": "reading your skills",
 }
 STEERS_OTHER = "running actions on this machine or in your chats"
 
-# The built-in lists. config's tool_profiles may redefine texting, and must then
-# give it an allow (config/coerce_profiles.py).
-BUILT_IN_LISTS = {TEXTING: ToolProfile(allow=(REPLY,))}
+_BASIC = (
+    _EXA,
+    "load_skill",
+    "text_owner",
+    "withdraw_approval",
+    *sorted(REPORTING_TOOLS),
+)
+_FILE_OPS = ("read_file", "write_file", "edit_file")
+# The built-in lists. config's tool_profiles may redefine any but full
+# (config/coerce_profiles.py).
+BUILT_IN_LISTS = {
+    TEXTING: ToolProfile(allow=(REPLY, _EXA, SEND_MSG)),
+    "basic": ToolProfile(allow=_BASIC),
+    "file-ops": ToolProfile(allow=_FILE_OPS),
+    "developer": ToolProfile(allow=(*_BASIC, *_FILE_OPS, "shell", "spawn_agent")),
+    FULL: ToolProfile(allow=("*",)),
+}
 
 
 def always_offered(name: str, *, other_people: bool) -> bool:
@@ -62,16 +78,19 @@ def always_offered(name: str, *, other_people: bool) -> bool:
         name: The tool's name.
         other_people: Whether the session's chat reaches anyone but the owner.
     """
-    return name == SEND_MSG if other_people else name in REPORTING_TOOLS
+    return name in REPORTING_TOOLS and not other_people
 
 
-def steer_words(tool: str) -> str | None:
+def steer_words(tool: str, servers: Mapping[str, str] | None = None) -> str | None:
     """Say what a tool lets a chat's people steer, None for one that is safe.
 
     Args:
-        tool: The tool's name.
+        tool: The tool's name, or a list's ``server:<name>`` entry.
+        servers: Each MCP tool's server name.
     """
-    return None if tool in _NOT_STEERABLE else _STEERS.get(tool, STEERS_OTHER)
+    if matches(tool, _NOT_STEERABLE, servers):
+        return None
+    return _STEERS.get(tool, STEERS_OTHER)
 
 
 class ToolSets:
@@ -116,8 +135,6 @@ class ToolSets:
         if self._files.tools(thread_key) is LOCKED_TOOLS:
             return False
         names = self.chosen(thread_key, other_people=other_people)
-        if names is None:
-            return True
         self._tell_skipped(thread_key, other_people=other_people)
         profiles = self._usable(names)
         return bool(profiles) and (
@@ -180,17 +197,17 @@ class ToolSets:
                 words.append(STEERS_OTHER)
         return list(dict.fromkeys(filter(None, words)))
 
-    def chosen(self, thread_key: str, *, other_people: bool) -> list[str] | None:
-        """Return the list names a session is offered from, None for every tool.
+    def chosen(self, thread_key: str, *, other_people: bool) -> list[str]:
+        """Return the list names a session is offered from.
 
         Args:
             thread_key: The session.
             other_people: Whether the session's chat reaches anyone but the owner;
-                such a chat with no list named takes ``texting``.
+                with no list named, such a chat takes ``texting``, another ``full``.
         """
         block = self._files.tools(thread_key)
         if not isinstance(block, dict) or "set" not in block:
-            return [TEXTING] if other_people else None
+            return [TEXTING if other_people else FULL]
         value = block["set"]
         return (
             [str(name) for name in value] if isinstance(value, list) else [str(value)]
@@ -203,7 +220,7 @@ class ToolSets:
             thread_key: The session.
             other_people: As for ``chosen``.
         """
-        names = self.chosen(thread_key, other_people=other_people) or []
+        names = self.chosen(thread_key, other_people=other_people)
         return [name for name in names if not self._usable([name])]
 
     def list_names(self) -> list[str]:
