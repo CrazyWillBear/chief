@@ -908,6 +908,16 @@ async def test_a_squad_that_cannot_be_read_starts_the_new_chat_off(
     assert modes_at(tmp_path).pin("web:new") is False
 
 
+async def test_a_chat_made_by_an_unpinned_maker_drops_a_stale_setting(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path / "sessions")
+    files.set_auto("web:new", True)
+    registry, _ = wire(tmp_path, [], files=files)
+    await made(registry, "web:new", "web:maker")
+    assert modes_at(tmp_path, files).pin("web:new") is None
+
+
 async def test_a_chat_made_whose_setting_cannot_be_written_is_off_until_a_later_boot(
     tmp_path: Path,
 ) -> None:

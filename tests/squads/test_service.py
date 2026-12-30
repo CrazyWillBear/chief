@@ -10,8 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.tool_sets import ToolSets
+from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
@@ -70,6 +73,7 @@ def make_service(
     woken: Woken,
     primary: str = "web:main",
     on_change: Callable[[set[str]], Awaitable[None]] = no_change,
+    on_made: SessionMadeHook | None = None,
 ) -> SquadService:
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
@@ -101,6 +105,7 @@ def make_service(
         on_change,
         lambda channel, thread_key: woken.append((channel, thread_key)),
         worktrees,
+        on_made=on_made,
     )
     manager.set_squads(service)
     return service
@@ -246,6 +251,41 @@ async def test_a_squad_the_owner_creates_records_no_maker(
     await squads.create("site", "ownlead", member="owna")
     assert not await manager.made_unasked("web:ownlead", "web:chat")
     assert not await manager.made_unasked("web:owna", "web:chat")
+
+
+async def test_a_squad_an_agent_creates_gives_its_sessions_the_agents_limits(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    manager.files.add_rule("web:chat", "ask", "web_fetch")
+    ToolSets(manager.files).set_off("web:chat", {"shell": "owner"})
+    await squads.create("site", "newlead", member="newa", origin="web:chat")
+    for key in ("web:newlead", "web:newa"):
+        assert manager.files.rules(key, "ask") == ("web_fetch",)
+        assert ToolSets(manager.files).off(key) == {"shell": "owner"}
+
+
+async def test_a_squad_an_agent_creates_is_not_made_when_limits_cannot_be_copied(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    session_dir("web:chat").mkdir(parents=True)
+    (session_dir("web:chat") / SETTINGS_FILE).write_text("ask: [\n")
+    with pytest.raises(SquadError, match="not made"):
+        await squads.create("site", "newlead", origin="web:chat")
+    assert await manager.channel("web:newlead") is None
+    assert "site" not in await state(squads)
+
+
+async def test_a_squad_an_agent_creates_runs_the_session_made_hooks(
+    engine: AsyncEngine, manager: SessionManager, told: Told, woken: Woken
+) -> None:
+    made: list[tuple[str, str]] = []
+
+    async def on_made(new: str, maker: str) -> None:
+        made.append((new, maker))
+
+    service = make_service(engine, manager, told, woken, on_made=on_made)
+    await service.create("site", "newlead", member="newa", origin="web:chat")
+    assert made == [("web:newlead", "web:chat"), ("web:newa", "web:chat")]
 
 
 async def test_add_creates_a_session_with_its_model_and_effort(

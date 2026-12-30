@@ -1,7 +1,8 @@
 """The owner's card for an agent's wipe of a session it did not make.
 
 An agent may wipe a session it made itself, unless the owner has since typed into
-it. Any other unguarded session's wipe needs the owner's card. So does a fresh
+it. Any other unguarded session's wipe needs the owner's card. So does a delete of
+a session with limits a chat the agent makes would not get back, and a fresh
 schedule aimed at such a session, since it clears that session before every run.
 """
 
@@ -10,8 +11,10 @@ from typing import Any
 
 from chief.agent.manager import SessionManager
 from chief.agent.session_spec import SESSION_SPEC
+from chief.agent.tool_sets import ToolSets
 from chief.gate import WipeCard, WipeRule
 from chief.owner import deletable
+from chief.persistence.session_files import OWNER_HOLDER, SessionFiles
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
@@ -19,24 +22,54 @@ WIPE_RULE = "session_wipe"
 EVERY_RUN_RULE = "fresh_schedule"
 SCHEDULE_TOOL = "schedule"  # the name cron registers its tool under
 EVERY_RUN_REASON = "the chat is cleared before every run of this schedule"
+LIMITS_REASON = (
+    "a chat the agent makes again would lack its limits: ask rules, tools the "
+    "owner took, or auto mode off"
+)
 
 IsFresh = Callable[[Any], Awaitable[bool]]
 
 
-async def _wipe_needs_card(manager: SessionManager, caller: str, target: str) -> bool:
-    """Say whether ``caller`` wiping ``target`` needs the owner's card.
+def _owner_held(off: dict[str, str]) -> set[str]:
+    return {tool for tool, holder in off.items() if holder == OWNER_HOLDER}
+
+
+def _loses_limits(files: SessionFiles, caller: str, target: str) -> bool:
+    """Say whether a chat ``caller`` makes again would lack ``target``'s limits.
+
+    A chat made by ``caller`` copies ``caller``'s limits, so only those ``caller``
+    lacks count. A file that cannot be read counts as holding limits.
+    """
+    if files.unusable(target) is not None:
+        return True
+    tools = ToolSets(files)
+    ask_lost = set(files.rules(target, "ask")) - set(files.rules(caller, "ask"))
+    owner_lost = _owner_held(tools.off(target)) - _owner_held(tools.off(caller))
+    auto_lost = files.auto(target) is False and files.auto(caller) is not False
+    return bool(ask_lost or owner_lost or auto_lost)
+
+
+async def _wipe_card(
+    manager: SessionManager, caller: str, target: str, *, delete: bool
+) -> WipeCard | None:
+    """The card ``caller`` wiping ``target`` needs, or None for none.
 
     No card where the tools refuse the wipe or allow it outright: no such session,
     a guarded one, a squad's refusal, or one the caller made and the owner never
-    typed into.
+    typed into. A delete also gets a card when ``target`` has limits the caller
+    would not copy into a new chat.
     """
     if await manager.channel(target) is None:
-        return False
+        return None
     if await manager.shielded(target):
-        return False
+        return None
     if await manager.squads.reach_problem(caller, target, wipes=True):
-        return False
-    return not await manager.made_unasked(target, caller)
+        return None
+    if delete and _loses_limits(manager.files, caller, target):
+        return WipeCard(WIPE_RULE, LIMITS_REASON)
+    if await manager.made_unasked(target, caller):
+        return None
+    return WipeCard(WIPE_RULE)
 
 
 async def _schedule_card(
@@ -55,7 +88,7 @@ async def _schedule_card(
         clears = await is_fresh(call.arguments.get("schedule_id"))
     else:
         clears = False
-    if clears and await _wipe_needs_card(manager, caller, target):
+    if clears and await _wipe_card(manager, caller, target, delete=False):
         return WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
     return None
 
@@ -79,8 +112,8 @@ def session_wipe_rule(manager: SessionManager, is_fresh: IsFresh) -> WipeRule:
             return None
         if action == "delete" and not deletable(thread_key):
             return None  # the tool refuses it
-        if await _wipe_needs_card(manager, context.thread_key, thread_key):
-            return WipeCard(WIPE_RULE)
-        return None
+        return await _wipe_card(
+            manager, context.thread_key, thread_key, delete=action == "delete"
+        )
 
     return rule

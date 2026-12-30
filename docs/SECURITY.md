@@ -78,12 +78,12 @@ A leader's post in the group chat is `lead` only for the members it mentions
   `squad create` with `lead_self=true` makes the caller its own leader and sends no
   message, so no judge sees that step; its later messages are judged under the squad's
   setting.
-- **Only a squad's leader, or the session that made a chat, can take its tools.**
-  `session action=tools` (`agent/session_tools.py`) refuses a guarded chat and the
-  reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every session
-  keeps. Each change is audited (`session_tools`) and the chat is told once. Showing MCP
-  tools in another session (`session action=mcp`) raises an owner approval card, as
-  hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
+- **Only a squad's leader, or the session that made a chat outside any squad, can change
+  its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
+  and the reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every
+  session keeps. Each change is audited (`session_tools`) and the chat is told once.
+  Showing MCP tools in another session (`session action=mcp`) raises an owner approval
+  card, as hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
 - **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
   proxy or a verified session, its messages carry that weight to every session it directs, where a `peer`'s
   would not. What
@@ -736,7 +736,8 @@ message outside its squad only to answer a session that messaged it
 (`SquadView.message_problem`). A schedule or monitor is held to the narrower rule
 (`SquadView.reach_problem`): a member may wake only sessions in its squad, and only
 its own squad may wake or act on a member. Only a squad's leader may delete or clear
-its sessions with the `session` tool. A finished temporary session can neither message
+its sessions with the `session` tool, and a delete of a session with limits its maker's
+new chats would lack needs the owner's card. A finished temporary session can neither message
 nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 

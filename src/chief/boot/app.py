@@ -367,10 +367,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
+    made = made_session(core.hooks, config.hooks_timeout_seconds, logger)
     register_native_tools(
         core.registry,
         manager=core.manager,
-        on_made=made_session(core.hooks, config.hooks_timeout_seconds, logger),
+        on_made=made,
         monitor_service=core.monitors,
         cron_service=core.cron,
         restart_request=core.restart.request,
@@ -423,6 +424,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         blocked,
         RepoGit(sandbox.wrapper),
         shell_service,
+        made,
     )
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)

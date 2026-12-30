@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
+from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
@@ -52,6 +53,7 @@ class SquadService(SquadCreation):
         on_change: Callable[[set[str]], Awaitable[None]],
         wake: Wake,
         worktrees: Worktrees,
+        on_made: SessionMadeHook | None = None,
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
 
@@ -69,6 +71,8 @@ class SquadService(SquadCreation):
             on_change: Called after each change is stored, with the lock free and
                 the keys of the squads that were changed.
             worktrees: Vets a squad's repo; its ``sync`` belongs in ``on_change``.
+            on_made: Runs for each session a squad makes for an agent, as the
+                ``session_made`` hooks do.
         """
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
@@ -81,6 +85,7 @@ class SquadService(SquadCreation):
             wake,
             store.proxies,
             self.finished,
+            on_made,
         )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell

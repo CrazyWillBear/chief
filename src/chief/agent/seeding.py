@@ -3,6 +3,7 @@
 from typing import Any
 
 from chief.agent.manager import SessionManager
+from chief.hooks.pretool import SessionMadeHook
 from chief.provider.model_names import validate_model_name
 from chief.provider.sampling import DEFAULT
 
@@ -46,4 +47,60 @@ async def create_seeded(
     if effort and effort != DEFAULT:
         await manager.set_effort(thread_key, channel, effort)
     manager.announce_created()
+    return True
+
+
+async def create_made(
+    manager: SessionManager,
+    aliases: frozenset[str],
+    thread_key: str,
+    channel: str,
+    maker: str | None,
+    on_made: SessionMadeHook | None,
+    *,
+    model: str | None = None,
+    effort: str | None = None,
+    stream_policy: dict[str, Any] | None = None,
+) -> bool:
+    """Create a session a session makes, copying the maker's limits to it.
+
+    The new session gets the maker's ``ask`` rules and ``tools`` block, then the
+    maker is recorded and the ``session_made`` hooks run. Without a maker, it is
+    only created.
+
+    Args:
+        manager: Creates the session.
+        aliases: Configured model aliases ``model`` may name.
+        thread_key: Thread to register.
+        channel: Channel the thread belongs to.
+        maker: The session making it, or None for none.
+        on_made: Runs once the maker is recorded, with the new and maker keys.
+        model: See :func:`create_seeded`.
+        effort: See :func:`create_seeded`.
+        stream_policy: See :func:`create_seeded`.
+
+    Returns:
+        True when the session is new.
+
+    Raises:
+        UnknownModelError: If ``model`` could not run; nothing is created.
+        OSError: If the maker's limits cannot be read, nothing is created; if they
+            cannot be saved, the new session exists without them.
+    """
+    limits = {} if maker is None else manager.files.limits_of(maker)
+    created = await create_seeded(
+        manager,
+        aliases,
+        thread_key,
+        channel,
+        model=model,
+        effort=effort,
+        stream_policy=stream_policy,
+    )
+    if not created or maker is None:
+        return created
+    manager.files.set_limits(thread_key, limits)
+    await manager.set_made_by(thread_key, maker)
+    if on_made is not None:
+        await on_made(thread_key, maker)
     return True

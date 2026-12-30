@@ -185,6 +185,28 @@ async def test_create_records_the_agent_that_made_the_session(
     assert not await manager.made_unasked("cli:new", "cli:someone-else")
 
 
+async def test_create_copies_the_makers_ask_rules_and_tools(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    write_settings(
+        "cli:self", "ask:\n  - web_fetch\ntools:\n  off:\n    shell: owner\n"
+    )
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert manager.files.rules("cli:new", "ask") == ("web_fetch",)
+    assert ToolSets(manager.files).off("cli:new") == {"shell": "owner"}
+
+
+async def test_create_is_refused_when_the_makers_limits_cannot_be_copied(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    write_settings("cli:self", "ask: [\n")
+    result = await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert result.startswith("error:")
+    assert await manager.channel("cli:new") is None
+
+
 async def test_create_with_policy_persists_a_normalized_override(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
@@ -762,13 +784,24 @@ async def test_proxy_without_squads_attached_is_an_error(
 
 
 class _Leads(NoSquads):
-    """A squad link where each member maps to its leader; nothing else is squadded."""
+    """A squad link where each member maps to its leader; nothing else is squadded.
 
-    def __init__(self, leaders: dict[str, str]) -> None:
+    ``refused`` lists the (caller, target) pairs whose reach the squads refuse.
+    """
+
+    def __init__(
+        self, leaders: dict[str, str], refused: frozenset[tuple[str, str]] = frozenset()
+    ) -> None:
         self._leaders = leaders
+        self._refused = refused
 
     async def leaders(self) -> dict[str, str]:
         return dict(self._leaders)
+
+    async def reach_problem(
+        self, caller: str, target: str, *, wipes: bool = False
+    ) -> str | None:
+        return "refused" if (caller, target) in self._refused else None
 
 
 class _Notes:
@@ -931,7 +964,7 @@ async def test_give_back_returns_only_what_the_caller_took(
     _with_tools(registry, "shell", "web_fetch")
     await store.ensure_session("cli:member", "cli")
     ToolSets(manager.files).set_off(
-        "cli:member", {"shell": "cli:self", "web_fetch": "cli:other"}
+        "cli:member", {"shell": "cli:self", "web_fetch": "owner"}
     )
     result = await registry.dispatch(
         call(
@@ -942,7 +975,122 @@ async def test_give_back_returns_only_what_the_caller_took(
         context=CTX,
     )
     assert "gave back shell" in result and "web_fetch" in result
-    assert ToolSets(manager.files).off("cli:member") == {"web_fetch": "cli:other"}
+    assert ToolSets(manager.files).off("cli:member") == {"web_fetch": "owner"}
+
+
+async def test_a_maker_whose_chat_joined_another_squad_cannot_take_its_tools(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    squads = _Leads(
+        {"cli:maker": "cli:l2"}, refused=frozenset({("cli:self", "cli:member")})
+    )
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await manager.set_made_by("cli:member", "cli:self")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert result.startswith("error:")
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_a_maker_whose_chat_joined_another_squad_cannot_give_back(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    squads = _Leads(
+        {"cli:self": "cli:l2"}, refused=frozenset({("cli:self", "cli:member")})
+    )
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await manager.set_made_by("cli:member", "cli:self")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:self"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
+    )
+    assert result.startswith("error:")
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:self"}
+
+
+async def test_a_new_leader_gives_back_what_the_old_leader_took(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:new"}))
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:old"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]),
+        context=ToolContext(thread_key="cli:new", channel="cli"),
+    )
+    assert "gave back shell" in result
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_the_old_leader_cannot_give_back_what_it_took(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:new"}))
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:old"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]),
+        context=ToolContext(thread_key="cli:old", channel="cli"),
+    )
+    assert result.startswith("error:")
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:old"}
+
+
+async def test_a_maker_cannot_give_back_a_tool_the_current_leader_holds(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    squads = _Leads({"cli:member": "cli:lead"})
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await manager.set_made_by("cli:member", "cli:self")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:lead"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
+    )
+    assert result.startswith("error:")
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:lead"}
+
+
+async def test_a_new_leader_gives_back_a_tool_held_by_a_maker_that_joined_a_squad(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    squads = _Leads(
+        {"cli:member": "cli:new", "cli:maker": "cli:other"},
+        refused=frozenset({("cli:maker", "cli:member")}),
+    )
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:maker"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]),
+        context=ToolContext(thread_key="cli:new", channel="cli"),
+    )
+    assert "gave back shell" in result
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_a_new_leader_gives_back_a_tool_held_by_a_deleted_session(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:new"}))
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:gone"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]),
+        context=ToolContext(thread_key="cli:new", channel="cli"),
+    )
+    assert "gave back shell" in result
+    assert ToolSets(manager.files).off("cli:member") == {}
 
 
 async def test_a_session_cannot_change_its_own_tools(

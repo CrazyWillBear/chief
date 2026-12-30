@@ -389,12 +389,13 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
                 choice = modes.pin(maker_thread)
             else:
                 choice = modes.on(maker_thread, seat)
-        if choice is None:
-            return
+        # Off first, so a crash between the two writes leaves the chat off. A chat
+        # that cannot be written is pended off, or on if its maker is pinned on.
         try:
+            modes.set_chat(new_thread, False)
             modes.set_chat(new_thread, choice)
         except OSError:
-            modes.pend(new_thread, choice)
+            modes.pend(new_thread, bool(choice))
 
     @hooks.pre_tool
     async def judge(

@@ -366,9 +366,19 @@ approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its pare
 
 `session action=tools` narrows what a session is offered, in its `Settings.yaml`
 `tools` block (`agent/tool_sets.py`; keys in [CONFIG.md](./CONFIG.md)). `take` gives a
-free tool to the caller and `give_back` returns one the caller holds. Only the
-session's squad leader or the session that made it may change it, and a guarded chat
-refuses it, and a caller named `owner` is refused. A tool the owner switched off is held by `owner`, so no session can give it back. The target is told once, in one note. `OfferScope` (`tools/registry.py`)
+free tool to the caller and `give_back` returns one the caller holds. A squad member's
+tools are changed only by its squad's leader; any other chat's only by the session that
+made it, and only while that maker is not a squad member. A guarded chat refuses it, and
+a caller named `owner` is refused. A tool the owner switched off is held by `owner`, so
+no session can give it back. A tool whose holder is deleted, or can no longer change the
+chat, can be given back by a session that can. The target is told once, in one note.
+A session made by `session create` or by a squad copies its maker's `ask` rules and
+`tools` block (`limits_of`, `set_limits`): a maker whose file cannot be read makes no
+session, and a copy that cannot be saved is an error, though the session is kept without
+those limits. A `session` delete of a chat that has `ask` rules, owner-held tools or auto
+mode off, which its maker's own chats would not copy, is carded (`agent/wipe_card.py`);
+a clear is not.
+`OfferScope` (`tools/registry.py`)
 asks `ToolSets.admits` at each call, so a change applies to the next model call.
 
 A server opted in with `session_context: true` registers its tools `wants_context`:
@@ -820,7 +830,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
   once. Old `sessions` entries are left as they were.
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
-  global switch.
+  global switch. The chat is written off first, so a crash between the two writes leaves
+  it off.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
   reads only `sessions`: it shows the old pin again for a chat that had one, even if the

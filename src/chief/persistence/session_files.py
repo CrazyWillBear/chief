@@ -341,6 +341,30 @@ class SessionFiles:
             block.pop("off", None)
         self._store(thread_key, "tools", block or None)
 
+    def limits_of(self, source: str) -> dict[str, object]:
+        """Return the ``ask`` rules and ``tools`` block of ``source``, as set.
+
+        Raises:
+            OSError: If ``source``'s file cannot be used.
+        """
+        loaded = self._loaded(source)
+        if loaded.unusable is not None:
+            raise OSError(f"{source}'s settings: {loaded.unusable}; not copied")
+        return {
+            key: loaded.settings[key]
+            for key in ("ask", "tools")
+            if loaded.settings.get(key) is not None
+        }
+
+    def set_limits(self, thread_key: str, limits: dict[str, object]) -> None:
+        """Write limits from :meth:`limits_of` into a thread's file.
+
+        Raises:
+            OSError: If the file cannot be saved.
+        """
+        for key, value in limits.items():
+            self._store(thread_key, key, value)
+
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
 

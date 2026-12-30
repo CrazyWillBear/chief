@@ -10,7 +10,7 @@ from chief.agent.mcp_hide import (
     parse_globs,
     unmatched_note,
 )
-from chief.agent.seeding import create_seeded
+from chief.agent.seeding import create_made
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
@@ -139,23 +139,24 @@ def register_session_tools(
             except ValueError as exc:
                 return f"error: invalid stream policy: {exc}"
         try:
-            created = await create_seeded(
+            created = await create_made(
                 manager,
                 model_aliases,
                 thread_key,
                 channel,
+                context.thread_key,
+                on_made,
                 model=model or None,
                 effort=effort,
                 stream_policy=stream_policy,
             )
         except UnknownModelError as exc:
             return f"error: {exc}"
+        except OSError as exc:
+            return f"error: '{thread_key}' not made: {exc}"
         if seeding and not created:  # the row appeared after the check
             return exists_error
         if created:
-            await manager.set_made_by(thread_key, context.thread_key)
-            if on_made is not None:
-                await on_made(thread_key, context.thread_key)
             return f"session '{thread_key}' registered"
         if stream_policy:
             return f"session '{thread_key}' already exists — stream policy updated"
@@ -236,6 +237,19 @@ def register_session_tools(
         shown = f"session '{target}' {label} MCP tools: {', '.join(current) or 'none'}"
         return shown + unmatched_note(current, names, kind)
 
+    async def _may_change(caller: str, target: str) -> bool:
+        """Say whether ``caller`` may take or give back ``target``'s tools.
+
+        A squad member's tools are its leader's to change; any other session's
+        are its maker's. Neither may do it from outside the target's squad.
+        """
+        if await manager.squads.reach_problem(caller, target, wipes=True):
+            return False
+        leaders = await manager.squads.leaders()
+        if target in leaders:
+            return leaders[target] == caller
+        return await manager.made_by(target) == caller
+
     async def _tools(
         context: ToolContext,
         thread_key: str | None,
@@ -250,14 +264,10 @@ def register_session_tools(
             return "error: a session can't change its own tools"
         if await manager.channel(thread_key) is None:
             return f"error: no session '{thread_key}'"
-        leaders = await manager.squads.leaders()
-        if context.thread_key not in (
-            leaders.get(thread_key),
-            await manager.made_by(thread_key),
-        ):
+        if not await _may_change(context.thread_key, thread_key):
             return (
                 "error: only the leader of this session's squad, or the session "
-                "that made it, can change its tools"
+                "that made it while it is in no squad, can change its tools"
             )
         if await manager.shielded(thread_key):
             return f"error: '{thread_key}' is guarded; only the owner can change it"
@@ -282,7 +292,15 @@ def register_session_tools(
                 refused.append(f"{name} is already taken by {holder}")
         for name in returning:
             holder = off.get(name)
-            if holder == context.thread_key:
+            # A holder that is gone, or can no longer change this, lost its hold.
+            if holder == context.thread_key or (
+                holder is not None
+                and holder != OWNER_HOLDER
+                and (
+                    await manager.channel(holder) is None
+                    or not await _may_change(holder, thread_key)
+                )
+            ):
                 del off[name]
                 given.append(name)
             elif holder is not None:

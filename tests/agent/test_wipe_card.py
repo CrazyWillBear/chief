@@ -11,6 +11,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.wipe_card import (
     EVERY_RUN_REASON,
     EVERY_RUN_RULE,
+    LIMITS_REASON,
     WIPE_RULE,
     session_wipe_rule,
 )
@@ -24,6 +25,7 @@ from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_text import pending_text
 from chief.persistence.db import make_session_factory
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext, ToolRegistry
@@ -87,6 +89,66 @@ async def test_the_owner_typing_in_a_session_makes_its_wipe_a_card(
     rule = session_wipe_rule(manager, no_fresh_schedules)
     wipe = session_call("delete", "web:mine")
     assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE)
+
+
+def write_settings(thread: str, text: str) -> None:
+    session_dir(thread).mkdir(parents=True, exist_ok=True)
+    (session_dir(thread) / SETTINGS_FILE).write_text(text)
+
+
+async def made_by_agent(
+    store: MessageStore, manager: SessionManager, thread: str
+) -> None:
+    await store.ensure_session(thread, "web")
+    await manager.set_made_by(thread, "web:agent")
+
+
+async def test_deleting_a_session_with_limits_the_agent_lacks_is_carded(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", "ask:\n  - web_fetch\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE, LIMITS_REASON
+    )
+    assert await rule(session_call("clear", "web:mine"), AGENT) is None
+
+
+async def test_limits_the_agent_has_too_get_no_card(store: MessageStore) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:agent", "ask:\n  - web_fetch\n")
+    write_settings("web:mine", "ask:\n  - web_fetch\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) is None
+
+
+async def test_owner_held_tools_and_auto_off_the_agent_lacks_are_carded(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:held")
+    write_settings("web:held", "tools:\n  off:\n    shell: owner\n")
+    await made_by_agent(store, manager, "web:quiet")
+    write_settings("web:quiet", "auto: false\n")
+    for thread in ("web:held", "web:quiet"):
+        wipe = session_call("delete", thread)
+        assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+async def test_a_session_whose_limits_cannot_be_read_is_carded(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", "ask: [\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE, LIMITS_REASON
+    )
 
 
 async def test_a_session_nobody_recorded_as_made_is_carded(

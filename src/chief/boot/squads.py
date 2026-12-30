@@ -17,7 +17,7 @@ from chief.card_surface import Elsewhere
 from chief.config import Config
 from chief.gate_surface import owner_notifier
 from chief.home import code_dir
-from chief.hooks.pretool import covered, keeps_cards
+from chief.hooks.pretool import SessionMadeHook, covered, keeps_cards
 from chief.owner import primary_target
 from chief.peers.envelope import CHIEF, PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
@@ -95,6 +95,7 @@ def build_squads(
     blocked: Sequence[Path],
     git: RepoGit,
     shells: ShellService,
+    on_made: SessionMadeHook,
 ) -> Squads:
     """Build the squad service, attach it to the manager, and give agents the tools.
 
@@ -121,6 +122,7 @@ def build_squads(
         blocked: ``shell.blocked_paths`` dirs, where no squad's repo may be.
         git: Runs the squads' git in the shell's sandbox.
         shells: The agents' shells.
+        on_made: Runs the session-made hooks for each session a squad creates.
 
     Returns:
         What the daemon runs and the rest of the boot uses.
@@ -222,6 +224,7 @@ def build_squads(
         resync,
         wake,
         worktrees,
+        on_made=on_made,
     )
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
