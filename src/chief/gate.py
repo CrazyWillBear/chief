@@ -114,6 +114,7 @@ class GatedTools:
         wipe_rule: WipeRule | None = None,
         lead_rule: LeadRule | None = None,
         here: SessionFiles | None = None,
+        others: bool = False,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -140,6 +141,8 @@ class GatedTools:
                 once and saves nothing; None names none.
             here: The session store whose ``allow`` and ``ask`` rules apply to
                 this chat; None means the chat has none.
+            others: Whether the chat reaches other people: a send there skips no
+                card on a broad rule, and "always" saves to this chat alone.
         """
         self._registry = registry
         self._policy = policy
@@ -152,7 +155,9 @@ class GatedTools:
         self._wipe_rule = wipe_rule
         self._lead_rule = lead_rule
         self._here = here
+        self._others = others
         self._cards = CardFlow(
+            here_only=others,
             policy=policy,
             context=context,
             ask=ask,
@@ -220,11 +225,15 @@ class GatedTools:
         # once they stay silent. Any other call is cleared before them.
         lead = await self._lead_rule(call, self._context) if self._lead_rule else None
         judged = lead is not None
-        if rules.allowed_outright(call) or (
-            lead is None and await self._is_outright(call)
+        # With other people, only an "always" naming its recipients skips a send's
+        # card.
+        broad = not (self._others and call.name == "send_msg")
+        if broad and (
+            rules.allowed_outright(call)
+            or (lead is None and await self._is_outright(call))
         ):
             return await self._clear(call, "core:allow")
-        if decision is Decision.APPROVED:
+        if broad and decision is Decision.APPROVED:
             return await self._clear(call, "list:approved")
         if call.name in self._read_only():
             return await self._clear(call, "read_only")
@@ -236,7 +245,7 @@ class GatedTools:
             return await self._clear(call, f"here:{rule}")
         hooked = await self._ask_hooks(call)
         if hooked is None:
-            if judged and await self._is_outright(call):
+            if judged and broad and await self._is_outright(call):
                 return await self._clear(call, "core:allow")
             if self._here_allows(rule):
                 return await self._clear(call, f"here:{rule}")

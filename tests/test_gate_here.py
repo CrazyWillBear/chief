@@ -519,3 +519,54 @@ async def test_an_allow_shell_rule_does_not_clear_a_command_that_wraps_the_progr
         ToolCall(id="1", name="shell", arguments={"command": "git -C . push"})
     )
     assert len(net.questions) == 1
+
+
+async def _always_outright(call: ToolCall, context: ToolContext) -> bool:
+    return True
+
+
+async def test_a_card_in_a_chat_with_others_offers_only_always_here(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path)
+    saved: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.EVERYWHERE,  # typed anyway: saves to this chat only
+        approved=set(),
+        here=here,
+        on_always=saved.append,
+        others=True,
+        settled=[],
+    )
+    await gated.dispatch(_gray())
+    assert "everywhere" not in questions[0]
+    assert saved == []
+    assert here.rules(CONTEXT.thread_key, "allow") == ("gray",)
+
+
+@pytest.mark.parametrize("approved", [{"send_msg"}, {"*"}], ids=["bare", "all"])
+async def test_a_broad_send_rule_does_not_skip_the_first_card_with_others(
+    tmp_path: Path, approved: set[str]
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        approved=approved,
+        outright=_always_outright,
+        others=True,
+        settled=[],
+    )
+    await gated.dispatch(_send(to="web:a"))
+    assert len(questions) == 1
+
+
+async def test_an_always_for_those_recipients_clears_a_send_with_others(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path, allow=('send_msg(to="web:a", cc=null, bcc=null)',))
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, approved=set(), here=here, others=True, settled=[]
+    )
+    await gated.dispatch(_send(to="web:a"))
+    assert questions == []

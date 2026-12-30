@@ -31,6 +31,7 @@ class CallQuestion(str):
         args: Mapping[str, Any],
         note: str = "",
         always: bool = False,
+        here_only: bool = False,
     ) -> Self:
         """Attach the card's parts to its text.
 
@@ -41,6 +42,7 @@ class CallQuestion(str):
             args: What would run, by argument name.
             note: Anything else the owner should know.
             always: Whether "always" is on offer.
+            here_only: Whether it is offered for the asking chat alone.
 
         Returns:
             The question.
@@ -58,6 +60,8 @@ class CallQuestion(str):
             "note": note,
             "always": always,
         }
+        if here_only:
+            question.parts["here_only"] = True
         return question
 
 

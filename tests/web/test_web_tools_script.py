@@ -50,6 +50,11 @@ def test_always_answers_show_only_when_a_rule_can_be_saved() -> None:
         "Don\u2019t allow",
     ]
     assert call("cardAnswers(false).map((a) => a[0])") == ["yes", "no"]
+    assert call("cardAnswers(true, undefined, true).map((a) => a[0])") == [
+        "yes",
+        "always",
+        "no",
+    ]
 
 
 def test_a_member_tagged_card_says_its_always_saves_to_the_member() -> None:

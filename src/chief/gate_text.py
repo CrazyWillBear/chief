@@ -172,6 +172,11 @@ def _title(tool: str) -> str:
     return f"Allow \u201c{plain}\u201d?"
 
 
+def _covering(here_only: bool) -> str:
+    """Start the note saying what an "always" answer will cover."""
+    return "Always here will cover" if here_only else "Either always answer will cover"
+
+
 def card_question(
     call: ToolCall,
     card_id: int | None = None,
@@ -184,6 +189,7 @@ def card_question(
     reason: str = "",
     subagent: bool = False,
     to: str = "",
+    here_only: bool = False,
 ) -> CallQuestion:
     """Build the text of the gate's approval card.
 
@@ -201,6 +207,7 @@ def card_question(
         reason: Why a hook asked for the card, if it said.
         subagent: Whether a subagent of this chat made the call.
         to: The chat the call answers in, when the call names none (``reply``).
+        here_only: Whether "always" is offered for the asking chat alone.
 
     Returns:
         The question for the owner.
@@ -222,14 +229,15 @@ def card_question(
         if narrower and covers:
             here = ("always", f" (only in the chat that asked; only sends to {covers})")
             everywhere = ("always everywhere", f" (only sends to {covers})")
-            note = f"Either always answer will cover only sends to {covers}."
+            note = f"{_covering(here_only)} only sends to {covers}."
         elif narrower:
             here = ("always", f" (only in the chat that asked; saves {saves!r})")
             everywhere = ("always everywhere", f" (saves {saves!r})")
-            note = f"Either always answer will cover {saves!r}."
+            note = f"{_covering(here_only)} {saves!r}."
         else:
             here, everywhere, note = HERE, EVERYWHERE, ""
-        answers = numbered_answers(card_id, (YES, here, everywhere, NO))
+        offered = (here,) if here_only else (here, everywhere)
+        answers = numbered_answers(card_id, (YES, *offered, NO))
         answers = f"{answers} ({TAPBACK_NOTE})"
     text, note = _with_reason(
         f"approve tool call {call.name}({call.arguments}){recipient}{number}{where}? "
@@ -244,6 +252,7 @@ def card_question(
         args=call.arguments,
         note=note,
         always=not (once_only or no_scope),
+        here_only=here_only,
     )
 
 
@@ -255,6 +264,7 @@ def network_card_question(
     saves: tuple[str, ...] = (),
     reason: str = "",
     subagent: bool = False,
+    here_only: bool = False,
 ) -> str:
     """Build the text of the card asking to give a shell command the network.
 
@@ -265,6 +275,7 @@ def network_card_question(
         saves: The rules "always" records; none leaves it off the answers.
         reason: Why a hook asked for the card, if it said.
         subagent: Whether a subagent of this chat made the call.
+        here_only: Whether "always" is offered for the asking chat alone.
 
     Returns:
         The question for the owner.
@@ -276,7 +287,7 @@ def network_card_question(
     always = (
         [
             ("always", f" (only in the chat that asked; saves {rules})"),
-            EVERYWHERE,
+            *(() if here_only else (EVERYWHERE,)),
         ]
         if saves
         else []
@@ -288,7 +299,7 @@ def network_card_question(
         f"approve network access for shell command {command!r} in {cwd}"
         f"{number}{where}? "
         f"{answers}",
-        f"Either always answer will cover {rules}." if saves else "",
+        f"{_covering(here_only)} {rules}." if saves else "",
         reason,
     )
     return CallQuestion(
@@ -298,6 +309,7 @@ def network_card_question(
         args={"command": command, "folder": cwd},
         note=note,
         always=bool(saves),
+        here_only=here_only,
     )
 
 

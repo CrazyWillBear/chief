@@ -101,6 +101,8 @@ class CardFlow:
         scope_value: Reads a hook-scoped call's current value.
         here: The session store "always" saves this chat's rule to; None if the
             chat has none, so such a rule cannot be saved.
+        here_only: Whether the chat reaches other people, so "always" only ever
+            saves to this chat.
     """
 
     policy: GatePolicy
@@ -114,6 +116,7 @@ class CardFlow:
     run_networked: Callable[[ToolCall, str], Awaitable[str]]
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
     here: SessionFiles | None = None
+    here_only: bool = False
 
     async def raise_card(self, carded: Carded) -> str:
         """Card a call: park it, or block for the answer and finish it.
@@ -174,6 +177,7 @@ class CardFlow:
                 saves=saves,
                 reason=carded.reason,
                 subagent=subagent,
+                here_only=self.here_only,
             )
         if carded.rule is not None:
             return partial(
@@ -195,6 +199,7 @@ class CardFlow:
             reason=carded.reason,
             subagent=subagent,
             to=to,
+            here_only=self.here_only,
         )
 
     async def _moved(self, carded: Carded) -> Carded | None:
@@ -245,7 +250,7 @@ class CardFlow:
         """Save the rules an "always" answer names; False if one could not be saved."""
         try:
             for rule in self._rules_to_save(carded, answer):
-                if answer is Approval.HERE:
+                if answer is Approval.HERE or self.here_only:
                     self._save_here(rule)
                 else:
                     self.on_always(rule)

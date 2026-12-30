@@ -163,6 +163,7 @@ def make_gated(
     here: SessionFiles | None = None,
     context: ToolContext = CONTEXT,
     always_scope: dict[str, AlwaysScope] | None = None,
+    others: bool = False,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -231,6 +232,7 @@ def make_gated(
         lead_rule=lead_rule,
         outright=outright,
         here=here,
+        others=others,
     )
     return gated, questions
 

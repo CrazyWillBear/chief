@@ -211,6 +211,7 @@ async def _build_agent_core(
             park=park if channel in (WEB_CHANNEL, IMESSAGE_CHANNEL) else None,
             on_always=gate.allow_always,
             here=files,
+            others=other_people,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
             post_tool=post_tool,
