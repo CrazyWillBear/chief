@@ -12,6 +12,7 @@ from typing import Any
 from chief.agent.inbox import one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
 from chief.hooks.context import SquadSeat
+from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
@@ -25,7 +26,6 @@ from chief.squads.seats import new_key_problem
 from chief.squads.task_notes import prompt_notes
 from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
-    CHIEF,
     finished_only,
     inside_only,
     leader_only,

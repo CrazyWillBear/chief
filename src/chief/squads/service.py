@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
-from chief.peers.envelope import PeerMessage, new_id
+from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
@@ -26,7 +26,6 @@ from chief.squads.roster import (
 from chief.squads.seats import Seat, Seats
 from chief.squads.task_text import open_section
 from chief.squads.text import (
-    CHIEF,
     SquadError,
     cut_text,
     leader_choices,
