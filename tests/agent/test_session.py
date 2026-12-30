@@ -1873,3 +1873,54 @@ async def test_a_failed_tool_result_write_keeps_memory_and_store_in_step(
     assert len(_answers(stored, "c1")) == 1
     assert stored == session._messages
     assert runs == ["run"]
+
+
+async def _cut_off_in_a_tool(store: MessageStore, provider: FakeProvider) -> Session:
+    """Run a turn whose tool call is cancelled mid-run, then return its session."""
+    started = asyncio.Event()
+    registry = _blocking_work_registry([], started)
+    session = await make_manager(provider, store, registry=registry).get_or_create(
+        "cli:t", "cli"
+    )
+    turn = asyncio.create_task(session.run_turn("one", noop_delta, sender="owner"))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    return session
+
+
+def _answer_follows_call(sent: list[dict[str, Any]], call_id: str) -> bool:
+    """Whether the message right after the call with ``call_id`` answers it."""
+    at = next(
+        i
+        for i, m in enumerate(sent)
+        if any(c["id"] == call_id for c in m.get("tool_calls") or ())
+    )
+    after = sent[at + 1]
+    return after["role"] == "tool" and after["tool_call_id"] == call_id
+
+
+async def test_a_message_saved_after_a_cut_off_call_comes_after_its_answer(
+    store: MessageStore,
+) -> None:
+    """The provider refuses a call whose answer is not right after it, so a
+    new user turn must not be saved ahead of the answer to a cut-off call."""
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("fine")])
+    session = await _cut_off_in_a_tool(store, provider)
+
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    assert _answer_follows_call(provider.calls[-1], "c1")
+
+
+async def test_an_outcome_after_a_cut_off_call_comes_after_its_answer(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([tool_turn("work", {}, call_id="c1"), text_turn("noted")])
+    session = await _cut_off_in_a_tool(store, provider)
+
+    session.queue_outcome(_pair())
+    await session.run_outcome_turn(noop_delta, "system")
+
+    assert _answer_follows_call(provider.calls[-1], "c1")

@@ -489,6 +489,8 @@ class Session:
             opening, self._outcomes = self._outcomes, []
             mail_opens = False
             if opening:
+                # Answer a cut-off call first, or the pair lands ahead of it.
+                await self._repair_unanswered()
                 await self._store.append(self.thread_key, opening)
                 self._messages.extend(opening)
             elif not (resume and self._owes_reply()):
