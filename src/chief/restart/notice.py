@@ -23,8 +23,10 @@ crash-restart can't resurrect a stale "restart success".
 import json
 import logging
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,47 @@ class RestartNotice:
         return f"✅ restart success — back up{detail}"
 
 
+def write_stamped(path: Path, fields: dict[str, Any]) -> None:
+    """Write a notice for the next boot, stamped now.
+
+    Args:
+        path: The notice's file; its folder is created if missing.
+        fields: What it says.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**fields, "written_at": time.time()}))
+
+
+def take_stamped[T](path: Path, parse: Callable[[dict[str, Any]], T]) -> T | None:
+    """Read and consume a notice :func:`write_stamped` left.
+
+    Args:
+        path: The notice's file.
+        parse: Turns its fields into the notice; may raise on bad ones.
+
+    Returns:
+        The notice, or ``None`` when there is none, or it expired or is
+        unreadable. The file is always removed.
+    """
+    if not path.exists():
+        return None
+    # Always removed below: a notice this boot won't report is one no later
+    # boot should report either.
+    notice = None
+    try:
+        data = json.loads(path.read_text())
+        age = time.time() - float(data.get("written_at", 0.0))
+        if age > NOTICE_TTL_SECONDS:
+            logger.warning("dropping %s written %.0fs ago", path.name, age)
+        else:
+            notice = parse(data)
+    except Exception:
+        # A corrupt notice is dropped, not raised: it must never block a boot.
+        logger.exception("unreadable notice at %s", path)
+    path.unlink()
+    return notice
+
+
 def write_restart_notice(instance_dir: Path, notice: RestartNotice) -> None:
     """Record the requesting thread, stamped now.
 
@@ -69,18 +112,7 @@ def write_restart_notice(instance_dir: Path, notice: RestartNotice) -> None:
         instance_dir: The instance directory.
         notice: The notice to write.
     """
-    path = instance_dir / NOTICE_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "channel": notice.channel,
-                "thread_key": notice.thread_key,
-                "reason": notice.reason,
-                "written_at": time.time(),
-            }
-        )
-    )
+    write_stamped(instance_dir / NOTICE_PATH, asdict(notice))
 
 
 def take_restart_notice(instance_dir: Path) -> RestartNotice | None:
@@ -93,25 +125,11 @@ def take_restart_notice(instance_dir: Path) -> RestartNotice | None:
         The notice, or ``None`` when no restart is owed a report or it expired
         or is unreadable. The file is always removed.
     """
-    path = instance_dir / NOTICE_PATH
-    if not path.exists():
-        return None
-    # Always removed below: a notice this boot won't report is one no later
-    # boot should report either.
-    notice = None
-    try:
-        data = json.loads(path.read_text())
-        age = time.time() - float(data.get("written_at", 0.0))
-        if age > NOTICE_TTL_SECONDS:
-            logger.warning("dropping restart notice written %.0fs ago", age)
-        else:
-            notice = RestartNotice(
-                channel=str(data["channel"]),
-                thread_key=str(data["thread_key"]),
-                reason=str(data.get("reason", "")),
-            )
-    except Exception:
-        # A corrupt notice is dropped, not raised: it must never block a boot.
-        logger.exception("unreadable restart notice at %s", path)
-    path.unlink()
-    return notice
+    return take_stamped(
+        instance_dir / NOTICE_PATH,
+        lambda data: RestartNotice(
+            channel=str(data["channel"]),
+            thread_key=str(data["thread_key"]),
+            reason=str(data.get("reason", "")),
+        ),
+    )

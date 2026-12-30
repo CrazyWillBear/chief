@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from chief.agent.text_owner import Unconfirmed
-from chief.config_history import write_private
+from chief.private_file import write_private
 
 logger = logging.getLogger(__name__)
 

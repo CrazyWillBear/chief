@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from chief.config_history import KEEP, snapshot, snapshots, write_private
+from chief.config_history import KEEP, snapshot, snapshots
+from chief.private_file import write_private
 
 MOMENT = datetime(2026, 8, 18, 14, 22, 1, tzinfo=UTC)
 

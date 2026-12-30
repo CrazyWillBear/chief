@@ -39,7 +39,7 @@ from typing import Final, Literal, NamedTuple, TypeGuard
 
 import yaml
 
-from chief.config_history import write_private
+from chief.private_file import write_private
 from chief.tools.nofollow import is_link_refusal, read_no_link
 
 logger = logging.getLogger(__name__)

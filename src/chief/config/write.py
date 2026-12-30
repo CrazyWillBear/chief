@@ -24,7 +24,7 @@ from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
 from chief.config.load import load_config, load_raw
 from chief.config.schema import OFF, ConfigError
-from chief.config_history import write_private
+from chief.private_file import write_private
 
 logger = logging.getLogger(__name__)
 

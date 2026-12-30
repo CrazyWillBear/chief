@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
-from chief.config_history import write_private
+from chief.private_file import write_private
 
 COOKIE_NAME = "chief_session"
 SECRET_PATH = Path("secrets/web_session_secret")

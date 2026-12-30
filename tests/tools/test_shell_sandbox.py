@@ -19,7 +19,6 @@ from chief.approvals import Approval
 from chief.audit import AuditLog
 from chief.boot.walls import prepare_hidden, prepare_read_only
 from chief.config import Config
-from chief.config_history import write_private
 from chief.gate import GatedTools
 from chief.gate_policy import GatePolicy
 from chief.gate_text import hook_denied
@@ -29,6 +28,7 @@ from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.install import update_guard
 from chief.instance_lock import acquire_instance_lock
 from chief.persistence.state_dir import enter_state_dir, state_dir
+from chief.private_file import write_private
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.tools import ToolContext, ToolRegistry
