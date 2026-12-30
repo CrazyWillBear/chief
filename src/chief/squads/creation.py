@@ -46,7 +46,7 @@ class SquadCreation(SquadProxies):
 
         Raises:
             SquadError: If a name, the leader or the member is refused; nothing
-                is written then.
+                is written then, but a leader this call made stays and is named.
         """
         async with self._held:
             squads = await self._store.all()
@@ -64,7 +64,15 @@ class SquadCreation(SquadProxies):
             )
             await self._seats.fill(seat, model, effort, origin)
             if joining is not None:
-                await self._seats.fill(joining, None, None, origin)
+                try:
+                    await self._seats.fill(joining, None, None, origin)
+                except SquadError as error:
+                    if not seat.created:
+                        raise
+                    raise SquadError(
+                        f"{error}; {short_name(seat.thread_key)} was made and stays, "
+                        "and no squad was created"
+                    ) from error
             if proxy is not None:
                 through = Seat(*proxy, created=False)
                 proxies = await self._store.proxies()

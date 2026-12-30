@@ -4,10 +4,12 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.agent import seeding
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import ToolSets
@@ -19,6 +21,7 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.squads import seats
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
@@ -272,6 +275,23 @@ async def test_a_squad_an_agent_creates_is_not_made_when_limits_cannot_be_copied
     with pytest.raises(SquadError, match="not made"):
         await squads.create("site", "newlead", origin="web:chat")
     assert await manager.channel("web:newlead") is None
+    assert "site" not in await state(squads)
+
+
+async def test_a_squad_whose_member_is_not_made_names_the_leader_it_kept(
+    squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make = seeding.create_made
+
+    async def fail_for_member(*args: Any, **kwargs: Any) -> bool:
+        if args[2] == "web:newa":  # create_made(manager, aliases, thread_key, ...)
+            raise OSError("disk full")
+        return await make(*args, **kwargs)
+
+    monkeypatch.setattr(seats, "create_made", fail_for_member)
+    with pytest.raises(SquadError, match="newa not made.*newlead was made and stays"):
+        await squads.create("site", "newlead", member="newa")
+    assert await manager.channel("web:newlead") is not None
     assert "site" not in await state(squads)
 
 
