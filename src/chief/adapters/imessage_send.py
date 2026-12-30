@@ -33,6 +33,20 @@ SEND_TEXT_SCRIPT = (
 )
 
 
+async def _run(program: str, *argv: str) -> str:
+    """Run a program with arguments that are never spliced into a shell."""
+    proc = await asyncio.create_subprocess_exec(
+        exe(program),
+        *argv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"{program} failed: {stderr.decode().strip()}")
+    return stdout.decode().strip()
+
+
 async def run_imsg_subprocess(*argv: str) -> str:
     """Run ``imsg`` with the given arguments; they are never spliced into a shell.
 
@@ -45,16 +59,7 @@ async def run_imsg_subprocess(*argv: str) -> str:
     Raises:
         RuntimeError: If ``imsg`` exits non-zero.
     """
-    proc = await asyncio.create_subprocess_exec(
-        exe("imsg"),
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(f"imsg failed: {stderr.decode().strip()}")
-    return stdout.decode().strip()
+    return await _run("imsg", *argv)
 
 
 async def run_jxa_subprocess(script: str, argv: tuple[str, ...]) -> str:
@@ -70,17 +75,4 @@ async def run_jxa_subprocess(script: str, argv: tuple[str, ...]) -> str:
     Raises:
         RuntimeError: If ``osascript`` exits non-zero.
     """
-    proc = await asyncio.create_subprocess_exec(
-        exe("osascript"),
-        "-l",
-        "JavaScript",
-        "-e",
-        script,
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(f"osascript failed: {stderr.decode().strip()}")
-    return stdout.decode().strip()
+    return await _run("osascript", "-l", "JavaScript", "-e", script, *argv)
