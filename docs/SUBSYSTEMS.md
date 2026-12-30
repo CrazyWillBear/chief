@@ -178,18 +178,22 @@ the `session` tool, `/session delete`, `/prune`, and the web console, and it ref
 A chat's read mark lives on the server: `sessions.read_to` is how far the owner has read
 it, and it only moves forward (`MessageStore.set_read_to`). Messages after it are unseen.
 `GET /sessions` sets `unread` on a row only when `has_news` (`web/view.py`) finds a chief
-reply or a mail row among them. The owner's own text, tool calls, squad group context,
-a failed text and the `(no reply)` placeholder of a turn that answered nothing are not
-news. A new chat starts at the epoch, so its first message counts; a chat that predates
-the mark is marked read at boot (`start_read_marks`).
+text the owner was sent among them: a reply, a notice chief wrote, or a `text_owner` text
+that reached the phone. The owner's own text, mail from other sessions, tool calls, squad
+group context, a failed text, text that went nowhere (`unsent`) and the `(no reply)`
+placeholder of a turn that answered nothing are not news. A new chat starts at the epoch,
+so its first message counts; a chat that predates the mark is marked read at boot
+(`start_read_marks`).
 
 The owner reads a chat when it is open in a visible tab with no squad page over it:
 on opening it, when news arrives in it, and when its tab comes back into view with news
 waiting. Each read posts `POST /read` at server time, so the mark is the same whichever
-tab sent it. A mark that moves sends a `read` frame, and every open tab clears the dot
-at once without a refetch. On the phone, iMessage's `date_read` stamp on chief's texts
-moves the mark too (see [LIFECYCLE](LIFECYCLE.md), the iMessage steps). The page never
-guesses the dot from a `tick`: it refetches `GET /sessions` and uses its `unread`.
+tab sent it. A mark that moves sends a `read` frame, and every open tab refetches
+`GET /sessions` and takes its `unread`. On the phone, iMessage moves the mark two ways
+(see [LIFECYCLE](LIFECYCLE.md), the iMessage steps): the `date_read` stamp on chief's
+texts, and the owner's own text to chief, which counts as read up to when it was sent.
+The page never guesses the dot from a `tick` or a `read` frame: it refetches
+`GET /sessions` and uses its `unread`.
 
 ### Guarded sessions
 
