@@ -242,7 +242,7 @@ class SessionFiles:
         try:
             self._store(thread_key, "auto", value)
         except OSError as error:
-            self._add_problem(
+            self.add_problem(
                 thread_key, f"auto mode could not be saved for this chat: {error}"
             )
             raise
@@ -593,7 +593,7 @@ class SessionFiles:
             self._instr_told.discard(thread_key)
         elif thread_key not in self._instr_told:
             self._instr_told.add(thread_key)
-            self._add_problem(thread_key, problem)
+            self.add_problem(thread_key, problem)
         return text
 
     def _read_instructions(self, thread_key: str) -> tuple[str, str | None]:
@@ -632,8 +632,13 @@ class SessionFiles:
         self._problems.pop(thread_key, None)
         self._instr_told.discard(thread_key)
 
-    def _add_problem(self, thread_key: str, text: str) -> None:
-        """Queue an owner notice, after any not yet taken, so none is lost."""
+    def add_problem(self, thread_key: str, text: str) -> None:
+        """Queue an owner notice, after any not yet taken, so none is lost.
+
+        Args:
+            thread_key: The thread whose settings have the problem.
+            text: What to tell the owner.
+        """
         logger.warning(text)
         pending = self._problems.get(thread_key)
         self._problems[thread_key] = f"{pending}\n{text}" if pending else text
@@ -711,12 +716,12 @@ class SessionFiles:
                     f"{reason} — {_EFFECT.get(key, 'ignored, defaults apply')}"
                 )
         if reasons:
-            self._add_problem(thread_key, f"{path}: {'; '.join(reasons)}")
+            self.add_problem(thread_key, f"{path}: {'; '.join(reasons)}")
         return _Loaded(loaded)
 
     def _unusable(self, thread_key: str, where: Path, reason: str) -> _Loaded:
         """Say a settings file cannot be used; its calls ask until it is fixed."""
-        self._add_problem(thread_key, f"{where}: {reason} — {_UNUSABLE_EFFECT}")
+        self.add_problem(thread_key, f"{where}: {reason} — {_UNUSABLE_EFFECT}")
         return _Loaded({}, reason)
 
 

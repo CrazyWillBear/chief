@@ -202,7 +202,7 @@ async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
         # The `on` names say nothing of what the lists offer.
         ("tools: {set: research}\n", "tools: {set: wide}\n", True),
         ("tools: {set: wide}\n", "tools: {set: research}\n", False),
-        ("tools: {set: [wide, research]}\n", "tools: {set: wide}\n", True),
+        ("tools: {set: [wide, research]}\n", "tools: {set: wide}\n", False),
         ("tools: {set: nosuch}\n", "tools: {set: research}\n", True),
         # No server registers mcp_mail_* now; one may later.
         ("tools: {set: no-mail}\n", "tools: {set: all}\n", True),
@@ -230,7 +230,7 @@ async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
         "on-without-set",
         "agent-wider-list",
         "agent-narrower-list",
-        "chat-in-both-lists",
+        "chat-lists-add-up",
         "chat-unknown-list",
         "server-down",
         "server-down-on",

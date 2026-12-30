@@ -45,6 +45,8 @@ LISTS = {
     "research": ToolProfile(allow=("web_fetch",)),
     "all-but-shell": ToolProfile(allow=("*",), deny=("shell",)),
     "bare": ToolProfile(deny=("web_fetch",)),
+    "files": ToolProfile(allow=("read_file",)),
+    "terminal": ToolProfile(allow=("shell",)),
 }
 
 
@@ -83,11 +85,45 @@ def test_a_named_list_with_deny_subtracts_from_allow(tmp_path: Path) -> None:
     assert "write_file" in _offered(sets, other_people=False)
 
 
-def test_several_named_lists_offer_only_what_every_one_admits(tmp_path: Path) -> None:
-    sets = _sets(tmp_path, "tools: {set: [research, all-but-shell]}\n")
-    assert _offered(sets, other_people=False) == REPORTING_TOOLS | {"web_fetch"}
-    sets = _sets(tmp_path, "tools: {set: [research, bare]}\n")
-    assert _offered(sets, other_people=False) == REPORTING_TOOLS
+def test_several_named_lists_add_up(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: [research, files]}\n")
+    offered = _offered(sets, other_people=False)
+    assert offered == REPORTING_TOOLS | {"web_fetch", "read_file"}
+
+
+def test_a_deny_counts_only_inside_its_own_list(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: [all-but-shell, terminal]}\n")
+    assert sets.admits("cli:t", "shell", other_people=False)
+
+
+def test_off_wins_over_every_list(tmp_path: Path) -> None:
+    sets = _sets(
+        tmp_path, "tools: {set: [all-but-shell, terminal], off: {shell: owner}}\n"
+    )
+    assert not sets.admits("cli:t", "shell", other_people=False)
+
+
+@pytest.mark.parametrize("bad", ["nosuch", "bare"])
+def test_a_list_that_cannot_be_used_is_skipped_and_the_rest_count(
+    tmp_path: Path, bad: str
+) -> None:
+    sets = _sets(tmp_path, f"tools: {{set: [{bad}, research], on: [write_file]}}\n")
+    offered = _offered(sets, other_people=False)
+    assert offered == REPORTING_TOOLS | {"web_fetch", "write_file"}
+    assert sets.skipped("cli:t", other_people=False) == [bad]
+
+
+def test_the_owner_is_told_once_of_a_list_that_is_skipped(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["nosuch", "research"])
+    sets = ToolSets(files, LISTS)
+    _offered(sets, other_people=False)
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert problem.count("'nosuch'") == 1
+    assert "research" not in problem
+    _offered(sets, other_people=False)
+    assert files.take_problem("cli:t") is None
 
 
 def test_an_on_name_is_an_extra_on_top_of_the_list(tmp_path: Path) -> None:
@@ -109,7 +145,7 @@ def test_an_off_name_is_refused_even_when_the_list_or_on_offers_it(
 def test_an_unknown_list_offers_only_the_reporting_tools(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {set: nosuch, on: [web_fetch]}\n")
     assert _offered(sets, other_people=False) == REPORTING_TOOLS
-    assert sets.list_problem("cli:t", other_people=False) == "nosuch"
+    assert sets.skipped("cli:t", other_people=False) == ["nosuch"]
 
 
 def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:
@@ -178,6 +214,14 @@ def test_every_tool_but_reply_and_send_msg_warns(tmp_path: Path, tool: str) -> N
     assert sets.steerable(["one"]) == [STEERS_OTHER]
 
 
+def test_the_warning_covers_what_all_the_lists_give_together(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    assert sets.steerable(["files", "terminal", "nosuch"]) == [
+        "reading files in its own folder",
+        "terminal commands, which reach past this chat",
+    ]
+
+
 def test_reply_and_send_msg_never_warn(tmp_path: Path) -> None:
     assert steer_words("reply") is None
     assert steer_words("send_msg") is None
@@ -193,7 +237,7 @@ def test_a_pattern_warns_for_tools_not_registered_yet(tmp_path: Path) -> None:
     sets = ToolSets(SessionFiles(tmp_path), lists)
     assert sets.steerable(["servers"]) == [STEERS_OTHER]
     assert sets.steerable(["denied"]) == []
-    assert sets.steerable(["servers", "texting"]) == []
+    assert sets.steerable(["denied", "servers"]) == [STEERS_OTHER]
 
 
 def test_a_chat_with_other_people_takes_its_list_by_name(tmp_path: Path) -> None:
@@ -223,7 +267,13 @@ def test_a_locked_chat_with_other_people_keeps_send_msg(tmp_path: Path) -> None:
 
 def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
-    assert sets.list_names() == ["all-but-shell", "research", "texting"]
+    assert sets.list_names() == [
+        "all-but-shell",
+        "files",
+        "research",
+        "terminal",
+        "texting",
+    ]
 
 
 def test_a_chat_with_other_people_defaults_to_the_texting_list(tmp_path: Path) -> None:

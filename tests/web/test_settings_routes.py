@@ -301,6 +301,19 @@ async def test_a_tool_list_the_config_does_not_define_is_named_in_a_notice(
     assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
 
 
+async def test_a_list_that_is_skipped_is_named_while_the_others_count(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    panel[4].files.set_tools_list("web:a", ["nosuch", "texting"])
+
+    notices = (await _panel(panel))["notices"]
+
+    assert len(notices) == 1
+    assert "'nosuch' is not defined" in notices[0]
+    assert "it is skipped" in notices[0]
+
+
 @pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
 async def test_a_bad_list_in_a_chat_with_other_people_still_offers_send_msg(
     engine: AsyncEngine, tmp_path: Path, tools: str

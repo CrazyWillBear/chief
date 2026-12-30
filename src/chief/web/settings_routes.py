@@ -82,14 +82,16 @@ def build_settings_routes(
             )
         return messages
 
-    def list_notice(thread: str, other_people: bool) -> list[str]:
-        """Say why a tool list the chat names can't be used, if one can't."""
-        name = tool_sets.list_problem(thread, other_people=other_people)
-        if name is None:
-            return []
+    def list_notices(thread: str, other_people: bool) -> list[str]:
+        """Say which tool lists the chat names can't be used, one line each."""
+        skipped = tool_sets.skipped(thread, other_people=other_people)
+        chosen = tool_sets.chosen(thread, other_people=other_people)
+        effect = (
+            f"{_kept(other_people)} offered" if skipped == chosen else "it is skipped"
+        )
         return [
-            f"Tool list '{name}' is not defined, or has no allow, "
-            f"so {_kept(other_people)} offered."
+            f"Tool list '{name}' is not defined, or has no allow, so {effect}."
+            for name in skipped
         ]
 
     def listed(thread: str) -> list[str]:
@@ -164,7 +166,7 @@ def build_settings_routes(
         return JSONResponse(
             {
                 "notices": notices(thread, other_people)
-                + list_notice(thread, other_people),
+                + list_notices(thread, other_people),
                 "lists": list_options(thread, other_people),
                 "tools": rows(thread, other_people),
                 "always_here": list(files.rules(thread, "allow")),

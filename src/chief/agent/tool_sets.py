@@ -1,10 +1,12 @@
 """Which tools a session is offered, from its Settings.yaml ``tools`` block.
 
 A chat with no ``tools`` block is offered every tool. ``set`` names a tool list,
-or several (``tool_profiles``, or the built-in ``texting``): a tool is offered
-only if every named list admits it. ``on`` adds extra names on top of the list,
-and ``off`` takes names away, each marked with the session that took it. An
-unknown list, or one with no ``allow``, offers only the reporting tools. A chat
+or several (``tool_profiles``, or the built-in ``texting``), which add up: a tool is
+offered if any of them admits it, and a list's ``deny`` counts only inside that list.
+``on`` adds extra names on top of the lists, and ``off`` takes names away whatever the
+lists say, each marked with the session that took it. A list that is unknown, or has
+no ``allow``, is skipped and the owner told once; with none left, only the reporting
+tools are offered. A chat
 with other people (anyone but the owner) takes ``texting`` when it names no list, and
 always keeps ``send_msg`` in place of the reporting tools. Only the owner picks a
 chat's list, so a list may offer it anything; ``steer_words`` says what the panel
@@ -88,6 +90,8 @@ class ToolSets:
         """
         self._files = files
         self._lists = {**BUILT_IN_LISTS, **(profiles or {})}
+        # The (session, list) pairs the owner has been told are skipped.
+        self._told: set[tuple[str, str]] = set()
 
     def admits(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Tell whether a session is offered a tool now.
@@ -110,10 +114,22 @@ class ToolSets:
         names = self.chosen(thread_key, other_people=other_people)
         if names is None:
             return True
-        profiles = self._profiles(names)
-        if profiles is None:
-            return False
-        return name in self._on(thread_key) or _admitted(name, profiles)
+        self._tell_skipped(thread_key, other_people=other_people)
+        profiles = self._usable(names)
+        return bool(profiles) and (
+            name in self._on(thread_key) or any(_admits(p, name) for p in profiles)
+        )
+
+    def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
+        """Tell the owner once of each list a session names that can't be used."""
+        for name in self.skipped(thread_key, other_people=other_people):
+            if (thread_key, name) not in self._told:
+                self._told.add((thread_key, name))
+                self._files.add_problem(
+                    thread_key,
+                    f"{self._files.settings_path(thread_key)}: tool list {name!r} "
+                    "is not defined, or has no allow — skipped",
+                )
 
     def _on(self, thread_key: str) -> list[str]:
         """The tool names a session's ``on`` adds to its lists."""
@@ -147,16 +163,15 @@ class ToolSets:
         )
 
     def steerable(self, names: list[str]) -> list[str]:
-        """Say in words what a choice of lists would let a chat's people steer."""
-        profiles = self._profiles(names)
-        if profiles is None:
-            return []
-        exact = next((p.allow for p in profiles if not _has_glob(p.allow)), None)
-        tools = _STEERS if exact is None else exact
-        words = [steer_words(tool) for tool in tools if _admitted(tool, profiles)]
-        if exact is None:
-            # A pattern also offers tools that are not registered yet.
-            words.append(STEERS_OTHER)
+        """Say in words what lists together would let a chat's people steer."""
+        words: list[str | None] = []
+        for profile in self._usable(names):
+            globbed = _has_glob(profile.allow)
+            tools = _STEERS if globbed else profile.allow
+            words += [steer_words(tool) for tool in tools if _admits(profile, tool)]
+            if globbed:
+                # A pattern also offers tools that are not registered yet.
+                words.append(STEERS_OTHER)
         return list(dict.fromkeys(filter(None, words)))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str] | None:
@@ -175,17 +190,15 @@ class ToolSets:
             [str(name) for name in value] if isinstance(value, list) else [str(value)]
         )
 
-    def list_problem(self, thread_key: str, *, other_people: bool) -> str | None:
-        """Return the first list a session names that is unknown or empty, if any.
+    def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
+        """Return the lists a session names that are unknown or have no allow.
 
         Args:
             thread_key: The session.
             other_people: As for ``chosen``.
         """
-        for name in self.chosen(thread_key, other_people=other_people) or ():
-            if self._profiles([name]) is None:
-                return name
-        return None
+        names = self.chosen(thread_key, other_people=other_people) or []
+        return [name for name in names if not self._usable([name])]
 
     def list_names(self) -> list[str]:
         """Return the names of the lists a chat can be given, sorted."""
@@ -227,11 +240,10 @@ class ToolSets:
         """
         self._files.set_tools_list(thread_key, names)
 
-    def _profiles(self, names: list[str]) -> list[ToolProfile] | None:
-        """Return the named lists, or None if one is unknown or has no allow."""
+    def _usable(self, names: list[str]) -> list[ToolProfile]:
+        """Return the named lists, less any that is unknown or has no allow."""
         found = [self._lists.get(name) for name in names]
-        usable = [p for p in found if p is not None and p.allow]
-        return usable if len(usable) == len(names) and usable else None
+        return [profile for profile in found if profile is not None and profile.allow]
 
 
 def _has_glob(patterns: tuple[str, ...]) -> bool:
@@ -239,6 +251,6 @@ def _has_glob(patterns: tuple[str, ...]) -> bool:
     return any(char in pattern for pattern in patterns for char in "*?[")
 
 
-def _admitted(name: str, profiles: list[ToolProfile]) -> bool:
-    """Whether every one of the lists offers ``name``."""
-    return all(matches(name, p.allow) and not matches(name, p.deny) for p in profiles)
+def _admits(profile: ToolProfile, name: str) -> bool:
+    """Whether a list offers ``name``."""
+    return matches(name, profile.allow) and not matches(name, profile.deny)
