@@ -91,6 +91,57 @@ _PUNCTUATION = frozenset("();<>|&")
 _REDIRECTS = frozenset((">&", "<&", "&>", "&>>", ">|"))
 # What a cut comment must not hold: it could end a quote or start a program.
 _HIDING = _SEPARATORS | frozenset("'\"")
+# Builtins that run no program and reach no network, unless a redirect opens one.
+_BUILTINS = frozenset(
+    ("cd", "pushd", "popd", "pwd", "echo", "printf", "true", "false", "test", "[", ":")
+)
+# Wrappers run whatever they are given, so a rule under their name clears it all.
+_WRAPPERS = frozenset(
+    (
+        "env", "nice", "nohup", "timeout", "command", "builtin", "exec", "xargs",
+        "sudo", "stdbuf", "ionice", "doas", "setsid", "caffeinate", "watch", "parallel",
+    )
+)  # fmt: skip
+# Programs whose option, put before the subcommand, hides which subcommand runs.
+_OPTION_FIRST = frozenset(("uv", "npm", "git"))
+_PYTHON = re.compile(r"python3?(\.\d+)?")
+# Interpreters other than python: only a script path is named, no option is skipped.
+_SCRIPTS = frozenset(("node", "ruby", "perl", "bash", "sh", "zsh"))
+# What the shell expands in a word a rule names, so the text is not what runs.
+_KEY_EXPANDS = re.compile(r"[${*?[~{`]")
+
+
+@dataclass(frozen=True)
+class _Runner:
+    """A runner's own options: flags it skips, and value-taking ones it keeps."""
+
+    skip: frozenset[str]
+    keep: frozenset[str] = frozenset()
+
+
+_UV = _Runner(
+    skip=frozenset(
+        (
+            "--frozen",
+            "--locked",
+            "--no-sync",
+            "--offline",
+            "--isolated",
+            "--no-progress",
+            "-q",
+            "-v",
+            "--no-dev",
+            "--all-extras",
+            "--all-groups",
+        )
+    ),  # fmt: skip
+    keep=frozenset(
+        ("--project", "--directory", "-p", "--python", "--extra", "--group")
+    ),
+)
+# Skipping an option would make the key narrower than the legacy one only by luck:
+# a legacy key reads the second word, so npx, uvx and the interpreters skip none.
+_NO_SKIP = _Runner(skip=frozenset())
 
 
 def command_parts(command: str) -> list[list[str]] | None:
@@ -152,6 +203,98 @@ def part_key(words: list[str]) -> str:
     if len(words) > 1 and _SUBCOMMAND.fullmatch(words[1]):
         return f"{program} {words[1]}"
     return program
+
+
+def is_quiet_builtin(words: list[str]) -> bool:
+    """Say whether a part needs no rule: a builtin, with no redirect to open a network.
+
+    Args:
+        words: One part's words, as :func:`command_parts` gives them.
+
+    Returns:
+        True for a builtin in ``_BUILTINS`` that no ``<`` or ``>`` touches.
+    """
+    return words[0] in _BUILTINS and not any("<" in w or ">" in w for w in words)
+
+
+def rule_key(words: list[str]) -> str | None:
+    """Name the rule a command part saves: what it runs, with its options left out.
+
+    A runner (``uv run``, ``npx``, ``python``…) is named by the program it runs,
+    and that program by its own rule. A runner's option is skipped when it is
+    listed as one that changes nothing, or kept with its value when it picks
+    the project. Any other option, a wrapper, or code given to a shell or an
+    interpreter gets no rule.
+
+    Args:
+        words: One part's words, as :func:`command_parts` gives them.
+
+    Returns:
+        The key, shell-quoted; None when no rule may name the part.
+    """
+    tokens = _key_tokens(words)
+    if tokens is None or any(_KEY_EXPANDS.search(t) for t in tokens):
+        return None
+    return shlex.join(tokens)
+
+
+def _key_tokens(words: list[str]) -> list[str] | None:
+    """The key's words for a part, or None (see :func:`rule_key`)."""
+    program, args = words[0], words[1:]
+    if program in _OPTION_FIRST and args[:1] and args[0].startswith("-"):
+        return None
+    if program == "uv" and args[:1] == ["run"]:
+        return _run(["uv", "run"], _UV, args[1:])
+    if program in ("uvx", "npx"):
+        return _run([program], _NO_SKIP, args)
+    if program == "npm" and args[:1] == ["exec"]:
+        return _run(["npm", "exec"], _NO_SKIP, args[1:])
+    if program == "npm" and args[:1] == ["run"]:
+        if len(args) > 1 and not args[1].startswith("-"):
+            return ["npm", "run", args[1]]
+        return None
+    if program in _WRAPPERS:
+        return None
+    if _PYTHON.fullmatch(program) or program in _SCRIPTS:
+        return _script(program, args)
+    # Any other program: its name, and a second word that reads as a subcommand.
+    return (
+        [program, *args[:1]] if args and _SUBCOMMAND.fullmatch(args[0]) else [program]
+    )
+
+
+def _run(prefix: list[str], runner: _Runner, args: list[str]) -> list[str] | None:
+    """Key a runner's words: its options, then the program it runs."""
+    kept: list[str] = []
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "--":
+            i += 1
+            break
+        flag, eq, _ = args[i].partition("=")
+        if flag in runner.skip and not eq:
+            i += 1
+        elif flag in runner.keep and (eq or i + 1 < len(args)):
+            width = 1 if eq else 2
+            kept += args[i : i + width]
+            i += width
+        else:
+            return None
+    if i >= len(args) or args[i].startswith("-"):
+        return None
+    nested = _key_tokens(args[i:])
+    return None if nested is None else [*prefix, *kept, *nested]
+
+
+def _script(program: str, args: list[str]) -> list[str] | None:
+    """Key an interpreter's words: a module (python -m) or a script path, by name."""
+    if _PYTHON.fullmatch(program) and args[:1] == ["-m"]:
+        if len(args) > 1 and not args[1].startswith("-"):
+            return [program, "-m", args[1]]
+        return None
+    if not args or args[0].startswith("-"):
+        return None
+    return [program, args[0]]
 
 
 def _segments(command: str) -> list[list[str]] | None:

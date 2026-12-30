@@ -410,7 +410,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
     )
     commands.register("rollback", rollback_command(history))
-    commands.register("approvals", approvals_command(gate.approvals))
+    commands.register("approvals", approvals_command(gate.approvals, gate.policy))
     squads = build_squads(
         core,
         config,

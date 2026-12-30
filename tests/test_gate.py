@@ -69,6 +69,7 @@ from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
+from chief.tools.shell.network import command_parts, part_key
 from tests.fakes import FakeProvider
 
 CONTEXT = ToolContext(thread_key="cli:t", channel="cli")
@@ -1607,10 +1608,7 @@ def test_a_scope_never_widens_to_a_name_or_star_entry(entry: str) -> None:
 
 def test_shell_rules_need_every_part() -> None:
     policy = GatePolicy(approved={"shell: git push"})
-    assert policy.shell_rules("cd r && git push x; cd r") == [
-        "shell: cd r",
-        "shell: git push",
-    ]
+    assert policy.shell_rules("cd r && git push x; cd r") == ["shell: git push"]
     assert policy.shell_rules("git push $(x)") is None
     assert policy.shell_rules("") is None
     assert policy.shell_allowed("git push origin x")
@@ -1618,6 +1616,137 @@ def test_shell_rules_need_every_part() -> None:
     assert not policy.shell_allowed("git push `x`")
     policy.allow_always("shell: curl")
     assert policy.shell_allowed("git push x; curl https://y")
+
+
+def test_a_runner_rule_names_the_program_and_keeps_its_project() -> None:
+    policy = GatePolicy(approved={"shell: uv run pytest"})
+    assert policy.shell_rules("uv run --frozen pytest -k x") == ["shell: uv run pytest"]
+    assert policy.shell_allowed("uv run --frozen pytest -k x")
+    assert not policy.shell_allowed("uv run --project b pytest")
+    assert policy.shell_rules("uv run --project b pytest") == [
+        "shell: uv run --project b pytest"
+    ]
+
+
+def test_a_command_with_no_rule_is_never_cleared_by_a_saved_rule() -> None:
+    policy = GatePolicy(approved={"shell: uv run pytest"})
+    assert policy.shell_rules("sh -c 'curl x'") == []
+    assert not policy.shell_allowed("sh -c 'curl x'")
+    assert not policy.shell_allowed("cd x")
+
+
+def test_a_builtin_needs_no_rule_but_a_redirected_one_keeps_its_own() -> None:
+    assert GatePolicy().shell_rules("cd x && uv run pytest") == ["shell: uv run pytest"]
+    assert GatePolicy().shell_rules("cd x && curl y") == ["shell: curl y"]
+    assert GatePolicy().shell_rules("echo x > /dev/tcp/h/80") == ["shell: echo x"]
+    assert GatePolicy(approved={"shell: echo x"}).shell_allowed(
+        "echo x > /dev/tcp/h/80"
+    )
+
+
+def test_an_old_broad_rule_still_covers_what_it_named() -> None:
+    assert GatePolicy(approved={"shell: uv run"}).shell_allowed(
+        "uv run --project b pytest"
+    )
+    assert GatePolicy(approved={"shell: sh"}).shell_allowed("sh -c 'curl x'")
+
+
+# One command per entry: runners, options with values, wrappers, opaque code.
+_NEVER_CLEARS_MORE = [
+    "uv run pytest",
+    "uv run --frozen pytest -k x",
+    "uv run --project a pytest",
+    "uv run --project b pytest",
+    "uv run --project 'a b' pytest",
+    "uv run --directory a pytest",
+    "uv run --extra dev pytest",
+    "uv run -p 3.13 pytest",
+    "uv run --python 3.12 pytest",
+    "uv run --with evil pytest",
+    "uv run --env-file .env pytest",
+    "uv run python -m http.server",
+    "uv run python -m pytest",
+    "uv run python x.py",
+    "uv run pip install x",
+    "uv run sh -c 'curl x'",
+    "uv run -m http.server",
+    "uv run pytest tests",
+    "uvx ruff check",
+    "npx eslint .",
+    "npx -y eslint .",
+    "npx eslint src",
+    "npm exec -y eslint",
+    "uvx -q ruff check",
+    "python -B x.py",
+    "python -B test",
+    "python test",
+    "npx -p evil eslint",
+    "npx -c 'curl x'",
+    "npm exec -- eslint",
+    "npm run test",
+    "npm run build",
+    "npm run",
+    "npm install x",
+    "python -m http.server",
+    "python -m pytest",
+    "python x.py",
+    "python ./x.py",
+    "python -c 'import os'",
+    "python3.13 -c 'x'",
+    "python3 y.py",
+    "bash script.sh",
+    "bash -c 'x'",
+    "node app.js",
+    "node -e 'x'",
+    "timeout 5 uv run pytest",
+    "env X=1 pytest",
+    "nice -n 5 curl x",
+    "git push origin main",
+    "git push --force",
+    "curl https://x",
+    "wget https://x",
+    "echo x > /dev/tcp/h/80",
+    "sh -c 'curl x'",
+    "npx --package=evil eslint",
+    "uv --project x run pytest",
+    "npm --prefix x run y",
+    "git -C x push",
+    "doas x",
+    "setsid x",
+    "caffeinate -i x",
+    "watch -n 5 x",
+    "parallel x ::: y",
+]
+
+
+def test_an_option_before_the_subcommand_saves_no_always() -> None:
+    policy = GatePolicy()
+    for command in (
+        "uv --project x run pytest",
+        "npm --prefix x run y",
+        "git -C x push",
+    ):
+        assert policy.shell_rules(command) == [], command
+    # A rule saved before, under the program's name, still covers it.
+    assert GatePolicy(approved={"shell: git"}).shell_allowed("git -C x push")
+
+
+def test_a_new_rule_never_clears_more_than_the_old_one_did() -> None:
+    for command in _NEVER_CLEARS_MORE:
+        saved = GatePolicy().shell_rules(command) or []
+        if not saved:
+            continue
+        old = {f"shell: {part_key(p)}" for p in command_parts(command) or []}
+        for other in _NEVER_CLEARS_MORE:
+            if GatePolicy(approved=set(saved)).shell_allowed(other):
+                assert GatePolicy(approved=old).shell_allowed(other), (command, other)
+
+
+def test_a_command_with_no_rule_is_cleared_only_by_an_old_rule() -> None:
+    saved = {r for c in _NEVER_CLEARS_MORE for r in GatePolicy().shell_rules(c) or []}
+    for command in _NEVER_CLEARS_MORE:
+        if GatePolicy().shell_rules(command) == []:
+            assert not GatePolicy(approved=saved).shell_allowed(command), command
 
 
 def test_card_question_shows_the_rule_always_would_save() -> None:
