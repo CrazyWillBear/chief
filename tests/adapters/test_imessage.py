@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -19,7 +19,7 @@ from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
 from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
-from chief.adapters.imessage_store import open_ro
+from chief.adapters.imessage_store import GroupChat, group_chats, open_ro
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
@@ -72,9 +72,10 @@ CREATE TABLE message (
 );
 CREATE TABLE chat (
     ROWID INTEGER PRIMARY KEY, style INTEGER, room_name TEXT,
-    chat_identifier TEXT
+    chat_identifier TEXT, display_name TEXT
 );
 CREATE TABLE chat_message_join (message_id INTEGER, chat_id INTEGER);
+CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
 """
 
 
@@ -85,6 +86,35 @@ class FakeStore:
         self.path = path
         with sqlite3.connect(path) as conn:
             conn.executescript(SCHEMA)
+
+    def add_group(self, chat: str, name: str | None, handles: Sequence[str]) -> None:
+        """Insert one group chat (style 43) with its participants.
+
+        Each call adds a chat row, as Messages keeps one per service, so calling it
+        twice with one ``chat`` gives two rows. ``name`` is the chat's display name,
+        None for an unnamed group.
+        """
+        with sqlite3.connect(self.path) as conn:
+            chat_id = conn.execute(
+                "INSERT INTO chat (style, room_name, chat_identifier, display_name) "
+                "VALUES (43, 'room', ?, ?)",
+                (chat, name),
+            ).lastrowid
+            for handle in handles:
+                found = conn.execute(
+                    "SELECT ROWID FROM handle WHERE id = ?", (handle,)
+                ).fetchone()
+                handle_id = (
+                    found[0]
+                    if found
+                    else conn.execute(
+                        "INSERT INTO handle (id) VALUES (?)", (handle,)
+                    ).lastrowid
+                )
+                conn.execute(
+                    "INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)",
+                    (chat_id, handle_id),
+                )
 
     def add_message(
         self,
@@ -1899,3 +1929,42 @@ async def test_ordinary_owner_message_never_resolves_a_pending_card(
     await harness.poll()
     assert [m.text for m in harness.delivered] == ["yes"]
     assert harness.approvals.pending(OWNER) == [card]
+
+
+def test_group_chats_gives_a_named_groups_name_and_people(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_group("chat111", "Family", [OWNER, "+15552223333"])
+    assert group_chats(store.path, ["chat111"]) == {
+        "chat111": GroupChat("Family", (OWNER, "+15552223333"))
+    }
+
+
+def test_an_unnamed_group_has_no_name_and_skips_missing_people(
+    tmp_path: Path,
+) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_group("chat222", None, ["+15552223333"])
+    store.add_group("chat333", "", [])
+    assert group_chats(store.path, ["chat222", "chat333"]) == {
+        "chat222": GroupChat("", ("+15552223333",)),
+        "chat333": GroupChat("", ()),
+    }
+
+
+def test_one_identifier_with_a_row_per_service_merges_name_and_people(
+    tmp_path: Path,
+) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_group("chat444", None, ["+15552223333", OWNER])
+    store.add_group("chat444", "Crew", [OWNER, "+15554445555"])
+    found = group_chats(store.path, ["chat444"])
+    assert found == {
+        "chat444": GroupChat("Crew", (OWNER, "+15554445555", "+15552223333"))
+    }
+
+
+def test_a_one_to_one_chat_and_no_identifiers_are_not_groups(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_message(OWNER, "hi", chat=OWNER)
+    assert group_chats(store.path, [OWNER]) == {}
+    assert group_chats(store.path, []) == {}

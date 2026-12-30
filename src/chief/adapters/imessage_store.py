@@ -11,6 +11,8 @@ The concerns living here:
 * reading a row's ``date`` as when it was sent (:func:`sent_at`);
 * finding a message by its guid (:func:`has_guid`), which is the same in every
   store that holds it;
+* a group chat's name and participants, for the page to name it
+  (:func:`group_chats`);
 * extracting a row's text — which on modern macOS is NOT always in
   ``message.text``. A row, such as each of chief's own sends, can hold its
   body only in ``message.attributedBody``, an Apple ``streamtyped``
@@ -19,7 +21,9 @@ The concerns living here:
 
 import sqlite3
 import time
+from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -49,6 +53,16 @@ POLL_QUERY = (
     "OR message.attributedBody IS NOT NULL) "
     "AND message.is_from_me = 0 "
     "GROUP BY message.ROWID ORDER BY message.ROWID ASC LIMIT ?"
+)
+# A group's name and participants, for the identifiers asked about. Same group
+# rule as POLL_QUERY; a one-to-one chat has no name to read and is left out.
+GROUPS_QUERY = (
+    "SELECT chat.chat_identifier, chat.display_name, handle.id "
+    "FROM chat LEFT JOIN chat_handle_join ON chat_handle_join.chat_id = chat.ROWID "
+    "LEFT JOIN handle ON handle.ROWID = chat_handle_join.handle_id "
+    "WHERE chat.chat_identifier IN ({marks}) "
+    "AND ((chat.style IS NOT NULL AND chat.style != 45) OR chat.room_name IS NOT NULL) "
+    "ORDER BY chat.ROWID DESC, handle.ROWID"
 )
 HEAD_QUERY = "SELECT COALESCE(MAX(ROWID), 0) FROM message"
 # Chief's newest sends to the owner's one-to-one chat (style 45), read newest first.
@@ -308,3 +322,43 @@ def has_guid(db_path: Path, guid: str, base: int, position: int) -> bool:
     with open_ro(db_path) as conn:
         found = conn.execute(GUID_QUERY, (guid, base, position)).fetchone()
         return found is not None
+
+
+@dataclass(frozen=True)
+class GroupChat:
+    """A group in Messages: its display name ("" when unnamed), and its handles."""
+
+    name: str
+    handles: tuple[str, ...]
+
+
+def group_chats(db_path: Path, identifiers: Sequence[str]) -> dict[str, GroupChat]:
+    """Read the named and unnamed group chats among the identifiers given.
+
+    A group can have one chat row per service, so one identifier may come back
+    from several rows: the first non-empty display name wins, and the people are
+    the handles of all of them, each listed once.
+
+    Args:
+        db_path: The ``chat.db`` to read.
+        identifiers: Chat identifiers, as a thread key names them.
+
+    Returns:
+        Each group found, keyed by its identifier; one-to-one chats are absent.
+    """
+    if not identifiers:
+        return {}
+    query = GROUPS_QUERY.format(marks=",".join("?" * len(identifiers)))
+    with open_ro(db_path) as conn:
+        rows = conn.execute(query, list(identifiers)).fetchall()
+    names: dict[str, str] = {}
+    people: dict[str, list[str]] = {}
+    for identifier, display_name, handle in rows:
+        names[identifier] = names.get(identifier) or str(display_name or "")
+        listed = people.setdefault(identifier, [])
+        if handle is not None and str(handle) not in listed:
+            listed.append(str(handle))
+    return {
+        identifier: GroupChat(names[identifier], tuple(people[identifier]))
+        for identifier in names
+    }
