@@ -101,7 +101,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
   copy names no other recipient. A member also loses its card-free writes into the shared
   folder. Turning it off drops what is unread in the group chat and between members. An iMessage
   chat with someone else is a member only while it is off, and turning it on is refused
-  while one is.
+  while one is. Such a member's messages, stop notices and held calls reach the leader as
+  untrusted text, and it keeps its own tool lists. **It takes the squad's auto mode setting
+  like any member** (on by default with `auto-tool-approval`, even with auto mode off
+  globally), so a `reply` the judge passes goes to that person with no approval card.
   **It does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
