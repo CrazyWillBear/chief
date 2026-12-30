@@ -56,7 +56,17 @@ def test_a_thread_with_someone_else_is_never_told_it_talks_with_the_owner(
     channel: str,
 ) -> None:
     text = _reach(channel, owner_only=False)
-    assert text == f"Someone other than the owner is in this '{channel}' thread."
+    assert text.startswith(
+        f"Someone other than the owner is in this '{channel}' thread."
+    )
+    assert TALKING not in text
+
+
+def test_only_an_imessage_chat_with_others_is_told_to_answer_with_reply() -> None:
+    line = "Answer them with the reply tool; they never see a normal reply."
+    assert line in _reach("imessage", owner_only=False)
+    assert line not in _reach("signal", owner_only=False)
+    assert "reply tool" not in _reach("imessage")
 
 
 def test_a_proxied_chat_is_left_to_its_proxy_section() -> None:
