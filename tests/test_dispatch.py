@@ -217,6 +217,59 @@ async def test_a_turn_reports_its_start_and_a_failure_to_the_hooks(
     assert stops == [("cli:t", "error: down", True)]
 
 
+class _Commands:
+    """Answers "/clear" itself and rewrites "/skill" into a turn."""
+
+    async def run(self, message: Message) -> str | Message | None:
+        if message.text == "/clear":
+            return "cleared"
+        if message.text == "/skill":
+            return replace(message, text="the skill's words")
+        return None
+
+
+class _Refusing(NoSquads):
+    async def typing_refusal(self, thread_key: str) -> str | None:
+        return "has finished its job"
+
+
+async def test_only_the_owners_own_words_reach_the_said_hook(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+    dispatcher.register(RecordingAdapter())
+    dispatcher.set_commands(_Commands())
+    said: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        said.append((thread_key, text))
+
+    dispatcher.set_on_owner_said(record)
+    await dispatcher.handle(owner_message("/clear"))
+    await dispatcher.handle(owner_message("/skill"))
+    await dispatcher.handle(owner_message("hi"))
+    await dispatcher.handle(owner_message("from a peer", sender="peer"))
+    assert said == [("cli:t", "hi")]
+
+
+async def test_a_refused_owner_text_is_not_said_to_the_hook(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    manager.set_squads(_Refusing())
+    dispatcher = Dispatcher(manager)
+    dispatcher.register(RecordingAdapter())
+    said: list[str] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        said.append(text)
+
+    dispatcher.set_on_owner_said(record)
+    await dispatcher.handle(owner_message("hi"))
+    assert said == []
+
+
 @pytest.mark.parametrize(
     ("failure", "told"),
     [

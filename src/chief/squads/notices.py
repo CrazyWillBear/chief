@@ -33,7 +33,7 @@ from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
 from chief.squads.stall import busy
-from chief.squads.text import CHIEF
+from chief.squads.text import CHIEF, cut_text
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -437,7 +437,7 @@ def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:
 
 
 def _body(who: str, thread_key: str, reason: str, text: str) -> str:
-    shown = text if len(text) <= _NOTICE_TEXT_CHARS else text[:_NOTICE_TEXT_CHARS] + "…"
+    shown = cut_text(text, _NOTICE_TEXT_CHARS)
     return (
         f"{who} {thread_key} stopped: {reason}.\n"
         f"Its final text:\n{shown or '(none)'}\n"

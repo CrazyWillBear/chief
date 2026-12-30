@@ -464,6 +464,29 @@ async def test_injected_message_streams_inbound_and_publishes_on_consume(
     assert requeued == []
 
 
+async def test_owner_text_is_said_once_it_starts_or_joins_a_running_turn(
+    store: MessageStore,
+) -> None:
+    gate = Gate()
+    provider = FakeProvider([tool_turn("wait", {}), text_turn("noted")])
+    dispatcher = Dispatcher(manager_for(provider, store, gate.registry()))
+    dispatcher.register(RecordingAdapter())
+    said: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        said.append((thread_key, text))
+
+    dispatcher.set_on_owner_said(record)
+    turn = asyncio.create_task(dispatcher.handle(owner("start")))
+    await gate.entered.wait()
+    requeued: list[Message] = []
+    assert await dispatcher.try_inject(owner("also this"), back(requeued)) is True
+    gate.release.set()
+    await turn
+    assert said == [("cli:t", "start"), ("cli:t", "also this")]
+    assert requeued == []
+
+
 async def test_outcomes_delivered_mid_turn_land_after_it_and_run_one_turn(
     store: MessageStore,
 ) -> None:

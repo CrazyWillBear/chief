@@ -82,7 +82,7 @@ async def test_what_waits_on_the_owner_comes_first_then_tasks_then_tabs(
     await expect(order.nth(1).locator("h3")).to_have_text("Tasks")
     await expect(order.nth(2)).to_have_attribute("role", "tablist")
     await expect(order.nth(2).get_by_role("tab")).to_have_text(
-        ["Group chat", "Members", "Settings"]
+        ["Group chat", "Direct messages", "Members", "Settings"]
     )
 
 
@@ -175,6 +175,7 @@ async def test_the_squad_tabs_switch_by_keyboard_and_keep_the_open_one(
     await expect(page.locator("#sp-panel-posts")).to_be_visible()
     await group.focus()
     await page.keyboard.press("ArrowRight")
+    await page.keyboard.press("ArrowRight")  # past Direct messages
     await expect(members).to_have_attribute("aria-selected", "true")
     await expect(members).to_be_focused()
     await expect(page.locator("#sp-panel-members")).to_be_visible()

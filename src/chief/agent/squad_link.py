@@ -4,16 +4,19 @@ The manager is built before the squad service (``chief.squads.service``), which
 needs the manager; the service is attached afterwards.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from chief.agent.inbox import one_each
 from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
 from chief.persistence.models import PeerMessageRow
 from chief.tools import ToolContext
+
+if TYPE_CHECKING:  # a runtime import would cycle through the peer router
+    from chief.peers.envelope import PeerMessage
 
 STOPPED_TEXT = (
     "held: this session's squad is stopped; it carries on after /squad resume"
@@ -100,6 +103,12 @@ class SquadLink(Protocol):
         self, caller: str, target: str, *, answering: bool = False
     ) -> str | None:
         """Say why one session may not message another."""
+        ...
+
+    async def outside_notes(
+        self, sender: str, targets: Sequence[str], visible: Sequence[str], text: str
+    ) -> list["PeerMessage"]:
+        """The notes for the leaders of the squads a message from outside reaches."""
         ...
 
     def new_key_problem(self, thread_key: str, channel: str) -> str | None:
@@ -214,6 +223,12 @@ class NoSquads:
     ) -> str | None:
         """Refuse nothing."""
         return None
+
+    async def outside_notes(
+        self, sender: str, targets: Sequence[str], visible: Sequence[str], text: str
+    ) -> list["PeerMessage"]:
+        """Note nothing."""
+        return []
 
     def new_key_problem(self, thread_key: str, channel: str) -> str | None:
         """Refuse nothing."""

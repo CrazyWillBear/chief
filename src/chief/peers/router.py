@@ -21,7 +21,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
-from chief.adapters.base import LEAD, OWNER, SYSTEM
+from chief.adapters.base import LEAD, OWNER, PEER, SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import (
@@ -193,9 +193,13 @@ class PeerRouter:
             )
             paused = self._pauses.paused(sender, thread)
             copies.append((message, channel, rendered, label, paused))
+        notes = await self._manager.squads.outside_notes(
+            sender, targets, recipients.visible, text
+        )
         rows: list[Base] = [
             mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
         ]
+        rows.extend(mail_row(n, n.text, PEER, note=True) for n in notes)
         squad_keys = await self._manager.squads.squad_keys_of(sender, *targets)
         rows.extend(
             direct_row(shared, sender, recipients, text, key) for key in squad_keys
@@ -332,6 +336,14 @@ class PeerRouter:
         await self._store.save_mail(mail_row(message, rendered, sender_label))
         if wake:
             self._tell(channel, message.to, message.row_id)
+
+    async def leave_note(self, note: PeerMessage) -> None:
+        """Save a note for a leader: read at its next turn, waking nothing.
+
+        Args:
+            note: The note; its ``to`` is the leader's thread.
+        """
+        await self._store.save_mail(mail_row(note, note.text, PEER, note=True))
 
     async def resume(self, a: str, b: str) -> str:
         """Lift a pause on a pair and wake both sessions for the mail kept meanwhile.

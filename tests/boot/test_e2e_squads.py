@@ -1195,13 +1195,13 @@ async def _expect_blank_page(page: Page) -> None:
     """The page shows nothing of any squad, and nothing on it can be changed."""
     for field in ("#sp-post", "#sp-repo", "#sp-landing", "#sp-limit"):
         await expect(page.locator(field)).to_have_value("")
-    for section in ("#sp-members", "#sp-columns", "#sp-posts"):
+    for section in ("#sp-members", "#sp-columns", "#sp-posts", "#sp-direct"):
         await expect(page.locator(section)).to_be_empty()
-    for part in ("#sp-finished", "#sp-older", "#sp-proxy-form"):
+    for part in ("#sp-finished", "#sp-older", "#sp-direct-older", "#sp-proxy-form"):
         await expect(page.locator(part)).to_be_hidden()
-    await expect(page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-older)")).to_have_count(
-        0
-    )
+    await expect(
+        page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-older):not(#sp-direct-older)")
+    ).to_have_count(0)
 
 
 async def _expect_docs_page(page: Page) -> None:

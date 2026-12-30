@@ -876,6 +876,17 @@ which the stall reminder also uses. It is not the final report, which is `finish
 or `error` and comes when that work clears. The notice says `Member X` for a squad member
 and `Session X` for a session a proxy hears of.
 
+**A leader is noted what reaches its members.** When the owner's text is accepted into a
+member's thread (a new turn, or text joining a running one; not a slash command, nor a
+refused message), the dispatcher's owner-said hook, set in `boot/squads.py`, saves a note
+for the leader: `Note from chief: the owner wrote to …`, with the text cut at 2,000
+characters. A message from outside the squad to a member gives the leader one line, `… wrote
+to web:a, web:b: <start of the text>`, saved in the same batch as the copies; a blind copy is
+never named, and no note goes when the leader or a squadmate is involved. A note is peer mail
+with `wake` false (`_WAKES` in `persistence/mail.py`): the leader reads it at its next turn,
+a turn already running may read it, but it starts no turn and is not unread for a stop or
+quiet notice.
+
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for
 `squads.quiet_minutes` (default 10; `0` is off). Output is any streamed text or
