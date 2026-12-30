@@ -146,7 +146,7 @@ The post-reboot restart notice (`entrypoint.report_restart`) goes to the
 requesting thread only when it is an owner thread; a restart asked for from a
 non-owner thread is reported on the primary surface instead, naming the thread —
 its text carries a model-authored rationale. An MCP login link
-(`mcpclient/auth_tools.build_broker`) is held to the same rule: asked for in a
+(`boot/mcp.build_broker`) is held to the same rule: asked for in a
 non-owner thread, it goes to the primary surface, naming the thread.
 
 ## The gate — `gate.py` (decides), `gate_cards.py` (cards), `gate_policy.py` (the lists), `gate_text.py` (what it says)

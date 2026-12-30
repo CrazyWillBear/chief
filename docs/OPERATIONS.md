@@ -491,7 +491,7 @@ tracking them made every release collide with that. Tracked *sources* live in
 core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
-A core skill listed in `_RETIRED` (`src/chief/home.py`) is removed if unedited, else
+A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if unedited, else
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy

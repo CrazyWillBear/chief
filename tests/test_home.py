@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from chief.home import chief_home, code_dir, enter_home, seed_instance
+from chief.home import chief_home, code_dir, enter_home
+from chief.instance_seed import seed_instance
 from chief.pkg import cli as pkg_cli
 from chief.subagents import AgentRegistry
 
