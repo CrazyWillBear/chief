@@ -6,21 +6,32 @@ from pathlib import Path
 
 import pytest
 import yaml
-from chief_obsidian_memory.hook import CHAT_NOTES_TOOL, STANDING_REMINDER, register
+from chief_obsidian_memory.hook import (
+    CHAT_NOTES_TOOL,
+    SAVE_TOOL,
+    SEARCH_TOOL,
+    STANDING_REMINDER,
+    register,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.hooks import (
     HookRegistry,
     PackageHookRegistrar,
     TurnContext,
+    Verdict,
     chat_card_lines,
     run_context_hooks,
     tell_chat_ready,
 )
+from chief.hooks.pretool import Turn
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext
 from tests.fakes import FakeProvider
 from tests.packages.test_obsidian_memory_ambient import _context
 
 MIA, GROUP, BEN = "+15550003333", "chat123;+;456", "+15550004444"
+OWNER = "+15550009999"
 logger = logging.getLogger("test")
 MakeRig = Callable[..., HookRegistry]
 
@@ -36,9 +47,8 @@ def make(
         judge = FakeProvider([])
         context = _context(judge, vault, tmp_path / "data", engine, ambient_n=1)
         block = {**context.config["obsidian_memory"], "chat_folders": ties or {}}
-        (tmp_path / "config.yaml").write_text(
-            yaml.safe_dump({"obsidian_memory": block})
-        )
+        config = {"obsidian_memory": block, "imessage": {"owner_handles": [OWNER]}}
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
         monkeypatch.chdir(tmp_path)
         register(context, PackageHookRegistrar(registry, "obsidian-memory"))
         return registry
@@ -131,3 +141,18 @@ def test_the_memory_list_has_the_vault_tools_alone(make: MakeRig) -> None:
     allow = make().tool_lists["memory"].allow
     assert allow == ("mcp_vault_search", "mcp_vault_save")
     assert all(tool in STANDING_REMINDER for tool in allow)
+
+
+async def test_only_the_owners_own_chats_search_without_a_card(make: MakeRig) -> None:
+    [(_, judge)] = make().pre_tool()
+
+    async def said(tool: str, thread: str, channel: str) -> Verdict | None:
+        call = ToolCall(id="1", name=tool, arguments={})
+        context = ToolContext(thread_key=thread, channel=channel)
+        return await judge(call, context, Turn([], 0))
+
+    for thread, channel in (("cli:t", "cli"), ("web:a", "web"), (OWNER, "imessage")):
+        assert await said(SEARCH_TOOL, thread, channel) is Verdict.ALLOW
+        assert await said(SAVE_TOOL, thread, channel) is None
+    for thread in (MIA, GROUP):
+        assert await said(SEARCH_TOOL, thread, "imessage") is None

@@ -36,6 +36,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from chief.config import load_config
+from chief.hooks import Verdict
+from chief.policy import owner_audience
 from chief_obsidian_memory.config import (
     WAKE_SENDERS,
     MemorySettings,
@@ -53,6 +56,9 @@ from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
     from chief.hooks import HookContext, PackageHookRegistrar, TurnContext
+    from chief.hooks.pretool import Turn
+    from chief.provider.base import ToolCall
+    from chief.tools import ToolContext
     from chief_obsidian_memory.retrieval import SearchHit
 
 logger = logging.getLogger(__name__)
@@ -139,6 +145,18 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # No vault data, so no owner-gate needed — just a standing capability
         # note the agent sees on a thread's first turn of each process.
         return STANDING_REMINDER
+
+    # Not ``gate.approved``, which would clear a search in every chat, one with other
+    # people whose group takes the tool in too.
+    @hooks.pre_tool
+    async def own_search(
+        call: ToolCall, tool: ToolContext, _turn: Turn
+    ) -> Verdict | None:
+        if call.name != SEARCH_TOOL:
+            return None
+        handles = load_config(Path("config.yaml")).imessage_owner_handles
+        owners = owner_audience(tool.channel, tool.thread_key, handles)
+        return Verdict.ALLOW if owners else None
 
     hooks.tool_list("memory", allow=(SEARCH_TOOL, SAVE_TOOL))
     _register_chat_notes(hooks, settings, folders)

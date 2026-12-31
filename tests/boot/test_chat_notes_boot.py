@@ -45,7 +45,8 @@ def _install(tmp_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", installed)
     # No ambient recall: it would ask the scripted model.
     block = {"vault_paths": [str(vault)], "top_k": 0}
-    Path("config.yaml").write_text(yaml.safe_dump({"obsidian_memory": block}))
+    config = {"obsidian_memory": block, "mcp_servers": SERVERS}
+    Path("config.yaml").write_text(yaml.safe_dump(config))
 
 
 async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them(
@@ -53,10 +54,11 @@ async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them
 ) -> None:
     store, _sent = fake_messages(tmp_path, monkeypatch)
     _install(tmp_path, vault, monkeypatch)
-    provider = FakeProvider([text_turn("CLEAN")] * 3)  # the injection screen
+    provider = FakeProvider([text_turn("CLEAN")] * 6)  # the injection screen
     start = {"action": "start", "who": "+1 555-000-3333", "name": "Mia"}
     note = {"file": "about.md", "text": "ALLERGIC to nuts"}
-    provider.route("OWNER-ASKS", [text_turn("hm")])
+    search = tool_turn("mcp_vault_search", {"query": "roof leak"})
+    provider.route("OWNER-ASKS", [search, text_turn("hm")])
     provider.route("SET-UP", [tool_turn("chat_setup", start), text_turn("done")])
     wakes = [tool_turn(WRITE, note), text_turn("noted"), text_turn("ok")]
     provider.route(WAKE, wakes)
@@ -65,7 +67,8 @@ async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them
         sock_path,
         provider,
         mcp_servers=SERVERS,
-        gate_approved=(WRITE, "mcp_vault_search"),
+        # As install.sh approves: a search is the package's hook to clear.
+        gate_approved=(WRITE,),
         **imessage(store.path),
     ) as (app, client, _frames):
         going = turn(app, MAIN, "SET-UP a chat with Mia")
@@ -95,7 +98,9 @@ async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them
         assert "ALLERGIC to nuts" in block["content"]
 
         await turn(app, MAIN, "OWNER-ASKS about nuts")
-        [owners] = [c for c in provider.calls if "OWNER-ASKS" in json.dumps(c)]
+        # The search ran in the owner's chat with no card.
+        assert any("roof.md" in said for said in await results(app, MAIN))
+        owners = [c for c in provider.calls if "OWNER-ASKS" in json.dumps(c)][0]
         assert "ALLERGIC" not in json.dumps(owners)
         tools = offered(provider, "OWNER-ASKS")
         assert WRITE not in tools

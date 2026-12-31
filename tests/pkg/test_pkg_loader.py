@@ -269,7 +269,8 @@ def test_the_memory_installer_adds_its_servers_and_keeps_the_owners_approvals(
 
     raw = yaml.safe_load(config.read_text())
     assert "# mine" in config.read_text()
-    tools = ["web_fetch", "mcp_chatnotes_write", "mcp_vault_search"]
+    # Search is not approved for every chat: the package's hook clears the owner's.
+    tools = ["web_fetch", "mcp_chatnotes_write"]
     assert raw["gate"]["approved"] == tools
     servers = raw["mcp_servers"]
     assert servers["chatnotes"]["opt_in"] is True

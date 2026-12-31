@@ -99,8 +99,9 @@ uv run python -m chief.config_apply \
   "obsidian_memory.writable_paths=$writable_yaml"
 
 # The package's two MCP servers. By path, so the daemon never takes the program from
-# a PATH entry the shell can write. Writing a chat's own notes and searching need no
-# card; saving in the owner's vault still asks.
+# a PATH entry the shell can write. Writing a chat's own notes needs no card. Saving in
+# the owner's vault asks. So does a search, but for the owner's own chats, which the
+# package's hook clears: an approval here would hold in every chat.
 uv run python - "$(cd "$here/../.." && pwd)/.venv/bin/chief-memory" <<'PY'
 import sys
 
@@ -108,9 +109,8 @@ from chief.config import load_raw, merge_config
 
 program = sys.argv[1]
 approved = list((load_raw().get("gate") or {}).get("approved") or [])
-for tool in ("mcp_chatnotes_write", "mcp_vault_search"):
-    if tool not in approved:
-        approved.append(tool)
+if "mcp_chatnotes_write" not in approved:
+    approved.append("mcp_chatnotes_write")
 merge_config(
     {
         "mcp_servers": {
