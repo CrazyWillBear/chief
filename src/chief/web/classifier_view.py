@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import yaml
 
@@ -30,47 +30,9 @@ from chief.config import Config, ConfigError, load_config
 from chief.persistence.models import MonitorRow
 from chief.pkg.loader import PackageLibrary
 from chief.registry_apply import load_installed
+from chief.web.classifier_words import WORDS, score_words, words_for
 
-
-class Words(NamedTuple):
-    """How the page names one classifier and what its answers do."""
-
-    title: str
-    decides: str
-    yes_does: str
-    unanswered: str
-
-
-# The four core and bundled classifiers, in the order the page lists them first.
-WORDS: dict[str, Words] = {
-    "injection-screen": Words(
-        "Injection screen",
-        "Whether incoming text tries to give chief orders.",
-        "Withholds the text.",
-        "The text is withheld.",
-    ),
-    "tool-approval": Words(
-        "Auto mode checks",
-        "Whether a tool call carries a risk you should see first.",
-        "Asks you to approve the call.",
-        "You get an approval card.",
-    ),
-    "wake-judge": Words(
-        "Watch conditions",
-        "Whether a new message meets what a watch waits for.",
-        "Wakes chief.",
-        "The watch doesn't wake chief.",
-    ),
-    "memory-relevance": Words(
-        "Memory recall",
-        "Whether a note from your vault is worth opening.",
-        "Points chief to the note.",
-        "The note isn't brought up.",
-    ),
-}
 _FIRST = tuple(WORDS)
-_OWN_UNANSWERED = "A watch on it doesn't wake chief."
-_OTHER_UNANSWERED = "Whatever uses it gets no answer."
 _REQUEST = (
     "Set up a watch that uses the classifier `{name}` and wakes this chat when it "
     "answers `{yes}`. Ask me whose messages it may read."
@@ -260,11 +222,17 @@ class ClassifierView:
         ]
         if keyed:
             names.append(JEV)
+        spare = config.models.get("default_classifier") or self._default_model()
+        backup = config.models.get("classifier_backup")
         return {
             "keyed": keyed,
             "judge": config.models.get("classifier", ""),
             "backup": config.models.get("classifier_backup", ""),
             "default_model": self._default_model(),
+            "unset": {
+                "judge": JEV if keyed else backup or spare,
+                "backup": spare,
+            },
             "models": list(dict.fromkeys(name for name in names if name)),
             "week": {
                 "runs": len(runs),
@@ -281,7 +249,7 @@ class ClassifierView:
         loaded = _load(entry)
         base, usable, text = loaded.base, loaded.usable, loaded.text
         name = base.name if base is not None else Path(entry.file).stem
-        words = _words(entry.origin, name, base)
+        words = words_for(entry.origin, name, base)
         record = facts.records.get(entry.file)
         edited, update, by_hand = _flags(text, entry.shipped, record)
         first = backup = ""
@@ -298,14 +266,14 @@ class ClassifierView:
             "removed": entry.removed,
             "problem": loaded.problem,
             "title": words.title,
-            "decides": words.decides,
-            "yes_does": words.yes_does,
+            "says": words.says,
             "unanswered": words.unanswered,
+            "broken": words.broken,
             "model": settings.model or file_model or "",
             "first": first,
             "backup": backup,
             "scored": facts.keyed and first == JEV,
-            "checks": _checks(usable, loaded.shipped, settings.thresholds),
+            "checks": _checks(name, usable, loaded.shipped, settings.thresholds),
             "body": usable.prompt if usable is not None else "",
             "labels": list(usable.labels) if usable is not None else [],
             "counts_as_yes": (usable.counts_as_yes or "") if usable is not None else "",
@@ -325,7 +293,8 @@ class ClassifierView:
         if name == SCREEN_CLASSIFIER:
             default = snap.config.typesafe_screen_threshold
             value = settings.threshold if settings.threshold is not None else default
-            row["screen"] = {"value": value, "default": default}
+            _, question = score_words(name, "threshold")
+            row["screen"] = {"value": value, "default": default, "question": question}
         return row
 
     def _notices(
@@ -481,21 +450,8 @@ def _copy(
     return text, definition, ""
 
 
-def _words(origin: str, name: str, base: ClassifierDef | None) -> Words:
-    if origin == "yours":
-        yes = base.counts_as_yes if base else None
-        return Words(
-            name,
-            (base.prompt.strip().splitlines() or [base.description])[0] if base else "",
-            f"“{yes}” counts as yes and wakes a watch on it." if yes else "",
-            _OWN_UNANSWERED,
-        )
-    if name in WORDS:
-        return WORDS[name]
-    return Words(name, base.description if base else "", "", _OTHER_UNANSWERED)
-
-
 def _checks(
+    name: str,
     usable: ClassifierDef | None,
     shipped: ClassifierDef | None,
     thresholds: dict[str, float],
@@ -506,6 +462,8 @@ def _checks(
     return [
         {
             "name": check.name,
+            "label": score_words(name, check.name)[0],
+            "ask": score_words(name, check.name)[1] or check.question,
             "question": check.question,
             "value": thresholds.get(check.name, check.threshold),
             "shipped": (

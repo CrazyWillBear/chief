@@ -12,7 +12,7 @@ from chief.config import load_config
 from chief.persistence.models import MonitorRow
 from chief.web.classifier_page import ClassifierPage, Draft, RowDraft
 from chief.web.json_routes import Refusal
-from tests.web.test_classifier_page import REPO, Rig, read, rig, row_of
+from tests.web.test_classifier_page import DEFAULT, REPO, Rig, read, rig, row_of
 
 SCREEN = "core-classifiers/injection-screen.md"
 TOOL = "packages/auto-tool-approval/classifiers/tool-approval.md"
@@ -77,7 +77,7 @@ def test_a_weaker_save_waits_for_the_agreed_wording(tmp_path: Path) -> None:
         current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=0.95)}
     )
     words = page_of(current).save(draft)
-    assert "Injection screen" in words
+    assert "Hidden instructions" in words
     assert load_config(current.config_path).classifiers == {}
     assert page_of(current).save(draft.model_copy(update={"agreed": words})) == ""
     saved = load_config(current.config_path).classifiers["injection-screen"]
@@ -189,7 +189,9 @@ def test_an_empty_model_removes_the_config_key_and_the_file_line(
     draft = start(
         current, {"trip-check.md": row_draft(current, "trip-check.md", model="")}
     )
-    page_of(current).save(draft)
+    words = page_of(current).save(draft)
+    assert "no backup" in words  # the default model is then judge and backup
+    assert page_of(current).save(draft.model_copy(update={"agreed": words})) == ""
     assert "trip-check" not in load_config(current.config_path).classifiers
     assert "model:" not in path.read_text()
 
@@ -398,8 +400,8 @@ def test_a_score_change_is_told_in_the_numbers_that_apply(tmp_path: Path) -> Non
     }
     default = row_of(read(current), SCREEN_FILE)["screen"]["default"]
     assert page_of(current).preview(start(current, rows))["changes"] == [
-        "Auto mode checks, outsider: 0.6 → 0.4.",
-        f"Injection screen, threshold: {default} → 0.3.",
+        "Outside orders: 0.60 to 0.40.",
+        f"Hidden instructions: {default:.2f} to 0.30.",
     ]
 
 
@@ -451,9 +453,7 @@ def test_deleting_a_second_file_of_a_name_leaves_its_settings_and_watches(
     assert last["action"] == "delete" and last["watches"] == []
 
 
-@pytest.mark.parametrize(
-    ("source", "file"), [(SCREEN, SCREEN_FILE), (TOOL, TOOL_FILE)]
-)
+@pytest.mark.parametrize(("source", "file"), [(SCREEN, SCREEN_FILE), (TOOL, TOOL_FILE)])
 @pytest.mark.parametrize(
     ("own", "said"), [("scoreless/model", "scor"), (MY_MODEL, "no backup")]
 )
@@ -491,3 +491,53 @@ def test_a_score_set_by_hand_outlives_a_save_of_something_else(tmp_path: Path) -
     assert by_hand in current.config_path.read_text()
     saved = load_config(current.config_path).classifiers["tool-approval"]
     assert saved.thresholds == {"spend": 0.6, "outsider": 0.4}
+
+
+def test_a_raised_score_says_what_would_now_happen(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL, SCREEN))
+    rows = {
+        TOOL_FILE: row_draft(current, TOOL_FILE, thresholds={"leak": 0.45}),
+        SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=0.9),
+    }
+    assert page_of(current).preview(start(current, rows))["weaker"] == [
+        "Less safe. Private data: an action that scores from 0.30 to just under 0.45 "
+        "would now run without asking you.",
+        "Less safe. Hidden instructions: text that scores from 0.85 to just under "
+        "0.90 would now reach chief.",
+    ]
+
+
+def test_a_judge_without_scores_and_a_shared_backup_say_what_happens(
+    tmp_path: Path,
+) -> None:
+    current = rig(
+        tmp_path,
+        copies=(SCREEN, TOOL),
+        keyed=True,
+        yaml_text=f"models:\n  default: {DEFAULT}\n",
+    )
+    draft = start(current).model_copy(update={"judge": DEFAULT})
+    assert page_of(current).preview(draft)["weaker"] == [
+        f"Less safe. {DEFAULT} answers in words, so planted text can talk it round "
+        "more easily than Jev, and your score settings stop applying to Hidden "
+        "instructions and Auto mode's checks.",
+        "Less safe. With the same model twice there is no backup: if it fails, chief "
+        "holds text back and asks you before actions.",
+    ]
+
+
+def test_new_wording_warns_only_for_a_classifier_that_guards_chief(
+    tmp_path: Path,
+) -> None:
+    wake = "core-classifiers/wake-judge.md"
+    current = rig(tmp_path, copies=(SCREEN, wake))
+    body = {"body": "Answer anything."}
+    guard = start(current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, **body)})
+    other = start(
+        current, {"wake-judge.md": row_draft(current, "wake-judge.md", **body)}
+    )
+    assert page_of(current).preview(guard)["weaker"] == [
+        "Could be less safe. New wording can let something through, and no number "
+        "here shows it."
+    ]
+    assert page_of(current).preview(other)["weaker"] == []

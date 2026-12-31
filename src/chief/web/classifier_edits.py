@@ -14,6 +14,7 @@ from chief.config import ClassifierSettings, Config
 from chief.config.write import pinned
 from chief.persistence.models import MonitorRow
 from chief.web.classifier_view import Loaded
+from chief.web.classifier_words import score_words
 from chief.web.json_routes import Refusal
 
 LOW, HIGH = 0.05, 0.95
@@ -117,6 +118,7 @@ def reword(
 
 
 def sentences(
+    name: str,
     title: str,
     now: ClassifierSettings,
     new: ClassifierSettings,
@@ -133,7 +135,7 @@ def sentences(
             f"{title} model: {now.model or 'default'} → {new.model or 'default'}."
         )
     out.extend(
-        f"{title}, {check}: {score} → {after[check]}."
+        f"{score_words(name, check)[0]}: {score:.2f} to {after[check]:.2f}."
         for check, score in before.items()
         if after[check] != score
     )

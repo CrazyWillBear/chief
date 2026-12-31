@@ -31,6 +31,14 @@ from chief.web.classifier_edits import (
     wording_of,
 )
 from chief.web.classifier_view import ClassifierView, Loaded, watches_on
+from chief.web.classifier_words import (
+    NEW_WORDING,
+    NO_BACKUP,
+    alone,
+    guards,
+    raised,
+    unscored,
+)
 from chief.web.json_routes import Refusal
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
@@ -40,13 +48,6 @@ _STALE = (
 _ROLES = {"classifier": "Judge", "classifier_backup": "Backup"}
 _RESERVED = {"readme"}
 _OWN_ONLY = "{} is core's or a package's; only yours can be edited or deleted."
-# One sentence per kind of weakening; each names the titles it touches.
-_WEAKER = {
-    "score": "Raises the score that flags in {}, so less gets flagged.",
-    "scoring": "Stops scoring in {}, so the thresholds there no longer apply.",
-    "models": "Leaves {} with one model, so no backup answers if it fails.",
-    "wording": "New wording in {} can miss what the old wording caught.",
-}
 
 
 class RowDraft(BaseModel):
@@ -84,8 +85,12 @@ class _Plan:
         texts: Each changed file's new text, with the text core shipped for it.
         defs: Each changed file's new definition, once it has checked out.
         changes: One sentence per change.
-        kinds: The titles each kind of weakening touches, by kind.
-        weaker: One sentence per kind of weakening.
+        unscored: The models that answer instead of Jev, and their classifiers'
+            titles, for those with scores and those without.
+        raised: One sentence per raised score.
+        reworded: One sentence per new wording of a classifier that guards chief.
+        alone: One sentence per way a classifier loses its backup.
+        weaker: All of those, in the order the page warns in.
         rows: The first model and whether it is scored, per loaded file.
         audited: What each changed classifier's save is audited with, by name.
     """
@@ -95,7 +100,10 @@ class _Plan:
     texts: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     defs: dict[str, ClassifierDef] = field(default_factory=dict)
     changes: list[str] = field(default_factory=list)
-    kinds: dict[str, list[str]] = field(default_factory=dict)
+    unscored: list[tuple[str, str, bool]] = field(default_factory=list)
+    raised: list[str] = field(default_factory=list)
+    reworded: list[str] = field(default_factory=list)
+    alone: list[str] = field(default_factory=list)
     weaker: list[str] = field(default_factory=list)
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     audited: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -370,15 +378,26 @@ class ClassifierPage:
             before = self._classifier.order(current_file.base)
             later = self._classifier.order(later_def, models=after)
             plan.rows[file] = {"first": later[0], "scored": keyed and later[0] == JEV}
+            name = row["name"]
             if len(before) == 2 and len(later) == 1:
-                _note(plan, "models", row["title"])
+                # A change to the global pair takes the backup from all who inherit.
+                inherits = not (after.settings(name).model or later_def.model)
+                plan.alone.append(
+                    NO_BACKUP
+                    if plan.roles and inherits
+                    else alone(row["title"], row["unanswered"])
+                )
+            scored = "screen" in row or bool(row["checks"])
             if keyed and before[0] == JEV and later[0] != JEV:
-                _note(plan, "scoring", row["title"])
-        plan.weaker = [
-            sentence.format(" and ".join(plan.kinds[kind]))
-            for kind, sentence in _WEAKER.items()
-            if kind in plan.kinds
-        ]
+                if guards(name, scored=scored):
+                    plan.unscored.append((later[0], row["title"], scored))
+        jev: list[str] = []
+        if plan.unscored:
+            models = [model for model, _, _ in plan.unscored]
+            titles = [title for _, title, scored in plan.unscored if scored]
+            jev = [unscored(models, titles)]
+        said = [*jev, *plan.raised, *plan.reworded, *plan.alone]
+        plan.weaker = list(dict.fromkeys(said))
         return plan
 
     def _settle(
@@ -427,15 +446,17 @@ class ClassifierPage:
             plan.texts[file] = (text, loaded.entry.shipped)
         if wording:
             plan.changes.append(f"{title}: wording changed.")
-            _note(plan, "wording", title)
+            if guards(name, scored=bool(checks) or "screen" in row):
+                plan.reworded.append(NEW_WORDING)
 
         before = effective(name, loaded, now, cfg)
         after = effective(name, loaded, settled, cfg)
-        if any(after[k] > before[k] for k in before):
-            _note(plan, "score", title)
+        plan.raised.extend(
+            raised(name, k, before[k], after[k]) for k in before if after[k] > before[k]
+        )
         if settled != now:
             plan.own[name] = None if settled == ClassifierSettings() else settled
-            plan.changes.extend(sentences(title, now, settled, before, after))
+            plan.changes.extend(sentences(name, title, now, settled, before, after))
         if settled != now or wording or file in plan.texts:
             scores: dict[str, float] = dict(thresholds)
             if threshold is not None:
@@ -554,7 +575,3 @@ def _threshold(
     return (
         None if change.threshold == cfg.typesafe_screen_threshold else change.threshold
     )
-
-
-def _note(plan: _Plan, kind: str, title: str) -> None:
-    plan.kinds.setdefault(kind, []).append(title)

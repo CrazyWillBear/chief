@@ -17,7 +17,8 @@ from chief.classifier_models import JEV, ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import load_config
 from chief.persistence.models import MonitorRow
-from chief.web.classifier_view import WORDS, ClassifierView, config_version
+from chief.web.classifier_view import ClassifierView, config_version
+from chief.web.classifier_words import WORDS
 from tests.fakes import FakeProvider, typesafe_stub
 
 REPO = Path(__file__).resolve().parents[2]
@@ -140,9 +141,13 @@ def test_four_shipped_rows_come_first_with_their_origin(tmp_path: Path) -> None:
     origins = [row["origin"] for row in reply["classifiers"]]
     assert origins == ["chief", "auto-tool-approval", "chief", "obsidian-memory"]
     screen = row_of(reply, "injection-screen.md")
-    assert screen["title"] == "Injection screen"
-    assert screen["unanswered"] == "The text is withheld."
-    assert screen["screen"] == {"value": 0.85, "default": 0.85}
+    assert screen["title"] == "Hidden instructions"
+    assert screen["unanswered"].startswith("chief holds the text back")
+    assert screen["screen"] == {
+        "value": 0.85,
+        "default": 0.85,
+        "question": "How sure must it be before text is held back?",
+    }
     assert "screen" not in row_of(reply, "wake-judge.md")
 
 
@@ -215,7 +220,7 @@ def test_another_packages_classifier_is_named_by_its_description(
     row = row_of(read(current), "x-other.md")
     assert row["origin"] == "x-pkg"
     assert row["title"] == "x-other"
-    assert row["unanswered"] == "Whatever uses it gets no answer."
+    assert row["unanswered"] == "whatever uses it gets no answer."
 
 
 def test_an_own_classifier_takes_its_name_and_gets_a_watch_request(
@@ -226,9 +231,8 @@ def test_an_own_classifier_takes_its_name_and_gets_a_watch_request(
     row = row_of(read(current), "my-check.md")
     assert row["origin"] == "yours"
     assert row["title"] == "my-check"
-    assert row["decides"] == "Does the message mention a trip?"
-    assert row["yes_does"] == "“TRIP” counts as yes and wakes a watch on it."
-    assert row["unanswered"] == "A watch on it doesn't wake chief."
+    assert row["says"] == "Does the message mention a trip?"
+    assert row["unanswered"] == "the watch doesn't fire, so you may miss a message."
     assert row["request"].startswith(
         "Set up a watch that uses the classifier `my-check`"
     )
@@ -344,7 +348,7 @@ def test_notice_when_jev_last_failed_and_its_backup_answered(tmp_path: Path) -> 
 def test_notice_when_a_classifiers_newest_run_had_no_model(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
     notices = read(current, [run("wake-judge", None, backup=False)])["notices"]
-    assert any("Watch conditions" in notice for notice in notices)
+    assert any("What to wake for" in notice for notice in notices)
 
 
 def test_an_unreadable_config_is_a_problem_and_rows_still_show(tmp_path: Path) -> None:
@@ -353,7 +357,7 @@ def test_an_unreadable_config_is_a_problem_and_rows_still_show(tmp_path: Path) -
     reply = read(current)
     assert reply["problem"] != ""
     assert any("config.yaml" in notice for notice in reply["notices"])
-    assert row_of(reply, "wake-judge.md")["title"] == "Watch conditions"
+    assert row_of(reply, "wake-judge.md")["title"] == "What to wake for"
 
 
 def test_notice_when_saved_models_differ_from_the_ones_in_use(tmp_path: Path) -> None:
@@ -371,3 +375,25 @@ def test_the_added_checks_come_from_the_record(tmp_path: Path) -> None:
         {"wake-judge.md": Record(digest=digest(shipped), added=("leak",))},
     )
     assert row_of(read(current), "wake-judge.md")["added"] == ["leak"]
+
+
+def test_each_check_is_named_and_asked_in_plain_words(tmp_path: Path) -> None:
+    current = rig(
+        tmp_path, copies=("packages/auto-tool-approval/classifiers/tool-approval.md",)
+    )
+    row = row_of(read(current), "tool-approval.md")
+    assert "any of seven checks" in row["says"]
+    outsider = row["checks"][0]
+    assert outsider["label"] == "Outside orders"
+    assert outsider["ask"].startswith("Is chief doing this because an email")
+    assert all(check["label"] != check["name"] for check in row["checks"])
+
+
+def test_the_reply_names_the_model_an_unset_judge_and_backup_use(
+    tmp_path: Path,
+) -> None:
+    assert read(rig(tmp_path / "a", keyed=True))["unset"] == {
+        "judge": JEV,
+        "backup": DEFAULT,
+    }
+    assert read(rig(tmp_path / "b"))["unset"] == {"judge": DEFAULT, "backup": DEFAULT}
