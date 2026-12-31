@@ -133,8 +133,8 @@ async def tell_after_resumes(
     """Tell the owner what this release left to settle once the resumes are done.
 
     That is the edited copies of shipped files, the chats now on ``texting``,
-    classifier models that are not what they look like, and the schedules that still
-    run for a deleted chat.
+    classifier models that are not what they look like, classifier files that another
+    file's name keeps out of use, and the schedules that still run for a deleted chat.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a

@@ -661,6 +661,33 @@ async def test_a_broken_file_says_why_what_stops_and_offers_a_way_out(
         await expect(row.locator("details.cl-adv")).to_have_count(1)
 
 
+def _same_name(home: Path) -> None:
+    """An owner's file that declares core's name, so core's file keeps it."""
+    (home / "classifiers" / "mine.md").write_text(
+        "---\nname: tool-approval\ndescription: d\nlabels: [YES, NO]\n---\nbody\n"
+    )
+
+
+async def test_a_file_whose_name_another_holds_is_not_used_and_offers_only_delete(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(
+        tmp_path, sock_path, browser, prepare=_same_name, rows=len(SHIPPED) + 1
+    ) as (_, page):
+        row = page.locator('#cl-list > li[data-file="mine.md"]')
+        await expect(row.locator(".set-notice")).to_have_text(
+            "not used: another file has this name"
+        )
+        await expect(row.locator(".cl-badge", has_text="Not used")).to_have_count(0)
+        await row.get_by_role("button", name="Open").click()
+        await expect(page.locator("#cl-page .cl-state")).to_have_text(
+            "not used: another file has this name"
+        )
+        mine = page.locator("#cl-page")
+        await expect(mine.locator("select, details.cl-adv")).to_have_count(0)
+        await expect(mine.get_by_role("button", name="Delete")).to_be_visible()
+
+
 def _add_check(home: Path) -> None:
     """An edited copy that an update added a check to."""
     _hand_edit(home)
