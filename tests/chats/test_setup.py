@@ -362,6 +362,16 @@ async def test_a_failed_step_puts_everything_back(
     assert await rig.state() == before
 
 
+async def test_a_failure_with_no_step_to_take_back_says_nothing_was_changed(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await with_squad(rig)
+    await rig.go(NEW_MIA)
+    breaks(monkeypatch, rig.squads, "add", SquadError("disk full"))
+    with pytest.raises(ChatError, match="disk full; nothing was changed$"):
+        await rig.go(ChatRequest("web:lead", MIA, squad="site"))
+
+
 async def test_a_session_that_fails_once_made_is_taken_back(
     rig: ChatRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -382,7 +392,8 @@ async def test_a_chat_somebody_else_makes_meanwhile_is_left_alone(
         return await create(*args, **kwargs)
 
     monkeypatch.setattr(rig.manager, "create", beaten_to_it)
-    with pytest.raises(ChatError, match="just appeared"):
+    said = "just appeared; try again; nothing was changed"
+    with pytest.raises(ChatError, match=said):
         await rig.go(NEW_MIA)
     assert await rig.manager.channel(MIA) == "imessage"
     assert await rig.watches() == []

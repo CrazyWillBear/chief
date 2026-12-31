@@ -109,25 +109,25 @@ class _Undo:
     """What this call did so far, to take back in reverse."""
 
     def __init__(self) -> None:
-        self._steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+        self._steps: list[tuple[str, Callable[[], Awaitable[object]]]] = []
 
-    def add(self, what: str, step: Callable[[], Awaitable[None]]) -> None:
+    def add(self, what: str, step: Callable[[], Awaitable[object]]) -> None:
         self._steps.append((what, step))
 
-    def made(self) -> str:
-        """Name the steps taken, last first."""
-        return ", ".join(what for what, _ in reversed(self._steps))
+    async def run(self) -> tuple[list[str], list[str]]:
+        """Take every step back; name those taken back and those that could not be.
 
-    async def run(self) -> list[str]:
-        """Take every step back, and name the ones that could not be."""
-        left = []
+        A step that answers False found nothing of this call's to take back.
+        """
+        done, left = [], []
         for what, step in reversed(self._steps):
             try:
-                await step()
+                if await step() is not False:
+                    done.append(what)
             except Exception as error:
                 logger.exception("could not undo a chat's set-up: %s", what)
                 left.append(f"{what} ({error})")
-        return left
+        return done, left
 
 
 class ChatSetup:
@@ -253,12 +253,16 @@ class ChatSetup:
                 await self._start_watch(approved, undo)
                 await self._join_squad(request.caller, approved)
             except BaseException as error:  # a shutdown's cancel must undo as well
-                left = await undo.run()
+                done, left = await undo.run()
                 if not isinstance(error, Exception):
                     raise
                 logger.warning("a chat's set-up failed", exc_info=True)
-                undone = f"all undone ({undo.made()})"
-                kept = f"could not undo: {'; '.join(left)}" if left else undone
+                if left:
+                    kept = f"could not undo: {'; '.join(left)}"
+                elif done:
+                    kept = f"all undone ({', '.join(done)})"
+                else:
+                    kept = "nothing was changed"
                 raise ChatError(f"the set-up failed: {error}; {kept}") from error
 
     async def stop(self, caller: str, who: str) -> str:
@@ -390,11 +394,12 @@ class ChatSetup:
         key = plan.target.thread_key
         somebody_elses = False
 
-        async def delete() -> None:
+        async def delete() -> bool:
             if somebody_elses or await self._manager.channel(key) is None:
-                return
+                return False
             if not await self._manager.delete(key):
                 raise ChatError("it is in the middle of a turn")
+            return True
 
         # Before the step, which can fail once the session is there.
         undo.add("the new session", delete)
@@ -446,11 +451,7 @@ class ChatSetup:
                 wake_thread=key,
                 predicate=self._channel.watch(key),
             )
-
-            async def delete() -> None:
-                await self._monitors.delete(made)
-
-            undo.add("its monitor", delete)
+            undo.add("its monitor", lambda: self._monitors.delete(made))
         elif watch.wake_thread != key:
             # The words there were written for another session.
             await self._point(watch.id, channel, key, words, watch.stored)
