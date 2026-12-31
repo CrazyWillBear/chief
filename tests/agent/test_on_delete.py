@@ -10,7 +10,7 @@ from chief.agent.wipe import ShieldedError
 from chief.persistence.models import ScheduleRow
 from chief.persistence.store import MessageStore
 from tests.agent.test_session_tools import make_registry
-from tests.persistence.test_chat_schedules import remaining, schedule
+from tests.persistence.test_chat_schedules import identity, remaining, schedule
 
 
 async def test_a_delete_calls_the_delete_listeners_and_a_clear_does_not(
@@ -151,7 +151,7 @@ async def test_a_stored_empty_command_is_named_with_the_wakes(
     assert await manager.schedule_notes(["web:a"]) == (
         f"web:a's schedules end with it:\n#{wake} [@every 60] d -> wakes web:a",
         "",
-        {"web:a": [wake]},
+        {"web:a": [await identity(engine, wake)]},
     )
 
 
@@ -174,5 +174,5 @@ async def test_the_ending_note_names_commands_as_ending_or_staying(
     assert await manager.schedule_notes(["web:a"]) == (
         "",
         f"web:a's scheduled commands:\n#{command} [@every 60] d -> runs `ls`",
-        {"web:a": [command]},
+        {"web:a": [await identity(engine, command)]},
     )

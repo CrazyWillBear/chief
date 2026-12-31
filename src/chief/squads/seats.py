@@ -251,15 +251,15 @@ class Seats:
         threads: Iterable[str],
         *,
         keep_commands: bool = False,
-        shown: Mapping[str, Sequence[int]] | None = None,
+        shown: Mapping[str, Sequence[str]] | None = None,
     ) -> Deletion:
         """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
             keep_commands: Leave their own commands running; their wakes end either way.
-            shown: The ids of each one's schedules that were listed, if they were;
-                a session with others is not deleted.
+            shown: The identities of each one's schedules that were listed, if they
+                were; a session with others is not deleted.
 
         Returns:
             Which sessions went, which could not be deleted, which are guarded, and

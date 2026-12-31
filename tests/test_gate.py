@@ -298,7 +298,7 @@ async def test_an_approved_call_is_told_which_schedules_its_card_named(
     tmp_path: Path, always_asked: bool
 ) -> None:
     async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
-        return WipeCard("test_wipe", "ends #7", (7,))
+        return WipeCard("test_wipe", "ends #7", ("7",))
 
     async def told(context: ToolContext) -> str:
         return f"named {context.schedules}"
@@ -324,7 +324,7 @@ async def test_an_approved_call_is_told_which_schedules_its_card_named(
         wipe_rule=wipes,
     )
     reply = await gated.dispatch(ToolCall(id="1", name="told", arguments={}))
-    assert reply == "named (7,)"
+    assert reply == "named ('7',)"
     [question] = questions
     assert "ends #7" in question
 

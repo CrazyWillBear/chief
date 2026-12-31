@@ -79,8 +79,8 @@ class Carded:
             files right in it.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.
-        schedules: The ids of the schedules the reason names, in id order; a delete
-            the card approves takes no other.
+        schedules: The identities of the schedules the reason names, in id order; a
+            delete the card approves takes no other.
     """
 
     call: ToolCall
@@ -91,7 +91,7 @@ class Carded:
     folder: Path | None = None
     scope: str | None = None
     reason: str = ""
-    schedules: tuple[int, ...] = ()
+    schedules: tuple[str, ...] = ()
 
 
 class RunNetworked(Protocol):

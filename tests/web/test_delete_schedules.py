@@ -109,6 +109,33 @@ async def test_a_delete_is_refused_when_a_schedule_was_added_since_it_was_shown(
     assert await cron.list_enabled() == []
 
 
+async def test_a_delete_is_refused_when_a_shown_id_went_to_a_new_schedule(
+    web: WebParts, cron: CronService
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:a", "web")
+
+    async def add(command: str) -> int:
+        return await cron.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command=command,
+        )
+
+    old = await add("ls")
+    shown = (await client.get("/delete", params={"thread": "web:a"})).json()["ids"]
+    await cron.delete(old)
+    assert await add("rm notes") == old  # sqlite hands the id out again
+
+    refused = await client.post("/delete", json={"thread": "web:a", "schedules": shown})
+    assert (refused.status_code, refused.text) == (409, SCHEDULES_CHANGED)
+    assert await store.channel("web:a") == "web"
+    assert [row.command for row in await cron.list_enabled()] == ["rm notes"]
+
+
 @pytest.mark.parametrize("schedules", [None, 7, ["x"], {"web:a": 1}, {"web:a": [{}]}])
 async def test_a_delete_that_names_no_readable_schedules_ends_none(
     web: WebParts, cron: CronService, schedules: object

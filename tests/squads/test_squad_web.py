@@ -417,7 +417,7 @@ async def test_a_squad_delete_changes_nothing_when_a_chats_schedules_changed(
     async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
         await client.post("/squads/create", json={"leader": "lead", "member": "a"})
         shown = (await client.get("/delete", params={"thread": "web:a"})).json()["ids"]
-        command = await app.cron_service.create(
+        await app.cron_service.create(
             description="backup",
             spec="@every 60",
             wake_channel="web",
@@ -433,7 +433,8 @@ async def test_a_squad_delete_changes_nothing_when_a_chats_schedules_changed(
         assert await app.store.channel("web:a") == "web"
         assert await app.store.channel("web:lead") == "web"
 
-        body["schedules"] = {"web:a": [command]}
+        now = (await client.get("/delete", params={"thread": "web:a"})).json()
+        body["schedules"] = now["ids"]
         assert (await client.post("/squads/delete", json=body)).status_code == 200
         assert await app.cron_service.list_enabled() == []
 

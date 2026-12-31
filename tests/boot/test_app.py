@@ -1326,3 +1326,39 @@ async def test_an_approved_delete_is_refused_when_its_card_misses_a_schedule(
         assert SCHEDULES_CHANGED in json.dumps(provider.calls[-1])
         assert await app.store.channel("web:a") == "web"
         assert len(await app.cron_service.list_enabled()) == listed + 1
+
+
+async def test_an_approved_delete_is_refused_when_a_carded_id_went_to_a_new_schedule(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a"}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+
+        async def add(command: str) -> int:
+            return await app.cron_service.create(
+                description="backup",
+                spec="@every 60",
+                wake_channel="web",
+                wake_thread="web:a",
+                command=command,
+            )
+
+        old = await add("ls")
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert "runs `ls`" in card["question"]
+        await app.cron_service.delete(old)
+        assert await add("rm notes") == old  # sqlite hands the id out again
+
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        assert SCHEDULES_CHANGED in json.dumps(provider.calls[-1])
+        assert await app.store.channel("web:a") == "web"
+        left = await app.cron_service.list_enabled()
+        assert [row.command for row in left] == ["rm notes"]

@@ -365,6 +365,12 @@ class ScheduleRow(_Stamped, Base):
     # Nullable so the column reconcile adds it to an existing database.
     kept: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
+    @property
+    def identity(self) -> str:
+        """Tells this schedule from any other, a later one with its id included."""
+        # sqlite hands a deleted schedule's id out again.
+        return f"{self.id} {self.created_at.isoformat()}"
+
 
 # Matches the schedules that hold no command, whether stored as None or "".
 NO_COMMAND = func.coalesce(ScheduleRow.command, "") == ""

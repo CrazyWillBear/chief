@@ -57,6 +57,13 @@ async def remaining(engine: AsyncEngine) -> list[int]:
         return list(await db.scalars(select(ScheduleRow.id).order_by(ScheduleRow.id)))
 
 
+async def identity(engine: AsyncEngine, schedule_id: int) -> str:
+    """The schedule's identity, or a stand-in that no schedule has."""
+    async with make_session_factory(engine)() as db:
+        row = await db.get(ScheduleRow, schedule_id)
+        return row.identity if row else f"{schedule_id} gone"
+
+
 async def made_by_of(engine: AsyncEngine, schedule_id: int) -> str | None:
     async with make_session_factory(engine)() as db:
         row = await db.get(ScheduleRow, schedule_id)
@@ -91,7 +98,9 @@ async def test_a_delete_is_refused_whole_when_other_schedules_were_shown(
     assert rows == [1, 2]
 
     with pytest.raises(SchedulesChangedError):
-        await store.delete_session("web:a", shown=shown)
+        await store.delete_session(
+            "web:a", shown=[await identity(engine, row) for row in shown]
+        )
 
     assert await store.channel("web:a") == "web"
     assert await remaining(engine) == rows
@@ -105,11 +114,13 @@ async def test_a_delete_goes_ahead_when_the_shown_schedules_are_still_the_ones(
     wake = await schedule(engine, wake="web:a", created=NEW)
     command = await schedule(engine, wake="web:a", created=NEW, command="ls")
 
-    await store.delete_session("web:a", keep_commands=True, shown=[wake, command])
+    shown = [await identity(engine, wake), await identity(engine, command)]
+
+    await store.delete_session("web:a", keep_commands=True, shown=shown)
 
     assert await remaining(engine) == [command]
     # Gone already: another page deleted it, so there is nothing left to refuse.
-    assert await store.delete_session("web:a", shown=[wake, command]) == []
+    assert await store.delete_session("web:a", shown=shown) == []
 
 
 async def test_a_command_made_under_an_earlier_chat_of_the_name_stays(

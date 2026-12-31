@@ -107,8 +107,7 @@ class Firing:
         """Load the schedule as it is now; None once it is deleted."""
         async with self._factory() as db:
             row = await db.get(ScheduleRow, schedule.id)
-        # sqlite hands a deleted schedule's id out again.
-        if row is None or row.created_at != schedule.created_at:
+        if row is None or row.identity != schedule.identity:
             return None
         return row
 

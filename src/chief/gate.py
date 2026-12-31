@@ -85,12 +85,12 @@ class WipeCard:
     Attributes:
         rule: The rule the card is recorded under.
         reason: Why the owner is asked, shown on the card; empty for none.
-        schedules: The ids of the schedules the reason names, in id order.
+        schedules: The identities of the schedules the reason names, in id order.
     """
 
     rule: str
     reason: str = ""
-    schedules: tuple[int, ...] = ()
+    schedules: tuple[str, ...] = ()
 
 
 # The card a call needs, or None; the card is never skipped.
