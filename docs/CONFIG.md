@@ -339,8 +339,8 @@ Notes on specific keys:
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no
   `base_url`, fails boot, as does a `base_url` (or `provider_base_url`) that is not
   `http(s)` with a host, and an `api_key_env` or `api_key_secret` naming one of
-  chief's own secrets (the web password or session secret, or a file in a folder of
-  `secrets/`). A backend must end each stream with its finish
+  chief's own web login secrets (`CHIEF_WEB_PASSWORD`, or a path that leads to the
+  web password's or the session secret's file). A backend must end each stream with its finish
   signal: `[DONE]` or a non-null `finish_reason` (openai), `message_stop` or a
   non-null `stop_reason` (anthropic). A stream that closes without one is
   refused as cut off and never stored. Ollama, LM Studio and vLLM are not
@@ -676,7 +676,8 @@ The wizard sets these; re-run it any time with `chief wizard`.
   in `config.yaml`.
 - **Package secrets** are declared in the package's manifest (e.g. Google OAuth
   files); the agent asks you to place each file here during the install.
-- `provider_backends[*].api_key_secret` resolves relative to this directory.
+- `provider_backends[*].api_key_secret` resolves relative to this directory: a
+  file's name, or a path to it, relative (`models/proxy`, `./proxy`) or absolute.
 - `mcp-oauth/<server>.json` is the one daemon-written exception: the OAuth
   tokens, client registration and discovered endpoints (where the provider's
   token endpoint is) of an `auth: oauth` MCP server (mode 0600, directory 0700).

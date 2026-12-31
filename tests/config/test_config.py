@@ -311,15 +311,49 @@ def test_provider_backend_key_resolves_secret_then_env(
         "api_key_secret: web_password",
         "api_key_secret: WEB_PASSWORD",
         "api_key_secret: web_session_secret",
-        "api_key_secret: mcp-oauth/mail.json",
+        "api_key_secret: ./web_password",
+        "api_key_secret: models/../web_session_secret",
+        "api_key_secret: {home}/secrets/web_password",
+        "api_key_secret: linked",
         "api_key_env: CHIEF_WEB_PASSWORD",
     ],
 )
-def test_a_backend_key_is_only_a_model_key(tmp_path: Path, key: str) -> None:
+def test_a_backend_key_is_only_a_model_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "linked").symlink_to("web_password")
+    field, value = key.format(home=tmp_path).split(": ")
     path = tmp_path / "config.yaml"
-    path.write_text(f"provider_backends:\n  p:\n    base_url: http://b\n    {key}\n")
-    with pytest.raises(ConfigError, match="provider_backends.p.*not a model key"):
+    path.write_text(
+        f"provider_backends:\n  p:\n    base_url: http://b\n    {field}: {value}\n"
+    )
+    with pytest.raises(ConfigError, match="not a model key") as refused:
         load_config(path)
+    said = str(refused.value)
+    assert said.startswith(f"provider_backends.p.{field}: ") and "write" in said
+    assert value not in said
+
+
+@pytest.mark.parametrize("name", ["models/p", "./p", "{home}/elsewhere/p"])
+def test_a_backend_key_file_may_be_named_by_a_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    name = name.format(home=tmp_path)
+    file = tmp_path / "secrets" / name
+    (tmp_path / "secrets").mkdir()
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("sk-path")
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "provider_backends:\n  p:\n    base_url: http://b\n"
+        f"    api_key_secret: {name}\n"
+    )
+    backend = load_config(path).provider_backends["p"]
+    assert backend.api_key == "sk-path"
+    assert backend.key_source == str(Path("secrets") / name)
 
 
 @pytest.mark.parametrize(

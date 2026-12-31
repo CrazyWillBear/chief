@@ -44,8 +44,8 @@ _SOURCE_PREFIXES = ("https://", "ssh://", "git@", "file://", "/")
 READONLY = "readonly"
 #: A detached subagent's only line to its parent, so no list may deny it.
 PARENT_TOOL = "send_msg"
-# Chief's own secrets, which are not model keys.
-_NOT_MODEL_KEYS = ("web_password", "chief_web_password", "web_session_secret")
+# Chief's own web login secrets, which are not model keys.
+_WEB_SECRETS = (Path("secrets/web_password"), Path("secrets/web_session_secret"))
 
 
 def read_secret(path: Path) -> str:
@@ -370,17 +370,30 @@ def _score(value: Any, key: str) -> float:
 def _backend_key(name: str, spec: dict[str, Any]) -> tuple[str, str]:
     """Resolve a backend's key, ``api_key_env`` first, and say where it is from."""
     env, secret = spec.get("api_key_env"), spec.get("api_key_secret")
-    for source in (str(env or ""), str(secret or "")):
-        # A model key is a file of ``secrets/`` itself, not one in a folder there.
-        if "/" in source or source.casefold() in _NOT_MODEL_KEYS:
-            raise ConfigError(
-                f"provider_backends.{name}: {source!r} is not a model key"
-            )
+    file = Path("secrets") / str(secret or "")
+    # Neither error quotes what was written: it may be a pasted key.
+    if str(env or "").casefold() == "chief_web_password":
+        raise ConfigError(
+            f"provider_backends.{name}.api_key_env: that is chief's web password, not "
+            "a model key; write the name of the env var holding the model's key"
+        )
+    if secret and any(_same_path(file, own) for own in _WEB_SECRETS):
+        raise ConfigError(
+            f"provider_backends.{name}.api_key_secret: that is chief's web login "
+            "secret, not a model key; write the name of the model key's file in "
+            "secrets/"
+        )
     if env and os.environ.get(env):
         return os.environ[env], f"env var {env}"
-    if secret and (key := read_secret(Path("secrets") / str(secret))):
-        return key, f"secrets/{secret}"
+    if secret and (key := read_secret(file)):
+        return key, str(file)
     return "", ""
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    """Whether two paths lead to one file, there or not."""
+    # Either case: a Mac's disk takes both.
+    return str(a.resolve()).casefold() == str(b.resolve()).casefold()
 
 
 def stream_channel_defaults(raw: Any) -> dict[str, StreamPolicy]:
