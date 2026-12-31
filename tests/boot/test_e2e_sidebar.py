@@ -371,8 +371,9 @@ async def test_a_leaders_delete_asks_about_its_commands_before_the_squad_changes
     if answer == "Cancel":
         await expect(_row(page, "beta")).to_be_visible()
         await expect(_squad(page, "crew")).to_be_visible()
-    else:
+    else:  # the leader goes before the other made chat, whose schedules end last
         await expect(_row(page, "beta")).to_have_count(0)
+        await expect(_row(page, "alpha")).to_have_count(0)
         await expect(_squad(page, "crew")).to_have_count(0)
     assert await _schedules_left(app) == left
 
