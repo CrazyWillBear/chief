@@ -505,6 +505,22 @@ async def test_no_reload_while_boot_is_still_connecting(box: Box) -> None:
     assert "still connecting" in await box.read("Nothing changed")
 
 
+async def test_an_unexpected_error_is_named_and_not_quoted(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box.write({})
+    await box.start()
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("sentinel")
+
+    monkeypatch.setattr("chief.reload.reloader.compare", broken)
+    box.send("/reload")
+    said = await box.read("Nothing changed")
+    assert "RuntimeError" in said
+    assert "sentinel" not in said
+
+
 async def test_a_config_put_back_leaves_nothing_to_apply_and_says_so(box: Box) -> None:
     box.write({})
     await box.start()

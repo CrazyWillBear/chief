@@ -145,6 +145,8 @@ class Reloader:
             started = True
         except ReloadRefused as refused:
             return f"error: {refused}. Nothing changed."
+        except Exception as error:
+            return f"error: {unsaid(error)}. Nothing changed."
         finally:
             self._busy = started
         if plan.changes:
