@@ -101,14 +101,41 @@ def test_a_terminal_without_unicode_gets_ascii(half: str, env: dict[str, str]) -
     assert marks.isascii() and "  ok " in _CODES.sub("", marks)
 
 
-def test_a_command_over_several_lines_still_pastes_as_that_command() -> None:
+_TEMP = "/var/folders/8x/k3v9q1wd2m7_x4c8p5zt6b0h0000gn/T/chief-account.ab12cd34/"
+_SCRIPT = """! grep -qsF "$1" "$0" || { rm -f "$0"; echo 'it is gone'; } && """ * 3
+
+
+@pytest.mark.parametrize("columns", [60, 80, 120])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        _ARGV,
+        ("sudo", "install", "-m", "0644", _TEMP + "com.chief.relay.plist", "/etc/x"),
+        ("sudo", "sh", "-c", _SCRIPT, "name", ""),
+        ("sudo", "curl", "-o", "x", "https://example.test/" + "y" * 200),
+    ],
+    ids=["short", "path", "script", "unbroken"],
+)
+def test_a_command_fits_and_still_pastes_as_that_command(
+    argv: tuple[str, ...], columns: int
+) -> None:
     """The owner approves it as shown, and may paste it to try it again."""
-    show = f"from chief.install import look; print(look.command({_ARGV!r}))"
-    shown = _CODES.sub("", _on_a_terminal((sys.executable, "-c", show), 60))
-    assert len(shown.splitlines()) > 1
-    pasted = shown.replace("sudo", "printf '%s\\n' sudo", 1)
+    show = f"from chief.install import look; print(look.command({argv!r}))"
+    shown = _CODES.sub("", _on_a_terminal((sys.executable, "-c", show), columns))
+    lines = shown.splitlines()
+    assert max(map(len, lines)) <= columns
+    assert not any(line.strip() == "\\" for line in lines)
+    pasted = shown.replace("sudo", "printf '%s\\0' sudo", 1)
     run = subprocess.run(["bash", "-c", pasted], capture_output=True, text=True)
-    assert tuple(run.stdout.splitlines()) == _ARGV
+    assert tuple(run.stdout.split("\0")[:-1]) == argv
+
+
+def test_a_path_too_long_for_a_line_is_cut_after_a_slash() -> None:
+    argv = ("install", _TEMP + "com.chief.relay.plist", "/etc/x")
+    show = f"from chief.install import look; print(look.command({argv!r}))"
+    shown = _CODES.sub("", _on_a_terminal((sys.executable, "-c", show), 80))
+    cut = [f"{_TEMP}\\", "com.chief.relay.plist \\"]
+    assert shown.splitlines() == ["      install \\", *cut, "        /etc/x"]
 
 
 def test_the_default_answer_is_spelled_out() -> None:

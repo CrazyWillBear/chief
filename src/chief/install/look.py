@@ -142,16 +142,36 @@ def command(argv: Sequence[str], out: TextIO | None = None) -> str:
 
     Returns:
         The command. Where it is too long, it goes on after a backslash, between two
-        arguments; an argument is never cut.
+        arguments. Only an argument longer than a whole line is itself cut that way.
     """
     pad = " " * 6
     if not (out or sys.stdout).isatty():
         return pad + shlex.join(argv)
+    room = shutil.get_terminal_size().columns - 2  # for the space and the backslash
     lines = [pad]
-    for word in map(shlex.quote, argv):
-        # The two columns that text leaves free are for the backslash.
+    for argument in argv:
+        word = shlex.quote(argument)
         if lines[-1].strip() and len(lines[-1]) + len(word) > _width():
             lines[-1] += "\\"
             lines.append(pad + "  ")
+        if len(lines[-1]) + len(word) > room:
+            lines[-1] = lines[-1][: max(0, room - len(word))]
+        if len(word) > room:
+            # No indent: a space would end the argument.
+            word = "\\\n".join(_pieces(argument, room))
         lines[-1] += f"{word} "
     return _paint(_DIM, "\n".join(lines).rstrip(), out)
+
+
+def _pieces(argument: str, room: int) -> list[str]:
+    """Cut an argument in quoted pieces that fit, after a slash or space if it can."""
+    pieces = []
+    while argument:
+        end = len(argument)
+        while len(shlex.quote(argument[:end])) > room:
+            end -= 1
+        if end < len(argument):
+            end = max(argument.rfind(mark, 0, end) for mark in "/ ") + 1 or end
+        pieces.append(shlex.quote(argument[:end]))
+        argument = argument[end:]
+    return pieces
