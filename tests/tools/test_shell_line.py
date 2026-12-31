@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
+from chief.home import code_dir
 from chief.tools import ToolContext
+from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.line import ASK_LIMIT
 from chief.tools.shell.service import ShellKey, ShellService
 
@@ -189,6 +191,7 @@ async def lines_of(file: Path) -> list[str]:
     [
         ShellKey("web:a"),
         ShellKey("web:a", subagents=True),
+        # Idle: a kept command goes on only while it runs.
         ShellKey("web:a", schedule=3),
     ],
 )
@@ -287,6 +290,108 @@ async def test_a_command_waiting_for_a_gone_chats_shell_never_runs(
     late = await second
     assert late["exit_code"] == 137 and "deleted" in late["stderr"]
     assert not (tmp_path / "ran").exists()
+
+
+async def test_a_command_still_picking_its_walls_never_runs_once_it_is_gone(
+    shells: ShellService, tmp_path: Path
+) -> None:
+    release = asyncio.Event()
+
+    async def reads_all(thread: str) -> bool:
+        await release.wait()
+        return False
+
+    shells.own_argv, shells.reads_all = resolve_shell(), reads_all
+    keys = [ShellKey("web:a", schedule=3), ShellKey("web:b"), ShellKey("web:c")]
+    runs = [
+        asyncio.create_task(shells.run(key, f"touch {tmp_path}/{key.thread}"))
+        for key in keys
+    ]
+    await asyncio.sleep(0)
+    shells.forget_schedule(3)
+    shells.forget_chat("web:b")
+    release.set()
+
+    scheduled, gone, kept = await asyncio.gather(*runs)
+    for result in (scheduled, gone):
+        assert result["exit_code"] == 137 and "deleted" in result["stderr"]
+    assert kept["exit_code"] == 0
+    assert [path.name for path in tmp_path.glob("web:*")] == ["web:c"]
+
+
+async def test_a_kept_commands_run_goes_on_unheard_when_its_chat_goes(
+    shells: ShellService, tmp_path: Path
+) -> None:
+    heard, go, beat = tmp_path / "heard", tmp_path / "go", tmp_path / "beat"
+    history = code_dir() / "core-skills/chat-history/scripts/history.py"
+    chats = shlex.join([sys.executable, str(history), "chats"])
+    command = (
+        f"(while :; do echo x >> {beat}; sleep 0.05; done) > /dev/null 2>&1 & "
+        f"{ask('{}')} > {heard}; while [ ! -e {go} ]; do sleep 0.05; done; "
+        f"{chats}; {chats}; true"
+    )
+    kept = asyncio.create_task(shells.run(ShellKey("web:a", schedule=3), command))
+    assert '"you": "web:a"' in (await lines_of(heard))[0]
+
+    shells.forget_chat("web:a")
+    go.touch()
+
+    result = await kept
+    assert result["exit_code"] == 0
+    # A new chat by that name must not be asked for through the old one's command.
+    assert "you" not in result["stdout"]
+    # The first is cut off while it waits, the second finds the line already closed.
+    assert result["stderr"].count("chief closed the line") == 2
+    assert "Traceback" not in result["stderr"]
+    # Once it has run, what it left running is ended with its shell.
+    await asyncio.sleep(0.4)
+    left = await lines_of(beat)
+    await asyncio.sleep(0.3)
+    assert await lines_of(beat) == left
+
+
+async def test_a_kept_command_still_picking_its_walls_runs_as_no_chat(
+    shells: ShellService,
+) -> None:
+    release = asyncio.Event()
+
+    async def reads_all(thread: str) -> bool:
+        await release.wait()
+        return True
+
+    shells.argv, shells.own_argv, shells.reads_all = ("false",), ("sh",), reads_all
+    key = ShellKey("web:a", schedule=3)
+    run = asyncio.create_task(shells.run(key, ask("{}")))
+    await asyncio.sleep(0)
+    shells.forget_chat("web:a")
+    release.set()
+
+    result = await run
+    assert result["exit_code"] == 0 and "belongs to no chat" in result["stdout"]
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["idle", "running"])
+async def test_a_schedules_next_run_after_its_chat_goes_opens_a_new_shell(
+    shells: ShellService, tmp_path: Path, running: bool
+) -> None:
+    key = ShellKey("web:a", schedule=3)
+    started, go = tmp_path / "started", tmp_path / "go"
+    wait = f"while [ ! -e {go} ]; do sleep 0.05; done"
+    command = f"echo $CHIEF_LINE_LOCK; echo x > {started}; {wait}"
+    first = asyncio.create_task(shells.run(key, command))
+    if running:
+        await lines_of(started)
+    else:
+        go.touch()
+        await first
+
+    shells.forget_chat("web:a")
+    go.touch()
+    old = (await first)["stdout"]
+
+    ran = await shells.run(key, "echo ok")
+    assert (ran["stdout"], ran["exit_code"]) == ("ok", 0)
+    assert (await shells.run(key, "echo $CHIEF_LINE_LOCK"))["stdout"] != old
 
 
 async def test_a_schedules_shell_goes_with_the_schedule_alone(

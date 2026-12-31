@@ -21,6 +21,7 @@ from chief.provider.sampling import DEFAULT
 from chief.prune_command import prune
 from chief.skills import SkillLibrary
 from chief.subagents.pool import SubagentPool
+from chief.verbs import UsageError, split_words
 
 logger = logging.getLogger(__name__)
 
@@ -195,7 +196,13 @@ class CommandSet:
         return "cleared this thread's history"
 
     async def _prune(self, args: str, message: Message) -> str:
-        return await prune(self._manager)
+        try:
+            words = split_words(args)
+        except UsageError as error:
+            return f"error: {error}"
+        if words not in ([], ["--keep-commands"]):
+            return "error: usage: /prune [--keep-commands]"
+        return await prune(self._manager, keep_commands=words == ["--keep-commands"])
 
     async def _compact(self, args: str, message: Message) -> str:
         """Force-compact a thread now, bypassing the size threshold.

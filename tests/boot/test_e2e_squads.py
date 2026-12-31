@@ -9,6 +9,7 @@ import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -1522,8 +1523,8 @@ async def test_a_squad_delete_that_keeps_a_busy_chat_drops_the_deleted_ones(
     manager = app.cleanup._manager
     delete = manager.delete
 
-    async def beta_just_got_busy(thread_key: str) -> bool:
-        return thread_key != "web:beta" and await delete(thread_key)
+    async def beta_just_got_busy(thread_key: str, **options: Any) -> bool:
+        return thread_key != "web:beta" and await delete(thread_key, **options)
 
     monkeypatch.setattr(manager, "delete", beta_just_got_busy)
     page = await signed_in(browser, base_url)

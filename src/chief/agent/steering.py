@@ -30,6 +30,7 @@ POWERFUL = frozenset(
         "squad",
         "schedule",
         "monitor",
+        "chat_setup",
         "switch_model",
         "restart",
         "rollback",

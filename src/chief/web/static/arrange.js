@@ -71,7 +71,7 @@ async function placeMember({squad, session, before}){
   const home = homeNow(squad, session);
   if (!home) return;
   const {name, members} = home, was = members[members.indexOf(session) + 1] ?? null;
-  if (!await sendSquad("/squads/place", {squad: name, session, before})) return;
+  if (await sendSquad("/squads/place", {squad: name, session, before})) return;
   notice(`Moved ${threadTitle(session)} in ${name}.`, "", async () => {
     const now = homeNow(squad, session);
     if (now) await sendSquad("/squads/place", {squad: now.name, session, before: was});
@@ -86,7 +86,7 @@ async function joinSquad(drop){
   const body = drop.kind === "create" ? {leader: drop.leader, member: who}
     : {squad: drop.squad, session: who, before: drop.before};
   let said = "";  /* what the server has to say of it, such as the proxy it dropped */
-  if (!await sendSquad(`/squads/${drop.kind}`, body, [], (text) => { said = text; }))
+  if (await sendSquad(`/squads/${drop.kind}`, body, [], (text) => { said = text; }))
     return;
   const joined = squadOf(state.squads, who);
   const done = `${threadTitle(who)} joined ${joined?.name ?? "the squad"}.`;
@@ -94,7 +94,7 @@ async function joinSquad(drop){
     const home = homeNow(joined?.key, who);
     /* a squad this join made goes without asking: that is the undo */
     if (!home || drop.kind === "add" && !await mayLeave(home, who)) return;
-    if (!await sendSquad("/squads/remove", {squad: home.name, session: who})) return;
+    if (await sendSquad("/squads/remove", {squad: home.name, session: who})) return;
     if (!had?.proxy) return;
     const reason = await postJSON("/proxy", {thread: who, proxy: had.proxy});
     if (reason) notice(`Out of the squad, but its proxy is not back: ${reason}.`, "bad");
@@ -103,15 +103,17 @@ async function joinSquad(drop){
 
 /* out of the squad, and in My order to the line it was dropped on. A leader leaving
    asks who leads next, and the last member asks first: its squad goes with it */
-async function takeOutOf({squad: key, session, line}){
+async function takeOutOf(drop){
+  const {squad: key, session, line} = drop;
   const squad = homeNow(key, session);
   if (!squad) return;
   /* read now: leaving is news to the squad, which could rise before the move is sent,
      or it may go, and the line with it. A member has no key of its own yet */
   const shown = [...new Set([session, ...shownKeys(arrangement())])];
   if (!await mayLeave(squad, session)) return;
-  const done = squad.leader === session ? await leaderOut(squad, false)
-    : await sendSquad("/squads/remove", {squad: squad.name, session});
+  const done = squad.leader === session
+    ? await leaderOut(squad, false, () => takeOutOf(drop))
+    : !await sendSquad("/squads/remove", {squad: squad.name, session});
   if (!done || !line || state.view !== "mine" || !sessionOf(session)) return;
   await sendMove({key: session, before: line.before, pinned: line.pinned, shown});
 }

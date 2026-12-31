@@ -55,7 +55,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Sessions / transcripts** — sqlite at `data/state/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
   method on `MessageStore` in `src/chief/persistence/store.py` (its base
-  classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
+  classes: a chat's schedules in `persistence/chat_schedules.py`, unread mail in
+  `persistence/mail.py`, the per-thread settings columns in
   `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
   Agents read old messages through `src/chief/chat_history.py`, asked by the
@@ -204,6 +205,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
   (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
   checks the names it uses against the live specs.
+- **Chats with others** — `src/chief/chats/`: `setup.py` holds the steps of the
+  `chat_setup` tool and their undo, `card.py` its one card, `tool.py` the tool,
+  `channel.py` what a messaging channel supplies. iMessage's side is
+  `src/chief/imessage_chats.py`, outside it. Wired by `src/chief/boot/chats.py`. See
+  [SUBSYSTEMS.md](./SUBSYSTEMS.md#chats-with-others--srcchiefchats).
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
   `permission_groups_pure.js`) is the page and its Permission groups tab, and
   `general.js` (with `general_pure.js`) its General tab, over

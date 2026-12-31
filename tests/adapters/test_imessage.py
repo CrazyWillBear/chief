@@ -1,7 +1,6 @@
 """iMessage adapter over a fake chat.db: cursor, mapping, echo, send."""
 
 import asyncio
-import json
 import os
 import sqlite3
 import threading
@@ -20,7 +19,12 @@ from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
 from chief.adapters.imessage_attachments import ImageStash, Labelled
 from chief.adapters.imessage_held import HeldText, HeldTexts
-from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
+from chief.adapters.imessage_send import (
+    NO_ACCOUNT,
+    TIMED_OUT,
+    UNCONFIRMED,
+    UNREACHABLE,
+)
 from chief.adapters.imessage_store import GroupChat, group_chats, open_ro
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
@@ -38,7 +42,6 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
-from tests.node_js import needs_node, run_js
 from tests.restart.test_inflight import boot, leftovers, make_dispatcher, msg
 from tests.test_dispatch import (
     FailingSend,
@@ -396,46 +399,14 @@ async def test_a_held_text_messages_did_not_confirm_is_told_not_sent_again(
     )
 
 
-async def test_an_unconfirmed_text_is_no_success_for_its_sender(tmp_path: Path) -> None:
+@pytest.mark.parametrize("outcome", [TIMED_OUT, UNCONFIRMED])
+async def test_an_unconfirmed_text_is_no_success_for_its_sender(
+    tmp_path: Path, outcome: str
+) -> None:
     harness = Harness(tmp_path)
-    harness.jxa_result = TIMED_OUT
+    harness.jxa_result = outcome
     with pytest.raises(Unconfirmed, match="may not have gone out"):
         await harness.adapter().send(OWNER, "hi")
-
-
-@needs_node
-@pytest.mark.parametrize(
-    ("step", "number", "outcome"),
-    [
-        ("none", 0, "sent"),
-        ("send", -1712, TIMED_OUT),
-        ("send", -1700, "raised"),
-        # What an open "allow bash to control Messages" question gives: nothing was
-        # sent, so it is tried again.
-        ("accounts", -1712, "raised"),
-    ],
-)
-def test_the_script_tells_a_timeout_from_a_failure(
-    step: str, number: int, outcome: str
-) -> None:
-    """-1712 is what macOS answers when an app stays silent for two minutes."""
-    said = run_js(
-        f"""{SEND_TEXT_SCRIPT}
-        const at = (step) => {{
-          if (step === {json.dumps(step)})
-            throw Object.assign(new Error("no"), {{ errorNumber: {number} }});
-        }};
-        const account = {{ id: () => "A", serviceType: () => "iMessage" }};
-        global.Application = () => ({{
-          accounts: () => {{ at("accounts"); return [account]; }},
-          participants: () => [{{ id: () => "A:+1" }}],
-          send: () => at("send"),
-        }});
-        let said;
-        try {{ said = run(["+1", "hi"]); }} catch (e) {{ said = "raised"; }}
-        process.stdout.write(JSON.stringify(said));"""
-    )
-    assert said == outcome
 
 
 async def test_the_wait_between_tries_grows(
@@ -507,12 +478,8 @@ async def test_a_held_text_goes_only_to_who_is_the_owner_now(tmp_path: Path) -> 
     assert harness.told == []
 
 
-async def test_with_the_desktop_closed_reply_says_it_did_not_send(
-    tmp_path: Path,
-) -> None:
-    """A held text to anyone but the owner would be dropped later, unsaid."""
-    harness = Harness(tmp_path)
-    harness.closed = True
+async def _reply_from_a_stranger(harness: Harness) -> str:
+    """Run chief's reply tool as a stranger's text, through the adapter's send."""
     registry = ToolRegistry()
 
     async def no_imsg(*argv: str) -> str:
@@ -524,13 +491,43 @@ async def test_with_the_desktop_closed_reply_says_it_did_not_send(
         harness.adapter().send,
         no_imsg,
     )
-    result = await registry.dispatch(
+    return await registry.dispatch(
         ToolCall(id="c1", name=REPLY, arguments={"text": "hi"}),
         ToolContext("+15559998888", "imessage"),
     )
+
+
+async def test_with_the_desktop_closed_reply_says_it_did_not_send(
+    tmp_path: Path,
+) -> None:
+    """A held text to anyone but the owner would be dropped later, unsaid."""
+    harness = Harness(tmp_path)
+    harness.closed = True
+    result = await _reply_from_a_stranger(harness)
     assert result.startswith("error: reply did not send: ")
     assert DESKTOP_CLOSED in result
     assert not (tmp_path / "state" / HELD).exists()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "why"),
+    [
+        (
+            f"{UNREACHABLE}: participant, chat",
+            "can't reach +15559998888 over iMessage (tried participant, chat)",
+        ),
+        (NO_ACCOUNT, "Messages has no iMessage account"),
+    ],
+)
+async def test_a_text_that_cannot_go_out_is_reported_as_not_sent(
+    tmp_path: Path, outcome: str, why: str
+) -> None:
+    harness = Harness(tmp_path)
+    harness.jxa_result = outcome
+    result = await _reply_from_a_stranger(harness)
+    assert result.startswith("error: reply did not send: ")
+    assert why in result and "nothing was sent" in result
+    assert len(harness.jxa_calls) == 1
 
 
 async def test_first_boot_starts_at_head_no_replay(tmp_path: Path) -> None:

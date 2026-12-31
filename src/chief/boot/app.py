@@ -20,6 +20,7 @@ from typing import Any
 from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
 from chief.agent.chat_reply import register_reply_tool
+from chief.agent.cross_chat_card import argument_refusal, moved_row
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -33,10 +34,11 @@ from chief.agent.text_owner import (
 )
 from chief.agent.tool_names import FINISH, SQUAD_TASK
 from chief.agent.tool_sets import ToolSets
-from chief.agent.wipe_card import session_wipe_rule
+from chief.agent.wipe_card import SCHEDULE_TOOL, session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
+from chief.boot.chats import build_chats
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
@@ -63,6 +65,7 @@ from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface, card_pointer
 from chief.chat_history import ChatHistory
+from chief.chats.card import CHAT_SETUP
 from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
@@ -71,6 +74,7 @@ from chief.cron.updates import ensure_update_schedule
 from chief.daemon import App
 from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.dispatch import WEB_CHANNEL, Dispatcher
+from chief.ended_schedules import schedules_ended
 from chief.gate import GatedTools
 from chief.gate_surface import (
     approval_asker,
@@ -99,6 +103,7 @@ from chief.peers.trust import (
 )
 from chief.permissions import Internet, Permissions
 from chief.persistence.db import SessionFactory
+from chief.persistence.models import Stored, WakeRow, stored_words
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_dirs import sweep_orphans
 from chief.persistence.session_files import SessionFiles
@@ -152,13 +157,19 @@ async def _build_agent_core(
     hub = ObserverHub()
     registry = ToolRegistry()
 
-    # ``manager`` and ``cron`` are assigned below in this scope; these read them
+    # ``manager``, ``cron`` and ``monitors`` are assigned below; these read them
     # per call.
     async def seat(thread_key: str) -> SquadSeat | None:
         return await manager.squads.seat(thread_key)
 
-    async def fresh_schedule(schedule_id: Any) -> bool:
-        return await cron.is_fresh(schedule_id)
+    async def stored_timer(tool: str, row_id: int) -> WakeRow | None:
+        if tool == SCHEDULE_TOOL:
+            return await cron.find(row_id)
+        return await monitors.find(row_id)
+
+    async def stored(call: ToolCall) -> Stored | None:
+        row = await moved_row(stored_timer, call)
+        return None if row is None else stored_words(row)
 
     async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
         rows = await store.read_mail(thread_key, LEAD, limit)
@@ -208,8 +219,10 @@ async def _build_agent_core(
         return None
 
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
-        return await beyond(call, context) or await send_refusal(
-            store, manager.squads, call, context
+        return (
+            argument_refusal(call)
+            or await beyond(call, context)
+            or await send_refusal(store, manager.squads, call, context)
         )
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
@@ -270,6 +283,7 @@ async def _build_agent_core(
             GROUP_CHAT: lambda: not manager.squads.isolated(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
             REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
+            CHAT_SETUP: lambda: not subagent and not other_people,
         }
         offered = OfferScope(
             registry,
@@ -300,10 +314,11 @@ async def _build_agent_core(
             refusal=refusal,
             wipe_rule=session_wipe_rule(
                 manager,
-                fresh_schedule,
+                stored_timer,
                 tool_sets,
                 lambda: [spec.name for spec in registry.specs()],
             ),
+            stored=stored,
             lead_rule=judged_lead,
             internet=partial(internet, channel, thread_key),
             outside=outside,
@@ -499,6 +514,15 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
+    core.manager.set_on_schedules_ended(
+        partial(
+            schedules_ended,
+            cron=core.cron,
+            audit=gate.audit,
+            channel=core.manager.channel,
+            leave_note=peers.router.leave_note,
+        )
+    )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = frozenset(config.provider_aliases)
     # A forward to the owner targets this row by its `(owner, primary)` tag,
@@ -574,6 +598,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service,
         made,
     )
+    build_chats(core, config, squads, model_aliases, made)
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)
     sessions = SessionCommand(

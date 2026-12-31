@@ -235,7 +235,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #dragout[data-drop]{color:var(--ink); border-color:var(--link);}
 #dragout[data-drop="ready"]{border-style:solid;}
 #status{padding:.8rem .2rem 0; font-size:.82rem; color:var(--muted);}
-:is(#status,#finished) summary{cursor:pointer;}
+:is(#status,#finished,#ask-more) summary{cursor:pointer;}
 #monitors ul{padding:.25rem 0 .25rem 1.1rem; max-height:9rem; overflow-y:auto;}
 #posture{color:var(--bad); margin-bottom:.4rem; overflow-wrap:anywhere;}
 .dot{display:inline-block; width:8px; height:8px; border-radius:50%;
@@ -336,6 +336,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 dialog{padding:1.4rem; width:min(27rem,calc(100vw - 2rem));}
 dialog::backdrop{background:rgb(0 0 0/.45);}
 dialog .row{justify-content:flex-end; margin-top:1.2rem;}
+#ask-body,#ask-question,#ask-list,#sq-body,#sq-ending{white-space:pre-line; overflow-wrap:anywhere;}  /* lines name schedules */
 :is(#squad-ask, #task-dialog) fieldset{border:0; margin:.6rem 0 0; padding:0;}
 :is(#squad-ask, #task-dialog) label{display:flex; align-items:center; justify-content:space-between;
   gap:.75rem; padding:.3rem 0; line-height:1.4;}

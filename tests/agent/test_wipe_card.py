@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
+from chief.agent.cross_chat_card import FindRow
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made
 from chief.agent.tool_sets import ToolSets
@@ -17,7 +18,6 @@ from chief.agent.wipe_card import (
     EVERY_RUN_RULE,
     LIMITS_REASON,
     WIPE_RULE,
-    IsFresh,
     session_wipe_rule,
 )
 from chief.approvals import Answer, Approval
@@ -32,6 +32,7 @@ from chief.gate_rules import CoreRules
 from chief.gate_text import pending_text
 from chief.permissions import Permissions
 from chief.persistence.db import make_session_factory
+from chief.persistence.models import ScheduleRow, WakeRow
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
@@ -66,20 +67,26 @@ def make_manager(
     )
 
 
-async def no_fresh_schedules(schedule_id: object) -> bool:
-    return False
+async def no_rows(tool: str, row_id: int) -> WakeRow | None:
+    return None
 
 
-async def schedule_one_is_fresh(schedule_id: object) -> bool:
-    return schedule_id == 1
+async def schedule_one_is_fresh(tool: str, row_id: int) -> WakeRow | None:
+    return ScheduleRow(
+        id=row_id,
+        description="d",
+        spec="@every 60",
+        prompt="p",
+        wake_channel="web",
+        wake_thread="web:agent",
+        fresh=row_id == 1,
+    )
 
 
-def wipe_rule(
-    manager: SessionManager, is_fresh: IsFresh = no_fresh_schedules
-) -> WipeRule:
+def wipe_rule(manager: SessionManager, find_row: FindRow = no_rows) -> WipeRule:
     """The rule over the real lists, as boot wires it."""
     return session_wipe_rule(
-        manager, is_fresh, ToolSets(manager.files, LISTS), lambda: list(TOOLS)
+        manager, find_row, ToolSets(manager.files, LISTS), lambda: list(TOOLS)
     )
 
 
@@ -87,8 +94,8 @@ async def nothing_fires(message: Message) -> None:
     """Stands in for the dispatcher; no schedule fires in these tests."""
 
 
-def session_call(action: str, thread: str) -> ToolCall:
-    args = {"action": action, "thread_key": thread}
+def session_call(action: str, thread: str, **arguments: Any) -> ToolCall:
+    args = {"action": action, "thread_key": thread, **arguments}
     return ToolCall(id="1", name="session", arguments=args)
 
 
@@ -520,7 +527,7 @@ async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
         context=AGENT,
         ask=ask,
         park=park,
-        wipe_rule=wipe_rule(manager, cron.is_fresh),
+        wipe_rule=wipe_rule(manager, lambda _tool, row_id: cron.find(row_id)),
     )
     call = schedule_call(
         "create",
@@ -566,9 +573,91 @@ async def test_deleting_a_session_that_reads_fewer_chats_is_carded(
     }
     rule = session_wipe_rule(
         manager,
-        no_fresh_schedules,
+        no_rows,
         ToolSets(manager.files, lists),
         lambda: list(TOOLS),
     )
     expected = WipeCard(WIPE_RULE, LIMITS_REASON) if carded else None
     assert await rule(session_call("delete", "web:mine"), AGENT) == expected
+
+
+async def test_deleting_a_session_whose_schedules_would_end_is_carded_with_them(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        prompt="p",
+    )
+    ending = await manager.ending_note(["web:mine"])
+    rule = wipe_rule(manager)
+    assert ending.text.startswith("web:mine's schedules end with it:")
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
+    )
+    assert await rule(session_call("clear", "web:mine"), AGENT) is None
+
+
+async def test_deleting_a_session_with_commands_names_them_as_ending(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        command="ls",
+    )
+    ending = await manager.ending_note(["web:mine"])
+    assert ending.text.startswith("web:mine's scheduled commands end with it:")
+    assert await wipe_rule(manager)(session_call("delete", "web:mine"), AGENT) == (
+        WipeCard(WIPE_RULE, ending.text, tuple(ending.ids["web:mine"]))
+    )
+
+
+async def test_keeping_commands_cards_them_as_staying(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        command="ls",
+    )
+    ending = await manager.ending_note(["web:mine"], keep_commands=True)
+    assert ending.text.startswith("web:mine's scheduled commands stay:")
+    kept = session_call("delete", "web:mine", keep_commands=True)
+    assert await wipe_rule(manager)(kept, AGENT) == WipeCard(
+        WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
+    )
+
+
+async def test_limits_and_schedules_that_would_end_share_one_card(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", "ask:\n  - web_fetch\n")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        prompt="p",
+    )
+    ending = await manager.ending_note(["web:mine"])
+    rule = wipe_rule(manager)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE,
+        f"{LIMITS_REASON}\n{ending.text}",
+        tuple(ending.ids["web:mine"]),
+    )

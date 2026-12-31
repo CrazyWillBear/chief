@@ -41,7 +41,8 @@ file-length cap):
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
 | `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); `created` is when it was made; finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`) |
-| `POST /delete` | buffer deletion |
+| `GET /delete` | `?thread=`, repeated for each chat: the schedules a delete of those chats would end, as `{wakes, commands, ids}`: text for the dialog, and every schedule's id by chat, which the delete sends back |
+| `POST /delete` | `{thread, keep_commands?, schedules?}`: buffer deletion; only a true `keep_commands` keeps the chat's commands running, its wakes end either way; `schedules` is the `ids` the owner was shown: 409 when the chat's are no longer those |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `GET /order` | the sidebar's own order: a list of thread and squad keys, top down; empty until something is arranged |
 | `POST /order` | `{key, before, shown, pinned?}`: put a chat or squad just before another key, or last when `before` is null; `shown` is every key as the page orders them, which saves what was not in the order yet; `pinned` also pins or unpins it. Returns `{was, now}`, the order before and after; 400/404. Broadcasts an `order` frame |
@@ -62,7 +63,7 @@ file-length cap):
 | `POST /squads/place` | `{squad, session, before}`: move a member to just before another, or last when `before` is null; the leader stays first |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
-| `POST /squads/delete` | `{squad, sessions?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
+| `POST /squads/delete` | `{squad, sessions?, keep_commands?, schedules?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names; `keep_commands` keeps their commands running; `schedules` as for `POST /delete`, checked for every chat before anything is deleted |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
@@ -181,8 +182,10 @@ when it goes. A finished chat's name stays taken until it is deleted.
 
 Client side: every chat but `web:main` has a delete (`×` on hover, and in the `⋯` menu
 on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
-that one still watched, or with a schedule, comes back empty when someone texts it or
-the schedule runs, since monitors and schedules aimed at a deleted chat are kept.
+that one chief still watches comes back empty when someone texts it, since monitors
+aimed at a deleted chat are kept. The dialog first names the schedules the delete
+would end (`GET /delete`), asks about its commands when it has any, and the owner confirms
+with them in view.
 `Alt+1..9` opens the
 Nth chat shown, from the top. A new chat is named by its first message, less what a name
 can't hold (`chatKey`, `static/buffers_pure.js`), and exists only in the page until then. An iMessage group is **read-only** (input hidden,
@@ -201,6 +204,31 @@ history. It is the single guard shared by
 the `session` tool, `/session delete`, `/prune`, and the web console, and it refuses a
 [guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
+
+A delete also ends the chat's schedules, in the same commit: the ones that wake it
+always, and the commands it made under it (`MessageStore.schedules_of`) unless the
+delete keeps them (`keep_commands`). Each one ended is taken off the cron, audited as
+`schedule_ended` with what it was, and a command of it that is running is ended too; a
+kept command is marked `kept` and runs on with no chat. Each maker still in another chat
+is told once (`schedules_ended`, `ended_schedules.py`). Before the delete goes ahead,
+every surface names what would end or be kept: the web dialog asks Yes or No when there
+are commands (Yes, the default, ends them; No keeps them; Cancel deletes nothing);
+`/session delete`, `/prune` and `/squad delete --sessions` end them and print what
+ended, unless `--keep-commands` is given; the `session` tool's delete is carded when any
+would end or be kept, and takes `keep_commands` (only a true value keeps); a squad
+delete does the same for each chat it takes. Each list names at most three schedules per
+chat and group, then "and N more". A delete that was asked about takes only what was
+listed: the page and the cards hand it the ids they named (`ScheduleNotes.ids`), and if
+the chat's schedules differ by then it is refused, whole, in its own transaction
+(`SchedulesChangedError`). The page then asks again with the new list; an agent is told
+to call again for a new card. `/clear`, compaction and renames keep them. The weekly
+cleanup of finished sessions ends them without asking, as it deletes without asking, and
+then tells the owner what ended. A schedule that still runs for a chat that is gone
+(from before this rule, or a command made under a chat since deleted) is named to the
+owner once, with its number to end it by; nothing is deleted for it, and a kept command
+is never named, since the owner chose to keep it. The notice is recorded in the owner's
+main chat once a boot's resumed turns are done, or at the next boot if it can't be
+(`name_left_behind`, the ids told in `left-behind-schedules-told`).
 
 ### Read marks
 
@@ -661,6 +689,45 @@ context.channel`, `wake_channel=context.channel`,
 `wake_thread=context.thread_key`. All failures return `"error: ..."` strings
 rather than raising — this file is the reference pattern for new tools.
 
+## Chats with others — `src/chief/chats/`
+
+`chat_setup` (`start`/`stop`) gives a person or group a chat of its own, after one owner
+card that says what is new, kept or changed. `ChatSetup.plan` works all of it out and
+refuses what can't be done before the card; `carry_out` plans again under a lock and stops
+if anything differs from what was approved. Then, in this order:
+
+1. **Session**, by `create_made`; one there already is kept.
+2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
+   is named. Its own `on` tools and `permissions` stay either way, so the card shows them
+   and counts them in what people there could steer. The same goes for the
+   `permissions` a new chat gets: those copied from its maker (`copied_limits`), else
+   those in a `Settings.yaml` left by a chat that is gone.
+3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
+   wakes read. A group keeps its Messages name.
+4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat
+   alone (`predicate.watches_only`) is reused, and re-pointed if it woke another session;
+   its description then becomes the usual one. The card quotes the old description and a
+   judge's classifier, fire label and instruction, and it is re-pointed only while it
+   still holds what it did when the card was made.
+   Its description never holds a group's name: people in the group choose it, and a wake
+   shows the description outside the untrusted frame.
+5. **Squad**, if named: the caller must lead it. Last, since taking a squad's only member
+   out again would delete the squad.
+
+A failed step undoes the earlier ones in reverse, and the error names any it could not. A
+stopped turn doesn't cut it short; a killed process does, and calling the tool again fills
+in the rest. Afterwards the packages' `chat_ready` hooks run, which undo nothing: the owner
+is told which failed ([EXTENDING.md](./EXTENDING.md)).
+
+`stop` deletes the monitors for that chat alone that wake its session, with no card. The
+chat, its history and its squad place stay.
+
+A channel supplies a `ChatChannel` (`channel.py`): how to find a person or group, the
+predicate that watches one, the tool that answers there, and how to save a name. iMessage's
+(`src/chief/imessage_chats.py`) is the only one, so the tool exists only where
+`imessage.enabled` is on. It finds groups in chief's own `chat.db` alone, as chief can't
+send to one it isn't in.
+
 ## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 
 An internal categorical-label operation over the model seam. **Internal only —
@@ -957,7 +1024,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves
-  it off.
+  it off. The card that sets up a chat with other people (`chat_setup`) says so when auto
+  mode will be on in it.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
   reads only `sessions`: it shows the old pin again for a chat that had one, even if the
@@ -1010,7 +1078,8 @@ a `squads` frame, so every open page refetches `GET /squads`.
 A replaced leader stays on as a member if it may be one. The new leader gets a
 code-written summary as its first message, through `PeerRouter.deliver`: the squad, its
 members, the leader before it and any open tasks. Deleting a squad keeps its sessions;
-`--sessions` also deletes those made for it.
+`--sessions` also deletes those made for it, and their schedules end with them unless
+`--keep-commands` keeps their commands running.
 
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
@@ -1215,8 +1284,10 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
 runs again at the next boot. With `--squad` the message is saved as mail from the
-owner instead) and `delete <name>`. It refuses
-Main and a leader with members, through the same rules as the web route.
+owner instead) and `delete <name> [--keep-commands]`. It refuses
+Main and a leader with members, through the same rules as the web route. The chat's
+wakes end with it, and so do its commands unless `--keep-commands` keeps them; the reply
+names what ended.
 Both commands parse their words with the shared `verbs.py`.
 
 **Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag
@@ -1367,8 +1438,9 @@ other's stops, all in one commit. A session that becomes a member while it is of
 or a leader demoted) is cleared the same way. Sends hold the squads still from the reach
 check to the save, so none slips past the switch. Turning it back on delivers nothing
 old, though `group_chat` pages back through the history again. What a session has already
-read stays in its chat. Schedules and monitors record no maker, so one a member aimed at
-another, or set on web chats, before the switch keeps firing.
+read stays in its chat. A schedule records its maker only to tell it when the
+schedule ends, and a monitor records none, so one a member aimed at another, or set on
+web chats, before the switch keeps firing.
 
 ### Temporary sessions
 

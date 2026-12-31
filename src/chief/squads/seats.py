@@ -11,10 +11,13 @@ from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe import ShieldedError
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
+from chief.persistence.chat_schedules import SchedulesChangedError
+from chief.persistence.models import ScheduleRow
 from chief.persistence.session_dirs import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.schedule_text import ended_note
 from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
 from chief.squads.text import (
@@ -252,24 +255,43 @@ class Seats:
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
 
-    async def delete(self, threads: Iterable[str]) -> Deletion:
+    async def delete(
+        self,
+        threads: Iterable[str],
+        *,
+        keep_commands: bool = False,
+        shown: Mapping[str, Sequence[str]] | None = None,
+    ) -> Deletion:
         """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
+            keep_commands: Leave their own commands running; their wakes end either way.
+            shown: The identities of each one's schedules that were listed, if they
+                were; a session with others is not deleted.
 
         Returns:
-            Which sessions went, which could not be deleted, and which are guarded.
+            Which sessions went, which could not be deleted, which are guarded, and
+            the schedules that ended with each.
         """
         result = Deletion([], [])
         for thread_key in threads:
+            ended: list[ScheduleRow] = []
             try:
-                gone = await self._manager.delete(thread_key)
-            except DeleteRefusedError:  # it began leading another squad just now
+                gone = await self._manager.delete(
+                    thread_key,
+                    keep_commands=keep_commands,
+                    ended=ended,
+                    shown=None if shown is None else shown.get(thread_key, ()),
+                )
+            # Just now it began leading another squad, or got or lost a schedule.
+            except (DeleteRefusedError, SchedulesChangedError):
                 gone = False
             except ShieldedError:
                 result.shielded.append(thread_key)
                 continue
+            if note := ended_note(short_name(thread_key), ended):
+                result.schedules.append(note)
             (result.sessions if gone else result.kept).append(thread_key)
         return result
 
@@ -339,6 +361,7 @@ class Seats:
         *,
         talks: bool,
         leader: str | None = None,
+        channel: str | None = None,
     ) -> Seat:
         """Find a session that is to join a squad, or refuse it.
 
@@ -349,6 +372,7 @@ class Seats:
             effort: The effort asked for, likewise.
             talks: Whether the squad's members may talk to each other.
             leader: The squad's leader, which may not also join it.
+            channel: The channel ``who`` will have, if it is yet to be made.
 
         Returns:
             The session's seat; nothing is written.
@@ -356,7 +380,7 @@ class Seats:
         Raises:
             SquadError: If the session can't join, or it is ``leader``.
         """
-        seat = await self.find(who, model, effort)
+        seat = await self.find(who, model, effort, channel)
         check_free(squads, seat.thread_key)
         problem = await self.member_problem(seat.thread_key, seat.channel, talks=talks)
         if problem is not None:

@@ -4,14 +4,14 @@ const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 
 /* a squad request: a refusal's text is shown, as is what a success has to say, unless
    `onText` takes it; the chats the server deleted, of those it may have (`gone`), leave
-   the page. The sidebar then reloads, so it shows what stayed. True when it went
-   through */
+   the page. The sidebar then reloads, so it shows what stayed. Resolves to the refusal,
+   or null */
 async function sendSquad(path, body, gone = [], onText = notice){
   const reason = await postJSON(path, body, onText);
   if (reason) notice(reason, "bad");
   gone = await unlisted(gone);  /* a guarded or busy one stayed */
   gone.forEach((tk) => forgetChat(tk));
-  await loadSessions(); return !reason;
+  await loadSessions(); return reason;
 }
 
 /* those of the threads the server no longer lists; none when it can't be asked */
@@ -119,6 +119,8 @@ const showField = (id, on) => { el(id).hidden = !on; el(id).disabled = !on; };
 /* shows the fields this dialog's mode and leader choice need; the rest are disabled */
 function syncSquadForm(){
   const mode = sqDialog.dataset.mode, how = sqForm.elements.how.value;
+  /* the schedules named only while the box that ends them is ticked */
+  el("sq-ending").hidden = !(sqForm.elements.chats.checked && el("sq-ending").textContent);
   showField("sq-how", mode === "leader");
   showField("sq-new", mode === "new" || (mode === "leader" && how === "create"));
   showField("sq-chats", mode === "delete" || (mode === "leader" && how === "delete"));
@@ -132,8 +134,9 @@ sqForm.oninput = sqForm.onchange = syncSquadForm;
 el("sq-cancel").onclick = () => sqDialog.close();
 
 /* the squad dialog: resolves to the owner's answers, or null when cancelled */
-function askSquad(title, body, mode, members = []){
+function askSquad(title, body, mode, members = [], ending = ""){
   el("sq-title").textContent = title; el("sq-body").textContent = body;
+  el("sq-ending").textContent = ending;
   el("sq-ok").textContent = SQ_OK[mode];
   sqForm.reset(); sqDialog.dataset.mode = mode;
   el("sq-member").replaceChildren(
@@ -166,31 +169,72 @@ async function newInSquad(name){
       temporary: a.temporary, message: a.message});
 }
 
-/* the squad goes; its chats stay unless the owner ticks the box for the made ones */
+/* the owner's answer on the commands of these chats, which a delete would take: null when
+   cancelled, true when they stay, false when they end (or none is asked about). got is
+   what endingSchedules() said of the chats */
+async function askCommands(got, threads, title){
+  const schedules = scheduleQuestion(got, threads);
+  if (!schedules) return false;
+  const answer = await ask(title,
+    "Everything said in a deleted chat is erased. This can't be undone.", "Yes", schedules);
+  return answer ? answer === "keep" : null;
+}
+
+/* the squad goes; its chats stay unless the owner ticks the box for the made ones, and
+   then the owner also says what happens to their commands */
 async function deleteSquad(name){
   const squad = state.squads.find((g) => g.name === name);
-  const a = await askSquad(`Delete squad ${name}?`,
+  if (!squad) return;  /* gone since it was asked about */
+  const got = await endingSchedules(squad.made);
+  if (!got) return;
+  const title = `Delete squad ${name}?`;
+  const a = await askSquad(title,
     "Its chats stay, unless you tick the box for the ones made for it. "
-      + "The squad's Instructions.md is deleted with it.", "delete");
-  if (a) await deleteSquadNow(squad, a.chats);
+      + "The squad's Instructions.md is deleted with it.", "delete", [], got.wakes);
+  if (!a) return;
+  const keep = a.chats ? await askCommands(got, squad.made, title) : false;
+  if (keep === null) return;
+  const refusal = await deleteSquadNow(squad, a.chats, got.ids, keep);
+  if (refusal === SCHEDULES_CHANGED) await deleteSquad(name);
 }
-const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
-  {squad: squad.name, sessions: chats}, chats ? squad.made : []);
+const deleteSquadNow = (squad, chats, shown, keep) => sendSquad("/squads/delete",
+  {squad: squad.name, sessions: chats, keep_commands: keep, schedules: shown},
+  chats ? squad.made : []);
 
 /* the leader leaves: a member or a new session leads the rest, or the squad goes.
-   With erase its chat is deleted too, as the owner's × asked. True once it has left */
-async function leaderOut(squad, erase){
+   With erase its chat is deleted too, as the owner's × asked. True once it has left.
+   `again` asks for all of it anew, when the schedules changed and nothing was done */
+async function leaderOut(squad, erase, again){
   const who = threadTitle(squad.leader);
-  const a = await askSquad(
-    erase ? `Delete \u201c${who}\u201d?`
-      : `Take \u201c${who}\u201d out of ${squad.name}?`,
-    `${who} leads ${squad.name}. Choose what happens next.`
-      + (erase ? comesBack(squad.leader) : ""), "leader", squad.members);
+  const leader = await endingSchedules(erase ? [squad.leader] : []);
+  /* an erased leader's chat is named in the body, its schedules with it; the box
+     names the made chats the squad delete takes */
+  const made = erase ? squad.made.filter((tk) => tk !== squad.leader) : squad.made;
+  const ending = await endingSchedules(made);
+  if (!leader || !ending) return false;
+  const title = erase ? `Delete \u201c${who}\u201d?`
+    : `Take \u201c${who}\u201d out of ${squad.name}?`;
+  const body = [`${who} leads ${squad.name}. Choose what happens next.`,
+    erase ? comesBack(squad.leader) : "", leader.wakes].filter(Boolean).join("\n");
+  const a = await askSquad(title, body, "leader", squad.members, ending.wakes);
   if (!a) return false;
-  const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
+  /* the commands of every chat this asks to delete, asked once before anything changes */
+  const taken = a.how === "delete" && a.chats;
+  const threads = [...(erase ? [squad.leader] : []), ...(taken ? made : [])];
+  const got = taken ? bothSchedules(leader, ending) : leader;
+  const keep = await askCommands(got, threads, title);
+  if (keep === null) return false;
+  const refusal = a.how === "delete" ? await deleteSquadNow(squad, a.chats, got.ids, keep)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
       session: a.how === "create" ? a.name : a.member,
       model: a.model, effort: a.effort});
-  if (done && erase) await eraseChat(squad.leader);
-  return done;
+  if (refusal === SCHEDULES_CHANGED) return again();
+  if (!refusal && erase) await eraseChat(squad.leader, got.ids, keep);
+  return !refusal;
 }
+
+/* two answers of endingSchedules() as one */
+const bothSchedules = (a, b) => ({
+  wakes: [a.wakes, b.wakes].filter(Boolean).join("\n"),
+  commands: [a.commands, b.commands].filter(Boolean).join("\n"),
+  ids: {...a.ids, ...b.ids}});

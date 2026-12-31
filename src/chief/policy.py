@@ -181,6 +181,15 @@ _DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
 _PHONE_PUNCTUATION = re.compile(r"[\s().-]")
 
 
+def bare_handle(handle: str) -> str:
+    """Drop the spaces, brackets, dots and dashes a phone number is written with.
+
+    Args:
+        handle: A handle as someone typed it; an email comes back as it is.
+    """
+    return handle if "@" in handle else _PHONE_PUNCTUATION.sub("", handle)
+
+
 def is_address(thread_key: str) -> bool:
     """Tell whether a thread key is a phone number, email, business or group id.
 
@@ -204,11 +213,12 @@ def owner_audience(channel: str, thread: str, owner_handles: tuple[str, ...]) ->
     Returns:
         True for an internal surface (web/cli) or a thread keyed on an owner
         handle (the owner's 1:1). Everything else, a stranger's 1:1,
-        a group, any unknown external channel, is a non-owner audience.
+        a group, any unknown external channel, is a non-owner audience. So is a
+        key that is someone else's address, whatever the channel.
     """
     # Fails closed (PRD #308: nothing is auto-sent to a non-owner), so a
     # package-added channel is quiet until proven owner-only.
-    if channel in INTERNAL_CHANNELS:
+    if channel in INTERNAL_CHANNELS and not is_address(thread):
         return True
     norm = {normalize_handle(h) for h in owner_handles if h.strip()}
     return normalize_handle(thread) in norm

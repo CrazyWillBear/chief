@@ -72,6 +72,7 @@ class Squads:
         sweep: Drops departed assignees and the Instructions.md folders of gone
             squads, for the boot checks.
         statuses: Each chat's status, for the sidebar.
+        keeps_cards: Whether the owner took a thread out of auto mode.
     """
 
     service: SquadService
@@ -82,6 +83,7 @@ class Squads:
     quiet: QuietNotices | None
     sweep: Callable[[], Awaitable[None]]
     statuses: SessionStatuses
+    keeps_cards: Callable[[str], Awaitable[bool]]
 
 
 def build_squads(
@@ -375,5 +377,16 @@ def build_squads(
     core.dispatcher.set_on_owner_said(owner_said)
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
-    cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(service, command, routes, worktrees, cleanup, quiet, sweep, statuses)
+    tell_owner = partial(core.dispatcher.keep_notice, *primary_target(config))
+    cleanup = FinishedCleanup(squads.finished, core.manager, tidy, tell_owner)
+    return Squads(
+        service,
+        command,
+        routes,
+        worktrees,
+        cleanup,
+        quiet,
+        sweep,
+        statuses,
+        carded_by_choice,
+    )

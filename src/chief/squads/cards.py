@@ -13,6 +13,10 @@ from chief.gate_text import NO, YES, numbered_answers
 from chief.persistence.squads import Squad
 from chief.squads.text import SHARES_INSTRUCTIONS, short_name, short_names
 
+KEEPS_CARDS_NOTE = (
+    "You turned auto mode off in that chat, or its setting could not be read. In "
+    "the squad it follows the squad's setting instead, until it leaves."
+)
 # Each card that deletes a squad says its Instructions.md goes with it.
 _INSTRUCTIONS_GO = "The squad's Instructions.md is deleted with it."
 
@@ -64,10 +68,7 @@ def keeps_cards_question(squad: Squad, thread_key: str, card_id: int) -> str:
         thread_key: The chat.
         card_id: The card's number.
     """
-    note = (
-        "You turned auto mode off in that chat, or its setting could not be read. In "
-        "the squad it follows the squad's setting instead, until it leaves."
-    )
+    note = KEEPS_CARDS_NOTE
     return _card(
         f"approve adding {json.dumps(short_name(thread_key))} to squad "
         f"{json.dumps(squad.name)} (#{card_id})? {note}",
@@ -76,6 +77,20 @@ def keeps_cards_question(squad: Squad, thread_key: str, card_id: int) -> str:
         args={"name": squad.name, "session": short_name(thread_key)},
         note=note,
     )
+
+
+def outside_note(squad: Squad, shares_instructions: bool) -> str:
+    """Say what a chat with other people in it means for a squad it joins.
+
+    Args:
+        squad: The squad it would join.
+        shares_instructions: Whether the squad has an Instructions.md to share.
+    """
+    note = (
+        f"Other people are in that chat, and the messages of "
+        f"{short_name(squad.leader)}, the squad's leader, will direct it."
+    )
+    return f"{note} Also, {SHARES_INSTRUCTIONS}." if shares_instructions else note
 
 
 def outside_question(
@@ -90,12 +105,7 @@ def outside_question(
         shares_instructions: Whether the squad has an Instructions.md to share.
         card_id: The card's number.
     """
-    note = (
-        f"Other people are in that chat, and the messages of "
-        f"{short_name(squad.leader)}, the squad's leader, will direct it."
-    )
-    if shares_instructions:
-        note += f" Also, {SHARES_INSTRUCTIONS}."
+    note = outside_note(squad, shares_instructions)
     shown = {"message": message} if message else {}
     return _card(
         f"approve adding {json.dumps(short_name(thread_key))} to squad "
@@ -172,21 +182,31 @@ def delete_question(squad: Squad, card_id: int) -> str:
     )
 
 
-def sessions_question(squad: Squad, sessions: Sequence[str], card_id: int) -> str:
+def sessions_question(
+    squad: Squad, sessions: Sequence[str], ending: str, card_id: int
+) -> str:
     """The card for deleting the sessions that were made for a squad.
 
     Args:
         squad: The squad being deleted.
         sessions: The made sessions that would be deleted.
+        ending: The schedules those deletes would end, or "" for none.
         card_id: The card's number.
     """
-    return _card(
+    question = (
         f"also delete these sessions made for squad {json.dumps(squad.name)} "
-        f"(#{card_id})? {json.dumps(list(sessions))}",
+        f"(#{card_id})? {json.dumps(list(sessions))}"
+    )
+    note = "Answer no to keep them."
+    if ending:  # the web card shows the note, the phone the question
+        question += f"\n{ending}"
+        note = f"{ending}\nAnswer no to keep the sessions and their schedules."
+    return _card(
+        question,
         card_id,
         title="Delete the sessions made for the squad?",
         args={"name": squad.name},
-        note="Answer no to keep them.",
+        note=note,
     )
 
 

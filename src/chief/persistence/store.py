@@ -5,10 +5,24 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, String, and_, delete, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    String,
+    and_,
+    delete,
+    func,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.mail import MailStore, forget_read, mark_read
+from chief.persistence.chat_schedules import (
+    ChatScheduleStore,
+    SchedulesChangedError,
+    schedules_query,
+)
+from chief.persistence.mail import forget_read, mark_read
 from chief.persistence.membership import leave
 from chief.persistence.models import (
     MODEL_VIEW,
@@ -17,6 +31,7 @@ from chief.persistence.models import (
     MessageRow,
     OpenCardRow,
     PeerMessageRow,
+    ScheduleRow,
     SessionRow,
     SidebarPlaceRow,
 )
@@ -110,7 +125,7 @@ async def _folded_before(db: AsyncSession, thread_key: str, before: int | None) 
     return found is not None
 
 
-class MessageStore(MailStore):
+class MessageStore(ChatScheduleStore):
     """Reads and writes session transcripts, one commit per operation."""
 
     async def ensure_session(
@@ -343,17 +358,57 @@ class MessageStore(MailStore):
             )
             await db.commit()
 
-    async def delete_session(self, thread_key: str) -> None:
-        """Delete a thread's session row, transcript, mail and place in a squad.
+    async def delete_session(
+        self,
+        thread_key: str,
+        *,
+        keep_commands: bool = False,
+        shown: Sequence[str] | None = None,
+    ) -> list[ScheduleRow]:
+        """Delete a thread's session row, transcript, mail, squad place and schedules.
 
-        Sessions that reached the owner through it do so themselves again.
+        Sessions that reached the owner through it do so themselves again. The
+        schedules that wake it end in the same commit, and so do its own commands
+        unless ``keep_commands``: those are marked kept and run on with no chat.
 
         Args:
             thread_key: The thread's key.
+            keep_commands: Keep the chat's own commands running.
+            shown: The identities of the schedules that were listed when this was asked
+                for, in id order; None checks nothing.
+
+        Returns:
+            The schedules that ended, so their makers can be told.
+
+        Raises:
+            SchedulesChangedError: If the chat's schedules are not the ones shown;
+                nothing is deleted then.
         """
         async with self._factory() as db:
+            # A write first: it locks the database, so no schedule can be added
+            # between this list of them and the commit.
             await db.execute(
                 delete(MessageRow).where(MessageRow.thread_key == thread_key)
+            )
+            found = list(await db.scalars(schedules_query(thread_key)))
+            if shown is not None and [row.identity for row in found] != list(shown):
+                # A chat that is gone already has none left to end unlisted.
+                if await db.get(SessionRow, thread_key) is not None:
+                    raise SchedulesChangedError
+            if keep_commands:
+                await db.execute(
+                    update(ScheduleRow)
+                    .where(ScheduleRow.id.in_([row.id for row in found if row.command]))
+                    .values(kept=True)
+                )
+            ended = [row for row in found if not (keep_commands and row.command)]
+            await db.execute(
+                delete(ScheduleRow).where(ScheduleRow.id.in_([row.id for row in ended]))
+            )
+            await db.execute(
+                update(ScheduleRow)
+                .where(ScheduleRow.made_by == thread_key)
+                .values(made_by=None)
             )
             await db.execute(
                 delete(PeerMessageRow).where(PeerMessageRow.recipient == thread_key)
@@ -381,6 +436,7 @@ class MessageStore(MailStore):
                 )
             )
             await db.commit()
+        return ended
 
     async def last_message_at(self, thread_key: str) -> float | None:
         """Find when a thread's transcript last got a message.

@@ -54,11 +54,13 @@ CORE_NETWORK_ERRORS = (
     "dnserror",
 )
 #: The same of one the walls stopped from making another app act. An Apple event
-#: refused by the wall reads as Finder not running (-600); an open as LaunchServices
-#: failing (-54). macOS's own Apple event permission refusal (-1743) is not
-#: listed: a grant cannot fix it.
+#: refused by the wall reads as Finder not running (-600), or one to control an app
+#: as a privilege violation (-10004); an open as LaunchServices failing (-54).
+#: macOS's own Apple event permission refusal (-1743) is not listed: a grant
+#: cannot fix it.
 APP_ERRORS = (
     "application isn’t running. (-600)",
+    "a privilege violation occurred. (-10004)",
     "_lsopenurlswithcompletionhandler() failed",
 )
 
