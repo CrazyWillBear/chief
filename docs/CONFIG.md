@@ -139,6 +139,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `squads.max_concurrent` | `squads_max_concurrent` | positive `int` | `6` | — |
 | `squads.max_subagents` | `squads_max_subagents` | positive `int` | `6` | — |
 | `squads.quiet_minutes` | `squads_quiet_minutes` | non-negative `int` | `10` | minutes a member may go without output before its leader (or proxy) is told; `0` is off |
+| `squads.outside_wakes_per_hour` | `squads_outside_wakes_per_hour` | positive `int` | `6` | wakes a squad member whose chat has others in it may make of its leader in an hour; more of its mail waits and is read together at the next wake |
 | `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob], permissions: {chats: own\|all}}` | `{}` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
@@ -412,7 +413,8 @@ Notes on specific keys:
   before an agent's add raises a card for the owner; the owner's own adds are not
   capped. `max_concurrent` caps member turns, apart from `max_concurrent_sessions`.
   `max_subagents` is the members' own pool for subagents, and one member holds at
-  most 3 of it.
+  most 3 of it. `outside_wakes_per_hour` caps how often a member whose chat has
+  others in it wakes its leader; the rest of its mail waits, read at the next wake.
 
 ### The owner_handles coercion trap
 
