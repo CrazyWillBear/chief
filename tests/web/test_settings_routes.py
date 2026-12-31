@@ -21,6 +21,23 @@ STRANGER = "+15559990000"
 
 
 @pytest.fixture
+async def others(engine: AsyncEngine, tmp_path: Path) -> WebParts:
+    """The panel signed in, with a chat that has other people in it."""
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles={
+            "files": ToolProfile(allow=("read_file",)),
+            "reader": ToolProfile(allow=("reply",), permissions=Permissions("all")),
+        },
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    return parts
+
+
+@pytest.fixture
 def panel(engine: AsyncEngine, tmp_path: Path) -> WebParts:
     return build_app(engine, files=SessionFiles(tmp_path))[1]
 
@@ -29,6 +46,21 @@ async def _signed_in(panel: WebParts) -> None:
     client, _, _, store, _, _, _ = panel
     await login(client)
     await store.ensure_session("web:a", "web")
+
+
+async def _change(
+    panel: WebParts, what: str, thread: str = "web:a", **body: object
+) -> httpx.Response:
+    return await panel[0].post(f"/settings/{what}", json={"thread": thread, **body})
+
+
+async def _agreeing(panel: WebParts, what: str, **body: object) -> str:
+    """Change the stranger's chat, saying yes to a question; the last answer's text."""
+    answer = await _change(panel, what, STRANGER, **body)
+    if answer.text:
+        answer = await _change(panel, what, STRANGER, agreed=answer.text, **body)
+    assert answer.status_code == 200, answer.text
+    return answer.text
 
 
 async def _get(panel: WebParts, thread: str = "web:a") -> httpx.Response:
@@ -191,197 +223,73 @@ async def test_a_chat_with_a_tool_list_shows_the_rest_off_until_the_owner_adds_t
 
 @pytest.mark.parametrize("before", [[], ["on"]], ids=["unlisted", "on"])
 async def test_ask_offers_a_tool_the_chats_list_lacks(
-    engine: AsyncEngine, tmp_path: Path, before: list[str]
+    others: WebParts, before: list[str]
 ) -> None:
-    audience = partial(owner_audience, owner_handles=(OWNER,))
-    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
-
     for state in [*before, "ask"]:
-        body = {"thread": STRANGER, "tool": "shell", "state": state}
-        assert (await parts[0].post("/settings/tool", json=body)).status_code == 200
+        assert await _agreeing(others, "tool", tool="shell", state=state) == ""
 
-    assert _states((await _get(parts, STRANGER)).json())["shell"] == "ask"
-
-
-async def test_the_tool_list_select_offers_everything_then_the_named_lists(
-    panel: WebParts,
-) -> None:
-    await _signed_in(panel)
-    body = await _panel(panel)
-    assert body["lists"] == {
-        "options": [
-            {"value": "", "label": "Everything"},
-            *(
-                {"value": name, "label": name}
-                for name in ("basic", "developer", "file-ops", "texting")
-            ),
-        ],
-        "current": "",
-        "several": False,
-    }
+    row = _rows((await _get(others, STRANGER)).json())["shell"]
+    assert (row["state"], row["changed"], row["groups"]) == ("ask", True, [])
 
 
-async def test_a_chat_with_other_people_starts_on_the_texting_list(
-    engine: AsyncEngine, tmp_path: Path
-) -> None:
-    audience = partial(owner_audience, owner_handles=(OWNER,))
-    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
+async def test_a_chat_with_other_people_starts_on_texting(others: WebParts) -> None:
+    body = (await _get(others, STRANGER)).json()
 
-    body = (await _get(parts, STRANGER)).json()
-
-    assert body["lists"]["current"] == "texting"
-    options = {option["value"]: option for option in body["lists"]["options"]}
-    assert list(options) == ["basic", "developer", "file-ops", "full", "texting"]
-    assert [name for name in options if "warn" not in options[name]] == ["texting"]
-    assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
-    assert _rows(body)["shell"]["warn"] == [
-        "terminal commands, which reach past this chat"
-    ]
-    assert _rows(body)[MCP_TOOL]["warn"] == [
-        "running actions on this machine or in your chats"
-    ]
-
-    turned_on = await parts[0].post(
-        "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}
-    )
-
-    assert turned_on.status_code == 200
-    assert _states((await _get(parts, STRANGER)).json())["shell"] == "on"
-
-
-async def test_a_steerable_list_carries_a_warning_only_for_a_chat_with_other_people(
-    engine: AsyncEngine, tmp_path: Path
-) -> None:
-    parts = build_app(
-        engine,
-        files=SessionFiles(tmp_path),
-        audience=partial(owner_audience, owner_handles=(OWNER,)),
-        profiles={"files": ToolProfile(allow=("read_file",))},
-    )[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
-
-    async def options(thread: str) -> dict[str, dict[str, Any]]:
-        body = (await _get(parts, thread)).json()
-        return {option["value"]: option for option in body["lists"]["options"]}
-
-    others = await options(STRANGER)
-    assert others["files"]["warn"] == ["reading files in its own folder"]
-    assert "warn" not in others["texting"]
-    owners = await options("web:a")
-    assert "files" in owners
-    assert not any("warn" in option for option in owners.values())
-
-
-async def test_choosing_a_tool_list_writes_the_set_and_refuses_an_unknown_one(
-    panel: WebParts, tmp_path: Path
-) -> None:
-    await _signed_in(panel)
-    response = await panel[0].post(
-        "/settings/list", json={"thread": "web:a", "list": "texting"}
-    )
-    assert response.status_code == 200
-    assert (await _panel(panel))["lists"]["current"] == "texting"
-    refused = await panel[0].post(
-        "/settings/list", json={"thread": "web:a", "list": "nosuch"}
-    )
-    assert refused.status_code == 400
-
-
-async def test_a_tool_list_the_config_does_not_define_is_named_in_a_notice(
-    panel: WebParts, tmp_path: Path
-) -> None:
-    await _signed_in(panel)
-    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
-    path.parent.mkdir(parents=True)
-    path.write_text("tools: {set: nosuch}\n")
-
-    body = await _panel(panel)
-
-    assert any("'nosuch' is not defined" in notice for notice in body["notices"])
+    assert body["other_people"] is True
+    assert body["groups"] == [{"name": "texting", "missing": False}]
+    assert body["steer"] == []
     assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
 
 
-async def test_a_list_that_is_skipped_is_named_while_the_others_count(
+async def test_a_group_that_no_longer_exists_is_marked_and_gives_nothing(
     panel: WebParts,
 ) -> None:
     await _signed_in(panel)
     panel[4].files.set_tools_list("web:a", ["nosuch", "texting"])
 
-    notices = (await _panel(panel))["notices"]
+    body = await _panel(panel)
 
-    assert any(
-        "'nosuch' is not defined" in notice and "it is skipped" in notice
-        for notice in notices
-    )
-
-
-async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
-    engine: AsyncEngine, tmp_path: Path
-) -> None:
-    audience = partial(owner_audience, owner_handles=(OWNER,))
-    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
-    files = parts[4].files
-    files.set_tools_list(STRANGER, ["texting", "file-ops"])
-
-    body = (await _get(parts, STRANGER)).json()
-    chosen = await parts[0].post(
-        "/settings/list", json={"thread": STRANGER, "list": "texting"}
-    )
-    switched = await parts[0].post(
-        "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}
-    )
-
-    assert body["lists"]["current"] == "texting and file-ops"
-    assert body["lists"]["several"] is True
-    # The warning is for what the lists give together.
-    assert any("writing files in its own folder" in n for n in body["notices"])
-    assert chosen.status_code == 409
-    assert switched.status_code == 200
-    assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
+    assert body["groups"] == [
+        {"name": "nosuch", "missing": True},
+        {"name": "texting", "missing": False},
+    ]
+    assert set(_states(body).values()) == {"off"}
 
 
 @pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
 async def test_a_bad_list_in_a_chat_with_other_people_offers_nothing(
-    engine: AsyncEngine, tmp_path: Path, tools: str
+    others: WebParts, tools: str
 ) -> None:
-    audience = partial(owner_audience, owner_handles=(OWNER,))
-    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
-    path = session_dir(STRANGER, tmp_path) / SETTINGS_FILE
+    path = others[4].files.settings_path(STRANGER)
     path.parent.mkdir(parents=True)
-    # An ask rule lists send_msg, which this app does not register.
     path.write_text(f"tools: {tools}\n")
-    parts[4].files.add_rule(STRANGER, "ask", "send_msg")
+    # An ask rule lists send_msg, which this app does not register.
+    others[4].files.add_rule(STRANGER, "ask", "send_msg")
 
-    body = (await _get(parts, STRANGER)).json()
+    body = (await _get(others, STRANGER)).json()
 
     assert set(_states(body).values()) == {"off"}
-    assert any("nothing is offered" in notice for notice in body["notices"])
 
 
-async def test_send_msg_can_be_switched_off_in_a_chat_with_other_people(
-    engine: AsyncEngine, tmp_path: Path
+async def test_send_msg_asks_in_a_chat_with_other_people_until_set_to_on(
+    others: WebParts,
 ) -> None:
-    audience = partial(owner_audience, owner_handles=(OWNER,))
-    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
-    # An ask rule lists send_msg, which this app does not register.
-    parts[4].files.add_rule(STRANGER, "ask", "send_msg")
-    row = _rows((await _get(parts, STRANGER)).json())["send_msg"]
-    assert (row["state"], row["fixed"], row["note"]) == ("ask", False, None)
+    files = others[4].files
 
-    body = {"thread": STRANGER, "tool": "send_msg", "state": "off"}
-    assert (await parts[0].post("/settings/tool", json=body)).status_code == 200
-    assert _states((await _get(parts, STRANGER)).json())["send_msg"] == "off"
+    async def row() -> dict[str, Any]:
+        return _rows((await _get(others, STRANGER)).json())["send_msg"]
+
+    # An ask rule for it lists send_msg, which this app does not register.
+    files.add_rule(STRANGER, "ask", "send_msg")
+    shown = await row()
+    assert (shown["state"], shown["fixed"], shown["changed"]) == ("ask", False, True)
+    assert "your own chats" in shown["note"]
+
+    assert await _agreeing(others, "tool", tool="send_msg", state="off") == ""
+    assert (await row())["state"] == "off"
+    files.add_rule(STRANGER, "ask", "send_msg")  # listed again
+    assert await _agreeing(others, "tool", tool="send_msg", state="on") == ""
+    assert files.tools(STRANGER) == {"on": ["send_msg"]}
 
 
 async def test_an_unusable_settings_file_asks_every_call_and_cannot_change(
@@ -527,14 +435,14 @@ async def test_an_unusable_settings_file_names_its_path_and_locks_auto_mode(
 
     body = await _panel(panel)
 
-    assert body["auto_locked"] is True
+    assert body["locked"] is True
     assert str(path) in body["notices"][0]
 
 
 async def test_a_usable_chat_leaves_auto_mode_open(panel: WebParts) -> None:
     await _signed_in(panel)
 
-    assert (await _panel(panel))["auto_locked"] is False
+    assert (await _panel(panel))["locked"] is False
 
 
 async def _set_chats(parts: WebParts, value: object, thread: str = "web:a") -> int:
@@ -544,11 +452,13 @@ async def _set_chats(parts: WebParts, value: object, thread: str = "web:a") -> i
 
 async def test_the_owner_sets_whose_messages_a_chat_may_read(panel: WebParts) -> None:
     await _signed_in(panel)
-    assert (await _panel(panel))["permissions"] == {"chats": {"set": None, "all": True}}
+    assert (await _panel(panel))["permissions"] == {
+        "chats": {"set": None, "all": True, "from": ["full"]}
+    }
     for value, reads_all in (("own", False), ("all", True)):
         assert await _set_chats(panel, value) == 200
         shown = (await _panel(panel))["permissions"]["chats"]
-        assert shown == {"set": value, "all": reads_all}
+        assert shown == {"set": value, "all": reads_all, "from": ["full"]}
     assert await _set_chats(panel, "") == 200
     assert (await _panel(panel))["permissions"]["chats"]["set"] is None
 
@@ -573,23 +483,285 @@ async def test_a_bad_permissions_entry_is_named_and_not_overwritten(
     assert await _set_chats(panel, "all") == 409
 
 
-async def test_reading_all_chats_warns_in_a_chat_with_other_people(
-    engine: AsyncEngine, tmp_path: Path
+CHANGES: dict[str, dict[str, Any]] = {
+    "name": {"name": "Trip"},
+    "groups": {"add": "basic"},
+    "tool": {"tool": "shell", "state": "off"},
+    "permissions": {"chats": "own"},
+    "instructions": {"text": "Be brief.", "before": ""},
+    "model": {"model": "fast"},
+    "effort": {"effort": "high"},
+    "autocompact": {"limit": "100k"},
+    "forget": {"rule": "shell", "list": "allow"},
+    "auto": {"auto": True},
+}
+
+
+@pytest.mark.parametrize("what", CHANGES)
+async def test_only_the_owner_reaches_a_change(panel: WebParts, what: str) -> None:
+    await _signed_in(panel)
+    panel[0].cookies.clear()
+    assert (await _change(panel, what, **CHANGES[what])).status_code == 401
+    assert not panel[4].files.settings_path("web:a").exists()
+
+
+@pytest.mark.parametrize("what", CHANGES)
+async def test_a_change_to_an_unknown_chat_is_refused(
+    panel: WebParts, what: str
 ) -> None:
-    parts = build_app(
-        engine,
-        files=SessionFiles(tmp_path),
-        audience=partial(owner_audience, owner_handles=(OWNER,)),
-        profiles={
-            "reader": ToolProfile(allow=("reply",), permissions=Permissions("all"))
-        },
-    )[1]
-    await _signed_in(parts)
-    await parts[3].ensure_session(STRANGER, "imessage")
-    body = (await _get(parts, STRANGER)).json()
-    warn = ["reading all your chats"]
-    assert body["permissions"]["chats"] == {"set": None, "all": False, "warn": warn}
-    options = {o["value"]: o for o in body["lists"]["options"]}
-    assert options["reader"]["warn"] == warn
-    assert options["reader"]["label"] == "reader (reads all chats)"
-    assert options["texting"]["label"] == "texting"
+    await _signed_in(panel)
+    answer = await _change(panel, what, "web:nobody", **CHANGES[what])
+    assert answer.status_code == 404
+
+
+@pytest.mark.parametrize("what", CHANGES)
+async def test_a_finished_chat_is_shown_and_never_changed(
+    panel: WebParts, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    await _signed_in(panel)
+
+    async def finished() -> set[str]:
+        return {"web:a"}
+
+    monkeypatch.setattr(panel[4].squads, "finished", finished)
+
+    assert (await _panel(panel))["finished"] is True
+    answer = await _change(panel, what, **CHANGES[what])
+    assert (answer.status_code, "finished" in answer.text) == (409, True)
+    assert panel[4].peek("web:a") is None
+    assert not panel[4].files.settings_path("web:a").exists()
+
+
+@pytest.mark.parametrize("what", sorted(CHANGES.keys() - {"instructions", "forget"}))
+async def test_a_broken_settings_file_is_never_overwritten(
+    panel: WebParts, what: str
+) -> None:
+    await _signed_in(panel)
+    path = panel[4].files.settings_path("web:a")
+    path.parent.mkdir(parents=True)
+    path.write_text("ask: [shell\n")
+    body = await _panel(panel)
+    assert body["locked"] is True
+    assert str(path) in body["notices"][0]
+    answer = await _change(panel, what, **CHANGES[what])
+    # No compactor runs in this app, so that limit is refused before the file is.
+    assert answer.status_code == 409
+    assert path.read_text() == "ask: [shell\n"
+
+
+async def test_reading_the_settings_starts_no_session(panel: WebParts) -> None:
+    await _signed_in(panel)
+    await _panel(panel)
+    assert panel[4].peek("web:a") is None
+
+
+async def test_groups_are_added_and_removed_one_at_a_time(panel: WebParts) -> None:
+    await _signed_in(panel)
+    files = panel[4].files
+
+    assert (await _change(panel, "groups", add="texting")).status_code == 200
+    assert files.tools("web:a") == {"set": ["full", "texting"]}
+    assert (await _change(panel, "groups", remove="full")).status_code == 200
+    assert files.tools("web:a") == {"set": "texting"}
+    assert _states(await _panel(panel))["shell"] == "off"
+
+    assert (await _change(panel, "groups", add="nosuch")).status_code == 400
+    assert (await _change(panel, "groups")).status_code == 400
+    both = await _change(panel, "groups", add="basic", remove="texting")
+    assert both.status_code == 400
+    assert files.tools("web:a") == {"set": "texting"}
+
+
+async def test_taking_the_last_group_away_leaves_no_tools_not_every_tool(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    assert (await _change(panel, "groups", remove="full")).status_code == 200
+    body = await _panel(panel)
+    assert body["groups"] == []
+    assert set(_states(body).values()) == {"off"}
+
+
+async def test_a_powerful_group_waits_for_a_yes_where_there_are_other_people(
+    others: WebParts,
+) -> None:
+    files = others[4].files
+    asked = await _change(others, "groups", STRANGER, add="files")
+    assert "reading files in its own folder" in asked.text
+    assert files.tools(STRANGER) is None
+    stale = await _change(others, "groups", STRANGER, add="files", agreed="Sure?")
+    assert stale.text == asked.text
+    assert files.tools(STRANGER) is None
+
+    agreed = await _change(others, "groups", STRANGER, add="files", agreed=asked.text)
+    assert (agreed.status_code, agreed.text) == (200, "")
+    assert files.tools(STRANGER) == {"set": ["texting", "files"]}
+    body = (await _get(others, STRANGER)).json()
+    assert body["steer"] == [
+        {"group": "files", "words": ["reading files in its own folder"]}
+    ]
+    assert _rows(body)["read_file"]["groups"] == ["files"]
+    # The owner's own chat has nobody to ask about.
+    assert (await _change(others, "groups", add="files")).text == ""
+
+
+async def test_the_owner_may_add_a_group_the_chats_maker_lacks(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    manager = panel[4]
+    await panel[3].ensure_session("web:maker", "web")
+    manager.files.set_tools_list("web:maker", ["texting"])
+    manager.files.set_tools_list("web:a", ["texting"])
+    await manager.set_made_by("web:a", "web:maker")
+
+    assert (await _change(panel, "groups", add="developer")).status_code == 200
+    body = await _panel(panel)
+    assert [group["name"] for group in body["groups"]] == ["texting", "developer"]
+    assert body["made_by"] == "web:maker"
+
+
+async def test_a_powerful_tool_waits_for_a_yes_where_there_are_other_people(
+    others: WebParts,
+) -> None:
+    asked = await _change(others, "tool", STRANGER, tool="shell", state="on")
+    assert "terminal commands" in asked.text
+    assert others[4].files.tools(STRANGER) is None
+    assert await _agreeing(others, "tool", tool="shell", state="on") == ""
+    assert _states((await _get(others, STRANGER)).json())["shell"] == "on"
+    # It has the tool now, so Ask gives nothing new.
+    narrower = await _change(others, "tool", STRANGER, tool="shell", state="ask")
+    assert narrower.text == ""
+
+
+async def test_undo_puts_a_tool_back_to_what_the_groups_say(panel: WebParts) -> None:
+    await _signed_in(panel)
+    await _change(panel, "groups", add="texting")
+    await _change(panel, "groups", remove="full")
+    for state in ("on", "ask", "off"):
+        assert await _tool(panel, state) == 200
+        assert _rows(await _panel(panel))["shell"]["changed"] is True
+        assert await _tool(panel, "default") == 200
+        row = _rows(await _panel(panel))["shell"]
+        assert (row["state"], row["changed"]) == ("off", False)
+    assert panel[4].files.tools("web:a") == {"set": "texting"}
+
+
+async def test_undoing_an_off_that_gives_a_powerful_tool_back_waits_for_a_yes(
+    others: WebParts,
+) -> None:
+    others[4].files.set_tools_list(STRANGER, ["files"])
+    off = await _change(others, "tool", STRANGER, tool="read_file", state="off")
+    assert off.text == ""
+    back = await _change(others, "tool", STRANGER, tool="read_file", state="default")
+    assert "reading files" in back.text
+
+
+async def test_reading_all_chats_waits_for_a_yes_where_there_are_other_people(
+    others: WebParts,
+) -> None:
+    files = others[4].files
+    asked = await _change(others, "permissions", STRANGER, chats="all")
+    assert "reading all your chats" in asked.text
+    assert files.permissions(STRANGER).chats is None
+    assert await _agreeing(others, "permissions", chats="all") == ""
+    assert files.permissions(STRANGER).chats == "all"
+
+    assert (await _change(others, "permissions", STRANGER, chats="own")).text == ""
+    files.set_tools_list(STRANGER, ["reader"])
+    body = (await _get(others, STRANGER)).json()
+    # The chat's own setting beats its groups, until it is undone.
+    assert body["permissions"]["chats"] == {
+        "set": "own",
+        "all": False,
+        "from": ["reader"],
+    }
+    undo = await _change(others, "permissions", STRANGER, chats="")
+    assert "reading all your chats" in undo.text
+    assert files.permissions(STRANGER).chats == "own"
+
+
+async def test_a_chat_is_renamed_in_the_chat_list_and_named_back(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+
+    async def listed() -> object:
+        rows = (await panel[0].get("/sessions")).json()
+        return next(row for row in rows if row["thread"] == "web:a").get("name")
+
+    assert (await _change(panel, "name", name=" Trip \n to Rome ")).status_code == 200
+    assert await listed() == (await _panel(panel))["name"] == "Trip to Rome"
+    for refused in ("Main", "new chat", "\u200b"):
+        assert (await _change(panel, "name", name=refused)).status_code == 400
+    assert await listed() == "Trip to Rome"
+    assert (await _change(panel, "name", name="")).status_code == 200
+    assert await listed() is None
+
+
+async def test_the_main_chat_keeps_its_name(panel: WebParts) -> None:
+    await _signed_in(panel)
+    await panel[3].ensure_session("web:main", "web")
+    assert (await _change(panel, "name", "web:main", name="x")).status_code == 409
+
+
+async def test_instructions_are_saved_unless_the_file_changed_since(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    path = panel[4].files.instructions_path("web:a")
+    saved = await _change(panel, "instructions", text="Be brief.", before="")
+    assert saved.status_code == 200
+    assert (await _panel(panel))["instructions"] == {
+        "text": "Be brief.",
+        "problem": None,
+    }
+    path.write_text("Written elsewhere.\n")
+    late = await _change(panel, "instructions", text="Mine.", before="Be brief.")
+    assert (late.status_code, "changed since" in late.text) == (409, True)
+    assert path.read_text() == "Written elsewhere.\n"
+    long = await _change(
+        panel, "instructions", text="x" * 8001, before="Written elsewhere."
+    )
+    assert (long.status_code, "8000" in long.text) == (409, True)
+
+
+async def test_model_and_effort_are_set_and_put_back(panel: WebParts) -> None:
+    await _signed_in(panel)
+
+    async def shown() -> tuple[object, object]:
+        body = await _panel(panel)
+        assert body["default_model"] == "default-model"
+        return body["model"], body["effort"]
+
+    assert (await _change(panel, "model", model="fast")).status_code == 200
+    assert (await _change(panel, "effort", effort="high")).status_code == 200
+    assert await shown() == ("fast", "high")
+    unknown = await _change(panel, "model", model="fsat")
+    assert (unknown.status_code, "unknown model" in unknown.text) == (409, True)
+    assert (await _change(panel, "effort", effort="very high")).status_code == 400
+    assert await shown() == ("fast", "high")
+    assert (await _change(panel, "model", model="")).status_code == 200
+    assert (await _change(panel, "effort", effort="")).status_code == 200
+    assert await shown() == (None, None)
+
+
+async def test_a_limit_is_read_as_autocompact_reads_it(
+    panel: WebParts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _signed_in(panel)
+    asked: list[object] = []
+
+    async def limit(_m: object, _t: str, _c: str, setting: object) -> str:
+        asked.append(setting)
+        return "This chat is now shortened at 100k tokens."
+
+    # Compaction needs a model's window; the command's own tests cover the save.
+    monkeypatch.setattr("chief.web.settings_routes.set_chat_limit", limit)
+    for text in ("100", "40%", ""):
+        answer = await _change(panel, "autocompact", limit=text)
+        assert (answer.status_code, "100k" in answer.text) == (200, True)
+    assert asked == [100_000, 0.4, None]
+    assert (await _change(panel, "autocompact", limit="lots")).status_code == 400
+    panel[4].files.set("web:a", "autocompact", 0.4)
+    assert (await _panel(panel))["autocompact"] == "40%"

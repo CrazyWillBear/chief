@@ -1,4 +1,4 @@
-"""Names the web page shows for iMessage chats.
+"""Names the web page shows for chats: the owner's own, and iMessage's.
 
 A group's Messages name or its people, and a one-to-one chat's contact name. Read on
 every call, so a rename or a contacts edit shows on the next one. A locked store keeps
@@ -55,6 +55,23 @@ def _clean(raw: str, limit: int) -> str:
     )
     line = cut_line(kept, limit)
     return line if _seen(line) else ""
+
+
+def owner_name(raw: str) -> str:
+    """Clean the name the owner gives a chat.
+
+    Args:
+        raw: What the owner typed; blank takes the name away.
+
+    Raises:
+        ValueError: If nothing in it shows, or the page keeps it for its own chats.
+    """
+    name = _clean(raw, NAME_MAX)
+    if raw.strip() and not name:
+        raise ValueError("nothing in that name can be seen")
+    if _seen(name).casefold() in RESERVED:
+        raise ValueError(f"{name} is a name the page keeps for its own chats")
+    return name
 
 
 def _contact(raw: str | None, limit: int) -> str | None:

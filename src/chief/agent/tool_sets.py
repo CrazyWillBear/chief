@@ -147,6 +147,11 @@ class ToolSets:
         self._told: set[tuple[str, str]] = set()
 
     @property
+    def servers(self) -> Mapping[str, str]:
+        """Each MCP tool's server name (live)."""
+        return self._servers
+
+    @property
     def lists(self) -> Mapping[str, ToolProfile]:
         """Every list by name, kept up to date in place."""
         return self._lists
@@ -388,6 +393,21 @@ class ToolSets:
             chosen
             for chosen in self.chosen(thread_key, other_people=other_people)
             if any(self._admits(profile, name) for profile in self._usable([chosen]))
+        ]
+
+    def reading_all(self, thread_key: str, *, other_people: bool) -> list[str]:
+        """Name the session's lists that let it read every chat.
+
+        Args:
+            thread_key: The session.
+            other_people: As for ``chosen``.
+        """
+        if self._files.tools(thread_key) is LOCKED_TOOLS:
+            return []
+        return [
+            name
+            for name in self.chosen(thread_key, other_people=other_people)
+            if any(p.permissions.chats == "all" for p in self._usable([name]))
         ]
 
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
