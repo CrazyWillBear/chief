@@ -816,7 +816,15 @@ async def test_history_older_rejects_ids_that_are_not_whole_numbers(
 ) -> None:
     client, *_ = web
     await login(client)
-    for query in ("", "before=abc", "before=-1", "before=5&since=x"):
+    for query in (
+        "",
+        "before=abc",
+        "before=-1",
+        "before=5&since=x",
+        "before=%C2%B2",  # a superscript digit: isdigit, but not an int
+        "before=" + "9" * 30,  # too big for SQLite's integer
+        "before=5&since=%C2%B2",
+    ):
         response = await client.get(f"/history/older?thread=web:main&{query}")
         assert response.status_code == 400, query
 

@@ -40,7 +40,10 @@ _WRONG_PASSWORD = '<p class="err" role="alert">Wrong password. Try again.</p>'
 
 def _whole(raw: str | None) -> int | None:
     """Read a query value as a whole number, or None when it is missing or not one."""
-    return int(raw) if raw is not None and raw.isdigit() else None
+    # 18 digits always fit SQLite's 64-bit integer; a longer value is refused
+    if raw is None or len(raw) > 18 or not raw.isdecimal():
+        return None
+    return int(raw)
 
 
 def build_web_app(
