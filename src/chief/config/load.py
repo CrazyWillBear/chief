@@ -195,7 +195,8 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
     except ValidationError as exc:
         # ``from None``: pydantic's own text repeats the input, and the chained
         # traceback lands in the log — a block may hold credentials.
-        raise ConfigError(_describe(exc)) from None
+        rejected = ", ".join(f"{_path(e)} ({e['type']})" for e in exc.errors())
+        raise ConfigError(_describe(exc), rejected) from None
     coerce.http_url("provider_base_url", config.provider_base_url)
     # These pass the type check but would misfire: a NaN or negative cap reads as
     # no cap at all, and zero sessions leaves every turn waiting forever.
@@ -272,11 +273,12 @@ def _lookup(raw: dict[str, Any], dotted: str) -> Any:
 
 def _describe(exc: ValidationError) -> str:
     """Name each rejected value by its yaml key path."""
-    return "; ".join(
-        f"{'.'.join([yaml_key(str(err['loc'][0])), *map(str, err['loc'][1:])])}: "
-        f"{err['msg']}" + _got(err)
-        for err in exc.errors()
-    )
+    return "; ".join(f"{_path(err)}: {err['msg']}{_got(err)}" for err in exc.errors())
+
+
+def _path(err: Any) -> str:
+    """Write an error's location as a yaml key path."""
+    return ".".join([yaml_key(str(err["loc"][0])), *map(str, err["loc"][1:])])
 
 
 # Blocks where someone may have written a credential inline.

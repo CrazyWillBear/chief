@@ -24,6 +24,7 @@ from chief.mcpclient.start_notice import StartNotices, from_instance
 from chief.mcpclient.supervisor import _reason
 from chief.reload.plan import Plan, ReloadRefused, Running, compare, read_twice
 from chief.reload.reloader import Reloader
+from chief.startcheck import check_startable
 from chief.told import ToldNames
 
 
@@ -216,6 +217,40 @@ def test_a_config_that_does_not_parse_is_not_quoted(tmp_path: Path) -> None:
         read_twice(path, load_config)
     assert "line 2, column" in str(refused.value)
     assert "hunter2" not in str(refused.value)
+
+
+SECRET = "zq-sentinel"
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (f"max_concurrent_sessions: {SECRET}", "max_concurrent_sessions (int_parsing)"),
+        (f"quiet_hours: {SECRET}", "quiet_hours"),
+        (f"update: {{autonomy: {SECRET}}}", "update.autonomy"),
+        (f"max_concurrent_sessions: !!int {SECRET}", "ValueError"),
+    ],
+)
+def test_a_refused_config_names_the_setting_and_only_the_log_quotes_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, text: str, said: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+    with pytest.raises(ReloadRefused) as refused:
+        read_twice(path, check_startable)
+    why = f"config.yaml is invalid: {said}; the daemon log says why"
+    assert str(refused.value) == why
+    assert SECRET in caplog.text
+
+
+def test_a_bad_schedule_is_named_and_not_quoted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with pytest.raises(ReloadRefused) as refused:
+        plan({}, {}, update_schedule=SECRET)
+    why = "config.yaml is invalid: update.schedule; the daemon log says why"
+    assert str(refused.value) == why
+    assert SECRET in caplog.text
 
 
 def test_an_always_saved_after_the_card_outlasts_the_change() -> None:
@@ -434,5 +469,3 @@ def test_a_changed_setting_is_on_the_card_and_not_left_to_a_restart() -> None:
     new = plan({}, {}, budget_cap_usd=5.0)
     assert new.changes == ["budget.cap_usd: 0.0 -> 5.0"]
     assert new.settings == {"budget_cap_usd"} and not new.restart
-    with pytest.raises(ReloadRefused, match="update.schedule"):
-        plan({}, {}, update_schedule="every day")

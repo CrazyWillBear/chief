@@ -6,6 +6,9 @@ differs from what runs is named as needing a restart.
 """
 
 import json
+import logging
+import re
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -14,7 +17,7 @@ from typing import Any
 import yaml
 
 from chief.agent.mcp_hide import tool_list
-from chief.config import Config, yaml_position
+from chief.config import Config, ConfigError, yaml_position
 from chief.config.load import yaml_key
 from chief.config.schema import AlwaysScope
 from chief.gate_rules import EXA_SERVER
@@ -26,6 +29,8 @@ from chief.mcpclient.config import (
     tool_prefix,
 )
 from chief.reload.settings import SETTINGS, setting_lines
+
+logger = logging.getLogger(__name__)
 
 #: The keys a reload applies; any other changed key waits for a restart.
 APPLIED = (
@@ -139,7 +144,7 @@ def compare(
     try:
         plan.changes += setting_lines(running.config, seen, running.chats)
     except ValueError as exc:
-        raise ReloadRefused(str(exc)) from None
+        raise ReloadRefused(f"config.yaml is invalid: {unsaid(exc)}") from None
     plan.settings = {
         name
         for name in SETTINGS
@@ -331,8 +336,29 @@ def read_twice(path: Path, load: Callable[[Path], Config]) -> tuple[bytes, Confi
         where = yaml_position(exc)
         raise ReloadRefused(f"config.yaml is invalid: a YAML error{where}") from None
     except Exception as exc:
-        why = mask(f"{type(exc).__name__}: {exc}")
-        raise ReloadRefused(f"config.yaml is invalid: {why}") from exc
+        raise ReloadRefused(f"config.yaml is invalid: {unsaid(exc)}") from exc
     if not unchanged:
         raise ReloadRefused("config.yaml changed while it was read; try again")
     return data, config
+
+
+def unsaid(error: Exception) -> str:
+    """Log an error in full, and say of it what a reply may: no config value.
+
+    Args:
+        error: What went wrong.
+
+    Returns:
+        The setting it is about, else its type, and where to read why.
+    """
+    logger.error("reload: %s", mask("".join(traceback.format_exception(error))))
+    what = error.rejected if isinstance(error, ConfigError) else ""
+    what = what or _setting(str(error)) or type(error).__name__
+    return f"{what}; the daemon log says why"
+
+
+def _setting(text: str) -> str:
+    """The setting an error's text starts with, or ""."""
+    # Only a known key comes back, so nothing from the file can.
+    keys = sorted((yaml_key(f.name) for f in fields(Config)), key=len, reverse=True)
+    return next((k for k in keys if re.match(rf"{re.escape(k)}\b", text)), "")

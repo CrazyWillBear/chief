@@ -172,7 +172,8 @@ async def test_one_new_server_that_fails_changes_nothing_and_says_why(
         }
     )
     said = await box.reload()
-    assert "nothing changed" in said and "no-such-program-here" in said
+    assert "nothing changed: mcp_servers.bank did not start: " in said
+    assert "the daemon log says why" in said and "no-such-program-here" not in said
     assert box.tools() == set() and box.app.mcp_manager.failed == {}
 
 
@@ -184,7 +185,7 @@ async def test_a_server_that_failed_at_boot_is_tried_again_without_a_card(
     await box.start()
     assert "late" in box.app.mcp_manager.failed
     box.send("/reload")  # it fails again
-    assert "failed to start" in await box.read("[chief] Reload:")
+    assert "mcp_servers.late did not start: " in await box.read("[chief] Reload:")
     script.write_text(SCRIPT.format(tools=("ping",), says="pong"))
     box.send("/reload")
     assert "up again: late" in await box.read("[chief] Reload:")

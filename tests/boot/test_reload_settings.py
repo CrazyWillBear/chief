@@ -236,7 +236,8 @@ async def test_an_update_schedule_that_could_not_be_written_is_asked_for_again(
     box.send("/reload")
     box.send(f"yes {(await box.card())[1]}")
     said = await box.read("[chief] Reload:")
-    assert "update.schedule was not applied" in said and "disk is full" in said
+    assert "update.schedule was not applied" in said
+    assert "OSError; the daemon log says why" in said and "disk is full" not in said
     monkeypatch.undo()
     assert "update.schedule" in await _reload_card_then_yes(box)
     assert len(await _update_rows(box)) == 1
