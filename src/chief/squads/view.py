@@ -17,7 +17,7 @@ from chief.agent.tool_names import SQUAD_TASK
 from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
-from chief.persistence.models import PeerMessageRow
+from chief.persistence.models import GATED_CALL, PeerMessageRow, mail_author
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
 from chief.provider.base import ToolCall
@@ -129,6 +129,23 @@ class SquadView(HeldSquads):
         """
         return await self._seats.outside(thread_key)
 
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Tell whether mail from a sender is one whose wakes are limited.
+
+        That is mail from a squad member whose chat has others in it, to the leader
+        of its squad, except a gate's notice of a held call, which is never held.
+
+        Args:
+            sender: The sender as the mail carries it: ``member`` or ``member (…)``.
+            recipient: The receiving thread.
+        """
+        if GATED_CALL in sender:
+            return False
+        author = mail_author(sender)
+        return (await self.leaders()).get(author) == recipient and await self.outside(
+            author
+        )
+
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.
 
@@ -151,9 +168,11 @@ class SquadView(HeldSquads):
         ``""``), or carrying the squad's key, as news of a member's stop or finish
         does. So its ordinary chat with the owner is not charged.
 
-        Nothing is charged for a member whose chat has others in it, and its mail
-        charges no leader turn: a stranger could otherwise spend the squad's limit
-        and halt every member. Other mail that opened the same turn still does.
+        A member whose chat has others in it is charged to its squad's
+        ``outside_key``, not its key, and so is a leader turn that only its mail
+        opened. The squad's limit never counts that, so a stranger cannot spend it
+        and halt every member. Other mail that opened the same turn still charges
+        the leader to the squad.
 
         Args:
             thread_key: The thread making the call.
@@ -162,19 +181,24 @@ class SquadView(HeldSquads):
                 sent as ``member (reason)``, so the name is what precedes that.
 
         Returns:
-            The squad's key, or None when the call is charged to no squad.
+            The squad's key or its ``outside_key``, or None when the call is charged
+            to no squad.
         """
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None:
             return None
         if thread_key != squad.leader:
-            return None if await self.outside(thread_key) else squad.key
+            return squad.outside_key if await self.outside(thread_key) else squad.key
         senders = {CHIEF, "", *squad.members}
+        tag = None
         for sender, key in woken_by:
-            counts = sender in senders or key == squad.key
-            if counts and not await self.outside(sender.partition(" (")[0]):
+            author, ours = mail_author(sender), key == squad.key
+            if await self.outside(author):
+                if ours or author in squad.members:
+                    tag = squad.outside_key
+            elif ours or sender in senders:
                 return squad.key
-        return None
+        return tag
 
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt.

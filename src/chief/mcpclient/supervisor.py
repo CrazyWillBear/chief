@@ -112,20 +112,21 @@ class Supervisor:
                 if self._retry_with_refresh(broker):
                     return None, False
                 return await self._await_login(ready, broker), False
-        logger.error(
-            "mcp server %s connection failed; retrying in %ss",
-            name,
-            RECONNECT_DELAY_SECONDS,
-            exc_info=exc,
-        )
         self._drop()
         if not ready.done():
+            logger.error("mcp server %s failed to start", name, exc_info=exc)
             ready.set_exception(RuntimeError(f"mcp server {name} failed to start"))
             if broker is not None:
                 broker.disabled(name)
             return None, True
         if broker is not None:
             broker.disconnected(name)
+        logger.error(
+            "mcp server %s connection failed; retrying in %ss",
+            name,
+            RECONNECT_DELAY_SECONDS,
+            exc_info=exc,
+        )
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
         return None, False
 

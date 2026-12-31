@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from playwright.async_api import Locator, Page, async_playwright, expect
+from playwright.async_api import Locator, Page, Route, async_playwright, expect
 
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
@@ -200,6 +200,35 @@ async def test_a_restart_notice_recorded_later_shows_once(
         await expect(shown).to_have_count(1)
         await page.reload()
         await expect(shown).to_have_count(1)
+        await browser.close()
+
+
+async def test_a_live_notice_that_arrives_while_history_loads_outlives_a_chat_switch(
+    cockpit: tuple[App, str, CapturingAdapter, FakeProvider],
+) -> None:
+    app, base_url, _device, _provider = cockpit
+    load = asyncio.Event()
+
+    async def slow_history(route: Route) -> None:
+        await load.wait()
+        await route.continue_()
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        page = await browser.new_page()
+        await page.route("**/history?*", slow_history)
+        await login(page, base_url)
+        await _focus(page, app, "Main")
+        await app.dispatcher.send_notice("web", "web:main", "back up")
+        await page.wait_for_function("held?.some((f) => f.type === 'final')")
+        load.set()
+
+        unstored = page.locator("#log .msg.chief.eph", has_text="back up")
+        await expect(unstored).to_have_count(1)
+        await _focus(page, app, "cli:home")
+        await expect(unstored).to_have_count(0)
+        await _focus(page, app, "Main")
+        await expect(unstored).to_have_count(1)
         await browser.close()
 
 

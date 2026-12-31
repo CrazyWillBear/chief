@@ -3,7 +3,16 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    String,
+    literal_column,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -18,6 +27,11 @@ PEER = "peer"
 # call the gate held, which reads as the member's own mail but is not. A stop notice
 # says "held call #N", so this must differ or the stop would count as already told.
 GATED_CALL = " (gated call #"
+
+
+def mail_author(sender: str) -> str:
+    """Name the session a mail's sender is: a member's notice is ``member (reason)``."""
+    return sender.partition(" (")[0]
 
 
 class Base(DeclarativeBase):
@@ -91,6 +105,17 @@ class MessageRow(_Stamped, Base):
     # model sees but the page does not. None: both see it. Nullable so
     # _reconcile_columns adds it to legacy DBs.
     only_for: Mapped[str | None] = mapped_column(String, default=None)
+
+
+#: The ``only_for`` of a row the model does not read.
+PAGE_ONLY = "page"
+#: The rows the model reads. The value is written into the SQL, not bound: sqlite uses
+#: the index below only for a query that has the index's own condition.
+MODEL_VIEW = MessageRow.only_for.is_distinct_from(literal_column(f"'{PAGE_ONLY}'"))
+#: Finds a chat's model rows without passing its older ones, which only pile up.
+MODEL_VIEW_INDEX = Index(
+    "ix_messages_model_view", MessageRow.thread_key, sqlite_where=MODEL_VIEW
+)
 
 
 class DirectRow(Base):
@@ -341,8 +366,9 @@ class SpendRow(_Stamped, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_key: Mapped[str] = mapped_column(String)
     cost: Mapped[float] = mapped_column(Float)
-    # The squad's key the cost is charged to, if any. Nullable so the column
-    # reconcile adds it to an existing database.
+    # The squad's key the cost is charged to, its ``outside_key`` for a chat with
+    # others, or None. Nullable so the column reconcile adds it to an existing
+    # database.
     squad: Mapped[str | None] = mapped_column(String, default=None)
 
 

@@ -558,8 +558,9 @@ not name a credential helper: a private `packages_repo` needs `ssh://` or `git@`
 
 `init_schema` (`src/chief/persistence/db.py`) creates missing tables and adds missing
 **nullable** columns to `data/state/chief.db`. It never renames, retypes or drops
-one, and never adds an index or unique rule to a table that exists. So a released
-table may only gain nullable columns. `tests/persistence/test_persistence_schema.py`
+one, and adds no unique rule to a table that exists, and only one index: the one on the
+messages the model reads (`ix_messages_model_view`). So a released table may only gain
+nullable columns. `tests/persistence/test_persistence_schema.py`
 checks the models against the newest tag; list a deliberate removal in its `DROPPED`.
 
 If a release needs a column boot can't add, its first boot stops and the next one goes
