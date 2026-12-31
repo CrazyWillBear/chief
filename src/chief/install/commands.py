@@ -11,7 +11,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from chief.config import load_config
+from chief.config import Config, load_config
 from chief.handover import DESKTOP, running_job
 from chief.home import chief_home, code_dir, enter_home
 from chief.install.account_setup import setup_account
@@ -28,6 +28,7 @@ from chief.install.update import update
 from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import command_line, refused, send_once
+from chief.startcheck import check_startable
 
 DEFAULT_CONFIG = Path("config.yaml")
 DEFAULT_CONFIG_TEMPLATE = code_dir() / "config.default.yaml"
@@ -53,12 +54,34 @@ def ensure_config(
     return True
 
 
+def _startable_config() -> Config | None:
+    """Load the config the way a start would, or say why chief could not start from it.
+
+    Returns:
+        The config, or ``None`` after printing the reason to stderr.
+    """
+    try:
+        return check_startable()
+    except Exception as exc:
+        # Any failure to load or build refuses the command: a config chief cannot
+        # start from leaves it down, and nothing rolls a start back.
+        print(
+            "error: chief could not start from config.yaml; nothing changed\n"
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+
+
 def _update(repo_dir: Path) -> int:
     """Run ``chief update`` against the configured source."""
+    config = _startable_config()
+    if config is None:
+        return 1
     switched: list[str] = []
     code = update(
         repo_dir=repo_dir,
-        source=load_config().update_source,
+        source=config.update_source,
         on_switched=switched.append,
         retry_reverted=True,
     )

@@ -5,10 +5,10 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from chief.config import load_config
 from chief.install.update import sync_deps, update
 from chief.provider.base import ToolSpec
 from chief.restart.notice import RestartNotice
+from chief.startcheck import check_startable
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _UPDATE_SPEC = ToolSpec(
@@ -23,8 +23,8 @@ _UPDATE_SPEC = ToolSpec(
 
 
 def _configured_source() -> str:
-    """Read ``update.source`` from the live config."""
-    return load_config().update_source
+    """Read ``update.source`` from the live config, checked as a start would."""
+    return check_startable().update_source
 
 
 def register_update_tool(
