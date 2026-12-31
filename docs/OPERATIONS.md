@@ -515,7 +515,9 @@ A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if u
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
-is kept, and the owner is told once in the primary thread that it is out of date.
+is kept. For a classifier, a check that is new in the release is added to the copy, and
+the owner is told once per shipped version, with the difference; they settle it on the
+Settings page.
 
 ### Autonomy and the schedule
 

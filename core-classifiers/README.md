@@ -1,10 +1,11 @@
 Source copies of core's classifiers, seeded into the instance's `classifiers/`
-when missing. An unedited older copy is replaced; an edited one is never
-overwritten. Installed bundled packages' `classifiers/` (`packages/<name>/classifiers/`)
-are seeded the same way.
+when missing. An unedited older copy is replaced; an edited one keeps its wording and
+only gains checks that are new here. Installed bundled packages' `classifiers/`
+(`packages/<name>/classifiers/`) are seeded the same way.
 
 One <name>.md per classifier (frontmatter: name, description, labels (a YAML
-list), optional `model`, optional `scores`; body: its classification prompt).
+list), optional `counts_as_yes` (the label that wakes a monitor on it), optional
+`model`, optional `scores`; body: its classification prompt).
 
 The files here name no `model:`: it would beat the owner's `models.classifier`. To
 pick one for a single classifier, set `classifiers.<name>.model` in `config.yaml`,

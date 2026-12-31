@@ -25,10 +25,12 @@ models:
   # model whose alias says `temperature: off` is sent none.
   temperature: 0.0
 
-# A model for one classifier, by its name; beats `models.classifier` and the
-# `model:` in its file.
+# A model and scores for one classifier, by its name; they beat `models.classifier`
+# and what its file says. The Settings page writes them too.
 # classifiers:
 #   wake-judge: {model: haiku}
+#   tool-approval: {thresholds: {spend: 0.5}}   # lower asks you more
+#   injection-screen: {threshold: 0.5}          # lower withholds more
 
 # OpenAI-compatible endpoint the DEFAULT/legacy backend streams from. Default =
 # OpenRouter; leave it unless pointing chief's fallback backend at another
