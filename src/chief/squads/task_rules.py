@@ -19,13 +19,7 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.roster import key_in
 from chief.squads.task_notes import with_note
-from chief.squads.text import (
-    POST_CHARS,
-    SquadError,
-    cut_text,
-    limited,
-    short_name,
-)
+from chief.squads.text import POST_CHARS, SquadError, cut_text, limited, short_name
 
 _NAME_CHARS = 200
 _SHOWN_CHARS = 2_000
