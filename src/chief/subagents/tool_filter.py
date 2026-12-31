@@ -161,9 +161,9 @@ def _in_group(
     named = lists.get(group)
     if named is None:  # deleted since the filter was made
         return False
-    return (
-        not named.allow or matches(spec.name, named.allow, servers)
-    ) and not matches(spec.name, named.deny, servers)
+    return matches(spec.name, named.subagent_allow, servers) and not matches(
+        spec.name, named.deny, servers
+    )
 
 
 #: Native tools that know a subagent's call from its parent's.

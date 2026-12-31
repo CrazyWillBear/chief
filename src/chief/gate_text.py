@@ -16,8 +16,10 @@ config itself, which the self-edit skill otherwise teaches it to do.
 """
 
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 
 from chief.card_frame import CallQuestion
 from chief.provider.base import ToolCall
@@ -198,8 +200,7 @@ def card_question(
         card_id: The card's number; None leaves it and the answers unnumbered.
         once_only: Whether the call is owner-only, so no answer saves a rule.
         saves: The rule "always" records; shown when narrower than the tool.
-        covers: For a send, the sessions "always" covers, in words; shown instead
-            of the rule.
+        covers: What "always" covers, in words; shown instead of the rule.
         no_scope: Whether the call is scoped by a hook that gave no value, so
             "always" records nothing.
         unnamed_copy: Whether a send's scoped rule would leave out its copies,
@@ -227,9 +228,9 @@ def card_question(
         here = HERE
         everywhere = EVERYWHERE
         if narrower and covers:
-            here = ("always", f" (only in the chat that asked; only sends to {covers})")
-            everywhere = ("always everywhere", f" (only sends to {covers})")
-            note = f"{_covering(here_only)} only sends to {covers}."
+            here = ("always", f" (only in the chat that asked; {covers})")
+            everywhere = ("always everywhere", f" ({covers})")
+            note = f"{_covering(here_only)} {covers}."
         elif narrower:
             here = ("always", f" (only in the chat that asked; saves {saves!r})")
             everywhere = ("always everywhere", f" (saves {saves!r})")
@@ -257,11 +258,42 @@ def card_question(
     )
 
 
+def outside_text(target: Path) -> str:
+    """Say why a write outside a chat's own folders is carded.
+
+    Args:
+        target: The file it writes.
+    """
+    does = "changes" if os.path.exists(target) else "creates"
+    return (
+        f"This {does} a file outside this chat's own folder, and other people write "
+        "in this chat."
+    )
+
+
+def folder_words(folder: Path) -> str:
+    """Say what "always" covers on the card of such a write.
+
+    Args:
+        folder: The folder the file is in.
+    """
+    return f"files right in {folder}, not in its subfolders"
+
+
+#: What a command that needs the network gets in a chat that may have none.
+NO_INTERNET = (
+    "error: this chat's terminal may not use the internet, and no approval is asked "
+    "for: its permissions say no, or its settings can't be read. Do not retry it, and "
+    "do not reach the internet another way: tell the owner what you needed it for."
+)
+
+
 def network_card_question(
     call: ToolCall,
     cwd: str,
     card_id: int | None = None,
     *,
+    apps: bool = False,
     saves: tuple[str, ...] = (),
     reason: str = "",
     subagent: bool = False,
@@ -273,6 +305,7 @@ def network_card_question(
         call: The shell call awaiting approval.
         cwd: The directory it would run in.
         card_id: The card's number; None leaves it and the answers unnumbered.
+        apps: Whether the command wants to make another app act; the grant lets it.
         saves: The rules "always" records; none leaves it off the answers.
         reason: Why a hook asked for the card, if it said.
         subagent: Whether a subagent of this chat made the call.
@@ -281,6 +314,7 @@ def network_card_question(
     Returns:
         The question for the owner.
     """
+    wants = "control of other apps, with network access," if apps else "network access"
     command = call.arguments.get("command", "")
     number = "" if card_id is None else f" (#{card_id})"
     where = SUBAGENT_WHERE if subagent else ""
@@ -297,7 +331,7 @@ def network_card_question(
     if saves:
         answers = f"{answers} ({TAPBACK_NOTE})"
     text, note = _with_reason(
-        f"approve network access for shell command {command!r} in {cwd}"
+        f"approve {wants} for shell command {command!r} in {cwd}"
         f"{number}{where}? "
         f"{answers}",
         f"{_covering(here_only)} {rules}." if saves else "",
@@ -306,7 +340,7 @@ def network_card_question(
     return CallQuestion(
         text,
         tool=call.name,
-        title="Allow network access?",
+        title="Allow control of other apps?" if apps else "Allow network access?",
         args={"command": command, "folder": cwd},
         note=note,
         always=bool(saves),

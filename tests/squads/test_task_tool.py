@@ -81,6 +81,8 @@ async def test_the_old_result_field_is_refused_and_the_error_names_note(
     [
         ({"action": "create", "name": "x", "depends_on": ["1"]}, "depends_on"),
         ({"action": "create", "name": "x", "assignees": [1]}, "assignees"),
+        ({"action": "create", "name": "x", "assignees": {"a": 1}}, "assignees"),
+        ({"action": "create", "name": "x", "assignees": "a"}, "assignees"),
         ({"action": "update", "number": "1", "status": "done"}, "number"),
         ({"action": "update", "status": "done"}, "needs `number`"),
         ({"action": "frobnicate"}, "unknown action"),

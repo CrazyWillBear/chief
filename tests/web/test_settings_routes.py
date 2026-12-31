@@ -270,7 +270,7 @@ async def test_a_steerable_list_carries_a_warning_only_for_a_chat_with_other_peo
         return {option["value"]: option for option in body["lists"]["options"]}
 
     others = await options(STRANGER)
-    assert others["files"]["warn"] == ["reading files in its own folder"]
+    assert others["files"]["warn"] == ["reading files"]
     assert "warn" not in others["texting"]
     owners = await options("web:a")
     assert "files" in owners
@@ -341,7 +341,7 @@ async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
     assert body["lists"]["current"] == "texting and file-ops"
     assert body["lists"]["several"] is True
     # The warning is for what the lists give together.
-    assert any("writing files in its own folder" in n for n in body["notices"])
+    assert any("writing files" in n for n in body["notices"])
     assert chosen.status_code == 409
     assert switched.status_code == 200
     assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
