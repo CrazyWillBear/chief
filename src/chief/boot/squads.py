@@ -66,8 +66,9 @@ class Squads:
         routes: The web sidebar's routes.
         worktrees: The squads' worktrees, to start and close with the daemon.
         cleanup: Deletes finished sessions; to start and stop with the daemon.
-        quiet: Tells a leader its quiet member; None when ``squads_quiet_minutes``
-            is 0. To start and stop with the daemon.
+        quiet: Tells a leader its quiet member, unless ``squads_quiet_minutes`` is
+            0. To start and stop with the daemon.
+        adder: Adds members; holds the member limit.
         sweep: Drops departed assignees and the Instructions.md folders of gone
             squads, for the boot checks.
         statuses: Each chat's status, for the sidebar.
@@ -80,7 +81,6 @@ class Squads:
     worktrees: Worktrees
     cleanup: FinishedCleanup
     quiet: QuietNotices
-    #: Holds the member limit.
     adder: SquadAdder
     sweep: Callable[[], Awaitable[None]]
     statuses: SessionStatuses
