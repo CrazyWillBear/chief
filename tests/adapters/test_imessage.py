@@ -334,10 +334,9 @@ async def test_unreadable_messages_turn_only_imessage_off(
         if not problem.exists():
             break
         await asyncio.sleep(0.02)
+    await adapter.stop()  # its loop would race the poll below for the row
     harness.store.add_message(OWNER, "back again")
-    await adapter.poll_once()
-    await adapter.drain()
-    await adapter.stop()
+    await _tick(adapter)
     assert [m.text for m in harness.delivered] == ["back again"]
 
 
@@ -1579,11 +1578,7 @@ async def test_each_store_keeps_its_own_cursor(tmp_path: Path) -> None:
     # would carry the owner store's much higher rowid into chief's store and
     # swallow everything below it.
     harness.store.add_message(OWNER, "second", chat=OWNER)
-    restarted = harness.adapter()
-    await restarted.start()
-    await restarted.poll_once()
-    await restarted.drain()
-    await restarted.stop()
+    await _tick(await _primed(harness))
     assert [m.text for m in harness.delivered][-1:] == ["second"]
 
 
