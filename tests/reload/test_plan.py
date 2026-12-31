@@ -366,7 +366,13 @@ async def test_the_owner_is_warned_once_per_server(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["{home}/lib", "/usr/lib{sep}{home}/lib", "{home}/data/npm{sep}"],
+    [
+        "{home}/lib",
+        "/usr/lib{sep}{home}/lib",
+        "{home}/data/npm{sep}",
+        "--require={home}/x.js",
+        "-I{home}/lib",
+    ],
 )
 def test_an_env_value_naming_a_place_of_the_instance_only_starts_with_a_restart(
     value: str, tmp_path: Path
@@ -378,19 +384,31 @@ def test_an_env_value_naming_a_place_of_the_instance_only_starts_with_a_restart(
 def test_an_env_value_of_no_writable_place_of_the_instance_needs_no_restart(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "lib").mkdir()
     env = {
         "KEY": "ab/c=",
         "URL": "https://a.example/b",
         "COUNT": 1,
         "SYSTEM": "/usr/lib",
-        "WALLED": str(tmp_path / "lib"),
         "HIDDEN": str(tmp_path / "secrets/key"),
+        "HIDDEN_TOO": f"--key={tmp_path}/secrets/key",
+        "BESIDE": f"--x={tmp_path}-other/x",
     }
-    assert not walled(tmp_path, {"command": ["npx", "thing"], "env": env}, "lib")
+    assert not walled(tmp_path, {"command": ["npx", "thing"], "env": env})
 
 
-@pytest.mark.parametrize("content", ["5", '{"a": 1}', '"a"', "[[1]]", "nonsense"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "5",
+        '{"a": 1}',
+        '"a"',
+        "[[1]]",
+        "nonsense",
+        "[" * 100_000,
+        '["a"]' + " " * 2_000_000,
+    ],
+    ids=["number", "object", "string", "nested", "nonsense", "too deep", "too big"],
+)
 def test_a_notice_file_of_the_wrong_shape_reads_as_nobody_told(
     content: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -398,3 +416,11 @@ def test_a_notice_file_of_the_wrong_shape_reads_as_nobody_told(
     path.write_text(content)
     assert "a" not in ToldNames(path)
     assert "unreadable" in caplog.text
+
+
+def test_a_pipe_in_place_of_a_notice_file_holds_nothing_up(tmp_path: Path) -> None:
+    path = tmp_path / "told.json"
+    os.mkfifo(path)
+    told = ToldNames(path)
+    told.add("a")  # nothing reads the pipe, so a write would wait for ever
+    assert "a" in told

@@ -12,6 +12,7 @@ read the others (:func:`private_paths`).
 import contextlib
 import logging
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -227,7 +228,12 @@ def needs_walls(
     # An env value can point a program at code too (a module path, a tool's home),
     # whatever the variable is called. The shell can't see into secrets/.
     env, walled = entry.get("env"), (*read_only, home / "secrets")
+    # The instance written anywhere in one, as an option's value is, but for secrets/.
+    spelled = "|".join(map(re.escape, {str(root), str(home)}))
+    inside = re.compile(rf"(?:{spelled})(?![\w.-])(?!/secrets(?![\w.-]))")
     for value in env.values() if words and isinstance(env, Mapping) else ():
+        if inside.search(str(value)):
+            return True
         for piece in filter(None, str(value).split(os.pathsep)):
             place = real_path(base / piece)
             if place.is_relative_to(home) and not is_within(place, walled):

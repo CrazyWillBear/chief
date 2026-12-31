@@ -2,6 +2,7 @@
 
 import json
 import logging
+import stat
 from pathlib import Path
 
 # The gate's writer of a json list of names, reused for the same shape of data.
@@ -9,15 +10,27 @@ from chief.gate_store import save_approved as save_names
 
 logger = logging.getLogger(__name__)
 
+#: Far more than any list of server names; a bigger file is something else.
+_MAX_BYTES = 1_000_000
+
 
 def _read(path: Path) -> set[str]:
     """The names a file holds; nothing but a list of names is accepted.
 
+    Only a regular file of a sane size is opened: reading a pipe would wait, and boot
+    with it.
+
     Raises:
         OSError: If it is there but can't be read.
-        ValueError: If it holds anything else.
+        ValueError: If it is or holds anything else.
+        RecursionError: If it nests too deep.
     """
-    names = json.loads(path.read_text()) if path.exists() else []
+    if not path.exists():
+        return set()
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
+        raise ValueError(f"{path} is not a file of names")
+    names = json.loads(path.read_text())
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
         raise ValueError(f"{path} holds no list of names")
     return set(names)
@@ -35,7 +48,7 @@ class ToldNames:
         self._path = path
         try:
             self._names = _read(path)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             logger.warning("%s is unreadable; treating no one as told", path)
             self._names = set()
 
@@ -59,6 +72,9 @@ class ToldNames:
         # write that raised would end them. An unwritable file (another owner, a full
         # disk) is logged and the set in memory stays what this run goes by; a restart
         # may then repeat a notice, or skip one.
+        if self._path.exists() and not self._path.is_file():
+            logger.warning("%s is not a file; notices are not saved", self._path)
+            return
         try:
             save_names(self._names, self._path)
         except OSError:
