@@ -337,7 +337,8 @@ The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
 - `shell.timeout_seconds`, `shell.output_limit`, `stream.channel_defaults`
 - `update.schedule`
 - `models` (every role, `temperature` and `default_effort` among them), `classifiers`,
-  `provider_base_url`, `provider_backends`, `provider_aliases`
+  `provider_base_url`, `provider_backends`, `provider_aliases`. A raised threshold
+  lets more through, and the card says so
 - the OpenRouter key, the backends' keys, and `typesafe.api_key`, `base_url`,
   `model`, `usd_per_mtok` and `timeout_s`. A key is read from `secrets/` anew, so a
   changed file there counts; the daemon's environment only changes with a restart.
@@ -567,7 +568,9 @@ A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if u
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
-is kept, and the owner is told once in the primary thread that it is out of date.
+is kept. For a classifier, a check that is new in the release is added to the copy, and
+the owner is told once per shipped version, with the difference; they settle it on the
+Settings page.
 
 ### Autonomy and the schedule
 

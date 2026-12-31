@@ -124,7 +124,7 @@ _JUDGED: dict[str, Callable[[Any], Any]] = {
     "update_autonomy": coerce.autonomy,
     "update_source": coerce.update_source,
     "packages_repo": coerce.packages_repo,
-    "classifiers": coerce.classifier_models,
+    "classifiers": coerce.classifier_settings,
     "provider_backends": coerce.backends,
     "provider_aliases": coerce.aliases,
     "gate_always_scope": coerce.always_scope,

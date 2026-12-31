@@ -167,6 +167,7 @@ async def test_a_subagent_has_no_tool_its_chat_with_other_people_lost(
         tmp_path, sock_path, provider, tool_profiles=lists, **SPAWN_PASSES
     ) as (app, _, _):
         files = SessionFiles()
+        await app.store.ensure_session(STRANGER, "imessage")
         files.set_tools_list(STRANGER, ["helpers"])
         await app.dispatcher.handle(wake(STRANGER, SPAWN))
         await until(lambda: len(sub_calls(provider)) == 1)
@@ -298,6 +299,7 @@ async def test_a_tool_its_chat_lacked_at_spawn_stays_out_of_the_subagent(
     )
     async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (app, cli, _):
         files = SessionFiles()
+        await app.store.ensure_session(PARENT, "cli")
         files.set_tools_off(PARENT, {"shell": "owner"})
         await app.dispatcher.handle(owner("cli", PARENT, SPAWN))
         await until(lambda: len(sub_calls(provider)) == 1)

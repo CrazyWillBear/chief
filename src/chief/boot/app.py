@@ -208,6 +208,7 @@ async def _build_agent_core(
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
         opt_in_servers,
+        hooks.chat_tools,
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -454,9 +455,9 @@ async def _build_agent_core(
         hooks,
         cards,
         screen,
-        classifier,
         tool_sets,
         spawn_groups,
+        classifier,
         reach,
         post_tool,
         ask,
@@ -693,6 +694,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         squads.statuses,
         mcp_servers,
         peers.pool,
+        gate.audit,
         sandbox.problem,
     )
 

@@ -11,11 +11,11 @@ tool nor a permission, is skipped and the owner told once. The owner's own chat 
 keeps the reporting tools. With no list left it is offered those and its ``on`` tools,
 with a bad block those alone; a chat with other people is then offered nothing. Only the
 owner picks a chat's lists, so they may offer it anything; ``steer_words`` says what the
-panel warns about. The block is read live, so an edit applies to the next model call,
-and so does a change to the groups (``set_profiles``).
+panel warns about. A package may give such a chat an MCP tool on top. The block is read
+live, so an edit applies to the next model call, as does a change to the groups.
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from typing import Any
@@ -89,6 +89,7 @@ class ToolSets:
         servers: Mapping[str, str] | None = None,
         package_lists: Mapping[str, ToolProfile] | None = None,
         opt_in: Collection[str] = (),
+        chat_tools: Callable[[str], Collection[str]] = lambda _thread: (),
     ) -> None:
         """Create the answerer over a chat's settings.
 
@@ -101,10 +102,12 @@ class ToolSets:
                 built-in or configured list is not used.
             opt_in: The MCP servers whose tools only a list that names them gives
                 (live).
+            chat_tools: The MCP tools packages give a chat with other people.
         """
         self._files = files
         self._servers = {} if servers is None else servers
         self._opt_in = opt_in
+        self._chat_tools = chat_tools
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.
@@ -157,9 +160,18 @@ class ToolSets:
         """
         if always_offered(name, other_people=other_people):
             return True
-        return self._listed(
-            thread_key, name, other_people=other_people
-        ) and name not in self.off(thread_key)
+        ways = (self._listed, self._package_gives)
+        offered = any(way(thread_key, name, other_people=other_people) for way in ways)
+        return offered and name not in self.off(thread_key)
+
+    def _package_gives(self, thread_key: str, name: str, *, other_people: bool) -> bool:
+        """Whether a package gives a chat this MCP tool, on top of lists it can use."""
+        return (
+            other_people
+            and name in self._servers
+            and name in self._chat_tools(thread_key)
+            and bool(self._profiles(self._files.tools(thread_key), other_people=True))
+        )
 
     def server_of(self, name: str) -> str:
         """Name the MCP server a tool is from.
@@ -187,6 +199,8 @@ class ToolSets:
             name: The tool's name.
             other_people: Whether the session's chat reaches anyone but the owner.
         """
+        if self._package_gives(thread_key, name, other_people=other_people):
+            return True
         block = self._files.tools(thread_key)
         return name in added_tools(block) or any(
             names_tool(profile, name, self._servers) and self._admits(profile, name)

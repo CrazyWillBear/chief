@@ -714,7 +714,8 @@ def test_chief_pkg_refreshes_outside_the_sandbox_and_never_tries_inside_it(
     (home / "config.yaml").write_text(f"packages_repo: file://{packages}\n")
     monkeypatch.setenv("CHIEF_SANDBOXED", "1")
     cli.main(["list"])
-    assert "notes" not in capsys.readouterr().out
+    # The package's own line: a bundled one's description may say "notes" too.
+    assert "notes  [" not in capsys.readouterr().out
     assert not CLONED_PACKAGES_DIR.exists()
     with pytest.raises(SystemExit, match="`update` tool"):
         cli.main(["update"])
@@ -728,7 +729,7 @@ def test_chief_pkg_refreshes_outside_the_sandbox_and_never_tries_inside_it(
     packages.rename(packages.with_name("gone"))
     cli.main(["search", "notes"])
     shown = capsys.readouterr()
-    assert "may be out of date" in shown.err and "notes" in shown.out
+    assert "may be out of date" in shown.err and "notes  [" in shown.out
     with pytest.raises(SystemExit) as stopped:
         cli.main(["update"])
     assert stopped.value.code == 1

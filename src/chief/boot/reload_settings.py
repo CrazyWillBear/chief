@@ -7,6 +7,7 @@ from chief.boot.hooks import build_typesafe
 from chief.boot.squads import Squads
 from chief.boot.wiring import Core, compaction_settings
 from chief.chats.setup import ChatSetup
+from chief.classifier_models import ClassifierModels
 from chief.config import AliasSpec, Config
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import replace_update_schedule
@@ -86,10 +87,14 @@ def build_apply_settings(
         if "models" in changed:
             core.manager.set_default_model(now.default_model)
             defaults.downgrade = now.models.get("downgrade")
-            # In place: the classifiers and package hooks hold these two.
+        if changed & {"models", "classifiers"}:
+            # In place, as package hooks hold ``models``; and both handed over, as a
+            # save on the Settings page gives the classifiers mappings of its own.
             _refill(config.models, now.models)
-        if "classifiers" in changed:
             _refill(config.classifiers, now.classifiers)
+            core.classifier.set_models(
+                ClassifierModels(config.models, config.classifiers)
+            )
         # Again for a new provider, which may take what the old one refused.
         if changed & {"default_effort", *_PROVIDER}:
             defaults.set_effort(now.default_effort)

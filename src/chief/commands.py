@@ -103,7 +103,8 @@ class CommandSet:
         """Add a package's command unless the name is already taken.
 
         A package must never shadow a built-in (or another package's) command,
-        so a clash is refused and logged rather than replacing it.
+        so a clash is refused and logged rather than replacing it. The chat it is
+        sent in is made before it runs.
 
         Args:
             package: The contributing package, for the log line.
@@ -118,7 +119,14 @@ class CommandSet:
                 "package %r: command /%s already exists; skipped", package, name
             )
             return False
-        self._commands[name] = handler
+
+        async def in_made_chat(args: str, message: Message) -> str:
+            # It may save a setting for this chat, and a chat made later would start
+            # with empty files.
+            await self._manager.create(message.thread_key, message.channel)
+            return await handler(args, message)
+
+        self._commands[name] = in_made_chat
         return True
 
     def palette(self) -> list[str]:

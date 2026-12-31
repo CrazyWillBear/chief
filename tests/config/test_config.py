@@ -16,9 +16,11 @@ from chief.config import (
     AliasSpec,
     AlwaysScope,
     BackendSpec,
+    ClassifierSettings,
     Config,
     ConfigError,
     ToolProfile,
+    edit_classifiers,
     edit_tool_profiles,
     load_config,
     load_raw,
@@ -51,7 +53,8 @@ mcp_servers: {hound: {url: http://h}}
 models:
   {default: test/model, default_classifier: test/cheap, temperature: 0.7,
    default_effort: high}
-classifiers: {wake-judge: {model: jev}}
+classifiers:
+  wake-judge: {model: jev, threshold: 0.4, thresholds: {leak: 0.2}}
 provider_backends: {proxy: {base_url: http://b}}
 provider_aliases: {opus: {backend: proxy, model: m, effort: xhigh}}
 tool_profiles:
@@ -125,7 +128,11 @@ EVERY_FIELD = {
     "models": {"default": "test/model", "default_classifier": "test/cheap"},
     "temperature": 0.7,
     "default_effort": "high",
-    "classifiers": {"wake-judge": "jev"},
+    "classifiers": {
+        "wake-judge": ClassifierSettings(
+            model="jev", threshold=0.4, thresholds={"leak": 0.2}
+        )
+    },
     "provider_backends": {"proxy": BackendSpec(base_url="http://b", api_key="")},
     "provider_aliases": {"opus": AliasSpec("proxy", "m", effort="xhigh")},
     "tool_profiles": {
@@ -1284,6 +1291,145 @@ def test_a_lists_permissions_are_narrow_when_bad(
     path.write_text(f"tool_profiles: {{p: {{allow: [shell], permissions: {block}}}}}\n")
     assert load_config(path).tool_profiles["p"].permissions.chats == chats
     assert ("tool_profiles.p" in caplog.text) is warned
+
+
+def test_classifier_settings_load_per_classifier(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "classifiers:\n"
+        "  leaky: {model: jev, threshold: 0.4, thresholds: {leak: 0.2}}\n"
+        "  quiet: {threshold: 1}\n"
+    )
+
+    assert load_config(path).classifiers == {
+        "leaky": ClassifierSettings(
+            model="jev", threshold=0.4, thresholds={"leak": 0.2}
+        ),
+        "quiet": ClassifierSettings(threshold=1.0),
+    }
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "{a: {threshold: true}}",
+        "{a: {threshold: 0}}",
+        "{a: {threshold: 1.5}}",
+        "{a: {threshold: '0.5'}}",
+        "{a: {thresholds: [x]}}",
+        "{a: {thresholds: {leak: 0}}}",
+        "{a: {thresholds: {leak: false}}}",
+        "{a: {thresholds: {leak: null}}}",
+        "{a: {thresholds: {leak: 0.5, other: 2}}}",
+        "{a: {modle: x}}",
+    ],
+)
+def test_a_bad_classifier_setting_is_refused(tmp_path: Path, block: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"classifiers: {block}\n")
+
+    with pytest.raises(ConfigError, match="classifiers"):
+        load_config(path)
+
+
+CLASSIFIERS_TEXT = """\
+# the owner's notes
+models:
+  default: m/x
+  # the judge
+  classifier: jev
+  classifier_backup: m/y
+# about peers
+peers: {loop_warn_count: 8}
+
+# the end
+"""
+
+
+def test_edit_classifiers_sets_roles_and_scores_and_keeps_comments(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(CLASSIFIERS_TEXT)
+
+    edit_classifiers(
+        {"classifier": "m/z", "classifier_backup": None},
+        {"leaky": {"threshold": 0.4, "thresholds": {"leak": 0.2}}},
+        path,
+    )
+
+    raw = load_raw(path)
+    assert raw["models"] == {"default": "m/x", "classifier": "m/z"}
+    assert raw["classifiers"] == {
+        "leaky": {"threshold": 0.4, "thresholds": {"leak": 0.2}}
+    }
+    text = path.read_text()
+    assert "# the owner's notes" in text and "# about peers\npeers:" in text
+    assert text.rstrip().endswith("# the end")
+
+
+@pytest.mark.parametrize("after", ["web_port: 8131\n", ""])
+def test_removing_the_last_model_keeps_the_comments_below_models(
+    tmp_path: Path, after: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"models:\n  classifier: m/x\n# keep me\n{after}")
+
+    edit_classifiers({"classifier": None}, {}, path)
+
+    assert path.read_text().endswith(f"# keep me\n{after}")
+    assert "models" not in load_raw(path)
+
+
+def test_edit_classifiers_removes_what_is_none_or_empty(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "classifiers:\n  a: {threshold: 0.5}\n  b: {model: m, threshold: 0.3}\n"
+        "web_port: 9\n"
+    )
+
+    edit_classifiers({}, {"a": {"threshold": None}, "b": {"model": ""}}, path)
+    assert load_raw(path) == {"classifiers": {"b": {"threshold": 0.3}}, "web_port": 9}
+
+    edit_classifiers({}, {"b": {"threshold": None, "thresholds": {}}}, path)
+    assert load_raw(path) == {"web_port": 9}
+
+
+def test_edit_classifiers_drops_a_score_left_out_and_keeps_its_neighbors_note(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "classifiers:\n  a:\n    thresholds:\n      # mine\n      leak: 0.2\n"
+        "      spend: 0.3\n"
+    )
+
+    edit_classifiers({}, {"a": {"thresholds": {"leak": 0.4}}}, path)
+
+    assert path.read_text() == (
+        "classifiers:\n  a:\n    thresholds:\n      # mine\n      leak: 0.4\n"
+    )
+
+
+def test_edit_classifiers_a_shared_entry_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    text = "classifiers:\n  a: &s {threshold: 0.5}\n  b: *s\n"
+    path.write_text(text)
+
+    with pytest.raises(ConfigError, match="anchor"):
+        edit_classifiers({}, {"a": {"threshold": 0.6}}, path)
+
+    assert path.read_text() == text
+
+
+def test_edit_classifiers_that_would_not_load_leaves_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(CLASSIFIERS_TEXT)
+
+    with pytest.raises(ConfigError):
+        edit_classifiers({}, {"a": {"threshold": 2}}, path)
+
+    assert path.read_text() == CLASSIFIERS_TEXT
 
 
 def test_a_block_changed_in_place_keeps_what_stands_around_it(tmp_path: Path) -> None:

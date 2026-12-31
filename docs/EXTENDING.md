@@ -37,6 +37,8 @@ the `_commands` map.
 
 Commands run **before** the turn, which makes this the safe place to mutate the
 thread you are in — unlike the `session` tool, whose delete/clear refuse its own thread.
+The thread may not be a chat yet, and a chat being made starts with empty files, so
+save its settings through `SessionManager`, which makes it first (`set_model`).
 
 A handler returning `str` sends deterministically and ends there. Returning a
 `Message` **rewrites the turn** (this is how skill invocation works). Returning
@@ -225,7 +227,8 @@ Security properties are in [SECURITY.md](./SECURITY.md).
 
 Drop a `<name>.md` in `classifiers/` with frontmatter `name`, `description`,
 `labels` (a YAML list), optional `model`, optional `scores` (label -> 0-1, used
-by `Classifier.score` when the model isn't `jev`; default first label 1.0, others 0.0);
+by `Classifier.score` when the model isn't `jev`; default first label 1.0, others 0.0),
+optional `counts_as_yes` (the label that wakes a monitor on it);
 the body is the classification prompt. For several independent yes/no risks, declare
 `checks` instead of `labels` and call `Classifier.check`; the body is then the guide the
 questions share (format: docs/SUBSYSTEMS.md, "Scored checks"). Ship it without `model:`,
@@ -375,11 +378,18 @@ PreToolHook      = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | R
 A package can also add owner slash commands: `@hooks.command("name")` on an
 `async (args, message) -> str`. A name already taken (a built-in, or an earlier
 package) is refused and logged, never replaced. Commands only ever reach the
-owner — strangers never get past the dispatcher.
+owner — strangers never get past the dispatcher. The chat is made before a
+package's command runs, so what it saves for the chat is kept.
 
 A package can also offer a permission group a chat may be given (CONFIG.md, "Permission groups"):
 `hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
 configured group of the same name wins.
+
+`@hooks.chat_tools` on a plain `(thread_key) -> names` gives a chat with other people
+MCP tools of the package's own, whatever permission group it is on (`texting` has no MCP
+tool). The owner's off switch and the chat's hidden tools still win, a chat whose groups
+can't be used gets nothing, and a name that is not an MCP tool is ignored. It is asked on
+every model call, so keep it quick. Calls still go through the gate.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
@@ -427,8 +437,10 @@ Rules that matter:
   `session_start` runs on a thread's first turn of each process (so once per
   restart per used thread).
 - **Context hooks run only in the owner's own chats.** In a chat other people
-  read (`owner_only` is False, the default) no `pre_turn` or `session_start` hook
-  is called, even when the owner wrote the message.
+  read (`owner_only` is False, the default) no `pre_turn` or `session_start`
+  hook is called, even when the owner wrote the message. The exception is one
+  registered with `@hooks.pre_turn(other_people=True)`: it runs in those chats and
+  nowhere else, so what it returns must be fit for the people there to read.
 - **`preserve_message`** decides whether a context hook's block is saved.
   Set it at registration: `@hooks.pre_turn(preserve_message=True)` or
   `@hooks.session_start(preserve_message=False)`; bare `@hooks.pre_turn` /

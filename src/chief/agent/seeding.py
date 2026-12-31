@@ -21,6 +21,7 @@ async def create_seeded(
     model: str | None = None,
     effort: str | None = None,
     stream_policy: dict[str, Any] | None = None,
+    limits: dict[str, object] | None = None,
 ) -> bool:
     """Register a thread, seeding a new one's model and effort.
 
@@ -32,6 +33,7 @@ async def create_seeded(
         model: The model it runs on; None follows the default.
         effort: Its reasoning effort; None or ``default`` follows the model's.
         stream_policy: See :meth:`SessionManager.create`.
+        limits: See :meth:`SessionManager.create`.
 
     Returns:
         True when the session is new. An existing one keeps its model and effort.
@@ -44,7 +46,9 @@ async def create_seeded(
         name = validate_model_name(
             model, aliases=aliases, default_model=manager.default_model
         )
-    if not await manager.create(thread_key, channel, stream_policy=stream_policy):
+    if not await manager.create(
+        thread_key, channel, stream_policy=stream_policy, limits=limits
+    ):
         return False
     if name:
         await manager.set_model(thread_key, channel, name)
@@ -191,9 +195,7 @@ async def create_made(
         limits = await copied_limits(
             manager, limits, maker, thread_key, channel, groups, has
         )
-    # The limits go in before the row, so a chat that exists always has them.
     try:
-        manager.files.set_limits(thread_key, limits)
         created = await create_seeded(
             manager,
             aliases,
@@ -202,6 +204,7 @@ async def create_made(
             model=model,
             effort=effort,
             stream_policy=stream_policy,
+            limits=limits,
         )
     except Exception:
         if await manager.channel(thread_key) is None:

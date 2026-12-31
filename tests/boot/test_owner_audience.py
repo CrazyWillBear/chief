@@ -168,7 +168,9 @@ async def test_a_bad_settings_file_on_a_quiet_thread_reaches_the_owner_once(
 ) -> None:
     provider = FakeProvider([text_turn("one"), text_turn("two")])
     async with running(tmp_path, sock_path, provider) as (app, device, web):
-        # After boot, whose sweep removes a folder with no session row.
+        # After boot, whose sweep removes a folder with no session row, and after
+        # the row: a chat being made starts with no settings file.
+        await app.store.ensure_session(STRANGER, "imessage")
         folder = session_dir(STRANGER)
         folder.mkdir(parents=True)
         (folder / SETTINGS_FILE).write_text("model: [unclosed")

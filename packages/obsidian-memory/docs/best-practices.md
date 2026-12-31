@@ -36,3 +36,6 @@ with any of the above so the daily log doesn't become the only structure.
   index (the defaults do this) — plus any private folder the owner names.
 - Sync with **git** if possible: versioned, diffable, and chief can commit.
 - Keep one idea per heading; that is the unit recall retrieves.
+- Leave `people/` to the chats with other people: each has a folder there, and is
+  shown everything in it. Keep the owner's own notes about someone elsewhere, such as
+  `contacts/`.

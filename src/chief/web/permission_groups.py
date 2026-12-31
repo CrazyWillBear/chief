@@ -34,13 +34,14 @@ from chief.web.group_moves import (
 )
 from chief.web.group_order import Weight, ordered, starting_place
 from chief.web.group_questions import ONLINE, GroupQuestions, gives_net
+from chief.web.json_routes import Refusal
 
 logger = logging.getLogger(__name__)
 
 _NAME_MAX = 40
 
 
-class GroupError(ValueError):
+class GroupError(Refusal):
     """Why a change to a group was refused, in words for the owner."""
 
 

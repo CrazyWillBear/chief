@@ -95,6 +95,10 @@ async def box(tmp_path: Path, sock_path: Path) -> AsyncIterator[Box]:
     app.dispatcher.register(CapturingAdapter("imessage"))
     app.dispatcher.register(CapturingAdapter("web"))
     try:
+        # Made up front: a chat being made starts with no settings file.
+        manager = app.dispatcher._manager
+        await manager.create(PERSON, "imessage")
+        await manager.create("web:a", "web")
         yield Box(app, provider, home, outside.resolve())
     finally:
         await app.stop()
@@ -160,6 +164,7 @@ async def test_always_covers_that_folder_in_that_chat_and_no_subfolder(
         assert "wrote" in said
     assert WAITING in await box.write(PERSON, box.outside / "sub" / "c.txt")
     other = "+15550000010"
+    await box.app.store.ensure_session(other, "imessage")
     box.settings(other, ANY)
     assert WAITING in await box.write(other, box.outside / "b.txt")
 

@@ -794,3 +794,36 @@ def test_every_tool_does_not_cover_an_opt_in_server(
     # What a chat with other people would newly get is asked about, too.
     asked = sets.newly_steerable("cli:t", [group], sets.lists, tools)
     assert bool(asked) is not covered
+
+
+@pytest.mark.parametrize(
+    ("text", "tool", "other_people", "given"),
+    [
+        (None, "mcp_mail_send", True, True),
+        ("tools: {set: texting}\n", "mcp_mail_send", True, True),
+        (None, "mcp_mail_send", False, False),
+        ("tools: {off: {mcp_mail_send: owner}}\n", "mcp_mail_send", True, False),
+        ("tools: {set: nosuch}\n", "mcp_mail_send", True, False),
+        ("tools: {set: []}\n", "mcp_mail_send", True, False),
+        ("tools: [not a block]\n", "mcp_mail_send", True, False),
+        # A package gives tools of an MCP server alone, never one of core's.
+        (None, "shell", True, False),
+    ],
+)
+def test_a_package_gives_a_tool_to_a_chat_with_other_people(
+    tmp_path: Path, text: str | None, tool: str, other_people: bool, given: bool
+) -> None:
+    files = _sets(tmp_path, text)._files
+    servers = {"mcp_mail_send": "mail"}
+    lists = {"full": ToolProfile(("web_fetch",))}
+    sets = ToolSets(
+        files,
+        lists,
+        servers,
+        opt_in={"mail"},
+        chat_tools=lambda thread: {tool} if thread == "cli:t" else (),
+    )
+    assert sets.admits("cli:t", tool, other_people=other_people) is given
+    if text is None or "off" not in text:
+        assert sets.names_tool("cli:t", tool, other_people=other_people) is given
+    assert not sets.admits("cli:other", tool, other_people=True)

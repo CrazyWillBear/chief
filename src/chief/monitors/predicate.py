@@ -118,7 +118,8 @@ def build_predicate(
     """Build a monitor's predicate from the tool's creation forms.
 
     Exactly one of pattern/instruction/classifier must be given; ``field`` only
-    applies to the pattern form; a named classifier needs a declared fire_label.
+    applies to the pattern form; a named classifier needs a declared fire_label,
+    or none when it names its yes label (``counts_as_yes``) and that is the one.
     A classifier form must also be scoped to one sender or one thread; a pattern
     takes no scope.
 
@@ -141,8 +142,6 @@ def build_predicate(
     forms = [pattern, instruction, classifier]
     if sum(form is not None for form in forms) != 1:
         return "error: give exactly one of pattern, instruction, or classifier"
-    if classifier is not None and not fire_label:
-        return "error: classifier needs a fire_label"
     if field is not None and pattern is None:
         return "error: field only applies to the pattern form"
     if field is not None and field not in MATCHABLE_FIELDS:
@@ -178,6 +177,15 @@ def build_predicate(
         definition = classifier_def(classifier)
         if definition is None:
             return f"error: unknown classifier '{classifier}'"
+        yes = definition.counts_as_yes
+        if yes and fire_label and fire_label != yes:
+            return (
+                f"error: '{classifier}' counts {yes} as yes, so fire_label must be "
+                f"{yes} or left out"
+            )
+        fire_label = fire_label or yes
+        if not fire_label:
+            return "error: classifier needs a fire_label"
         if fire_label not in definition.labels:
             return (
                 f"error: fire_label '{fire_label}' is not a declared label "

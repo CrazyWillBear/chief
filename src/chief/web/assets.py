@@ -35,6 +35,8 @@ SCRIPT_PARTS = (
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
     "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
     "permission_groups.js",  # the settings page and its permission groups
+    "classifiers.js",  # the settings page's classifiers tab: the list and each page
+    "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
     "general_pure.js",  # what the General tab and a chat's settings say in words
     "general.js",  # the settings page's General tab, and what the open chat runs on
     "markdown.js",  # the markdown renderer

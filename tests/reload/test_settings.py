@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from chief.config import AliasSpec, BackendSpec, Config
+from chief.config import AliasSpec, BackendSpec, ClassifierSettings, Config
 from chief.policy import RICH, StreamPolicy
 from chief.reload.settings import SETTINGS, setting_lines
 
@@ -136,7 +136,12 @@ WALK: dict[str, tuple[Any, Any, str, str]] = {
     "models": ({"default": "a/b"}, {"default": "c/d"}, CHECK, CHECK),
     "temperature": (0.1, 0.2, CHECK, CHECK),
     "default_effort": ("low", "high", CHECK, CHECK),
-    "classifiers": ({"wake": "a/b"}, {"wake": "c/d"}, CHECK, CHECK),
+    "classifiers": (
+        {"wake": ClassifierSettings("a/b")},
+        {"wake": ClassifierSettings("c/d")},
+        CHECK,
+        CHECK,
+    ),
     "provider_aliases": (
         {"x": AliasSpec("default", "m1")},
         {"x": AliasSpec("default", "m2")},
@@ -192,6 +197,65 @@ def test_a_send_guard_lost_with_its_channel_is_said() -> None:
 def test_a_name_in_a_mapping_cannot_start_a_line() -> None:
     said = setting_lines(Config(), Config(compaction_windows={"a\nfake: yes": 1}))
     assert len(said) == 1 and "\n" not in said[0]
+
+
+TRIPS = """---
+name: guard
+description: d
+checks:
+  - {name: wipes, question: "Wipes?", threshold: 0.5, reason: It wipes.}
+---
+Judge.
+"""
+
+
+def test_a_classifier_says_each_setting_and_what_gets_through(tmp_path: Path) -> None:
+    (tmp_path / "guard.md").write_text(TRIPS)
+
+    def said(old: ClassifierSettings, new: ClassifierSettings, name: str) -> str:
+        return lines(
+            {"classifiers": {name: old}, "classifiers_dir": tmp_path},
+            {"classifiers": {name: new}, "classifiers_dir": tmp_path},
+        )
+
+    unset = ClassifierSettings()
+    raised = ClassifierSettings("a/b", thresholds={"wipes": 0.9})
+    assert said(unset, raised, "guard") == (
+        'classifiers."guard".model: unset -> "a/b": check this one\n'
+        'classifiers."guard".thresholds."wipes": unset -> 0.9: '
+        "more gets through this check"
+    )
+    # Against the file's own 0.5, which an override that goes puts back.
+    assert "0.9 -> unset: less gets through" in said(raised, unset, "guard")
+    lower = ClassifierSettings(thresholds={"wipes": 0.2})
+    assert "unset -> 0.2: less gets through" in said(unset, lower, "guard")
+    # A check no file declares can't be compared.
+    other = ClassifierSettings(thresholds={"gone": 0.9})
+    assert said(unset, other, "guard").endswith("unset -> 0.9: check this one")
+    # The screen's own threshold is compared with typesafe.screen_threshold.
+    screen = ClassifierSettings(threshold=0.9)
+    name = "injection-screen"
+    assert said(unset, screen, name) == (
+        'classifiers."injection-screen".threshold: unset -> 0.9: '
+        "less is flagged as a prompt injection"
+    )
+    assert "0.9 -> unset: more is flagged" in said(screen, unset, name)
+
+
+def test_a_screen_threshold_the_classifier_overrides_says_it_is_unused() -> None:
+    held = {"injection-screen": ClassifierSettings(threshold=0.7)}
+    said = lines(
+        {"classifiers": held},
+        {"classifiers": held, "typesafe_screen_threshold": 0.9},
+    )
+    assert said.endswith('unused while classifiers."injection-screen".threshold is set')
+
+
+def test_a_removed_alias_a_classifier_names_is_said() -> None:
+    old = Config(provider_aliases={"fast": AliasSpec("default", "m")})
+    new = Config(classifiers={"wake": ClassifierSettings("fast")})
+    said = "\n".join(setting_lines(old, new))
+    assert "classifiers.wake.model still names it" in said
 
 
 def test_a_key_only_ever_reads_as_changed() -> None:

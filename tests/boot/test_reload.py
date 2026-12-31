@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import pytest
 import yaml
 
@@ -24,6 +25,7 @@ from chief.provider.base import ToolCall
 from chief.reload import reloader
 from chief.reload.reloader import Reloader, reload_command
 from chief.web.adapter import WebAdapter
+from tests.boot.browser import PASSWORD, free_port, wait_served
 from tests.boot.test_app import boot, send_frame, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
 from tests.mcpclient.test_swap import SCRIPT
@@ -284,6 +286,56 @@ async def test_the_gates_lists_apply_and_other_keys_wait_for_a_restart(
     assert "needs a restart: hooks.timeout_seconds" in await box.read(
         "Nothing to reload"
     )
+
+
+async def _save_on_the_classifiers_tab(port: int) -> None:
+    """Pick a judge, and a model for one classifier, and save them as the page does."""
+    base = f"http://127.0.0.1:{port}"
+    await wait_served(base)
+    async with httpx.AsyncClient(base_url=base) as page:
+        signed = await page.post("/login", data={"password": PASSWORD})
+        page.cookies.update(signed.cookies)
+        state = (await page.get("/classifiers")).json()
+        row = next(r for r in state["classifiers"] if r["file"] == "wake-judge.md")
+        draft = {
+            "config_version": state["config_version"],
+            "judge": "test-model",
+            "classifiers": {
+                "wake-judge.md": {"version": row["version"], "model": "test-model"}
+            },
+        }
+        asked = await page.post("/classifiers/save", json=draft)
+        if asked.text:  # weaker than before, which the owner agrees to
+            agreed = {**draft, "agreed": asked.text}
+            asked = await page.post("/classifiers/save", json=agreed)
+        assert (asked.status_code, asked.text) == (200, "")
+
+
+@pytest.mark.parametrize("edited_by_hand", [False, True])
+async def test_what_the_classifiers_tab_applied_needs_no_restart(
+    box: Box, monkeypatch: pytest.MonkeyPatch, edited_by_hand: bool
+) -> None:
+    """A ``downgrade`` model the save only read along is still to be applied."""
+    port = free_port()
+    monkeypatch.setenv("CHIEF_WEB_PASSWORD", PASSWORD)
+    box.write({}, web_port=port)
+    await box.start()
+    if edited_by_hand:
+        path = box.instance / "config.yaml"
+        settings = yaml.safe_load(path.read_text())
+        settings["models"]["downgrade"] = "test-model"
+        path.write_text(yaml.safe_dump(settings))
+    await _save_on_the_classifiers_tab(port)
+    saved = yaml.safe_load((box.instance / "config.yaml").read_text())
+    assert saved["classifiers"] == {"wake-judge": {"model": "test-model"}}
+    box.send("/reload")
+    if edited_by_hand:
+        said, _ = await box.card()
+        assert 'models."downgrade": unset -> "test-model"' in said
+    else:
+        said = await box.read("Nothing to reload")
+        assert "models" not in said
+    assert "classifiers" not in said
 
 
 async def test_a_call_in_flight_finishes_before_the_change(box: Box) -> None:

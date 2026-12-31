@@ -152,6 +152,7 @@ async def test_a_chat_may_take_a_tool_list_a_package_registers(
     provider = FakeProvider([text_turn("ok")])
     app, streams = await boot(config, provider)
     try:
+        await app.store.ensure_session("cli:t1", "cli")
         settings = session_dir("cli:t1") / SETTINGS_FILE
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text("tools: {set: adding}\n")

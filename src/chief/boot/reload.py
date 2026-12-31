@@ -78,9 +78,18 @@ def build_reload(
             groups = new.tool_profiles
         compactor = core.manager.compactor
         limit = None if compactor is None else compactor.default_limit
+        # The classifiers ask what the Settings page last saved, and it saves these
+        # two roles alone. Any other it read along is still to be applied.
+        asked = core.classifier.models
+        models = {**running.models, "default": core.manager.default_model}
+        for role in ("classifier", "classifier_backup"):
+            models.pop(role, None)
+            if role in asked.roles:
+                models[role] = asked.roles[role]
         return replace(
             laid_over(running, saved=True),
-            models={**running.models, "default": core.manager.default_model},
+            models=models,
+            classifiers=dict(asked.own),
             compaction_limit=running.compaction_limit if limit is None else limit,
             compaction_idle_global_s=core.idle.global_s,
             default_effort=core.manager.defaults.effort,

@@ -191,9 +191,11 @@ async def _daemon_up(
     monkeypatch.setattr(AppStatus, "should_exit", False)
     reported = asyncio.Event()
 
-    async def report_then_set(app: boot_app.App, data_dir: Path, kept: Any) -> None:
+    async def report_then_set(
+        app: boot_app.App, data_dir: Path, kept: Any, home: Path
+    ) -> None:
         try:
-            await _REAL_REPORT(app, data_dir, kept)
+            await _REAL_REPORT(app, data_dir, kept, home)
         finally:
             reported.set()
 
@@ -264,9 +266,7 @@ async def test_an_edited_judge_is_kept_and_the_owner_told_once(
 
     async def count_notices(app: boot_app.App) -> None:
         history = await app.store.load("web:main")
-        told.append(
-            sum(f"`{JUDGE}` differs from the shipped" in str(m) for m in history)
-        )
+        told.append(sum(f"`{JUDGE}` has your edits" in str(m) for m in history))
 
     await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
     await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
@@ -341,7 +341,7 @@ async def test_an_owed_outcome_is_answered_before_the_stale_copy_notice(
         "assistant",
     ]
     assert history[2]["content"] == "done"
-    assert f"`{JUDGE}` differs from the shipped" in history[3]["content"]
+    assert f"`{JUDGE}` has your edits" in history[3]["content"]
 
 
 async def test_a_message_sent_during_boot_waits_behind_the_one_owed(

@@ -203,7 +203,7 @@ class Session:
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from.
             owner_only: Whether nobody but the owner reads the thread; without it
-                no context hook runs.
+                only context hooks registered for other people run.
             soul_reader: Returns the soul text, read fresh each turn. Defaults
                 to ``data/memory/Soul.md``.
             instructions_reader: Returns the instructions text, read fresh each

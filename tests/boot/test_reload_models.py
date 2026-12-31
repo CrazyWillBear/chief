@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from chief.budget import Budget
 from chief.provider import factory
@@ -22,7 +23,12 @@ from chief.provider.base import (
     Sampling,
     ToolSpec,
 )
-from tests.boot.test_reload import Box, _reload_card_then_yes
+from tests.boot.browser import PASSWORD, free_port
+from tests.boot.test_reload import (
+    Box,
+    _reload_card_then_yes,
+    _save_on_the_classifiers_tab,
+)
 
 
 @dataclass
@@ -297,6 +303,37 @@ async def test_the_model_roles_classifiers_and_default_effort(
     await nothing_left(box)
 
 
+async def test_classifier_thresholds_apply_after_a_save_on_the_tab(
+    box: Box, backends: Backends, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tab gives the classifiers settings of their own, which a reload replaces."""
+    port = free_port()
+    monkeypatch.setenv("CHIEF_WEB_PASSWORD", PASSWORD)
+    box.write({}, web_port=port)
+    await box.start(built=True)
+    classifier = box.app.monitor_service._classifier
+    await _save_on_the_classifiers_tab(port)
+    saved = yaml.safe_load((box.instance / "config.yaml").read_text())
+    card = await apply(
+        box,
+        web_port=port,
+        models=saved["models"],
+        classifiers={
+            **saved["classifiers"],
+            "injection-screen": {"threshold": 0.9},
+            "tool-approval": {"thresholds": {"destructive": 0.95}},
+        },
+    )
+    assert 'classifiers."injection-screen".threshold: unset -> 0.9: less is' in card
+    assert 'classifiers."tool-approval".thresholds."destructive"' in card
+    assert 'models."classifier"' not in card and '"wake-judge"' not in card
+    assert classifier.settings("injection-screen").threshold == 0.9
+    assert classifier.settings("tool-approval").thresholds == {"destructive": 0.95}
+    assert classifier.settings("wake-judge").model == "test-model"
+    assert classifier.models.roles["classifier"] == "test-model"
+    await nothing_left(box)
+
+
 async def test_typesafe(box: Box, backends: Backends) -> None:
     box.write({})
     await box.start(built=True)
@@ -335,6 +372,7 @@ async def test_a_refused_config_shows_no_key(box: Box, backends: Backends) -> No
         {"provider_backends": {"near": "sk-inline"}},
         {"models": {"default": {"api_key": "sk-inline"}}},
         {"classifiers": {"wake-judge": {"model": {"api_key": "sk-inline"}}}},
+        {"classifiers": {"wake-judge": {"threshold": "sk-inline"}}},
     ):
         box.write({}, **bad)
         said.append(await command(box, "/reload", "error:"))

@@ -8,7 +8,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
-from chief.config import AliasSpec, BackendSpec, Config
+from chief.classifier_defs import ClassifierRegistry
+from chief.classifier_models import SCREEN_CLASSIFIER
+from chief.config import AliasSpec, BackendSpec, ClassifierSettings, Config
 from chief.config.load import yaml_key
 from chief.cron.timing import parse_quiet_hours, validate_spec
 from chief.mcpclient.config import mask_url
@@ -162,6 +164,11 @@ def setting_lines(
             lines.append(_schedule_line(key, was, new))
         elif name in _KEYS:
             lines.append(f"{key}: changed: {_CHECK}")
+        elif name == "classifiers":
+            lines += _classifier_lines(old, new)
+        elif name == "typesafe_screen_threshold" and _screen_held(new) is not None:
+            held = f'{yaml_key("classifiers")}."{SCREEN_CLASSIFIER}".threshold'
+            lines.append(_change(key, was, now, f"unused while {held} is set"))
         elif name == "provider_aliases":
             lines += _alias_lines(old, new, chats)
         elif name == "provider_backends":
@@ -183,9 +190,68 @@ def _line(key: str, name: str, was: Any, now: Any) -> str:
     rule = _RULES.get(name)
     why = None if rule is None else rule(was, now)
     why = _CHECK if why is None else why
-    shown = _address if name.endswith("_base_url") else _shown
-    line = f"{key}: {shown(was)} -> {shown(now)}"
+    return _change(
+        key, was, now, why, _address if name.endswith("_base_url") else _shown
+    )
+
+
+def _change(
+    key: str,
+    was: Any,
+    now: Any,
+    why: str,
+    shown: Callable[[Any], str] | None = None,
+) -> str:
+    show = shown or _shown
+    line = f"{key}: {show(was)} -> {show(now)}"
     return f"{line}: {why}" if why else line
+
+
+def _screen_held(config: Config) -> float | None:
+    """The screen's threshold from ``classifiers``, which beats ``typesafe``'s."""
+    entry = config.classifiers.get(SCREEN_CLASSIFIER)
+    return None if entry is None else entry.threshold
+
+
+def _classifier_lines(old: Config, new: Config) -> list[str]:
+    """Say what becomes of each classifier's own model and thresholds."""
+    registry = ClassifierRegistry(new.classifiers_dir)
+    lines = []
+    for name in sorted({*old.classifiers, *new.classifiers}):
+        was = old.classifiers.get(name, ClassifierSettings())
+        now = new.classifiers.get(name, ClassifierSettings())
+        entry = f"{yaml_key('classifiers')}.{json.dumps(name)}"
+        if was.model != now.model:
+            lines.append(_change(f"{entry}.model", was.model, now.model, _CHECK))
+        if was.threshold != now.threshold:
+            why = _CHECK
+            if name == SCREEN_CLASSIFIER:
+                before, after = (
+                    c.typesafe_screen_threshold if s.threshold is None else s.threshold
+                    for c, s in ((old, was), (new, now))
+                )
+                if before != after:
+                    why = _threshold(before, after)
+            key = f"{entry}.threshold"
+            lines.append(_change(key, was.threshold, now.threshold, why))
+        if was.thresholds == now.thresholds:
+            continue
+        # What a check is held to with no threshold of its own here: its file's.
+        definition = registry.get(name)
+        file = {c.name: c.threshold for c in definition.checks} if definition else {}
+        for check in sorted({*was.thresholds, *now.thresholds}):
+            a, b = was.thresholds.get(check), now.thresholds.get(check)
+            if a == b:
+                continue
+            was_at, now_at = (file.get(check) if s is None else s for s in (a, b))
+            why = _CHECK
+            if was_at is not None and now_at is not None and was_at != now_at:
+                # A check trips at or above it, so a higher one lets more through.
+                more = "more" if now_at > was_at else "less"
+                why = f"{more} gets through this check"
+            key = f"{entry}.thresholds.{json.dumps(check)}"
+            lines.append(_change(key, a, b, why))
+    return lines
 
 
 def _alias_lines(
@@ -206,8 +272,8 @@ def _alias_lines(
             named = [f"models.{role}" for role, m in new.models.items() if m == name]
             named += [
                 f"classifiers.{who}.model"
-                for who, m in new.classifiers.items()
-                if m == name
+                for who, own in new.classifiers.items()
+                if own.model == name
             ]
             if named:
                 why += f"; {', '.join(named)} still names it"
