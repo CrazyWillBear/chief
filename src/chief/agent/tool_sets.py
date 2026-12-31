@@ -28,6 +28,7 @@ from typing import Any, Literal
 
 from chief.agent.group_compare import (
     has_glob,
+    may_give_later,
     names_tool,
     open_gains,
     patterns,
@@ -179,11 +180,11 @@ class ToolSets:
         """
         if always_offered(name, other_people=other_people):
             return True
-        ways = (self._listed, self._package_gives)
+        ways = (self._listed, self.package_gives)
         offered = any(way(thread_key, name, other_people=other_people) for way in ways)
         return offered and not taken(self._files.tools(thread_key), name, self._servers)
 
-    def _package_gives(self, thread_key: str, name: str, *, other_people: bool) -> bool:
+    def package_gives(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Whether a package gives a chat this MCP tool, on top of lists it can use."""
         return (
             other_people
@@ -191,6 +192,20 @@ class ToolSets:
             and name in self._chat_tools(thread_key)
             and bool(self._profiles(self._files.tools(thread_key), other_people=True))
         )
+
+    def gives_later(self, thread_key: str, server: str) -> list[str]:
+        """Name a stranger chat's lists that may give an MCP server's later tools.
+
+        Args:
+            thread_key: The chat.
+            server: The server.
+        """
+        opt_in = server in self._opt_in
+        return [
+            name
+            for name in self.chosen(thread_key, other_people=True)
+            if any(may_give_later(p, server, opt_in) for p in self._usable([name]))
+        ]
 
     def server_of(self, name: str) -> str:
         """Name the MCP server a tool is from.
@@ -218,7 +233,7 @@ class ToolSets:
             name: The tool's name.
             other_people: Whether the session's chat reaches anyone but the owner.
         """
-        if self._package_gives(thread_key, name, other_people=other_people):
+        if self.package_gives(thread_key, name, other_people=other_people):
             return True
         block = self._files.tools(thread_key)
         return name in tools_named(block, "on") or any(

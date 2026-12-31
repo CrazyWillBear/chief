@@ -48,6 +48,7 @@ def settle(
     *,
     servers_off: Collection[str],
     switched_on: Iterable[str],
+    asked: Collection[str],
 ) -> Choices:
     """Say what the owner's picks come to.
 
@@ -57,6 +58,7 @@ def settle(
         rows: Every tool of the chat.
         servers_off: The servers that are off in the chat as a whole.
         switched_on: The tools its file adds by name, registered now or not.
+        asked: The names its file asks of every call.
 
     Raises:
         UnknownToolError: A pick names neither a tool nor a server of the chat.
@@ -67,6 +69,9 @@ def settle(
     wider: dict[str, str] = {}
     chosen: dict[str, str] = {}
     by_name = {row["name"]: row for row in rows}
+    server_of = {r["name"]: r["group"] for r in rows if r["group"] != "MCP tools"}
+    servers = {*server_of.values(), *servers_off}
+    servers |= {p.removeprefix(SERVER) for p in picks if p.startswith(SERVER)}
     for pick, state in picks.items():
         if not pick.startswith(SERVER):
             continue
@@ -79,8 +84,10 @@ def settle(
             places[pick] = _OFF
             # One added by name while its server was there would stay on past this.
             for name in switched_on:
-                if name.startswith(f"mcp_{server}_"):
-                    places[name] = ()
+                if _server(name, server_of, servers) == server:
+                    # Only its offer goes: dropping its question would widen it.
+                    kept: tuple[ToolPlace, ...] = ("ask",) if name in asked else ()
+                    places[name] = kept
         else:
             shut.discard(server)
             places[pick] = ()
@@ -104,6 +111,14 @@ def settle(
         if STATES.index(want) > STATES.index(row["state"]):
             wider[name] = want
     return Choices(places, wider)
+
+
+def _server(name: str, known: Mapping[str, str], servers: Iterable[str]) -> str | None:
+    """A tool's server; for one not there now, the longest its name starts like."""
+    if name in known:
+        return known[name]
+    like = (server for server in servers if name.startswith(f"mcp_{server}_"))
+    return max(like, key=len, default=None)
 
 
 def _places(want: str, base: str, *, shut: bool, sends: bool) -> tuple[ToolPlace, ...]:

@@ -32,6 +32,7 @@ from chief.web.json_routes import Body, json_object, string
 from chief.web.settings_view import NO_WALLS, SettingsView
 from chief.web.tool_choices import (
     DEFAULT,
+    SERVER,
     STATES,
     FixedToolError,
     UnknownToolError,
@@ -172,6 +173,7 @@ def build_settings_routes(
                 view.tools(chat.thread, chat.other_people),
                 servers_off=view.services_off(chat.thread),
                 switched_on=tool_sets.added(chat.thread),
+                asked=files.rules(chat.thread, "ask"),
             )
         except UnknownToolError as error:
             raise HTTPException(404, f"unknown tool: {error}") from error
@@ -187,6 +189,13 @@ def build_settings_routes(
                 f"{', '.join(names)} set to {state.capitalize()}"
                 for state, names in by_state.items()
             )
+            for pick, state in picks.items():
+                if not (pick.startswith(SERVER) and state == "ask"):
+                    continue
+                server = pick.removeprefix(SERVER)
+                if groups := tool_sets.gives_later(chat.thread, server):
+                    later = f"Tools {server} gets later come On through"
+                    asked += f". {later} {', '.join(groups)}"
             _ask_first(_steering(chat, words, asked), body)
         files.set_tools(chat.thread, choices.places)
 

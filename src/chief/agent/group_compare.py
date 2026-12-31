@@ -42,6 +42,30 @@ def names_tool(profile: ToolProfile, name: str, servers: Mapping[str, str]) -> b
     )
 
 
+def may_give_later(profile: ToolProfile, server: str, opt_in: bool) -> bool:
+    """Tell whether a group may give a tool its MCP server adds later.
+
+    When in doubt it may.
+
+    Args:
+        profile: The group.
+        server: The server.
+        opt_in: Whether only an entry of the server's own gives its tools.
+    """
+    start = f"mcp_{server}_"
+    if {"*", f"server:{server}", f"{start}*"} & set(profile.deny):
+        return False
+    entries = _of_server(profile.allow, server) if opt_in else profile.allow
+    return any(
+        entry == f"server:{server}"
+        or (
+            has_glob((entry,))
+            and (_literal(entry).startswith(start) or start.startswith(_literal(entry)))
+        )
+        for entry in entries
+    )
+
+
 def servers_of(
     name: str, servers: Mapping[str, str], named: Iterable[str]
 ) -> list[Mapping[str, str]]:

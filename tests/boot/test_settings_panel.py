@@ -296,7 +296,8 @@ async def test_groups_are_added_and_removed_and_none_is_not_every_tool(
         await expect(total).to_contain_text("can use every tool.")
 
         await page.get_by_role("button", name="Remove full").click()
-        await _saved(page, "Removed full")
+        # Not put away, as ``_saved`` does: its Undo is pressed below.
+        await expect(page.locator("#cp-said")).to_contain_text("Removed full")
         await expect(chips).to_have_count(0)
         await expect(page.locator("#rank")).to_have_text("No permission group")
         await expect(page.locator("#cp-add")).to_be_focused()

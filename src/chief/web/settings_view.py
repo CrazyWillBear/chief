@@ -183,7 +183,11 @@ class SettingsView:
         sends = others and name == SEND_MSG
         unasked = name in self._sets.added(thread, "unasked")
         # What it is where the chat itself says nothing of it.
-        base = "off" if hides or not groups else "ask" if sends else "on"
+        packaged = not groups and self._sets.package_gives(
+            thread, name, other_people=others
+        )
+        given = groups or packaged
+        base = "off" if hides or not given else "ask" if sends else "on"
         note = None
         if fixed:
             note = REPORTS_BACK
@@ -209,6 +213,7 @@ class SettingsView:
             "fixed": fixed,
             "note": note,
             "groups": groups,
+            "packaged": packaged,
             "sends": sends,
             "changed": not (fixed or frozen)
             and (asks or unasked or name in off or state != base),

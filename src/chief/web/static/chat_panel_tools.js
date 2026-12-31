@@ -30,7 +30,8 @@ function toolRow(tool, page){
     if (!editable) for (const input of states.querySelectorAll("input")) input.dataset.off = "";
     row.append(states);
     /* why it is off says more than that no group gives it */
-    const none = state === "off" && note ? note : "No group gives it";
+    const none = state === "off" && note ? note
+      : tool.packaged ? "A package gives it" : "No group gives it";
     meta.append(...fromGroups(page, groups, none));
     if (changed) meta.append(changedHere("Changed here", editable && (() =>
       setTools({[name]: "default"}, {where, from: `undo ${name}`, focus: `${where}=${tool.base}`})),

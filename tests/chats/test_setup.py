@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from chief.agent.steering import SENDS_UNASKED
 from chief.chats.card import chat_question, parts
 from chief.chats.channel import ChatError
 from chief.chats.setup import ChatRequest
@@ -100,6 +101,34 @@ async def test_a_chat_the_owner_left_without_a_group_is_given_none(
     assert plan.lists == ()
     assert rig.manager.files.tools(MIA) == {"set": []}
     assert "no permission group" in str(parts(plan))
+
+
+async def test_the_card_says_a_leftover_right_to_message_unasked_comes_back(
+    rig: ChatRig,
+) -> None:
+    await rig.manager.create(MIA, "imessage")
+    files = rig.manager.files
+    block: dict[str, Any] = {"set": [], "unasked": ["send_msg"]}
+    files.set_limits(MIA, {"tools": block})
+    # With no group it is not offered, so there is nothing to say.
+    idle = await rig.setup.plan(NEW_MIA)
+    assert SENDS_UNASKED not in chat_question(idle, [], [], 1)
+
+    back = await rig.setup.plan(ChatRequest(MAIN, MIA, name="Mia", tools="texting"))
+
+    assert SENDS_UNASKED in chat_question(back, [], [], 1)
+
+
+async def test_a_right_to_message_unasked_given_meanwhile_is_not_covered_by_the_yes(
+    rig: ChatRig,
+) -> None:
+    await rig.manager.create(MIA, "imessage")
+    plan = await rig.setup.plan(NEW_MIA)
+    assert SENDS_UNASKED not in chat_question(plan, [], [], 1)
+    rig.manager.files.set_tools(MIA, {"send_msg": ["unasked"]})
+
+    with pytest.raises(ChatError, match="changed"):
+        await rig.setup.carry_out(NEW_MIA, plan)
 
 
 async def test_a_second_set_up_changes_nothing(rig: ChatRig) -> None:

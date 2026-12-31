@@ -13,6 +13,7 @@ from chief.permissions import Internet, Permissions
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 from chief.policy import owner_audience
+from tests.web import test_web
 from tests.web.test_web import WebParts, build_app, login
 
 MCP_TOOL = "mcp_google_list_events"
@@ -468,6 +469,41 @@ async def test_a_whole_service_goes_off_and_comes_back(panel: WebParts) -> None:
     assert await _tool(panel, "off", tool="server:nosuch") == 404
 
 
+async def test_switching_a_service_off_leaves_one_named_like_it_alone(
+    engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs = "mcp_google_docs_read"
+    names = [*test_web._tool_names(), docs]
+    monkeypatch.setattr(test_web, "_tool_names", lambda: names)
+    servers = {MCP_TOOL: "google", docs: "google_docs"}
+    monkeypatch.setattr(test_web, "_tool_servers", lambda: servers)
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles={"both": ToolProfile(("server:google", "server:google_docs"))},
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    files, google = parts[4].files, {"server:google": "off"}
+    files.set_tools_list(STRANGER, ["both"])
+    files.set_tools(STRANGER, {docs: ["on", "ask"]})
+
+    answer = await _change(parts, "tool", STRANGER, tools=google)
+
+    assert (answer.status_code, answer.text) == (200, "")
+    assert _states((await _get(parts, STRANGER)).json())[docs] == "ask"
+
+    # One of no server there now goes to the longest name it could be of, and its
+    # question outlasts a switch that only takes away.
+    del servers[docs]
+    later = "mcp_google_later"
+    files.set_tools(STRANGER, {"server:google_docs": ["off"], later: ["on", "ask"]})
+    assert (await _change(parts, "tool", STRANGER, tools=google)).status_code == 200
+    assert (files.tools(STRANGER) or {})["on"] == [docs]
+    assert files.rules(STRANGER, "ask") == (docs, later)
+
+
 async def test_a_service_that_is_not_there_now_comes_back_only_after_a_yes(
     others: WebParts,
 ) -> None:
@@ -477,6 +513,41 @@ async def test_a_service_that_is_not_there_now_comes_back_only_after_a_yes(
     assert "running actions" in asked.text and "server:mail" in asked.text
     assert await _agreeing(others, "tool", tools={"server:mail": "default"}) == ""
     assert files.tools(STRANGER) is None
+
+
+async def test_a_tool_a_package_gives_can_be_switched_off(
+    others: WebParts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sets = others[4].tool_sets
+    monkeypatch.setattr(sets, "_chat_tools", lambda _thread: {MCP_TOOL})
+    row = _rows((await _get(others, STRANGER)).json())[MCP_TOOL]
+    assert (row["state"], row["base"], row["changed"]) == ("on", "on", False)
+    assert row["packaged"]
+
+    off = await _change(others, "tool", STRANGER, tools={MCP_TOOL: "off"})
+
+    assert (off.status_code, off.text) == (200, "")
+    assert not sets.admits(STRANGER, MCP_TOOL, other_people=True)
+
+
+@pytest.mark.parametrize(
+    ("allow", "later"),
+    [("server:google", True), ("mcp_google_*", True), (MCP_TOOL, False)],
+)
+async def test_the_question_says_a_services_later_tools_come_on_through_the_group(
+    others: WebParts, allow: str, later: bool
+) -> None:
+    others[4].tool_sets.set_profiles({"cal": ToolProfile((allow,))})
+    files = others[4].files
+    files.set_tools_list(STRANGER, ["cal"])
+    files.set_tools(STRANGER, {"server:google": ["off"]})
+
+    picks = {"server:google": "ask"}
+    asked = await _change(others, "tool", STRANGER, tools=picks)
+
+    said = "Tools google gets later come On through cal."
+    assert (said in asked.text) is later, asked.text
+    assert await _agreeing(others, "tool", tools=picks) == ""
 
 
 @pytest.mark.parametrize(
