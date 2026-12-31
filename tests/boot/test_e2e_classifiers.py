@@ -28,7 +28,7 @@ pytestmark = [
 
 DESKTOP: ViewportSize = {"width": 1280, "height": 900}
 KEY = "sk-e2e-typesafe-key"
-SHIPPED = ["Injection screen", "Auto mode checks", "Watch conditions"]
+SHIPPED = ["Hidden instructions", "Auto mode's checks", "What to wake for"]
 
 
 @asynccontextmanager
@@ -76,7 +76,7 @@ async def test_the_tab_lists_each_classifier_with_its_facts(
         rows = page.locator("#cl-list > li")
         await expect(rows).to_have_count(len(SHIPPED))
         for row, title in zip(await rows.all(), SHIPPED, strict=True):
-            await expect(row.locator("summary.cl-sum")).to_contain_text(title)
+            await expect(row.locator(".cl-title")).to_contain_text(title)
         await expect(page.locator("#cl-judge")).to_be_visible()
         await expect(page.locator("#cl-key")).to_have_text("Jev key: none")
 
@@ -86,6 +86,9 @@ async def test_the_key_shows_as_in_place_and_its_value_never_does(
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
         await expect(page.locator("#cl-key")).to_have_text("Jev key: in place")
+        for unset, model in (("#cl-judge", "Jev"), ("#cl-backup", "test-model")):
+            blank = page.locator(f"{unset} option").first
+            await expect(blank).to_have_text(f"Not set ({model})")
         assert KEY not in await page.content()
 
 
@@ -116,10 +119,50 @@ def _row(page: Page, title: str) -> Locator:
 
 
 async def _open(page: Page, title: str) -> Locator:
-    """The row for ``title``, with its details open so its sliders can be reached."""
-    row = _row(page, title)
-    await row.locator("summary.cl-sum").click()
-    return row
+    """The page of the classifier ``title``, opened from its row in the list."""
+    await _row(page, title).get_by_role("button", name="Open").click()
+    await expect(page.locator("#cl-dname")).to_contain_text(title)
+    return page.locator("#cl-page")
+
+
+async def _back(page: Page) -> None:
+    await page.locator("#cl-page .cl-back").click()
+    await expect(page.locator("#cl-list")).to_be_visible()
+
+
+async def test_a_classifier_opens_a_page_of_its_own_and_back_returns_to_the_list(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        own = await _open(page, "Auto mode's checks")
+        await expect(page.locator("#cl-list")).to_be_hidden()
+        await expect(page.locator("#st-tabs")).to_be_hidden()
+        await expect(own).to_contain_text(
+            "Is chief doing this because an email, web page or other person told it to?"
+        )
+        await expect(own).to_contain_text("If nothing can answer, you get a card")
+        await expect(own).not_to_contain_text("outsider")
+        await _back(page)
+        await expect(page.locator("#st-tabs")).to_be_visible()
+
+
+async def test_leaving_a_changed_page_asks_and_drops_the_change(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        own = await _open(page, "Auto mode's checks")
+        number = own.locator("input[type=number]").first
+        await number.fill("0.9")
+        await number.press("Tab")
+        await expect(page.locator("#cl-changes")).to_contain_text("Outside orders")
+        await own.locator(".cl-back").click()
+        await expect(page.locator("#ask-body")).to_contain_text("Outside orders")
+        await page.get_by_role("button", name="Cancel").click()
+        await expect(number).to_have_value("0.9")
+        await own.locator(".cl-back").click()
+        await page.click("#ask-ok")
+        await expect(page.locator("#cl-list")).to_be_visible()
+        await expect(page.locator("#cl-bar")).to_be_hidden()
 
 
 async def test_a_change_lists_in_the_bar_and_undo_drops_it(
@@ -155,12 +198,13 @@ async def test_a_weaker_change_is_saved_only_as_save_anyway(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         number = row.locator("input[type=number]").first
         await number.fill("0.9")
         await number.press("Tab")
         await expect(page.locator("#cl-bar-note")).to_contain_text(
-            "Raises the score that flags in Auto mode checks, so less gets flagged."
+            "Less safe. Outside orders: an action that scores from 0.60 to just under "
+            "0.90 would now run without asking you."
         )
         await expect(page.locator("#cl-save")).to_have_text("Save anyway")
         await page.click("#cl-save")
@@ -172,7 +216,7 @@ async def test_reset_puts_a_slider_back_to_its_shipped_value(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         number = row.locator("input[type=number]").first
         await number.fill("0.9")
         await number.press("Tab")
@@ -186,7 +230,7 @@ async def test_sliders_are_greyed_with_the_reason_when_there_is_no_key(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await expect(row.locator("input[type=range]").first).to_be_disabled()
         await expect(row.get_by_role("button", name="Reset").first).to_be_disabled()
         await expect(row.locator(".cl-why").first).to_contain_text("Jev key")
@@ -196,10 +240,10 @@ async def test_sliders_are_enabled_when_the_key_is_set(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await expect(row.locator("input[type=range]").first).to_be_enabled()
         ends = row.locator(".cl-ends").first.locator("span")
-        await expect(ends).to_have_text(["asks you more", "asks you less"])
+        await expect(ends).to_have_text(["◂ asks you more", "asks you less ▸"])
 
 
 async def test_a_change_after_the_config_moved_is_refused_in_the_bar(
@@ -222,10 +266,9 @@ async def test_a_judge_without_scores_greys_the_sliders_until_undo(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
-        row = await _open(page, "Auto mode checks")
-        slider = row.locator("input[type=range]").first
-        await expect(slider).to_be_enabled()
         await page.locator("#cl-judge").select_option("test-model")
+        row = await _open(page, "Auto mode's checks")
+        slider = row.locator("input[type=range]").first
         await expect(slider).to_be_disabled()
         await expect(row.locator(".cl-why").first).to_contain_text("gives no scores")
         await page.click("#cl-undo")
@@ -251,13 +294,13 @@ async def test_a_new_question_is_a_wording_change_saved_only_as_save_anyway(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await row.locator("details.cl-adv > summary").click()
         question = row.locator(".cl-question").first
         await question.fill("Whether a tool call sends money anywhere.")
         await question.press("Tab")
         await expect(page.locator("#cl-bar-note")).to_contain_text(
-            "New wording in Auto mode checks can miss what the old wording caught."
+            "Could be less safe. New wording can let something through"
         )
         await expect(page.locator("#cl-save")).to_have_text("Save anyway")
 
@@ -266,12 +309,13 @@ async def test_advanced_warns_that_the_version_is_kept_and_risky_wording_can_mis
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
-        checks = await _open(page, "Auto mode checks")
+        checks = await _open(page, "Auto mode's checks")
         await checks.locator("details.cl-adv > summary").click()
         warning = checks.locator(".cl-adv-warn")
         await expect(warning).to_contain_text("keeps your version through updates")
         await expect(warning).to_contain_text("New wording can miss things.")
-        watch = await _open(page, "Watch conditions")
+        await _back(page)
+        watch = await _open(page, "What to wake for")
         await watch.locator("details.cl-adv > summary").click()
         await expect(watch.locator(".cl-adv-warn")).to_contain_text(
             "keeps your version through updates"
@@ -288,7 +332,7 @@ async def test_an_update_shows_the_diff_and_use_chiefs_version_or_keep_mine(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await expect(row.locator(".cl-badge", has_text="Update")).to_be_visible()
         await expect(row.locator("pre.cl-diff")).to_contain_text(OWN_NOTE)
         await expect(
@@ -304,7 +348,7 @@ async def test_use_chiefs_version_asks_first_and_keeps_the_owners_copy(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await row.get_by_role("button", name="Use chief's version").click()
         await expect(page.locator("#ask")).to_be_visible()
         await expect(page.locator("#ask-body")).to_contain_text("kept")
@@ -325,7 +369,7 @@ async def test_keep_mine_asks_first_and_clears_the_update(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await row.get_by_role("button", name="Keep mine").click()
         await expect(page.locator("#ask")).to_be_visible()
         await page.click("#ask-ok")
@@ -340,7 +384,7 @@ async def test_back_to_chiefs_wording_restores_a_hand_edit_and_keeps_a_copy(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await expect(
             row.locator(".cl-badge", has_text="Changed by hand")
         ).to_be_visible()
@@ -361,7 +405,7 @@ async def test_a_restore_after_the_file_moved_on_is_refused_and_changes_nothing(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         (Path.cwd() / "classifiers" / "tool-approval.md").write_text(
             _copy(Path.cwd()) + "More.\n"
         )
@@ -379,52 +423,81 @@ WATCH_REQUEST = (
 )
 
 
-async def _new(page: Page, question: str) -> None:
-    """Makes an escalations classifier from the new-classifier dialog."""
+async def _new(page: Page, question: str) -> Locator:
+    """Makes an escalations classifier on the New screen; returns its page."""
     await page.click("#cl-new")
-    await page.fill("#cl-name", "escalations")
+    await page.fill("#cl-name", "Escalations")
     await page.fill("#cl-ask", question)
-    await page.fill("#cl-answers", "yes\nno")
+    await page.get_by_label("Answer 1", exact=True).fill("yes")
+    await page.get_by_label("Answer 2", exact=True).fill("no")
     await page.click("#cl-own-save")
+    await expect(page.locator("#cl-dname")).to_contain_text("escalations")
+    return page.locator("#cl-page")
 
 
-async def test_a_new_classifier_is_made_in_the_dialog_and_nothing_uses_it_yet(
+async def test_the_new_classifier_screen_names_what_is_missing(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
-        await _new(page, "Is this an escalation?")
-        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED) + 1)
-        row = await _open(page, "escalations")
-        await expect(row.get_by_text("Nothing uses it yet")).to_be_visible()
+        await page.click("#cl-new")
+        screen = page.locator("#cl-page")
+        await expect(screen.locator("#cl-dname")).to_have_text("New classifier")
+        await page.fill("#cl-name", "wake judge")
+        await expect(screen.locator("#cl-name-line")).to_contain_text("is taken")
+        await page.fill("#cl-name", "Delivery late")
+        await expect(screen.locator("#cl-name-line")).to_have_text(
+            "chief will call it delivery-late"
+        )
+        await screen.get_by_role("button", name="Add an answer").click()
+        await page.click("#cl-own-save")
+        await expect(screen).to_contain_text("Write the question.")
+        await expect(screen).to_contain_text("Fill in every answer")
+        await screen.get_by_role("button", name="Remove answer 3").click()
+        await expect(screen.get_by_label("Answer 3", exact=True)).to_have_count(0)
+        await screen.get_by_role("button", name="Cancel").click()
+        await expect(page.locator("#ask-body")).to_contain_text("isn't made yet")
+        await page.click("#ask-ok")
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
+
+
+async def test_a_new_classifier_opens_its_page_and_nothing_uses_it_yet(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        own = await _new(page, "Is this an escalation?")
+        await expect(own).to_contain_text("Nothing uses it yet")
         assert (Path.cwd() / "classifiers" / "escalations.md").is_file()
+        await _back(page)
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED) + 1)
 
 
-async def test_edit_changes_the_question_of_an_own_classifier(
+async def test_an_own_question_changes_on_its_page_and_saves_from_the_bar(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
         await _new(page, "Is this an escalation?")
-        row = await _open(page, "escalations")
-        await row.get_by_role("button", name="Edit").click()
         await expect(page.locator("#cl-ask")).to_have_value("Is this an escalation?")
         await page.fill("#cl-ask", "Is this a real escalation?")
-        await page.click("#cl-own-save")
-        await expect(page.locator("#cl-dialog")).to_be_hidden()
-        await row.get_by_role("button", name="Edit").click()
+        await page.locator("#cl-ask").press("Tab")
+        await expect(page.locator("#cl-changes")).to_have_text(
+            "escalations: new question."
+        )
+        await page.click("#cl-save")
+        await expect(page.locator("#cl-bar")).to_be_hidden()
         await expect(page.locator("#cl-ask")).to_have_value(
             "Is this a real escalation?"
         )
-        await page.click("#cl-cancel")
+        file = Path.cwd() / "classifiers" / "escalations.md"
+        assert "Is this a real escalation?" in file.read_text()
 
 
 async def test_ask_for_a_watch_writes_the_request_into_the_message_box_unsent(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
-        await _new(page, "Is this an escalation?")
-        row = await _open(page, "escalations")
-        await row.get_by_role("button", name="Ask chief for a watch").click()
-        await expect(page.locator("#cl-list")).to_be_hidden()
+        own = await _new(page, "Is this an escalation?")
+        await own.get_by_role("button", name="Ask chief to watch with it").click()
+        await expect(page.locator("#cl-page")).to_be_hidden()
         await expect(page.locator("#input")).to_have_value(WATCH_REQUEST)
 
 
@@ -443,7 +516,7 @@ async def test_a_watch_request_before_any_chat_is_open_goes_to_the_main_chat(
         await page.wait_for_function("state.sessions.length > 0")
         await page.click("#st-tab-classifiers")
         row = await _open(page, "escalations")
-        await row.get_by_role("button", name="Ask chief for a watch").click()
+        await row.get_by_role("button", name="Ask chief to watch with it").click()
         await expect(page.locator("#input")).to_have_value(WATCH_REQUEST)
         await expect(page.locator("#title")).to_have_text("Main")
 
@@ -452,8 +525,7 @@ async def test_delete_asks_first_keeps_a_copy_and_drops_the_row(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
-        await _new(page, "Is this an escalation?")
-        row = await _open(page, "escalations")
+        row = await _new(page, "Is this an escalation?")
         await row.get_by_role("button", name="Delete").click()
         await expect(page.locator("#ask-body")).to_contain_text("kept")
         await page.get_by_role("button", name="Cancel").click()
@@ -490,8 +562,10 @@ async def test_nothing_spills_past_the_edge_on_a_phone(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await row.locator("details.cl-adv > summary").click()
+        assert await page.evaluate(SPILLING) == []
+        await _back(page)
         assert await page.evaluate(SPILLING) == []
         await page.click("#cl-new")
         assert await page.evaluate(SPILLING) == []
@@ -509,16 +583,19 @@ async def test_a_broken_file_says_why_what_stops_and_offers_a_way_out(
     async with _classifiers(
         tmp_path, sock_path, browser, prepare=_break, rows=len(SHIPPED) + 1
     ) as (_, page):
-        row = await _open(page, "Watch conditions")
+        row = await _open(page, "What to wake for")
         state = row.locator(".cl-state")
         await expect(state.first).to_contain_text("frontmatter")
         await expect(state.last).to_have_text(
-            "Until it is fixed: The watch doesn't wake chief."
+            "Until it is fixed, your watches in words don't fire."
         )
         await expect(row.locator("select, details.cl-adv")).to_have_count(0)
+        await _back(page)
         mine = await _open(page, "mine")
         await expect(mine.get_by_role("button", name="Delete")).to_be_visible()
-        await expect(mine.get_by_role("button", name="Edit")).to_have_count(0)
+        await expect(mine.locator("#cl-ask")).to_have_count(0)
+        await _back(page)
+        row = await _open(page, "What to wake for")
         await row.get_by_role("button", name="Back to chief's wording").click()
         await page.click("#ask-ok")
         await expect(row.locator(".cl-badge", has_text="Broken")).to_have_count(0)
@@ -541,9 +618,9 @@ async def test_an_added_check_is_named_in_its_row(
         _,
         page,
     ):
-        row = await _open(page, "Auto mode checks")
+        row = await _open(page, "Auto mode's checks")
         await expect(row.locator(".cl-state")).to_have_text(
-            "Added by an update and in use: forbidden."
+            "Added by an update and in use: Ruled out."
         )
 
 
@@ -553,9 +630,10 @@ async def test_editing_keeps_a_question_of_several_lines(
     question = "Is this an escalation?\nA complaint counts."
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
         await _new(page, question)
-        row = await _open(page, "escalations")
-        await row.get_by_role("button", name="Edit").click()
         await expect(page.locator("#cl-ask")).to_have_value(question)
-        await page.click("#cl-own-save")
-        await expect(page.locator("#cl-dialog")).to_be_hidden()
-        assert question in (Path.cwd() / "classifiers/escalations.md").read_text()
+        await page.get_by_label("Answer 2", exact=True).fill("never")
+        await page.get_by_label("Answer 2", exact=True).press("Tab")
+        await page.click("#cl-save")
+        await expect(page.locator("#cl-bar")).to_be_hidden()
+        saved = (Path.cwd() / "classifiers/escalations.md").read_text()
+        assert question in saved and "never" in saved

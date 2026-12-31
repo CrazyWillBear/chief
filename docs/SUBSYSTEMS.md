@@ -54,9 +54,9 @@ file-length cap):
 | `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
 | `GET /classifiers` | the Classifiers tab's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
-| `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
+| `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`; one of the owner's own also takes `body` (its question), `answers` and `yes`, refused when a watch would then fire on something else. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
 | `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
-| `POST /classifiers/create`, `/edit`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
+| `POST /classifiers/create`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
@@ -742,7 +742,8 @@ and `check` then raises: a typo must not silently drop a safety check.
 
 `web/classifier_view.py` reads the page's state from disk on each call and never writes.
 `web/classifier_page.py` is the only writer: it plans a whole save first
-(`web/classifier_edits.py` has the checks), then writes `config.yaml` and calls
+(`web/classifier_edits.py` has the checks, `web/classifier_words.py` the page's names,
+questions and warnings), then writes `config.yaml` and calls
 `Classifier.set_models`, then the files. `classifier_files.py` does every edit of a
 classifier file, for the page and for seeding, and keeps
 `classifiers/.chief-shipped.json`: per file, the shipped version the owner's copy was

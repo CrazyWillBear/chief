@@ -50,6 +50,20 @@ def watch_on(classifier: str, fire_label: str, id_: int = 7) -> MonitorRow:
     )
 
 
+def edit(
+    current: Rig,
+    file: str,
+    version: str,
+    question: str,
+    answers: list[str],
+    yes: str,
+    watches: list[MonitorRow] | None = None,
+) -> str:
+    """Save a new question and answers for a classifier, as its page does."""
+    change = RowDraft(version=version, body=question, answers=answers, yes=yes)
+    return page_of(current).save(start(current, {file: change}), watches or [])
+
+
 def make_trip(current: Rig) -> str:
     """Create the owner's trip classifier and return its version."""
     page_of(current).create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", None)
@@ -227,9 +241,7 @@ def test_an_owners_file_with_checks_cannot_be_edited_here(tmp_path: Path) -> Non
     (current.folder / "my-tool.md").write_text(mine)
     version = row_of(read(current), "my-tool.md")["version"]
     with pytest.raises(Refusal, match="has checks"):
-        page_of(current).edit(
-            "my-tool.md", version, TRIP, ["TRIP", "NONE"], "TRIP", None, []
-        )
+        edit(current, "my-tool.md", version, TRIP, ["TRIP", "NONE"], "TRIP")
     assert (current.folder / "my-tool.md").read_text() == mine
 
 
@@ -292,12 +304,11 @@ def test_create_refuses_a_taken_or_bad_name_and_bad_answers(tmp_path: Path) -> N
 
 def test_edit_only_changes_your_own(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=(SCREEN,))
-    page = page_of(current)
     version = make_trip(current)
     shipped = row_of(read(current), SCREEN_FILE)["version"]
     with pytest.raises(Refusal, match="only yours"):
-        page.edit(SCREEN_FILE, shipped, TRIP, ["TRIP", "NONE"], "TRIP", None, [])
-    page.edit("trip-check.md", version, "Is it a go?", ["GO", "STOP"], "GO", None, [])
+        edit(current, SCREEN_FILE, shipped, TRIP, ["TRIP", "NONE"], "TRIP")
+    edit(current, "trip-check.md", version, "Is it a go?", ["GO", "STOP"], "GO")
     row = row_of(read(current), "trip-check.md")
     assert row["labels"] == ["GO", "STOP"]
     assert row["body"].strip() == "Is it a go?"
@@ -307,9 +318,7 @@ def test_a_yes_answer_can_be_renamed_while_a_watch_uses_it(tmp_path: Path) -> No
     current = rig(tmp_path)
     version = make_trip(current)
     watch = watch_on("trip-check", "TRIP")
-    page_of(current).edit(
-        "trip-check.md", version, TRIP, ["TRAVEL", "NONE"], "TRAVEL", None, [watch]
-    )
+    edit(current, "trip-check.md", version, TRIP, ["TRAVEL", "NONE"], "TRAVEL", [watch])
     # The watch gate reads this label over the one the watch was made with.
     definition = current.classifier.definition("trip-check")
     assert definition is not None and definition.counts_as_yes == "TRAVEL"
@@ -319,15 +328,15 @@ def test_a_file_without_a_yes_answer_refuses_one_its_watch_does_not_wait_for(
     tmp_path: Path,
 ) -> None:
     current = rig(tmp_path)
-    page, watch = page_of(current), watch_on("trip-check", "TRIP")
+    watch = watch_on("trip-check", "TRIP")
     path = current.folder / "trip-check.md"
     make_trip(current)
     path.write_text(path.read_text().replace("counts_as_yes: TRIP\n", ""))
     version = row_of(read(current), "trip-check.md")["version"]
     answers = ["TRIP", "NONE"]
     with pytest.raises(Refusal, match="#7"):
-        page.edit("trip-check.md", version, TRIP, answers, "NONE", None, [watch])
-    page.edit("trip-check.md", version, TRIP, answers, "TRIP", None, [watch])
+        edit(current, "trip-check.md", version, TRIP, answers, "NONE", [watch])
+    edit(current, "trip-check.md", version, TRIP, answers, "TRIP", [watch])
     assert "counts_as_yes: TRIP" in path.read_text()
 
 
@@ -341,9 +350,7 @@ def test_an_answer_the_file_cannot_hold_is_refused_and_writes_nothing(
     before = path.read_text(), log.read_text()
     for answer in ("yes---x", "'---'"):
         with pytest.raises(Refusal, match="wasn't changed"):
-            page_of(current).edit(
-                "trip-check.md", version, TRIP, [answer, "NONE"], answer, None, []
-            )
+            edit(current, "trip-check.md", version, TRIP, [answer, "NONE"], answer)
     assert (path.read_text(), log.read_text()) == before
 
 
@@ -382,7 +389,6 @@ def test_a_file_name_outside_the_listed_ones_is_refused(tmp_path: Path) -> None:
     attempts: list[Callable[[], object]] = [
         lambda: page.restore(outside, ""),
         lambda: page.keep(outside, ""),
-        lambda: page.edit(outside, "", TRIP, ["TRIP", "NONE"], "TRIP", None, []),
         lambda: page.delete(outside, "", []),
         lambda: page.save(start(current, {outside: RowDraft(version="")})),
     ]
@@ -541,3 +547,19 @@ def test_new_wording_warns_only_for_a_classifier_that_guards_chief(
         "here shows it."
     ]
     assert page_of(current).preview(other)["weaker"] == []
+
+
+def test_editing_your_own_says_what_its_watch_will_do(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    version = make_trip(current)
+    change = RowDraft(version=version, body="A go?", answers=["GO", "STOP"], yes="GO")
+    preview = page_of(current).preview(
+        start(current, {"trip-check.md": change}), [watch_on("trip-check", "TRIP")]
+    )
+    assert preview["changes"] == [
+        "trip-check: new question. It changes what “when a trip is mentioned” "
+        "wakes you for.",
+        "trip-check: answers are now GO, STOP; “GO” is the yes.",
+        "“when a trip is mentioned” will wake on “GO” instead of “TRIP”.",
+    ]
+    assert preview["weaker"] == []

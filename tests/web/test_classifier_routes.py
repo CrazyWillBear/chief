@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.web.test_web import WebParts, build_app, login
 
 TRIP = "Does the message mention a trip?"
-CHANGES = ("preview", "save", "restore", "keep", "create", "edit", "delete")
+CHANGES = ("preview", "save", "restore", "keep", "create", "delete")
 
 
 @pytest.fixture
@@ -135,3 +135,29 @@ async def test_a_stale_delete_that_is_agreed_keeps_the_watch(web: WebParts) -> N
     )
     assert refused.status_code == 409
     assert len(await monitors.list_monitors()) == 1
+
+
+async def test_a_preview_names_the_watches_an_edit_touches(web: WebParts) -> None:
+    client, _, monitors, *_ = web
+    await login(client)
+    await make_trip(client)
+    await monitors.create(
+        description="when a trip comes up",
+        watch_channel="ch",
+        wake_channel="ch",
+        wake_thread="t",
+        predicate={"kind": "classifier", "classifier": "trip-check"},
+    )
+    state = (await client.get("/classifiers")).json()
+    change = {
+        "version": await version_of(client, "trip-check.md"),
+        "body": "Is it a journey?",
+    }
+    preview = await client.post(
+        "/classifiers/preview",
+        json={
+            "config_version": state["config_version"],
+            "classifiers": {"trip-check.md": change},
+        },
+    )
+    assert "when a trip comes up" in preview.json()["changes"][0]

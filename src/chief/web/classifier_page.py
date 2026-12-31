@@ -21,12 +21,12 @@ from chief.config import ClassifierSettings, Config, ConfigError, load_config
 from chief.config.write import edit_classifiers
 from chief.persistence.models import MonitorRow
 from chief.web.classifier_edits import (
-    breaks,
+    OWN_ONLY,
     effective,
     in_range,
+    own_edit,
     reword,
     sentences,
-    set_meta,
     valid,
     wording_of,
 )
@@ -47,7 +47,6 @@ _STALE = (
 )
 _ROLES = {"classifier": "Judge", "classifier_backup": "Backup"}
 _RESERVED = {"readme"}
-_OWN_ONLY = "{} is core's or a package's; only yours can be edited or deleted."
 
 
 class RowDraft(BaseModel):
@@ -61,6 +60,8 @@ class RowDraft(BaseModel):
     thresholds: dict[str, float] = Field(default_factory=dict)
     body: str | None = None
     questions: dict[str, str] = Field(default_factory=dict)
+    answers: list[str] | None = None
+    yes: str | None = None
 
 
 class Draft(BaseModel):
@@ -126,12 +127,14 @@ class ClassifierPage:
         self._classifier = classifier
         self._audit = audit
 
-    def preview(self, draft: Draft) -> dict[str, Any]:
+    def preview(
+        self, draft: Draft, watches: list[MonitorRow] | None = None
+    ) -> dict[str, Any]:
         """Say what a save would change and weaken. Writes nothing."""
-        plan = self._plan(draft)
+        plan = self._plan(draft, watches or [])
         return {"changes": plan.changes, "weaker": plan.weaker, "rows": plan.rows}
 
-    def save(self, draft: Draft) -> str:
+    def save(self, draft: Draft, watches: list[MonitorRow] | None = None) -> str:
         """Apply a draft.
 
         Returns:
@@ -142,7 +145,7 @@ class ClassifierPage:
             Refusal: When a change can't be made as asked. If the models and scores
                 were saved and a file then fails, the refusal says so.
         """
-        plan = self._plan(draft)
+        plan = self._plan(draft, watches or [])
         if plan.weaker and "\n".join(plan.weaker) != draft.agreed:
             return "\n".join(plan.weaker)
         if plan.roles:
@@ -207,7 +210,7 @@ class ClassifierPage:
                 "letter, up to 40 characters."
             )
         if self._taken(name):
-            raise Refusal(f"{name} is already taken by a classifier.")
+            raise Refusal(f"“{name}” is taken. Pick another name.")
         body, labels, yes = wording_of(question, answers, yes)
         if model:
             _model(model, self._allowed())
@@ -229,53 +232,6 @@ class ClassifierPage:
             except Refusal:
                 cf.remove(self._view.folder, f"{name}.md")
                 raise
-
-    def edit(
-        self,
-        file: str,
-        version: str,
-        question: str,
-        answers: list[str],
-        yes: str,
-        model: str | None,
-        watches: list[MonitorRow],
-    ) -> None:
-        """Change an owner's classifier's question, answers, yes answer and model."""
-        loaded = self._current(file, version)
-        _only_own(file, loaded)
-        usable = loaded.usable
-        if usable is None or usable.checks or not usable.labels or loaded.text is None:
-            raise Refusal(
-                f"{file} has checks, or it doesn't read, so it can't be edited here."
-            )
-        name = _name(file, loaded)
-        body, labels, yes = wording_of(question, answers, yes)
-        broken = [w for w in watches_on(name, watches) if breaks(w, usable, yes)]
-        if broken:
-            ids = ", ".join(f"#{w.id}" for w in broken)
-            raise Refusal(
-                f"Watch {ids} would fire on something else after this edit; "
-                "delete the watch first, or keep its answer."
-            )
-        if model:
-            _model(model, self._allowed())
-        try:
-            text = cf.rewrite(loaded.text, lambda doc: set_meta(doc, labels, yes))
-            text = cf.with_body(text, body)
-        except ValueError as exc:
-            raise Refusal(f"{file} wasn't changed: {exc}") from exc
-        valid(self._view.folder, file, text)
-        self._record("edit", name, models=model, wording=True)
-        try:
-            cf.save_text(self._view.folder, file, text, version=version)
-        except (ValueError, OSError) as exc:
-            raise Refusal(f"{file} wasn't saved: {exc}") from exc
-        now = self._config().classifiers.get(name, ClassifierSettings())
-        if (model or None) != now.model:
-            own = ClassifierSettings(
-                model=model or None, threshold=now.threshold, thresholds=now.thresholds
-            )
-            self._write_config({}, {name: own})
 
     def watches_on(self, file: str, watches: list[MonitorRow]) -> list[MonitorRow]:
         """The watches a delete of this file takes with it.
@@ -324,7 +280,7 @@ class ClassifierPage:
         if not shared and name in self._config().classifiers:
             self._write_config({}, {name: None})
 
-    def _plan(self, draft: Draft) -> _Plan:
+    def _plan(self, draft: Draft, watches: list[MonitorRow]) -> _Plan:
         snap = self._view.snapshot()
         if snap.problem:
             raise Refusal(
@@ -359,7 +315,7 @@ class ClassifierPage:
             if change.version != row["version"]:
                 raise Refusal(_STALE.format(file))
             settled[row["name"]] = self._settle(
-                plan, cfg, row, now_loaded, change, allowed
+                plan, cfg, row, now_loaded, change, allowed, watches
             )
         after = ClassifierModels(
             {
@@ -408,6 +364,7 @@ class ClassifierPage:
         loaded: Loaded,
         change: RowDraft,
         allowed: set[str],
+        watches: list[MonitorRow],
     ) -> ClassifierSettings:
         """Work out one drafted file's settings and text, adding them to the plan."""
         file, name, title = row["file"], row["name"], row["title"]
@@ -430,11 +387,18 @@ class ClassifierPage:
             model=model, threshold=threshold, thresholds=thresholds
         )
 
-        text = loaded.text
-        if change.body is not None or change.questions:
+        text, body = loaded.text, change.body
+        said: list[str] = []
+        mine = loaded.entry.origin == "yours" and body is not None
+        if mine or change.answers is not None or change.yes is not None:
+            used = watches_on(name, watches)
+            text, body, said = own_edit(
+                file, name, loaded, body, change.answers, change.yes, used
+            )
+        if body is not None or change.questions:
             if text is None or loaded.problem:
                 raise Refusal(f"{file} doesn't read, so its wording can't change.")
-            text = reword(file, text, change.body, change.questions, set(checks))
+            text = reword(file, text, body, change.questions, set(checks))
         wording = text != loaded.text
         if change.model == "" and text is not None:
             rest, model_line, body = cf.split_model(text)
@@ -445,7 +409,7 @@ class ClassifierPage:
             plan.defs[file] = valid(self._view.folder, file, text)
             plan.texts[file] = (text, loaded.entry.shipped)
         if wording:
-            plan.changes.append(f"{title}: wording changed.")
+            plan.changes.extend(said or [f"{title}: wording changed."])
             if guards(name, scored=bool(checks) or "screen" in row):
                 plan.reworded.append(NEW_WORDING)
 
@@ -548,14 +512,9 @@ def _name(file: str, loaded: Loaded) -> str:
     return loaded.base.name if loaded.base is not None else Path(file).stem
 
 
-def _only_own(file: str, loaded: Loaded) -> None:
-    if loaded.entry.origin != "yours":
-        raise Refusal(_OWN_ONLY.format(file))
-
-
 def _own_or_removed(file: str, loaded: Loaded) -> None:
     if loaded.entry.origin != "yours" and not loaded.entry.removed:
-        raise Refusal(_OWN_ONLY.format(file))
+        raise Refusal(OWN_ONLY.format(file))
 
 
 def _model(value: str, allowed: set[str]) -> str | None:

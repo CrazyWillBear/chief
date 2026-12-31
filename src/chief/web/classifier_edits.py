@@ -18,6 +18,7 @@ from chief.web.classifier_words import score_words
 from chief.web.json_routes import Refusal
 
 LOW, HIGH = 0.05, 0.95
+OWN_ONLY = "{} is core's or a package's; only yours can be edited or deleted."
 
 
 def valid(folder: Path, file: str, text: str) -> ClassifierDef:
@@ -26,6 +27,69 @@ def valid(folder: Path, file: str, text: str) -> ClassifierDef:
     if definition is None:
         raise Refusal(f"{file} wouldn't be a valid classifier after this change.")
     return definition
+
+
+def own_edit(
+    file: str,
+    name: str,
+    loaded: Loaded,
+    body: str | None,
+    answers: list[str] | None,
+    yes: str | None,
+    watches: list[MonitorRow],
+) -> tuple[str | None, str | None, list[str]]:
+    """A new question, answers or yes answer for a classifier of the owner's.
+
+    Returns:
+        The file's text with its answers set, the body still to write into it, and
+        what a save is shown. A file with checks keeps its wording path.
+
+    Raises:
+        Refusal: When answers can't be changed here, or a watch would fire on
+            something else.
+    """
+    text, usable = loaded.text, loaded.usable
+    reanswered = answers is not None or yes is not None
+    if reanswered and loaded.entry.origin != "yours":
+        raise Refusal(OWN_ONLY.format(file))
+    if text is None or usable is None or usable.checks or not usable.labels:
+        if reanswered:
+            raise Refusal(
+                f"{file} has checks, or it doesn't read, so it can't be edited here."
+            )
+        return text, body, []
+    used = " and ".join(f"“{watch.description}”" for watch in watches)
+    said = []
+    if body is not None:
+        body = body.strip() + "\n"
+        if body.strip() != usable.prompt.strip():
+            wakes = f" It changes what {used} wakes you for." if used else ""
+            said.append(f"{name}: new question.{wakes}")
+    if reanswered:
+        was = usable.counts_as_yes or ""
+        _, labels, yes = wording_of(
+            usable.prompt if body is None else body,
+            list(usable.labels) if answers is None else answers,
+            was if yes is None else yes,
+        )
+        broken = [watch for watch in watches if breaks(watch, usable, yes)]
+        if broken:
+            ids = ", ".join(f"#{watch.id}" for watch in broken)
+            raise Refusal(
+                f"Watch {ids} would fire on something else after this edit; "
+                "delete the watch first, or keep its answer."
+            )
+        if (labels, yes) != (list(usable.labels), was):
+            try:
+                text = cf.rewrite(text, lambda doc: set_meta(doc, labels, yes))
+            except ValueError as exc:
+                raise Refusal(f"{file} wasn't changed: {exc}") from exc
+            said.append(
+                f"{name}: answers are now {', '.join(labels)}; “{yes}” is the yes."
+            )
+        if used and was and yes != was:
+            said.append(f"{used} will wake on “{yes}” instead of “{was}”.")
+    return text, body, said
 
 
 def breaks(watch: MonitorRow, usable: ClassifierDef, yes: str) -> bool:

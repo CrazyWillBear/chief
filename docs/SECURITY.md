@@ -402,8 +402,8 @@ The judge never refuses a call itself. What keeps it honest:
   copy, and a call too long to show the judge whole.
 - The owner changes judges, scores and wording on the Settings page's Classifiers tab,
   whose routes need the same login as the rest. The server, not the page, refuses a
-  change that weakens a check (a higher score, a judge without scores, no separate
-  backup, new wording) until the owner has agreed to the sentence that says so, and any
+  change that weakens a check (a higher score, a judge without scores or new wording on
+  a classifier that guards chief, no separate backup on any) until the owner has agreed to the sentence that says so, and any
   save against a file or config that changed meanwhile. No control turns a check off.
   An edited file still gets the checks a new release adds.
 - A reason is fixed text from the classifier file, which is on the floor, so

@@ -45,10 +45,12 @@ def build_classifier_routes(
         return JSONResponse(view.read(runs, watches))
 
     async def preview(body: dict[str, Any]) -> Response:
-        return JSONResponse(page.preview(_draft(body)))
+        watches = await monitors.list_monitors(include_disabled=True)
+        return JSONResponse(page.preview(_draft(body), watches))
 
     async def save(body: dict[str, Any]) -> Response:
-        return PlainTextResponse(page.save(_draft(body)))
+        watches = await monitors.list_monitors(include_disabled=True)
+        return PlainTextResponse(page.save(_draft(body), watches))
 
     async def restore(body: dict[str, Any]) -> Response:
         page.restore(string(body, "file"), string(body, "version"))
@@ -65,18 +67,6 @@ def build_classifier_routes(
             strings(body, "answers"),
             string(body, "yes"),
             string(body, "model") or None,
-        )
-        return PlainTextResponse("")
-
-    async def edit(body: dict[str, Any]) -> Response:
-        page.edit(
-            string(body, "file"),
-            string(body, "version"),
-            string(body, "question"),
-            strings(body, "answers"),
-            string(body, "yes"),
-            string(body, "model") or None,
-            await monitors.list_monitors(include_disabled=True),
         )
         return PlainTextResponse("")
 
@@ -99,7 +89,6 @@ def build_classifier_routes(
         "restore": restore,
         "keep": keep,
         "create": create,
-        "edit": edit,
         "delete": delete,
     }
     return [
