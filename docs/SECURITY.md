@@ -143,8 +143,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
 
 Who *triggers* a turn and who *hears* it are separate questions. A thread's
 audience is the owner only when `owner_audience(channel, thread, owner_handles)`
-says so: `web`/`cli` always, an iMessage (or any) thread only when its key is an
-owner handle (the owner's 1:1). Everything else — a stranger's 1:1, a
+says so: `web`/`cli` unless its key names somebody (a phone number, an email address or a
+group's id, `policy.is_address`), and any other thread, or one with such a key, only when
+the key is an owner handle (the owner's 1:1). `session action=create` refuses a new
+`web`/`cli` chat whose key names somebody else. Everything else — a stranger's 1:1, a
 group, an unknown package channel — is a non-owner audience, and **nothing is
 auto-sent there, whoever triggered the turn**: a peer message, a monitor or cron
 wake, or the owner typing into that thread from the web cockpit. The dispatcher

@@ -167,6 +167,16 @@ def register_session_tools(
             problem := manager.squads.new_key_problem(thread_key, channel)
         ):
             return f"error: {problem}"
+        if (
+            not exists
+            and channel in INTERNAL_CHANNELS
+            and not manager.owner_only(channel, thread_key)
+        ):
+            return (
+                f"error: '{thread_key}' is someone's address, so its chat can't be on "
+                f"the {channel} channel; give the `channel` they write on, such as "
+                "imessage"
+            )
         stream_policy = None
         if policy is not None:
             try:
