@@ -7,9 +7,11 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from chief.adapters.base import Message
 from chief.adapters.socket import SocketAdapter
+from chief.boot.hooks import package_private_folders
 from chief.boot.tools import build_shell
 from chief.boot.walls import (
     core_rules,
@@ -314,3 +316,142 @@ async def test_a_missing_ssh_folder_is_made_so_that_it_is_hidden(
     await shells.aclose()
     assert user / ".ssh" in blocked
     assert stat.S_IMODE((user / ".ssh").stat().st_mode) == 0o700
+
+
+_DEMO_DATA = Path("data/hooks/demo")
+
+
+def _demo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    installed: bool = True,
+    declares: bool = True,
+    hooks_disabled: tuple[str, ...] = (),
+) -> Config:
+    """Set up a package ``demo`` declaring ``demo.folder``, in cwd, and its config."""
+    packages = tmp_path / "packages"
+    (packages / "demo").mkdir(parents=True)
+    keys = "private_folder_keys: [demo.folder]\n" if declares else ""
+    (packages / "demo" / "manifest.yaml").write_text(
+        f"name: demo\ndescription: d\n{keys}"
+    )
+    registry = tmp_path / "installed.yaml"
+    registry.write_text("demo:\n  source: bundled\n" if installed else "{}\n")
+    monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", registry)
+    monkeypatch.chdir(tmp_path)
+    return Config(packages_dir=packages, hooks_disabled=hooks_disabled)
+
+
+def _set_folder(value: object) -> None:
+    Path("config.yaml").write_text(yaml.safe_dump({"demo": {"folder": value}}))
+
+
+def test_a_private_folder_and_the_package_data_dir_are_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / _DEMO_DATA,
+        tmp_path / "vault",
+    )
+    assert (tmp_path / _DEMO_DATA).is_dir()
+
+
+def test_a_list_of_private_folders_is_hidden_in_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    for name in ("vault", "other"):
+        (tmp_path / name).mkdir()
+    _set_folder(["vault", "other"])
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / _DEMO_DATA,
+        tmp_path / "vault",
+        tmp_path / "other",
+    )
+
+
+def test_a_package_that_is_not_installed_hides_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, installed=False)
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert package_private_folders(config, tmp_path) == ()
+    assert not (tmp_path / _DEMO_DATA).exists()
+
+
+def test_a_package_that_names_no_folder_gets_no_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, declares=False)
+    assert package_private_folders(config, tmp_path) == ()
+    assert not (tmp_path / _DEMO_DATA).exists()
+
+
+def test_disabling_a_packages_hooks_does_not_unhide_its_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, hooks_disabled=("demo",))
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert tmp_path / "vault" in package_private_folders(config, tmp_path)
+
+
+@pytest.mark.parametrize("value", ["", "   ", None, ["", " "]])
+def test_a_blank_value_hides_no_folder_and_never_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: object
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder(value)
+    assert package_private_folders(config, tmp_path) == (tmp_path / _DEMO_DATA,)
+
+
+@pytest.mark.parametrize("value", [7, {"path": "vault"}, "~no-such-user-chief/vault"])
+def test_a_value_that_names_no_folder_is_logged_and_hides_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    value: object,
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder(value)
+    with caplog.at_level(logging.WARNING):
+        assert package_private_folders(config, tmp_path) == (tmp_path / _DEMO_DATA,)
+    assert "demo.folder" in caplog.text
+
+
+@pytest.mark.parametrize(("platform", "hidden"), [("linux", False), ("darwin", True)])
+def test_a_folder_not_yet_there_is_hidden_only_where_a_mac_hides_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    platform: str,
+    hidden: bool,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder("not-yet")
+    with caplog.at_level(logging.WARNING):
+        folders = package_private_folders(config, tmp_path)
+    data = tmp_path / _DEMO_DATA
+    assert folders == ((data, tmp_path / "not-yet") if hidden else (data,))
+    assert ("not-yet" in caplog.text) is not hidden
+
+
+def test_a_data_dir_that_cannot_be_made_is_left_out_and_logged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "hooks").write_text("in the way")
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    with caplog.at_level(logging.WARNING):
+        assert package_private_folders(config, tmp_path) == (tmp_path / "vault",)
+    assert str(tmp_path / _DEMO_DATA) in caplog.text

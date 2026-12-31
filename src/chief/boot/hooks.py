@@ -5,6 +5,8 @@ tests patch to isolate a boot from the operator's install state (see
 ``tests/conftest.py``).
 """
 
+import logging
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -19,7 +21,12 @@ from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
 from chief.install.updatecheck import STATUS_PATH, session_start_notice
-from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary
+from chief.pkg import (
+    CLONED_PACKAGES_DIR,
+    PackageLibrary,
+    config_value,
+    is_safe_package_name,
+)
 from chief.pkg.sync import recover_clone
 from chief.provider.base import Provider
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -31,10 +38,14 @@ from chief.screen import (
 )
 from chief.typesafe import TypeSafeClient
 
+logger = logging.getLogger(__name__)
+
 # The core tool screen's base budget, as a share of the hook runner's timeout.
 # Its budget grows with the result's size, and the runner's bound on it sits
 # above the largest one, so the screen's own timeout is what normally fires.
 SCREEN_TIMEOUT_SHARE = 0.8
+# Each package's hook data lives in ``<_DATA_ROOT>/<name>``, relative to the instance.
+_DATA_ROOT = Path("data/hooks")
 
 
 def build_hooks(
@@ -112,7 +123,7 @@ def build_hooks(
         budget=budget,
         raw_config=load_raw(),
         disabled=config.hooks_disabled,
-        data_root=Path("data/hooks"),
+        data_root=_DATA_ROOT,
         classifier=classifier,
         squads=squads,
         sessions=sessions,
@@ -142,3 +153,74 @@ def build_hooks(
         )
     )
     return hooks, classifier, screen
+
+
+def package_private_folders(config: Config, root: Path) -> tuple[Path, ...]:
+    """List what the sandboxed shell of a chat with other people must not reach.
+
+    For each installed package that declares ``private_folder_keys``: the folders its
+    config names, and its own hook data dir, which holds what it derives from them
+    (an index, say, that holds their text). Disabling its hooks does not unhide them.
+
+    Args:
+        config: Supplies the packages dir.
+        root: The instance dir.
+
+    Returns:
+        The folders to hide, each existing, or all of them on a Mac, which hides by
+        name. A folder left out now stays visible until a restart finds it.
+    """
+    # Scanned whether or not the clone is whole: only config keys are read here, and
+    # a clone left half-moved can only add folders to hide, never remove them.
+    recover_clone(CLONED_PACKAGES_DIR)
+    library = PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR))
+    installed = load_installed(INSTALLED_REGISTRY)
+    raw = load_raw()
+    found: list[Path] = []
+    for package in library.scan():
+        if package.name not in installed or not is_safe_package_name(package.name):
+            continue
+        if not package.private_folder_keys:
+            continue
+        data = _hook_data_dir(root, package.name)
+        if data is not None:
+            found.append(data)
+        for key in package.private_folder_keys:
+            value = config_value(raw, key)
+            found += _private_folders(root, key, value)
+    return tuple(found)
+
+
+def _hook_data_dir(root: Path, name: str) -> Path | None:
+    """Make a package's hook data dir so it can be hidden; None if it cannot be made."""
+    folder = root / _DATA_ROOT / name
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning("cannot hide %s from the shell", folder, exc_info=True)
+        return None
+    return folder
+
+
+def _private_folders(root: Path, key: str, value: object) -> list[Path]:
+    """The existing folders a config value names; anything but names is logged."""
+    if value is None:
+        return []
+    names = value if isinstance(value, list) else [value]
+    folders: list[Path] = []
+    for name in names:
+        if not isinstance(name, str):
+            logger.warning("%s holds %r, not a folder name; hiding nothing", key, name)
+            continue
+        if not name.strip():  # a blank name would be the root itself
+            continue
+        try:
+            folder = root / Path(name).expanduser()
+        except RuntimeError:  # an unknown ~user; the package reads it literally
+            logger.warning("%s holds %r, which has no home; hiding nothing", key, name)
+            continue
+        if folder.exists() or sys.platform == "darwin":
+            folders.append(folder)
+        else:
+            logger.warning("%s names %s, not there yet: not hidden", key, folder)
+    return folders
