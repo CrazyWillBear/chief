@@ -316,14 +316,16 @@ def _cut_below(node: CommentedMap | CommentedSeq, key: Any) -> str:
                 len(child) - 1 if isinstance(child, list) else [*child][-1],
             )
             continue
-        item = node.ca.items.get(key)
-        token = item[0 if isinstance(node, CommentedSeq) else 2] if item else None
+        item, slot = node.ca.items.get(key), 0 if isinstance(node, CommentedSeq) else 2
+        token = item[slot] if item else None
         if token is not None:
             line, _, below = token.value.partition("\n")
             if line.strip():
                 token.value = line + "\n"
             else:
-                del node.ca.items[key]
+                item[slot] = None  # what stands above the item stays
+                if not any(item):
+                    del node.ca.items[key]
             return str(below)
         return ""
 

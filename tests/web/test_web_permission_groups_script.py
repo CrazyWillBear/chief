@@ -262,6 +262,7 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         "Could steer:\n+1555: x, y\n+1666: x\nweb:main: x\n+1999: x",
         "Pick a group for web:x:\n+1555\n+1999\nsubagent helper",
         "Pick at least one tool.",
+        "These get it:\nChat +1555\nChat +1999\nNew members of squad crew",
     ]
     said = run_js(
         f"""{source}
@@ -274,6 +275,7 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         "web:main (Main): x\n+1999: x",
         "Pick a group for web:x:\n+1555 (Ana work)\n+1999\nsubagent helper",
         "Pick at least one tool.",
+        "These get it:\nChat +1555 (Ana work)\nChat +1999\nNew members of squad crew",
     ]
 
 

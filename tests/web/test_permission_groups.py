@@ -1019,7 +1019,7 @@ def test_a_replacement_that_gives_the_internet_asks_for_who_newly_gets_it(
     first, *lines = asked.split("\n")
     assert "internet" in first and "programs on this computer" in first
     assert lines[:3] == [
-        "web:a",
+        "Chat web:a",
         "New members of squad crew",
         "Other people in these chats could newly steer:",
     ]
@@ -1040,7 +1040,7 @@ def test_an_agreement_to_less_does_not_cover_more(tmp_path: Path) -> None:
     page.files.set_tools_list("web:b", ["notes"])
     assert first is not None
     second = page.groups.delete("notes", "net", others=[], agreed=first)
-    assert second is not None and "\nweb:b" in second
+    assert second is not None and "\nChat web:b" in second
 
 
 def test_putting_back_a_shipped_group_that_gives_the_internet_asks(
@@ -1061,3 +1061,15 @@ def test_a_group_chats_start_on_needs_a_tool_beside_its_permissions(
     given = {**NOTHING, "files": "any"}
     with pytest.raises(GroupError, match=f"{name} needs at least one tool"):
         page.save(name, was=name, allow=[], deny=[], permissions=given)
+
+
+def test_a_yes_for_a_squad_is_none_for_a_chat_named_like_its_line(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    squads = {"crew": ["notes"]}
+    asked = page.groups.delete("notes", "net", others=[], agreed="", squads=squads)
+    assert asked is not None and "New members of squad crew" in asked
+    page.files.set_tools_list("New members of squad crew", ["notes"])
+    again = page.groups.delete("notes", "net", others=[], agreed=asked, squads=squads)
+    assert again is not None and "Chat New members of squad crew" in again

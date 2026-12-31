@@ -1294,3 +1294,16 @@ def test_a_changed_last_block_keeps_the_comments_in_and_below_it(
     assert path.read_text() == text
     edit_tool_profiles({"p": {"permissions": dict.fromkeys(given)}}, path=path)
     assert path.read_text() == "tool_profiles:\n  p:\n    allow: [reply]\n# below\n"
+
+
+def test_a_block_with_a_comment_above_each_entry_keeps_them_all(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    text = (
+        "tool_profiles:\n  p:\n    allow: [reply]\n    permissions:\n"
+        "      # one\n      chats: all\n      # two\n      internet: ask\n"
+        "      # three\n      files: own\n"
+    )
+    path.write_text(text)
+    given = {"chats": "all", "internet": "ask", "files": "any"}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    assert path.read_text() == text.replace("files: own", "files: any")

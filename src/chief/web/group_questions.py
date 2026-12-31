@@ -114,8 +114,9 @@ class GroupQuestions:
             then = self._sets.given({"set": after}, other_people=False, lists=lists)
             return then.internet == "yes" != now.internet
 
+        # So that no chat's key reads like the line of a squad, which is agreed apart.
         found = [
-            thread
+            f"Chat {thread}"
             for thread, names in chats.items()
             if thread not in others
             and self._files.permissions(thread).internet is None
