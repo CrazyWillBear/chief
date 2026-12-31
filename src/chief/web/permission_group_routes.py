@@ -54,7 +54,11 @@ def build_permission_group_routes(
         before = body.get("before") if was else None
         if was and not isinstance(before, dict):
             raise HTTPException(400, "before must be an object")
-        shown = before and {key: _strings(before, key) for key in ("allow", "deny")}
+        shown = before and {
+            "allow": _strings(before, "allow"),
+            "deny": _strings(before, "deny"),
+            "permissions": before.get("permissions"),
+        }
         question = groups.save(
             _string(body, "name"),
             was=was,

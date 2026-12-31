@@ -9,7 +9,7 @@ chat is offered reads them.
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -201,19 +201,20 @@ class PermissionGroups:
         name: str,
         *,
         was: str,
-        before: Mapping[str, list[str]] | None,
+        before: Mapping[str, object] | None,
         allow: list[str],
         deny: list[str],
         color: str,
         others: Sequence[str],
         agreed: bool,
     ) -> str | None:
-        """Make, change or rename a group.
+        """Make, change or rename a group. Its ``permissions`` stay as they are.
 
         Args:
             name: What it is to be called.
             was: Its name now; "" makes a new one.
-            before: The ``allow`` and ``deny`` the page showed for ``was``.
+            before: The ``allow``, ``deny`` and ``permissions`` the page showed for
+                ``was``.
             allow: Its tools, globs and ``server:<name>`` entries.
             deny: What it leaves out of those.
             color: One of ``COLORS``.
@@ -244,6 +245,8 @@ class PermissionGroups:
             profile = tool_profile(name, spec)
         except ConfigError as error:
             raise GroupError(str(error)) from error
+        if current:
+            profile = replace(profile, permissions=current.permissions)
         lists = {**self._lists(disk), name: profile}
         order = self._order(disk)
         if was:
@@ -398,6 +401,7 @@ class PermissionGroups:
             "color": disk.colors.get(name, COLORS[0]),
             "allow": list(profile.allow),
             "deny": list(profile.deny),
+            "permissions": asdict(profile.permissions),
             "shipped": name in self._shipped,
             "editable": name != FULL and not problem and not disk.problem,
             "problem": problem,
@@ -414,7 +418,7 @@ class PermissionGroups:
             raise GroupError(f"There is no group named {name}. Open the page again.")
 
     def _current(
-        self, was: str, before: Mapping[str, list[str]] | None, disk: _Disk
+        self, was: str, before: Mapping[str, object] | None, disk: _Disk
     ) -> ToolProfile:
         """Return the group being changed, if it is still as the page showed it."""
         self._known(was, disk)
@@ -423,7 +427,11 @@ class PermissionGroups:
         if problem := disk.broken.get(was):
             raise GroupError(f"{problem}. Fix it in config.yaml, or delete it.")
         current = self._lists(disk)[was]
-        now = {"allow": list(current.allow), "deny": list(current.deny)}
+        now = {
+            "allow": list(current.allow),
+            "deny": list(current.deny),
+            "permissions": asdict(current.permissions),
+        }
         if before != now:
             raise GroupError(
                 f"{was} changed since this page showed it. Open it again, so that "
@@ -480,7 +488,7 @@ class PermissionGroups:
         lists: Mapping[str, ToolProfile],
         others: Sequence[str],
     ) -> str | None:
-        """Ask about each chat whose other people could newly steer something."""
+        """Ask about each chat whose other people could newly steer or read more."""
         lines = []
         for thread in others:
             names = moves.get(thread) or self._sets.chosen(thread, other_people=True)
@@ -496,8 +504,13 @@ class PermissionGroups:
         entries: Mapping[str, Mapping[str, Any] | None],
         order: Sequence[str],
         disk: _Disk,
+        *,
+        copied: str | None = None,
     ) -> None:
-        """Write entries and the whole order, keeping saved names not known now."""
+        """Write entries and the whole order, keeping saved names not known now.
+
+        A new entry starts as ``copied`` is in the file, if one is named.
+        """
         kept = list(order)
         known = {*self._weights(disk), *entries}
         saved = disk.order if isinstance(disk.order, list) else []
@@ -506,7 +519,7 @@ class PermissionGroups:
                 above = [n for n in saved[:at] if n in kept]
                 kept.insert(kept.index(above[-1]) + 1 if above else 0, name)
         try:
-            edit_tool_profiles(entries, kept, self._path)
+            edit_tool_profiles(entries, kept, self._path, copied=copied)
         except (ConfigError, OSError) as error:
             raise GroupError(f"Not saved: {error}") from error
 
@@ -528,7 +541,7 @@ class PermissionGroups:
         undo: list[Callable[[], None]] = []
         try:
             if new:
-                self._write(new, shown, disk)
+                self._write(new, shown, disk, copied=old)
                 undo.append(
                     partial(self._write, dict.fromkeys(new), shown, disk),
                 )

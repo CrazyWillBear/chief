@@ -79,7 +79,7 @@ async def test_a_group_is_placed_made_moved_and_deleted(
 async def test_a_change_that_reaches_other_people_asks_first(web: WebParts) -> None:
     await _post(web, "save", NEW)
     web[4].files.set_tools_list(STRANGER, ["mine"])
-    before = {"allow": ["read_file"], "deny": []}
+    before = {"allow": ["read_file"], "deny": [], "permissions": {"chats": None}}
     change = {**NEW, "was": "mine", "before": before, "allow": ["shell"]}
 
     asked = await _post(web, "save", change)

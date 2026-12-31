@@ -9,6 +9,7 @@ import pytest
 from chief.agent.tool_sets import ToolSets
 from chief.config import load_config, load_raw
 from chief.config.schema import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.subagents import AgentRegistry
 from chief.web.permission_groups import (
@@ -63,7 +64,8 @@ class Page:
     def save(self, name: str, was: str = "", **changes: Any) -> str | None:
         now = self.group(was) if was else {"allow": [], "deny": [], "color": "ink"}
         body = {key: now[key] for key in ("allow", "deny", "color")}
-        before = {key: now[key] for key in ("allow", "deny")} if was else None
+        shown = ("allow", "deny", "permissions")
+        before = {key: now[key] for key in shown} if was else None
         others = changes.pop("others", [])
         agreed = changes.pop("agreed", False)
         return self.groups.save(
@@ -229,7 +231,8 @@ def test_what_cannot_be_saved_says_what_is_wrong(
 
 
 def test_a_group_changed_in_the_file_meanwhile_is_not_overwritten(page: Page) -> None:
-    seen = {"allow": ["read_file"], "deny": []}  # the pattern was added since
+    seen = {"allow": ["read_file"], "deny": [], "permissions": {"chats": None}}
+    # The pattern was added since.
     with pytest.raises(GroupError, match="changed"):
         page.save("notes", was="notes", before=seen, allow=["shell"])
     with pytest.raises(GroupError, match="no group named gone"):
@@ -458,3 +461,182 @@ def test_a_group_that_shares_its_tools_in_the_file_is_not_changed(
 
     assert page.config.read_text() == config
     assert page.sets.lists["b"].allow == ("reply",)
+
+
+READER_BLOCK = """\
+    # whose chats
+    permissions:  # asked for in May
+      # every one
+      chats: all  # not only its own
+"""
+READER = f"""\
+tool_profiles:
+  notes: {{allow: [reply]}}
+  # reads for me
+  reader:
+    allow:
+      - reply  # answers
+      - load_skill
+{READER_BLOCK}    deny: [shell]
+
+  # the last one
+  last: {{allow: [reply]}}
+# the port
+web_port: 9000
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "changes"),
+    [
+        ("reader", {"allow": ["reply"]}),
+        ("reader", {"allow": ["load_skill", "read_file"], "deny": []}),
+        ("reader", {"color": "teal"}),
+        ("diary", {}),
+        ("diary", {"allow": ["read_file"], "deny": [], "color": "teal"}),
+    ],
+)
+def test_a_changed_or_renamed_group_keeps_its_permissions_block(
+    tmp_path: Path, name: str, changes: dict[str, Any]
+) -> None:
+    page = Page(tmp_path, READER)
+
+    page.save(name, was="reader", **changes)
+    page.groups.reorder(page.names()[::-1])
+
+    text = page.config.read_text()
+    assert text.count(READER_BLOCK) == 1
+    assert f"\n  # reads for me\n  {name}:\n    allow:\n" in text
+    assert "\n\n  # the last one\n  last: {allow: [reply]}\n" in text
+    assert "\n# the port\nweb_port: 9000\n" in text
+    assert page.sets.lists[name].permissions == Permissions("all")
+    assert page.group(name)["permissions"] == {"chats": "all"}
+
+
+def test_a_block_written_on_one_line_is_kept_by_a_rename(tmp_path: Path) -> None:
+    entry = "{allow: [reply], permissions: {chats: all}}"
+    page = Page(tmp_path, f"tool_profiles:\n  reader: {entry}  # mine\n# end\n")
+    page.save("diary", was="reader")
+    text = page.config.read_text()
+    assert f"  diary: {entry} " in text and "reader" not in text
+    assert (text.count(" # mine\n"), text.count("# end\n")) == (1, 1)
+
+
+def test_the_page_says_which_groups_read_every_chat(tmp_path: Path) -> None:
+    page = Page(tmp_path, READER)
+    found = {g["name"]: g["permissions"] for g in page.groups.read({})["groups"]}
+    reads = [name for name, block in found.items() if block == {"chats": "all"}]
+    assert sorted(reads) == ["full", "reader"]
+
+
+@pytest.mark.parametrize("now", ["{chats: own}", "{chats: nonsense}", None])
+def test_permissions_changed_in_the_file_meanwhile_are_not_overwritten(
+    tmp_path: Path, now: str | None
+) -> None:
+    config = "tool_profiles: {a: {allow: [reply], permissions: {chats: all}}}\n"
+    page = Page(tmp_path, config)
+    seen = {key: page.group("a")[key] for key in ("allow", "deny", "permissions")}
+    block = f", permissions: {now}" if now else ""
+    page.config.write_text(f"tool_profiles: {{a: {{allow: [reply]{block}}}}}\n")
+
+    with pytest.raises(GroupError, match="changed"):
+        page.save("a", was="a", before=seen, color="teal")
+
+
+READS_ALL = """\
+tool_profiles:
+  reader: {allow: [reply], permissions: {chats: all}}
+  plain: {allow: [reply]}
+"""
+
+
+@pytest.mark.parametrize(
+    ("own", "asks"), [(None, True), ("own", False), ("all", False)]
+)
+def test_a_replacement_that_reads_every_chat_asks_unless_the_chat_has_its_own_word(
+    tmp_path: Path, own: Any, asks: bool
+) -> None:
+    page = Page(tmp_path, READS_ALL)
+    page.files.set_tools_list("+1555", ["plain"])
+    page.files.set_chats("+1555", own)
+    before = page.sets.reads_all_chats("+1555", other_people=True)
+
+    question = page.groups.delete("plain", "reader", others=["+1555"], agreed=False)
+
+    assert (question is not None) is asks
+    if question is not None:
+        assert question.endswith("\n+1555: reading all your chats")
+        assert "plain" in page.names()
+        assert not page.sets.reads_all_chats("+1555", other_people=True)
+        page.groups.delete("plain", "reader", others=["+1555"], agreed=True)
+        before = True
+    assert page.sets.reads_all_chats("+1555", other_people=True) is before
+
+
+def test_new_tools_and_every_chat_are_asked_about_together(tmp_path: Path) -> None:
+    page = Page(tmp_path, READS_ALL)
+    page.files.set_tools_list("+1555", ["plain"])
+    page.config.write_text(
+        READS_ALL.replace(
+            "plain: {allow: [reply]",
+            "plain: {allow: [reply, shell], permissions: {chats: all}",
+        )
+    )
+
+    question = page.save("new", allow=["reply"], others=["+1555"])
+
+    assert question is not None and question.count("+1555") == 1
+    assert "terminal commands" in question and "reading all your chats" in question
+
+
+def test_a_rename_a_chat_already_names_asks_about_every_chat(tmp_path: Path) -> None:
+    page = Page(tmp_path, READS_ALL)
+    page.files.set_tools_list("+1555", ["diary"])  # no group yet, so it has nothing
+    question = page.save("diary", was="reader", others=["+1555"])
+    assert question is not None and "+1555: reading all your chats" in question
+    page.files.set_tools_list("+1777", ["reader"])
+    assert page.save("other", was="reader", others=["+1777"]) is None  # has it already
+
+
+def test_a_broken_entry_going_asks_about_a_group_that_now_reads_every_chat(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, READS_ALL)
+    page.files.set_tools_list("+1555", ["plain"])
+    page.config.write_text(
+        "tool_profiles:\n  basic: {allow: 1}\n"
+        "  plain: {allow: [reply], permissions: {chats: all}}\n"
+    )
+
+    question = page.groups.delete("basic", None, others=["+1555"], agreed=False)
+
+    assert question is not None and "+1555: reading all your chats" in question
+    assert page.group("basic")["problem"]
+
+
+def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, READS_ALL)
+    page.files.set_tools_list("web:a", ["plain"])
+
+    def reads() -> bool:
+        return page.sets.reads_all_chats("web:a", other_people=False)
+
+    assert not reads()
+    page.config.write_text(
+        READS_ALL.replace("reply]}", "reply], permissions: {chats: all}}")
+    )
+    page.save("new", allow=["reply"])
+    assert reads()
+    page.config.write_text(READS_ALL)
+    page.save("new", allow=["reply"])
+    assert not reads()
+
+
+def test_a_new_group_never_reads_every_chat(page: Page) -> None:
+    page.save("copy", allow=["*"])  # what full offers
+    assert page.profiles()["copy"] == {"allow": ["*"]}
+    assert page.group("copy")["permissions"] == {"chats": None}
+    page.files.set_tools_list("web:a", ["copy"])
+    assert not page.sets.reads_all_chats("web:a", other_people=False)

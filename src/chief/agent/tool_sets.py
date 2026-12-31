@@ -225,11 +225,13 @@ class ToolSets:
         block = self._files.tools(thread_key)
         return not cut_off and self._lists_read_all(block, other_people=other_people)
 
-    def _lists_read_all(self, block: _Block, *, other_people: bool) -> bool:
+    def _lists_read_all(
+        self, block: _Block, *, other_people: bool, lists: _Lists | None = None
+    ) -> bool:
         """Whether any of a ``tools`` block's lists may read every chat."""
         if block is LOCKED_TOOLS:
             return False
-        profiles = self._usable(_set_names(block, other_people=other_people))
+        profiles = self._usable(_set_names(block, other_people=other_people), lists)
         return any(profile.permissions.chats == "all" for profile in profiles)
 
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
@@ -281,7 +283,8 @@ class ToolSets:
     ) -> list[str]:
         """Say in words what a change of lists would newly let a chat's people steer.
 
-        A tool switched off in the chat stays off, so it does not count.
+        That is a tool, or reading every chat. A tool switched off in the chat stays
+        off, and its own ``permissions`` beat its lists, so neither counts.
 
         Args:
             thread_key: A chat with other people in it.
@@ -299,6 +302,13 @@ class ToolSets:
             and self._block_lists(after, name, other_people=True, lists=lists)
             and not self._block_lists(block, name, other_people=True)
         ]
+        # Asked of a cut-off squad member too: once it leaves, nothing asks again.
+        if (
+            self._files.permissions(thread_key).chats is None
+            and self._lists_read_all(after, other_people=True, lists=lists)
+            and not self._lists_read_all(block, other_people=True)
+        ):
+            words.append(READS_ALL_CHATS)
         return list(dict.fromkeys(filter(None, words)))
 
     def steerable(self, names: list[str]) -> list[str]:
