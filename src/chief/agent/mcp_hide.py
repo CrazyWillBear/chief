@@ -1,6 +1,7 @@
 """Helpers for the session tool's MCP glob actions (mcp / mcp_hide)."""
 
 import json
+from collections.abc import Sequence
 from functools import partial
 from typing import Literal
 
@@ -53,13 +54,44 @@ def unmatched_note(globs: tuple[str, ...], names: set[str], kind: str) -> str:
     )
 
 
+#: The refusal of a show list that would hide from the owner what it matches.
+PLAIN_GLOBS = (
+    "error: a show list can't have [ or ?, as its card could not say plainly what it "
+    "gives; use full names, or * after mcp_<server>_"
+)
+_NAMED = 10  # tools a card names before "and N more"
+
+
+def show_note(newly: Sequence[str], globs: Sequence[str], other_people: bool) -> str:
+    """Say on a show card what the new list gives.
+
+    Args:
+        newly: The opt-in tools the session would be offered and isn't now.
+        globs: The new list.
+        other_people: Whether the session's chat reaches anyone but the owner.
+    """
+    names = ", ".join(json.dumps(name)[1:-1] for name in newly[:_NAMED])
+    if len(newly) > _NAMED:
+        names += f" and {len(newly) - _NAMED} more"
+    note = f"It newly offers {names or 'nothing now'}."
+    if any("*" in glob for glob in globs):
+        note += " Tools added later that match a pattern come too."
+    if other_people:
+        note += " Other people are in this chat."
+    return note
+
+
 # Each glob action's wording: its gerund for the card text, its card title.
 _ACTIONS = {"hide": ("hiding", "Hide"), "show": ("showing", "Show")}
 GlobAction = Literal["hide", "show"]
 
 
 def glob_question(
-    target: str, globs: tuple[str, ...], card_id: int, action: GlobAction
+    target: str,
+    globs: tuple[str, ...],
+    card_id: int,
+    action: GlobAction,
+    note: str = "",
 ) -> str:
     """The approval-card text for a thread's new hide or show list.
 
@@ -68,6 +100,7 @@ def glob_question(
         globs: Its new globs.
         card_id: The card's number.
         action: Which list changes.
+        note: What the change does, if there is more to say.
 
     Returns:
         The card question.
@@ -76,11 +109,12 @@ def glob_question(
     # json.dumps escapes newlines, so no glob can forge its own answer line.
     return CallQuestion(
         f"approve {doing} MCP tools in session {json.dumps(target)} (#{card_id})? "
-        f"new {action} list: {json.dumps(list(globs))}\n"
+        f"new {action} list: {json.dumps(list(globs))}{note and f'. {note}'}\n"
         f"{numbered_answers(card_id, (YES, NO))}",
         tool="session",
         title=f"{title} these tools?",
         args={"session": target, f"new {action} list": list(globs)},
+        note=note,
     )
 
 
@@ -90,6 +124,7 @@ async def approve_glob_change(
     target: str,
     globs: tuple[str, ...],
     action: GlobAction,
+    note: str = "",
 ) -> bool:
     """Ask the owner to approve a thread's new hide or show list.
 
@@ -99,6 +134,7 @@ async def approve_glob_change(
         target: The thread whose list changes.
         globs: Its new globs.
         action: Which list changes.
+        note: See :func:`glob_question`.
 
     Returns:
         Whether the owner approved.
@@ -111,7 +147,7 @@ async def approve_glob_change(
     return (
         await ask(
             context,
-            partial(glob_question, target, globs, action=action),
+            partial(glob_question, target, globs, action=action, note=note),
             f"change which tools a session {action}s",
         )
         is not Approval.DENY

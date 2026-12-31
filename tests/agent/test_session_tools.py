@@ -1535,3 +1535,79 @@ async def test_making_a_chat_says_which_groups_it_did_not_get(
     )
     assert "registered" in said and told in said
     assert ("without" in said) is bool(told)
+
+
+async def test_the_show_card_names_what_the_session_would_newly_be_offered(
+    store: MessageStore,
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(
+        store, ask=card, audience=lambda _channel, thread: thread == "cli:self"
+    )
+    for thread, channel in (("cli:self", "cli"), ("+15550009", "imessage")):
+        await store.ensure_session(thread, channel)
+    many = [f"mcp_big_{at:02}" for at in range(20)]
+    manager.mcp.opt_in.update({*many, "mcp_mail_send", "mcp_mail_read"})
+    write_settings("cli:self", "mcp: {shown: [mcp_mail_read]}\n")
+
+    await registry.dispatch(call("mcp", mcp=["mcp_mail_*"]), context=CTX)
+    question = card.questions[-1][1]
+    assert "newly offers mcp_mail_send." in question  # not the one it has
+    assert "added later" in question and "other people" not in question.lower()
+
+    await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
+    question = card.questions[-1][1]
+    assert "mcp_big_00, " in question and "mcp_big_19" not in question
+    assert " and 10 more." in question
+
+    await registry.dispatch(
+        call("mcp", thread_key="+15550009", mcp=["mcp_mail_*"]), context=CTX
+    )
+    question = card.questions[-1][1]
+    assert "newly offers nothing now" in question  # its group, texting, leaves it out
+    assert "Other people are in this chat." in question
+
+
+@pytest.mark.parametrize("glob", ["mcp_[!weather]*", "mcp_????_send"])
+async def test_a_show_list_that_hides_what_it_matches_is_refused(
+    store: MessageStore, glob: str
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    write_settings("cli:self", f"mcp: {{shown: ['{glob}']}}\n")
+    kept = await registry.dispatch(call("mcp", mcp=[glob]), context=CTX)
+    assert not kept.startswith("error")  # a list saved before keeps working
+    said = await registry.dispatch(call("mcp", mcp=[glob, "mcp_a_*"]), context=CTX)
+    assert said.startswith("error") and "[ or ?" in said
+    assert manager.mcp.shown("cli:self") == (glob,)
+    assert card.questions == []
+
+
+@pytest.mark.parametrize("action", ["mcp", "mcp_hide"])
+@pytest.mark.parametrize("gone", [True, False])
+async def test_a_list_changed_while_its_card_waited_is_left_alone(
+    store: MessageStore, action: str, gone: bool
+) -> None:
+    async def meanwhile(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
+        if gone:
+            await manager.delete("cli:other")
+        elif action == "mcp":
+            manager.mcp.set_shown("cli:other", ("mcp_b_*",))
+        else:
+            manager.mcp.set_hidden("cli:other", ("mcp_b_*",))
+        return Approval.ONCE
+
+    registry, manager = make_registry(store, ask=meanwhile)
+    await store.ensure_session("cli:other", "cli")
+    said = await registry.dispatch(
+        call(action, thread_key="cli:other", mcp=["mcp_a_*"]), context=CTX
+    )
+    assert "changed meanwhile" in said
+    if gone:
+        assert not (session_dir("cli:other") / SETTINGS_FILE).exists()
+    else:
+        key = "shown" if action == "mcp" else "hidden"
+        assert disk_settings("cli:other") == {"mcp": {key: ["mcp_b_*"]}}

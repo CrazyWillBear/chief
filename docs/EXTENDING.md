@@ -110,7 +110,9 @@ places on purpose:
   (`mcp_big_search`, not `search`). `thread_key` defaults to the calling thread,
   so a session can ask for itself or for another. Each change raises an owner approval
   card, and shows nothing the thread's permission groups or Off switches leave out: the
-  answer names those tools. `mcp=[]` hides them again; leaving `mcp` out reports the current list.
+  answer names those tools. The card says which tools it newly offers and whether other
+  people are in the chat; so that it can, a new list may use `*` but not `[` or `?`.
+  `mcp=[]` hides them again; leaving `mcp` out reports the current list.
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.
   The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under

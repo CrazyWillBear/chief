@@ -1,13 +1,17 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import Any
 
 from chief.agent.manager import SessionManager
+from chief.agent.mcp_globs import mcp_offered
 from chief.agent.mcp_hide import (
+    PLAIN_GLOBS,
     GlobAction,
     approve_glob_change,
     parse_globs,
+    show_note,
     unmatched_note,
 )
 from chief.agent.seeding import create_made, left_behind
@@ -251,6 +255,26 @@ def register_session_tools(
             return busy_error(thread_key)
         return f"session '{thread_key}' cleared"
 
+    def _newly_shown(
+        target: str, globs: tuple[str, ...], other_people: bool
+    ) -> list[str]:
+        """The opt-in tools a new show list gives a session that hasn't them now."""
+        mcp = manager.mcp
+        offered = partial(
+            mcp_offered,
+            opt_in=mcp.opt_in,
+            registered=mcp.registered,
+            hidden=mcp.hidden(target),
+            named=partial(tool_sets.names_tool, target, other_people=other_people),
+        )
+        return [
+            name
+            for name in sorted(mcp.opt_in)
+            if offered(name, shown=globs)
+            and not offered(name, shown=mcp.shown(target))
+            and tool_sets.admits(target, name, other_people=other_people)
+        ]
+
     async def _mcp(
         context: ToolContext, thread_key: str | None, mcp: object, hide: bool
     ) -> str:
@@ -266,9 +290,19 @@ def register_session_tools(
         action: GlobAction = "hide" if hide else "show"
         current = state.hidden(target) if hide else state.shown(target)
         if globs is not None and globs != current:  # else nothing to ask
-            if not await approve_glob_change(ask, context, target, globs, action):
+            note = ""
+            if not hide:
+                if any(char in glob for glob in globs for char in "[?"):
+                    return PLAIN_GLOBS
+                other_people = not manager.owner_only(channel, target)
+                newly = _newly_shown(target, globs, other_people)
+                note = show_note(newly, globs, other_people)
+            if not await approve_glob_change(ask, context, target, globs, action, note):
                 # ``ApprovalBroker.ask`` DENY also covers an unanswered card.
                 return f"{action} list not changed: it was not approved"
+            now = state.hidden(target) if hide else state.shown(target)
+            if now != current or await manager.channel(target) != channel:
+                return f"error: '{target}' or its list changed meanwhile; ask again"
         if globs is not None:
             (state.set_hidden if hide else state.set_shown)(target, globs)
         current = state.hidden(target) if hide else state.shown(target)

@@ -17,6 +17,7 @@ and so does a change to the groups (``set_profiles``).
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from chief.agent.group_compare import (
@@ -193,11 +194,20 @@ class ToolSets:
         )
 
     def _gives_tool(
-        self, profile: ToolProfile, name: str, servers: Mapping[str, str]
+        self,
+        profile: ToolProfile,
+        name: str,
+        servers: Mapping[str, str],
+        shown: tuple[str, ...] = (),
     ) -> bool:
-        """Whether a list alone gives a chat a tool, an ``opt_in`` server's too."""
+        """Whether a list gives a chat a tool, an ``opt_in`` server's too.
+
+        ``shown`` is what the chat's own list of such tools has.
+        """
         return self._admits(profile, name, servers) and (
-            servers.get(name) not in self._opt_in or self._names(profile, name, servers)
+            servers.get(name) not in self._opt_in
+            or matches(name, shown)
+            or self._names(profile, name, servers)
         )
 
     def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
@@ -215,6 +225,7 @@ class ToolSets:
         other_people: bool,
         lists: _Lists | None = None,
         servers: Mapping[str, str] | None = None,
+        shown: tuple[str, ...] = (),
     ) -> bool:
         """Whether a ``tools`` block's lists and ``on`` offer a tool.
 
@@ -229,7 +240,7 @@ class ToolSets:
         return name in _on(block) or any(
             self._admits(p, name)
             if servers is None
-            else self._gives_tool(p, name, servers)
+            else self._gives_tool(p, name, servers, shown)
             for p in profiles
         )
 
@@ -322,6 +333,7 @@ class ToolSets:
         *,
         other_people: bool,
         lists: _Lists | None = None,
+        shown: tuple[str, ...] = (),
     ) -> list[Mapping[str, str]]:
         """Where a block offers a tool, by ``lists``, and the one before doesn't.
 
@@ -329,15 +341,14 @@ class ToolSets:
         """
         listed = [*self._lists.values(), *(lists or {}).values()]
         entries = [*patterns(listed), *(f"server:{name}" for name in self._opt_in)]
+        offers = partial(
+            self._block_lists, name=name, other_people=other_people, shown=shown
+        )
         return [
             servers
             for servers in servers_of(name, self._servers, entries)
-            if self._block_lists(
-                after, name, other_people=other_people, lists=lists, servers=servers
-            )
-            and not self._block_lists(
-                before, name, other_people=other_people, servers=servers
-            )
+            if offers(after, lists=lists, servers=servers)
+            and not offers(before, servers=servers)
         ]
 
     def newly_steerable(
@@ -361,7 +372,8 @@ class ToolSets:
         """
         block = None if thread_key is None else self._files.tools(thread_key)
         after = block if block is LOCKED_TOOLS else {**(block or {}), "set": names}
-        words = self._gains(block, after, lists, tool_names)
+        shown = () if thread_key is None else self._files.mcp(thread_key, "shown")
+        words = self._gains(block, after, lists, tool_names, shown)
         # Asked of a cut-off squad member too: once it leaves, nothing asks again.
         for name in () if thread_key is None else self._own(thread_key):
             words.pop(PERMISSION_WORDS[name][1], None)
@@ -384,11 +396,17 @@ class ToolSets:
         ]
 
     def _gains(
-        self, before: _Block, after: _Block, lists: _Lists, tool_names: list[str]
+        self,
+        before: _Block,
+        after: _Block,
+        lists: _Lists,
+        tool_names: list[str],
+        shown: tuple[str, ...] = (),
     ) -> dict[str, None]:
         """What a block offers with ``lists`` that the one before does not now.
 
-        In words, each once and in order.
+        In words, each once and in order. ``shown`` is the chat's own list of opt_in
+        tools, which count as given where a group only lets them in.
         """
         listed = [*self._lists.values(), *lists.values()]
         candidates = (*tool_names, *patterns(listed))
@@ -397,7 +415,7 @@ class ToolSets:
             for name in candidates
             if name not in _off(before)
             for servers in self._adds(
-                before, after, name, other_people=True, lists=lists
+                before, after, name, other_people=True, lists=lists, shown=shown
             )
         ]
         held = self._profiles(before, other_people=True)

@@ -132,3 +132,25 @@ def test_what_groups_cover_they_still_cover_once_every_tool_is_there(
                 held = (later._gives_tool(lists[g], name, TOOLS) for g in ("a", "b"))
                 assert any(held), (lists, there, name)
     assert covered > 300  # it did say "covered" often enough to mean something
+
+
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize(
+    ("shown", "asks"), [("[mcp_mail_*]", True), ("[mcp_mail_read]", False)]
+)
+def test_an_opt_in_tool_the_chat_was_shown_counts_as_given_to_it(
+    tmp_path: Path, shown: str, asks: bool, connected: bool
+) -> None:
+    """Taking ``deny`` away gives it to the chat's people, though no group names it."""
+    files = SessionFiles(tmp_path)
+    path = files.settings_path("+1555")
+    path.parent.mkdir(parents=True)
+    path.write_text(f"tools: {{set: most}}\nmcp: {{shown: {shown}}}\n")
+    lists = {"most": ToolProfile(("*",), (SEND,))}
+    servers = {SEND: "mail"} if connected else {}
+    sets = ToolSets(files, lists, servers, opt_in={"mail"})
+    after = {**sets.lists, "most": ToolProfile(("*",))}
+    tools = ["shell", *servers]
+    if connected or asks:  # else a tool of another server may be called that
+        assert bool(sets.newly_steerable("+1555", ["most"], after, tools)) is asks
+    assert not sets.newly_steerable("+1555", ["most"], sets.lists, tools)
