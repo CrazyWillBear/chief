@@ -39,6 +39,7 @@ def build_chats(
         config.imessage_db_path,
         contacts_roster(config),
         config.imessage_owner_handles,
+        config.imessage_self_handles,
         reads_owners=config.imessage_owner_db_path
         not in (None, config.imessage_db_path),
     )

@@ -10,6 +10,7 @@ from chief.imessage_chats import IMessageChats
 from tests.adapters.test_imessage import FakeStore
 
 OWNER = "+15559990000"
+CHIEF = ("chief@example.com", "15558880000")
 MIA = "+15550001111"
 BO = "bo@example.com"
 FAMILY = "0123456789abcdef0123456789abcdef"
@@ -34,7 +35,7 @@ def roster(tmp_path: Path) -> Roster:
 
 
 def chats(store: FakeStore, roster: Roster, owner_db: bool = False) -> IMessageChats:
-    return IMessageChats(store.path, roster, (OWNER,), reads_owners=owner_db)
+    return IMessageChats(store.path, roster, (OWNER,), CHIEF, reads_owners=owner_db)
 
 
 @pytest.mark.parametrize(
@@ -71,6 +72,8 @@ async def test_a_person_or_group_is_found(
         ("555-000-1111", "country code"),
         (OWNER, "your own|owner"),
         ("me", "owner"),
+        ("Chief@example.com", "chief's own"),
+        ("+1 555 888 0000", "chief's own"),
         ("a" * 32, "not in"),
     ],
 )
@@ -142,7 +145,9 @@ async def test_a_group_reply_cannot_reach_is_refused(
 async def test_messages_that_cannot_be_read_are_an_error_not_a_crash(
     tmp_path: Path, roster: Roster
 ) -> None:
-    missing = IMessageChats(tmp_path / "none.db", roster, (OWNER,), reads_owners=False)
+    missing = IMessageChats(
+        tmp_path / "none.db", roster, (OWNER,), (), reads_owners=False
+    )
     with pytest.raises(ChatError, match="can't read Messages"):
         await missing.find("Family")
     # A number needs no look into Messages.

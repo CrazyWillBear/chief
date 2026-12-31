@@ -92,7 +92,9 @@ async def make_rig(engine: AsyncEngine, tmp_path: Path) -> ChatRig:
         pass
 
     setup = ChatSetup(
-        IMessageChats(messages.path, Roster(contacts), (OWNER,), reads_owners=False),
+        IMessageChats(
+            messages.path, Roster(contacts), (OWNER,), (), reads_owners=False
+        ),
         manager,
         manager.tool_sets,
         monitors.service,

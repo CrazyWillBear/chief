@@ -37,6 +37,7 @@ class IMessageChats:
         db_path: Path,
         roster: Roster,
         owner_handles: tuple[str, ...],
+        self_handles: tuple[str, ...],
         *,
         reads_owners: bool,
     ) -> None:
@@ -46,11 +47,13 @@ class IMessageChats:
             db_path: Chief's own ``chat.db``: it can send only to groups it is in.
             roster: Names people by handle.
             owner_handles: The owner's handles, whose chat is never set up here.
+            self_handles: Chief's own handles, whose chat would be with itself.
             reads_owners: Whether the owner's own ``chat.db`` is read as well.
         """
         self._db_path = db_path
         self._roster = roster
         self._owner_handles = owner_handles
+        self._self_handles = self_handles
         self._reads_owners = reads_owners
         self._labels = ChatNames([db_path], roster)
 
@@ -112,6 +115,8 @@ class IMessageChats:
             )
         if owner_audience(self.name, handle, self._owner_handles):
             raise ChatError(f"{who} is the owner's, whose chat is always there")
+        if owner_audience(self.name, handle, self._self_handles):
+            raise ChatError(f"{who} is chief's own, so nobody else is there")
         name = self._labels.names([handle]).get(handle, "")
         note = _OWNERS_TEXTS if self._reads_owners else ""
         return ChatTarget(handle, name, is_group=False, note=note)
