@@ -956,3 +956,32 @@ async def test_a_member_runs_three_subagents_at_a_time_and_others_keep_their_slo
                 if SUB_PROMPT in json.dumps(call) and task in json.dumps(call)
             ]
             assert specs and all("squad" not in names for names in specs)
+
+
+@pytest.mark.parametrize(("sessions_answer", "kept"), [("yes", False), ("no", True)])
+async def test_a_squad_delete_card_names_the_schedules_its_sessions_end(
+    tmp_path: Path, sock_path: Path, sessions_answer: str, kept: bool
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "DELETE-GO",
+        [tool_turn("squad", {"action": "delete", "name": "site"}), text_turn("asked")],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad add site made")  # a session made for the squad
+        await app.cron_service.create(
+            description="digest",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:made",
+            prompt="p",
+        )
+        pending = turn(app, "web:lead", "DELETE-GO")
+        first = await next_card(app, "web:lead")
+        answer(app, "web:lead", f"yes {first}")
+        second = await next_card(app, "web:lead", after=first)
+        asked = str(open_card(app, "web:lead", second).question)
+        assert "web:made's schedules end with it:" in asked
+        answer(app, "web:lead", f"{sessions_answer} {second}")
+        await pending
+        assert bool(await app.store.schedules_of("web:made")) is kept

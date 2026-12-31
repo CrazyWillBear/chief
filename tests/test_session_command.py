@@ -4,13 +4,11 @@ import asyncio
 import json
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import TurnTicket
 from chief.cron.service import CronService
-from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.session_command import SessionCommand
 from chief.squads.service import SquadService
@@ -386,15 +384,6 @@ async def test_only_the_owner_verifies_even_a_lead(
     assert await run(command, "verify a", sender="lead") == refused
     assert await run(command, "verify a", sender="peer") == refused
     assert not await manager._store.verified("web:a")
-
-
-@pytest.fixture
-def cron(engine: AsyncEngine) -> CronService:
-    return CronService(make_session_factory(engine), _nothing_wakes)
-
-
-async def _nothing_wakes(message: Message) -> None:
-    raise AssertionError("nothing wakes in these tests")
 
 
 async def test_a_chat_with_schedules_stays_until_its_delete_ends_them(

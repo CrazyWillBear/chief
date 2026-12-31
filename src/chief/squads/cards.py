@@ -172,17 +172,25 @@ def delete_question(squad: Squad, card_id: int) -> str:
     )
 
 
-def sessions_question(squad: Squad, sessions: Sequence[str], card_id: int) -> str:
+def sessions_question(
+    squad: Squad, sessions: Sequence[str], ending: str, card_id: int
+) -> str:
     """The card for deleting the sessions that were made for a squad.
 
     Args:
         squad: The squad being deleted.
         sessions: The made sessions that would be deleted.
+        ending: The schedules those deletes would end, or "" for none.
         card_id: The card's number.
     """
-    return _card(
+    question = (
         f"also delete these sessions made for squad {json.dumps(squad.name)} "
-        f"(#{card_id})? {json.dumps(list(sessions))}",
+        f"(#{card_id})? {json.dumps(list(sessions))}"
+    )
+    if ending:
+        question += f"\n{ending}"
+    return _card(
+        question,
         card_id,
         title="Delete the sessions made for the squad?",
         args={"name": squad.name},

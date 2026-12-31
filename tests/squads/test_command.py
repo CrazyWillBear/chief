@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
 from chief.budget import Budget
+from chief.cron.service import CronService
 from chief.persistence.board import BoardStore
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
@@ -647,3 +648,48 @@ async def test_a_temporary_session_must_be_new_and_have_a_job(
     reply = await run(command, "add site a --temporary --message go")
     assert "only a new session can be temporary" in reply
     assert await state(squads) == {"site": ("web:lead", ["web:b"])}
+
+
+async def test_delete_with_sessions_is_refused_while_their_schedules_would_end(
+    command: SquadCommand,
+    manager: SessionManager,
+    cron: CronService,
+    store: MessageStore,
+) -> None:
+    await run(command, "new site --leader lead --members one,two")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:two",
+        prompt="p",
+    )
+
+    refused = await run(command, "delete site --sessions")
+
+    assert refused.startswith("error: not deleted; web:two's schedules end with it:")
+    assert refused.endswith(
+        "To delete it and end them too: /squad delete site --sessions --end-schedules"
+    )
+    assert await manager.channel("web:two") == "web"
+
+    reply = await run(command, "delete site --sessions --end-schedules")
+    assert reply.startswith("squad site deleted, with the sessions made for it:")
+    assert await manager.channel("web:two") is None
+    assert await store.schedules_of("web:two") == []
+
+
+async def test_delete_without_sessions_keeps_their_schedules(
+    command: SquadCommand, cron: CronService, store: MessageStore
+) -> None:
+    await run(command, "new site --leader lead --members one")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:one",
+        prompt="p",
+    )
+
+    assert await run(command, "delete site") == "squad site deleted; its sessions stay"
+    assert len(await store.schedules_of("web:one")) == 1

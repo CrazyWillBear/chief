@@ -219,7 +219,8 @@ class SquadTool:
         made = [key for key in made if key not in shielded]
         sessions = False
         if made:
-            question = partial(cards.sessions_question, squad, made)
+            ending = await self._manager.ending_note(made)
+            question = partial(cards.sessions_question, squad, made, ending)
             sessions = await self._approved(
                 context, question, "delete sessions a squad made"
             )

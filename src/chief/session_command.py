@@ -15,6 +15,7 @@ from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.provider.model_names import UnknownModelError
+from chief.schedule_text import ending_refusal
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
 from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
@@ -233,10 +234,8 @@ class SessionCommand:
         # Schedules end with their chat, so the owner must say so once they are named.
         ending = await self._manager.ending_note([thread])
         if ending and "end-schedules" not in parsed.switches:
-            hint = f"/session delete {short_name(thread)} --end-schedules"
-            raise SquadError(
-                f"not deleted; {ending}\nTo delete it and end them too: {hint}"
-            )
+            retry = f"/session delete {short_name(thread)} --end-schedules"
+            raise SquadError(ending_refusal(ending, retry))
         try:
             deleted = await self._manager.delete(thread)
         except ShieldedError:

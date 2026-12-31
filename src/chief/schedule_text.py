@@ -46,3 +46,13 @@ def schedules_block(
     if left := len(rows) - len(shown):
         lines.append(f"and {left} more")
     return "\n".join(lines)
+
+
+def ending_refusal(ending: str, retry: str) -> str:
+    """The reason a delete is refused because it would end schedules.
+
+    Args:
+        ending: What ``SessionManager.ending_note`` named.
+        retry: The command that deletes them too.
+    """
+    return f"not deleted; {ending}\nTo delete it and end them too: {retry}"
