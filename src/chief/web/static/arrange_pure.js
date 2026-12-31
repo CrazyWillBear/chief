@@ -26,7 +26,8 @@ const LINE = .25;
 /* what dropping `from` on the row `to` does, `at` that share of the way down it; null
    for nothing. The drop says what to send ({kind, ...}), what to light up (`mark`: a
    row, and the side of it a line is on), what to call it (`words`), and, when the
-   server would refuse it, its reason (`problem`) */
+   server would refuse it, its reason (`problem`). It may be sent much later, so a
+   member's drop names its squad by key, to be looked up again then */
 function dropOn(view, from, to, at){
   const units = shownUnits(view);
   const home = from.thread && squadOf(view.squads, from.thread);
@@ -75,8 +76,7 @@ function moveUnit(view, units, own, unit, below){
 }
 
 function takeOut(view, squad, session, line, mark){
-  const drop = {kind: "out", squad, session, leads: squad.leader === session,
-    last: squad.leader !== session && squad.members.length === 1,
+  const drop = {kind: "out", squad: squad.key, session,
     mark: line ? line.mark : mark, words: `Take out of ${squad.name}`};
   if (!line) return drop;
   drop.line = {before: line.before}; drop.slot = line.slot;
@@ -96,7 +96,7 @@ function placeIn(squad, session, to, at){
   const slot = on < 0 ? 0 : on + (at >= .5), was = squad.members.indexOf(session);
   if (!others.length || slot === was || slot === was + 1) return null;
   const before = squad.members[slot] ?? null;
-  return {kind: "place", squad: squad.name, session, before,
+  return {kind: "place", squad: squad.key, session, before,
     mark: before ? {thread: before, side: "top"}
       : {thread: squad.members.at(-1), side: "bottom"},
     words: before ? `Place above ${threadTitle(before)} in ${squad.name}`

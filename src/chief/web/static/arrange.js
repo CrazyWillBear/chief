@@ -50,13 +50,31 @@ async function moveRow({key, before, pinned}){
   });
 }
 
+/* the squad with this key as it is now, if the chat is still in it; else says so. It
+   may have changed since the drop was worked out, as the list holds still under a move */
+function homeNow(key, session){
+  const home = squadOf(state.squads, session);
+  if (home && home.key === key) return home;
+  notice(`${threadTitle(session)} is no longer in that squad.`, "bad");
+  return null;
+}
+
+/* whether a chat may leave its squad: the last member asks first, as the squad goes
+   with it */
+const mayLeave = async (squad, session) =>
+  squad.leader === session || squad.members.length > 1 || await ask(
+    `Take \u201c${threadTitle(session)}\u201d out of ${squad.name}?`,
+    "It is the last member, so the squad is deleted, with its group chat, its tasks "
+      + "and its Instructions.md. Its chats stay.", "Take out");
+
 async function placeMember({squad, session, before}){
-  const {key, members} = state.squads.find((g) => g.name === squad);
-  const was = members[members.indexOf(session) + 1] ?? null;
-  if (!await sendSquad("/squads/place", {squad, session, before})) return;
-  notice(`Moved ${threadTitle(session)} in ${squad}.`, "", () => {
-    const now = state.squads.find((g) => g.key === key)?.name ?? squad;
-    return sendSquad("/squads/place", {squad: now, session, before: was});
+  const home = homeNow(squad, session);
+  if (!home) return;
+  const {name, members} = home, was = members[members.indexOf(session) + 1] ?? null;
+  if (!await sendSquad("/squads/place", {squad: name, session, before})) return;
+  notice(`Moved ${threadTitle(session)} in ${name}.`, "", async () => {
+    const now = homeNow(squad, session);
+    if (now) await sendSquad("/squads/place", {squad: now.name, session, before: was});
   });
 }
 
@@ -73,10 +91,9 @@ async function joinSquad(drop){
   const joined = squadOf(state.squads, who);
   const done = `${threadTitle(who)} joined ${joined?.name ?? "the squad"}.`;
   notice([done, said].filter(Boolean).join("\n"), "", async () => {
-    const home = squadOf(state.squads, who);
-    if (!home || home.key !== joined?.key){
-      notice(`${threadTitle(who)} is no longer in that squad.`, "bad"); return;
-    }
+    const home = homeNow(joined?.key, who);
+    /* a squad this join made goes without asking: that is the undo */
+    if (!home || drop.kind === "add" && !await mayLeave(home, who)) return;
     if (!await sendSquad("/squads/remove", {squad: home.name, session: who})) return;
     if (!had?.proxy) return;
     const reason = await postJSON("/proxy", {thread: who, proxy: had.proxy});
@@ -86,15 +103,14 @@ async function joinSquad(drop){
 
 /* out of the squad, and in My order to the line it was dropped on. A leader leaving
    asks who leads next, and the last member asks first: its squad goes with it */
-async function takeOutOf({squad, session, leads, last, line}){
+async function takeOutOf({squad: key, session, line}){
+  const squad = homeNow(key, session);
+  if (!squad) return;
   /* read now: leaving is news to the squad, which could rise before the move is sent,
      or it may go, and the line with it. A member has no key of its own yet */
   const shown = [...new Set([session, ...shownKeys(arrangement())])];
-  if (last && !await ask(
-    `Take \u201c${threadTitle(session)}\u201d out of ${squad.name}?`,
-    "It is the last member, so the squad is deleted, with its group chat, its tasks "
-      + "and its Instructions.md. Its chats stay.", "Take out")) return;
-  const done = leads ? await leaderOut(squad, false)
+  if (!await mayLeave(squad, session)) return;
+  const done = squad.leader === session ? await leaderOut(squad, false)
     : await sendSquad("/squads/remove", {squad: squad.name, session});
   if (!done || !line || state.view !== "mine" || !sessionOf(session)) return;
   await sendMove({key: session, before: line.before, pinned: line.pinned, shown});

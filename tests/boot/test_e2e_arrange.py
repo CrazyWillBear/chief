@@ -5,6 +5,7 @@ daemon. Only the LLM is stubbed. Opt-in: marked ``browser`` like the cockpit tes
 Set ``CHIEF_E2E_SHOTS`` to a directory to keep the screenshots.
 """
 
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -348,6 +349,85 @@ async def test_the_last_member_asks_first_and_no_changes_nothing(
     await _shows(page, "main", "#crew", "beta", "alpha")
     assert not [url for url in posts if "/squads" in url or "/order" in url]
     assert await _members(app) == {"web:beta": ["web:alpha"]}
+
+
+async def _choose_place(page: Page, name: str, key: str, place: str) -> None:
+    """Start "Move…" on a chat and press an arrow key until it says this place."""
+    said = await _start_move(page, name)
+    for _ in range(20):
+        if await said.text_content() == place:
+            break
+        await page.keyboard.press(key)
+    await expect(said).to_have_text(place)
+
+
+async def _open_drop(page: Page, name: str, how: str, place: str) -> Locator:
+    """Get a member's drop ready to be made: its place in "Move…", or its menu item."""
+    if how == "move":
+        await _choose_place(page, name, "ArrowDown", place)
+        return page.locator("#move-drop")
+    await _chat(page, name).hover()
+    await _chat(page, name).locator(".more").click()
+    return page.locator("#rowmenu").get_by_role("button", name=place, exact=True)
+
+
+async def _leaves(page: Page, base_url: str, session: str, left: list[str]) -> None:
+    """Take a member out behind the page's back, and wait until the page has heard."""
+    gone = await page.request.post(
+        f"{base_url}/squads/remove", data={"squad": "crew", "session": session}
+    )
+    assert gone.ok
+    await page.wait_for_function(
+        "(left) => JSON.stringify(state.squads.map((g) => g.members)) === left",
+        arg=json.dumps([left] if left else [], separators=(",", ":")),
+    )
+
+
+@pytest.mark.parametrize("how", ["move", "menu"])
+async def test_a_member_that_became_the_last_one_meanwhile_still_asks_first(
+    live: tuple[App, str], browser: Browser, how: str
+) -> None:
+    app, base_url = live
+    page = await _squad_page(app, browser, base_url)
+    drop = await _open_drop(page, "d", how, "Take out of crew")
+    await _leaves(page, base_url, "web:a", ["web:d"])
+    await drop.click()
+    ask = page.locator("#ask")
+    await expect(ask).to_contain_text("last member")
+    await ask.get_by_role("button", name="Cancel").click()
+    assert await _members(app) == {"web:beta": ["web:d"]}
+
+
+async def test_undoing_a_join_asks_first_once_the_others_left_meanwhile(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _squad_page(app, browser, base_url)
+    await drag_onto(page, _chat(page, "c"), _squad(page, "crew"))
+    await expect(page.locator("#toast")).to_contain_text("c joined crew.")
+    await _leaves(page, base_url, "web:a", ["web:d", "web:c"])
+    await _leaves(page, base_url, "web:d", ["web:c"])
+    await _undo(page)
+    ask = page.locator("#ask")
+    await expect(ask).to_contain_text("last member")
+    await ask.get_by_role("button", name="Cancel").click()
+    assert await _members(app) == {"web:beta": ["web:c"]}
+
+
+@pytest.mark.parametrize("place", ["Take out of crew", "Place above a in crew"])
+async def test_a_drop_of_a_member_that_left_meanwhile_says_so(
+    live: tuple[App, str], browser: Browser, place: str
+) -> None:
+    app, base_url = live
+    page = await _squad_page(app, browser, base_url)
+    key = "ArrowDown" if place.startswith("Take") else "ArrowUp"
+    await _choose_place(page, "d", key, place)
+    await _leaves(page, base_url, "web:d", ["web:a"])
+    posts: list[str] = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    await page.keyboard.press("Enter")
+    await expect(page.locator("#toast")).to_contain_text("no longer in that squad")
+    assert posts == []
 
 
 async def test_a_squad_moves_whole_by_its_name(

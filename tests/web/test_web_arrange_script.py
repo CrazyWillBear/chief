@@ -133,7 +133,7 @@ def test_only_a_squads_outer_edges_are_lines_for_a_chat_from_outside() -> None:
 
 
 def test_a_line_in_its_own_squad_reorders_a_member_below_the_leader() -> None:
-    first = {"kind": "place", "squad": "site", "session": "web:b", "before": "web:a"}
+    first = {"kind": "place", "squad": "1@site", "session": "web:b", "before": "web:a"}
     assert drop("b", "a", TOP) == first
     assert drop("b", "lead", TOP) == first
     assert drop("a", "b", BOTTOM) == {**first, "session": "web:a", "before": None}
@@ -143,14 +143,7 @@ def test_a_line_in_its_own_squad_reorders_a_member_below_the_leader() -> None:
 
 
 def _out(session: str, **more: Any) -> dict[str, Any]:
-    return {
-        "kind": "out",
-        "squad": SITE,
-        "session": session,
-        "leads": False,
-        "last": False,
-        **more,
-    }
+    return {"kind": "out", "squad": "1@site", "session": session, **more}
 
 
 def test_a_line_outside_or_the_box_takes_a_member_out() -> None:
@@ -159,13 +152,8 @@ def test_a_line_outside_or_the_box_takes_a_member_out() -> None:
     assert drop("a", "#site", TOP) == _out("web:a", line={"before": "1@site"})
     pinned = {"before": "web:main", "pinned": True}
     assert drop("a", "main", TOP) == _out("web:a", line=pinned)
+    assert drop("lead", "out") == _out("web:lead")
     assert drop("x", "out") is None
-
-
-def test_a_leader_leaving_and_a_last_member_are_told_apart() -> None:
-    assert drop("lead", "out") == _out("web:lead", leads=True)
-    one = {**SITE, "members": ["web:a"]}
-    assert drop("a", "out", squads=[one])["last"] is True
 
 
 def test_a_squad_goes_above_or_below_a_chat_or_another_squad() -> None:
