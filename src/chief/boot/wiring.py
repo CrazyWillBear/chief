@@ -54,6 +54,7 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
+from chief.subagents.passable import PassableGroups
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
@@ -97,6 +98,8 @@ class Core:
     cards: CardSurface
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
+    # What a spawn may be given; reads the same live state as tool_sets.
+    spawn_groups: PassableGroups
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.

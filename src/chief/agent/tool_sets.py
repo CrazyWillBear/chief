@@ -126,6 +126,11 @@ class ToolSets:
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
 
+    @property
+    def lists(self) -> Mapping[str, ToolProfile]:
+        """Every list a chat can be given: packages', built-in and configured."""
+        return self._lists
+
     def admits(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Tell whether a session is offered a tool now.
 

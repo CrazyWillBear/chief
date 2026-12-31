@@ -27,7 +27,7 @@ from chief.approval_tools import (
 )
 from chief.approvals import ApprovalBroker
 from chief.audit import AuditLog
-from chief.config import Config, ToolProfile
+from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
@@ -50,6 +50,7 @@ from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
+from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
@@ -142,8 +143,7 @@ def register_native_tools(
     agents_dir: Path,
     root: Path,
     tool_sets: ToolSets,
-    tool_profiles: Mapping[str, ToolProfile],
-    mcp_servers: Mapping[str, str],
+    spawn_groups: PassableGroups,
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
@@ -174,8 +174,7 @@ def register_native_tools(
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
         tool_sets: Answers which tools each session is offered.
-        tool_profiles: Configured ``tool_profiles`` for ``spawn_agent``.
-        mcp_servers: Each MCP tool's server name (live), for ``spawn_agent``.
+        spawn_groups: The permission groups ``spawn_agent`` offers and checks.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
         model_aliases: Configured ``provider_aliases`` keys that
@@ -258,6 +257,5 @@ def register_native_tools(
             pool,
             model_aliases=model_aliases,
             default_model=lambda: manager.default_model,
-            tool_profiles=tool_profiles,
-            mcp_servers=mcp_servers,
+            groups=spawn_groups,
         )

@@ -234,17 +234,19 @@ core services call classifiers by name.
 ## Add a subagent
 
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
-`tool_profile`, `tools` (allow globs), `deny_tools` (deny globs), `model` and
-`effort` (a reasoning level such as `high`; a bare `off` sends none); the body
-is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
-the file's for that spawn; its `tool_profile`, `tools` and `deny_tools` only
-narrow the file's tools.
+`permission_groups` (a list such as `[readonly]`; the older `tool_profile: x` means
+`[x]`, and naming both is invalid), `tools` (allow globs), `deny_tools` (deny globs),
+`model` and `effort` (a reasoning level such as `high`; a bare `off` sends none); the
+body is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
+the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
+narrow the file's tools, and a file that names no groups leaves them to the spawn.
 
-A tool is the agent's when the profile admits it (`readonly`, or a
-`tool_profiles` entry in `config.yaml`; see CONFIG.md), `tools` admits it
-(empty means all), and no deny list matches it. A pattern in both `tools` and
-`deny_tools`, an unknown profile, a deny matching `send_msg`, or a list that
-isn't a list makes the file invalid: a spawn of it returns
+A tool is the agent's when one of its groups admits it (`readonly`, or a
+`tool_profiles` entry in `config.yaml`; see CONFIG.md), or `tools` names it, and no
+deny list matches it. With groups, `tools` adds single tools to them; without, it
+narrows to the tools it matches (empty means all). A pattern in both `tools` and
+`deny_tools`, an unknown group, a deny matching `send_msg`, or a list that isn't a
+list makes the file invalid: a spawn of it returns
 `error: agent '<name>' is invalid: …`.
 
 `agents/general.md` is seeded from `core-agents/` and is what a spawn with no

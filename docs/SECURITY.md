@@ -900,8 +900,10 @@ notice does not.
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
-is. A spawn's tool lists are a second filter on the definition's, so a parent can only
-narrow a subagent's tools, never hand a `readonly` agent a shell. A subagent's own
+is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
+so a parent can narrow a subagent's tools but never widen them past its agent file, and
+a file that names no groups leaves the choice to the parent, capped at what the parent's
+own chat is offered; a `readonly` agent never gets a shell. A subagent's own
 `finish` never reaches the gate (it only ends the run).
 
 ## Audit — `audit.py`

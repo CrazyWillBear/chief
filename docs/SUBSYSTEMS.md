@@ -690,12 +690,13 @@ No shipped file names a `model:`.
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
-`SUBAGENT_NEVER`, below), `model | None`, `effort | None`, `tool_profile | None`,
-`deny_tools`, and `invalid | None` (why a bad tool list makes the file unrunnable).
+`SUBAGENT_NEVER`, below), `permission_groups` (a legacy `tool_profile` is one group),
+`model | None`, `effort | None`, `deny_tools`, and `invalid | None` (why a bad tool
+list makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
-- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `tool_profile`,
+- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `permission_groups`,
   `tools`, `deny_tools`) starts a `SubagentRun` in
   the `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
   messages are `PREAMBLE`, the owner's global `<instructions>` section
@@ -717,8 +718,10 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   model that refuses it is handled by the provider's refusal path (see
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
   downgrade wins over every override once the budget is spent.
-  **Tools**: the spawn's `tool_profile`/`tools`/`deny_tools` are a second
-  filter layer on the file's (below), so they only narrow. An invalid file
+  **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
+  filter layer on the file's (below), so they only narrow what the file allows. A file
+  that names no groups leaves them to the spawn, which may name only groups its chat is
+  offered (`spawn_agent`'s description lists them). An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for

@@ -8,7 +8,7 @@ errors come back as model-visible result strings so the loop can self-correct.
 import fnmatch
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from chief.provider.base import ToolCall, ToolSpec
@@ -184,6 +184,7 @@ class OfferScope(FilteredDispatcher):
         inner: ToolDispatcher,
         offers: Mapping[str, Callable[[], bool]],
         admits: Callable[[str], bool] | None = None,
+        notes: Mapping[str, Callable[[], str]] | None = None,
     ) -> None:
         """Wrap a session's tools.
 
@@ -193,10 +194,13 @@ class OfferScope(FilteredDispatcher):
                 a tool not named always is.
             admits: Asked each time whether the session's tool set holds a name;
                 None holds every tool.
+            notes: Maps a tool's name to a function whose text is added to the
+                tool's description, read at each listing.
         """
         super().__init__(inner)
         self._offers = offers
         self._admits = admits
+        self._notes = {} if notes is None else notes
 
     def allowed(self, name: str) -> bool:
         """Whether a tool is shown and runnable now.
@@ -206,6 +210,20 @@ class OfferScope(FilteredDispatcher):
         """
         in_set = self._admits is None or self._admits(name)
         return in_set and (name not in self._offers or self._offers[name]())
+
+    def specs(self) -> list[ToolSpec]:
+        """List the admitted tools' specs, with their notes added.
+
+        Returns:
+            The specs ``allowed`` admits; a noted one with its note appended.
+        """
+        return [self._noted(spec) for spec in super().specs()]
+
+    def _noted(self, spec: ToolSpec) -> ToolSpec:
+        note = self._notes.get(spec.name)
+        if note is None:
+            return spec
+        return replace(spec, description=f"{spec.description} {note()}")
 
 
 class ToolRegistry:

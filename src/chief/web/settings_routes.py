@@ -18,13 +18,13 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
+from chief.agent.mcp_globs import mcp_offered
 from chief.agent.tool_sets import (
     ToolSets,
     always_offered,
     steer_words,
 )
 from chief.config.schema import FULL
-from chief.mcpclient.manager import mcp_offered
 from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
 from chief.policy import Audience
 

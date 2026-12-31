@@ -1,13 +1,13 @@
-"""A subagent's tool layers: its filters, and the scope its gated tools run in.
+"""A subagent's tool filters, and the scope its gated tools run in.
 
-``resolve_tool_filter`` turns a profile plus allow/deny globs into a predicate.
-
-A tool is admitted when the profile admits it (``readonly``: its spec is
-``read_only``; a configured profile: its ``allow`` globs, empty meaning all),
-the ``allow`` globs admit it (empty meaning all), and neither the profile's
-``deny`` nor ``deny`` matches it. The predicate reads a ``ToolSpec`` when the
-filter runs, so tools registered late (MCP) are classified too; they carry no
-``read_only`` flag, so ``readonly`` leaves them out.
+``resolve_tool_filter`` turns permission groups plus allow and deny globs into a
+predicate over a ``ToolSpec``. A tool is refused when a deny glob matches it. Else,
+with groups named, it is admitted when one of them admits it or an allow glob
+matches it; a group admits what its own allow globs match (empty meaning all) less
+its own deny, and ``readonly`` admits the specs flagged ``read_only``. With no group
+named, the allow globs narrow to what they match (empty meaning all). The predicate
+reads a ``ToolSpec`` when the filter runs, so tools registered late (MCP) are
+classified too; they carry no ``read_only`` flag, so ``readonly`` leaves them out.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -22,7 +22,7 @@ ToolFilter = Callable[[ToolSpec], bool]
 
 
 class ToolFilterError(ValueError):
-    """An allow/deny conflict, an unknown profile, or a denied ``send_msg``."""
+    """An allow/deny conflict, an unknown permission group, or a denied ``send_msg``."""
 
 
 SUBAGENT_NEVER = frozenset(
@@ -91,49 +91,63 @@ class FilteredTools(FilteredDispatcher):
 
 
 def resolve_tool_filter(
-    profile: str | None,
+    groups: Sequence[str],
     allow: Sequence[str],
     deny: Sequence[str],
-    profiles: Mapping[str, ToolProfile],
+    lists: Mapping[str, ToolProfile],
     servers: Mapping[str, str] | None = None,
 ) -> ToolFilter:
-    """Build the predicate for one layer: a profile plus allow and deny lists.
+    """Build the predicate for one layer: permission groups plus allow and deny globs.
 
     Args:
-        profile: The profile's name; None or empty for none.
-        allow: Allow globs; empty admits every tool.
-        deny: Deny globs.
-        profiles: The configured ``tool_profiles`` (already validated).
+        groups: The permission groups named; they add up. Empty names none.
+        allow: Globs. With groups, they add single tools to them; without, they
+            narrow to the tools they match (empty matches all).
+        deny: Globs that take tools away, whatever the groups admit.
+        lists: The permission groups by name, validated (``readonly`` is built in).
         servers: Each MCP tool's server name (live), for ``server:`` entries.
 
     Returns:
         Whether a tool spec is admitted.
 
     Raises:
-        ToolFilterError: For an unknown profile, an allow/deny conflict, or a
-            deny of ``send_msg``.
+        ToolFilterError: For an allow/deny conflict, an unknown group, or a deny
+            of ``send_msg``.
     """
     if problem := list_problem(allow, deny):
         raise ToolFilterError(problem)
-    if profile and profile != READONLY and profile not in profiles:
-        known = ", ".join([READONLY, *profiles])
-        raise ToolFilterError(f"unknown tool_profile '{profile}' (known: {known})")
-    readonly = profile == READONLY
-    named = profiles.get(profile or "", ToolProfile())
-    allow, denied = tuple(allow), (*deny, *named.deny)
+    known = [READONLY, *lists]
+    if unknown := next((g for g in groups if g not in known), None):
+        raise ToolFilterError(
+            f"unknown permission group '{unknown}' (known: {', '.join(known)})"
+        )
+    allow, deny = tuple(allow), tuple(deny)
 
     def admits(spec: ToolSpec) -> bool:
-        if readonly:
-            in_profile = spec.read_only
-        else:
-            in_profile = not named.allow or matches(spec.name, named.allow, servers)
-        return (
-            in_profile
-            and (not allow or matches(spec.name, allow, servers))
-            and not matches(spec.name, denied, servers)
+        if matches(spec.name, deny, servers):
+            return False
+        if not groups:
+            return not allow or matches(spec.name, allow, servers)
+        return matches(spec.name, allow, servers) or any(
+            _in_group(spec, group, lists, servers) for group in groups
         )
 
     return admits
+
+
+def _in_group(
+    spec: ToolSpec,
+    group: str,
+    lists: Mapping[str, ToolProfile],
+    servers: Mapping[str, str] | None,
+) -> bool:
+    """Whether one permission group admits a spec, its own deny counted."""
+    if group == READONLY:
+        return spec.read_only
+    named = lists[group]
+    return (
+        not named.allow or matches(spec.name, named.allow, servers)
+    ) and not matches(spec.name, named.deny, servers)
 
 
 #: Native tools that know a subagent's call from its parent's.

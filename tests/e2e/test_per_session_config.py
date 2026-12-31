@@ -293,7 +293,7 @@ async def test_spawn_agent_with_no_name_applies_overrides(
                     "task": "dig into it",
                     "model": "vendor/pick",
                     "effort": "high",
-                    "tool_profile": "readonly",
+                    "permission_groups": ["readonly"],
                 },
             ),
             text_turn("spawned it"),
