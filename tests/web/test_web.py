@@ -738,12 +738,17 @@ def test_a_compaction_note_is_a_line_and_a_legacy_head_note_is_not() -> None:
     owner = {"role": "user", "content": "hi"}
     assert render_transcript([NOTE, owner]) == [{"role": "owner", "text": "hi"}]
     assert render_transcript([NOTE, owner], older=7) == [
-        {"role": "shortened", "text": SHORTENED_LINE, "id": 7},
+        {
+            "role": "shortened",
+            "text": SHORTENED_LINE,
+            "summary": "the summary",
+            "id": 7,
+        },
         {"role": "owner", "text": "hi"},
     ]
     assert render_transcript([owner, NOTE, owner], older=3) == [
         {"role": "owner", "text": "hi"},
-        {"role": "shortened", "text": SHORTENED_LINE},
+        {"role": "shortened", "text": SHORTENED_LINE, "summary": "the summary"},
         {"role": "owner", "text": "hi"},
     ]
 
@@ -759,7 +764,12 @@ async def test_history_opens_with_the_shortened_line_when_rows_above_are_folded(
     shown = await store.shown("web:main")
     rows = (await client.get("/history?thread=web:main")).json()
     assert rows == [
-        {"role": "shortened", "text": SHORTENED_LINE, "id": shown.first_id},
+        {
+            "role": "shortened",
+            "text": SHORTENED_LINE,
+            "summary": "the summary",
+            "id": shown.first_id,
+        },
         {"role": "owner", "text": "m4"},
         {"role": "chief", "text": "m5"},
     ]

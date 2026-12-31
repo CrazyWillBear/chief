@@ -2,8 +2,10 @@
 #scroll{flex:1; overflow-y:auto; min-height:0; padding:1.75rem 1.5rem 1rem;
   scrollbar-gutter:stable both-edges; /* else opening a step nudges the column */
   position:relative; /* else each row's .sr text escapes and stretches the page */}
-#log,#working,#queued{max-width:var(--column); margin:0 auto;}
-#log{display:flex; flex-direction:column; gap:1.1rem;}
+#older,#log,#working,#queued{max-width:var(--column); margin:0 auto;}
+#older,#log{display:flex; flex-direction:column; gap:1.1rem;}
+#older:not(:empty){margin-bottom:1.1rem;}
+.shortened{border-top:2px solid var(--line); padding-top:.2rem;}
 .msg{overflow-wrap:anywhere;}
 .owner .body{white-space:pre-wrap;}
 .owner{align-self:flex-end; max-width:min(80%,34rem);}
@@ -34,14 +36,15 @@ button.ptag:hover{color:var(--ink);}
 .steps,.msg.group{font-size:.94rem;}
 summary{list-style:none;}
 summary::-webkit-details-marker{display:none;}
-:is(.steps,.group,.col) summary,:is(#status,#finished) summary{display:flex; align-items:center; gap:.45rem;}
-:is(.steps,.group) summary{cursor:pointer; color:var(--muted); padding:.25rem .6rem;
+:is(.steps,.group,.col,.shortened) summary,:is(#status,#finished) summary{display:flex; align-items:center; gap:.45rem;}
+:is(.steps,.group,.shortened) summary{cursor:pointer; color:var(--muted); padding:.25rem .6rem;
   margin-left:-.6rem; border-radius:8px; width:fit-content; max-width:calc(100% + .6rem);}
-:is(.steps,.group) summary:hover{color:var(--ink);}
-:is(.steps,.group,.col) summary::after,:is(#status,#finished) summary::after{content:""; flex:none; width:.4rem;
+:is(.steps,.group,.shortened) summary:hover{color:var(--ink);}
+:is(.steps,.group,.col,.shortened) summary::after,:is(#status,#finished) summary::after{content:""; flex:none; width:.4rem;
   height:.4rem; margin:-.15rem .2rem 0; border:solid currentColor; border-width:0 1.5px 1.5px 0;
   transform:rotate(45deg); transition:transform .45s;}
 .steps[open] > summary::after,.group[open] > summary::after,.step[open] > summary::after,
+.shortened[open] > summary::after,
 #status [open] > summary::after,#finished[open] > summary::after,
 .col[open] > summary::after{transform:translateY(.15rem) rotate(225deg);}
 .label{flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis;

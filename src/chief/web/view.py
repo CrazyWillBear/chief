@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from chief.agent.compaction_keep import is_note
+from chief.agent.compaction_keep import NOTE_PREFIX, is_note
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.peers.envelope import mail_view
 from chief.provider.base import EMPTY_TURN
@@ -49,8 +49,9 @@ def render_transcript(
     saved hook context (marked ``HOOK_KEY``, host-written, not the owner's)
     drop out.
 
-    A compaction note becomes a ``{role: shortened, text}`` line: the folded rows
-    lie above it. The first message carries ``older``, the id of the first row
+    A compaction note becomes a ``{role: shortened, text, summary}`` line: the
+    folded rows lie above it, and ``summary`` is the note's text, which the line
+    opens to show. The first message carries ``older``, the id of the first row
     when folded rows sit above the messages, and then it gets an ``id`` too. A
     note with nothing above it (a legacy one) gives no line.
 
@@ -71,7 +72,12 @@ def render_transcript(
         if is_note(message):
             if index == 0 and older is None:
                 continue
-            line: dict[str, Any] = {"role": "shortened", "text": SHORTENED_LINE}
+            summary = str(message.get("content") or "").removeprefix(NOTE_PREFIX)
+            line: dict[str, Any] = {
+                "role": "shortened",
+                "text": SHORTENED_LINE,
+                "summary": summary,
+            }
             if index == 0:
                 line["id"] = older
             rows.append(line)
