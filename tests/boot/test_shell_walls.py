@@ -286,13 +286,15 @@ def test_prepare_hidden_makes_what_it_hides_and_the_records_private(
     monkeypatch.setattr("chief.boot.walls.code_dir", lambda: tmp_path)  # no git here
     records = tmp_path / DECISIONS_DIR
     records.mkdir(parents=True, mode=0o755)
-    assert prepare_hidden(Config(), tmp_path) == (records, tmp_path / STATE)
+    lock = tmp_path / "data/packages.lock"
+    assert prepare_hidden(Config(), tmp_path) == (records, tmp_path / STATE, lock)
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
     assert stat.S_IMODE(records.stat().st_mode) == 0o700
     moved = Config(db_path=Path("elsewhere/chief.db"))
     hidden = prepare_hidden(moved, tmp_path / "new")
-    folders = (DECISIONS_DIR, Path("elsewhere/state"), STATE)
-    assert hidden == tuple(tmp_path / "new" / folder for folder in folders)
-    assert all(folder.is_dir() for folder in hidden)
+    names = (DECISIONS_DIR, Path("elsewhere/state"), STATE, Path("data/packages.lock"))
+    assert hidden == tuple(tmp_path / "new" / folder for folder in names)
+    assert all(folder.is_dir() for folder in hidden[:-1])
 
 
 def test_the_handover_files_are_walled_wherever_the_database_is(tmp_path: Path) -> None:

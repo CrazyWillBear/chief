@@ -4,6 +4,8 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 
+from chief.persistence.stopping import end_tasks
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,11 +32,7 @@ class Periodic(ABC):
     async def stop(self) -> None:
         """Cancel the loop and wait for it to end."""
         if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+            await end_tasks([self._task])
 
     async def _loop(self) -> None:
         while True:

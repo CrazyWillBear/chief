@@ -14,6 +14,7 @@ from chief.cron.firing import ClearSession, Firing, NotifyOwner, RunCommand
 from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
+from chief.persistence.stopping import end_tasks
 from chief.persistence.store import MessageStore
 from chief.wake_target import RetargetStatus, delete_row, repoint, waking
 
@@ -76,14 +77,8 @@ class CronService:
     async def stop(self) -> None:
         """Cancel the schedule loop and every running schedule, and wait for them."""
         if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-        for run in self._runs:
-            run.cancel()
-        await asyncio.gather(*self._runs, return_exceptions=True)
+            await end_tasks([self._task])
+        await end_tasks(self._runs)
 
     async def create(
         self,

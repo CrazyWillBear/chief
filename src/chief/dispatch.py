@@ -54,7 +54,8 @@ itself writes (errors, refusals, notices, command answers) still goes out.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -73,7 +74,7 @@ from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
 from chief.peers.envelope import mail_view
-from chief.persistence.db import in_database
+from chief.persistence.stopping import end_tasks, finish_tasks
 from chief.policy import (
     Audience,
     StreamPolicy,
@@ -136,14 +137,6 @@ class CommandRunner(Protocol):
 
 
 logger = logging.getLogger(__name__)
-
-# A stop cancels the running turns, re-cancelling every STOP_STEP for at most
-# STOP_LIMIT seconds: a turn that swallows a cancel gets the next one. A turn
-# inside a database call is not cancelled; it is looked at again every
-# STOP_DB_POLL, since that call ends in milliseconds.
-STOP_LIMIT = 10.0
-STOP_STEP = 1.0
-STOP_DB_POLL = 0.02
 
 WEB_CHANNEL = "web"
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
@@ -238,6 +231,8 @@ class Dispatcher:
         self._stopping = False
         # The tasks running a turn, and the thread each one serves.
         self._turns: dict[asyncio.Task[Any], str] = {}
+        # The tasks holding a message, whether or not its turn has begun.
+        self._handling: set[asyncio.Task[Any]] = set()
         # Threads the boot is resuming: new messages wait behind the replay.
         self._held: dict[str, asyncio.Event] = {}
 
@@ -550,29 +545,39 @@ class Dispatcher:
         return True
 
     async def aclose(self) -> None:
-        """Stop taking turns and cut off the running ones, for at most STOP_LIMIT.
+        """Stop taking turns and cut off the running ones (see ``end_tasks``).
 
         A turn still running after the limit is logged and left: its record
         stays, so the next boot runs it.
         """
         self._stopping = True
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + STOP_LIMIT
-        while self._turns:
-            # Cancelling inside a database call strands the connection's close,
-            # which then hangs the loop at exit; that turn is cut off after it.
-            for task in list(self._turns):
-                if not in_database(task):
-                    task.cancel()
-            busy = any(in_database(task) for task in self._turns)
-            await asyncio.wait(
-                list(self._turns), timeout=STOP_DB_POLL if busy else STOP_STEP
-            )
-            if loop.time() >= deadline:
-                break
+        await end_tasks(self._turns)
         if self._turns:
             threads = ", ".join(sorted(set(self._turns.values())))
             logger.error("turns still running at stop, left for next boot: %s", threads)
+
+    async def finish(self) -> None:
+        """End what outlived ``aclose``, before the database closes.
+
+        That is each message still short of its turn, whose record stays for the
+        next boot, and the refusal notices, which are let finish. Call it once no
+        adapter can bring another message.
+        """
+        await end_tasks(self._handling)
+        await finish_tasks(self._refusal_notices)
+
+    @contextmanager
+    def _holding(self) -> Iterator[None]:
+        """List the current task as holding a message, for ``finish``."""
+        task = asyncio.current_task()
+        assert task is not None  # a message is always handled inside a task
+        nested = task in self._handling
+        self._handling.add(task)
+        try:
+            yield
+        finally:
+            if not nested:
+                self._handling.discard(task)
 
     async def handle(
         self,
@@ -597,6 +602,12 @@ class Dispatcher:
                 iMessage FIFO, at enqueue); otherwise it is recorded here.
         """
         ticket = ticket or self.track(message)
+        with self._holding():
+            await self._handle(message, ticket, fire_restart)
+
+    async def _handle(
+        self, message: Message, ticket: TurnTicket, fire_restart: bool
+    ) -> None:
         async with RestartAfter(self._restart if fire_restart else None):
             try:
                 if message.sender == OWNER:
@@ -787,6 +798,12 @@ class Dispatcher:
             )
             ticket.done()
             return
+        with self._holding():
+            await self._replay(message, ticket, command)
+
+    async def _replay(
+        self, message: Message, ticket: TurnTicket, command: bool
+    ) -> None:
         async with RestartAfter(self._restart):
             if message.sender != OWNER and not message.text:
                 # A recorded outcome or mail wake: what it is about is stored (or

@@ -52,6 +52,7 @@ from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.screen_outage import ScreenOutage
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.tools import ToolDispatcher, ToolRegistry
@@ -96,6 +97,7 @@ class Core:
     skills_poller: SkillsPoller
     hooks: HookRegistry
     cards: CardSurface
+    outage: ScreenOutage
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
     post_tool: PostTool | None = None
