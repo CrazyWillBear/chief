@@ -105,7 +105,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
   folder. Turning it off drops what is unread in the group chat and between members. An iMessage
   chat with someone else is a member only while it is off, and turning it on is refused
   while one is. Such a member's messages, stop notices and held calls reach the leader as
-  untrusted text, and it keeps its own tool lists and its own auto mode setting (below).
+  untrusted text, and it keeps its own permission groups and its own auto mode setting (below).
   **An agent that adds one always raises the owner's card,** with or without a message:
   it says that others are in that chat and that the leader's messages will direct it, and
   shows the first message. Neither auto mode, `approved` nor `"*"` skips it. The owner's
@@ -695,8 +695,8 @@ to that file is always the owner's card.
 ### Reading chats — `permissions.py`, `chat_history.py`
 
 Whose messages a chat may read is a permission of its own: `own` or `all`. The chat's
-own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
-tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
+own `permissions: {chats: …}` decides, else `all` if any of its permission groups
+says so (built in, only `full`), else `own`. Groups only add: `own` in one
 takes nothing away that another gives. A member of a squad with members' talk off gets
 `all` only from its own setting. That includes every member whose chat has other people
 in it, as it can only be in such a squad. Its leader may still read everything: that it
@@ -706,7 +706,9 @@ the chat's groups or in the files: no tool does, and an agent's write to them is
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
 `all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
-them the owner's other chats.
+them the owner's other chats. The Permission groups page asks too, in the same question
+as for tools, when a save, rename or delete there would newly give such a chat `all`,
+unless the chat's own setting decides. It never gives a group `all` itself.
 
 The messages are asked for over a private line (`tools/shell/line.py`): each chat's
 shell starts with one end of a socket pair, so chief knows who asks by the end it
