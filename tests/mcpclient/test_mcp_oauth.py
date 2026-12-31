@@ -43,6 +43,8 @@ from tests.mcpclient.test_mcp import write_server
 
 SERVER = "rh"
 REDIRECT = "http://127.0.0.1:8130/oauth/callback"
+#: In a folder of its own, so a test can make it one nobody may write.
+NOTIFIED = Path("notices", "notified.json")
 NOTICE_TO: Surface = ("imessage", "+15550001111")
 NOTICE = 'Rh needs login. Say "connect rh" or /login rh.'
 SURFACE: Surface = ("cli", "cli:t1")
@@ -98,7 +100,7 @@ def build(
         notice_to=NOTICE_TO,
         redirect_uri=REDIRECT,
         token_dir=root / "tokens",
-        notified_path=root / "notified.json",
+        notified_path=root / NOTIFIED,
         **options,
     )
     registry = ToolRegistry()
@@ -214,7 +216,7 @@ async def test_a_notice_that_never_sends_does_not_stop_the_owner_logging_in(
 
         assert link == LINK_SENT  # the supervisor was listening, not stuck sending
         assert "could not tell the owner" in caplog.text
-        assert not (tmp_path / "notified.json").exists()  # still due: boot retries
+        assert not (tmp_path / NOTIFIED).exists()  # still due: boot retries
         callback = await fake.browser_approve(link_in(rig.sent[-1][1]))
         assert (await rig.broker.complete_login(callback, SERVER)).ok
     finally:
@@ -224,7 +226,8 @@ async def test_a_notice_that_never_sends_does_not_stop_the_owner_logging_in(
 async def test_an_unreadable_notice_file_is_ignored_not_fatal(
     tmp_path: Path, fake: FakeOAuth
 ) -> None:
-    (tmp_path / "notified.json").write_text("{nope")
+    (tmp_path / NOTIFIED).parent.mkdir()
+    (tmp_path / NOTIFIED).write_text("{nope")
     rig = build(fake, tmp_path, [])
     try:
         assert await asyncio.wait_for(rig.manager.connect(rig.config), 10) == 0
@@ -243,11 +246,11 @@ not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
 
 
 def freeze_notified(root: Path, names: list[str]) -> Path:
-    """The notice file as a migration can leave it: readable, but not by anyone
-    who may write it."""
-    path = root / "notified.json"
+    """The notice file in a folder nobody may write: readable, but not savable."""
+    path = root / NOTIFIED
+    path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(names))
-    path.chmod(0o400)
+    path.parent.chmod(0o500)
     return path
 
 
@@ -429,7 +432,7 @@ async def test_pasting_the_address_back_connects_with_tools_live(rig: Rig) -> No
     # The login is on disk, and the notice flag is cleared.
     stored = json.loads((rig.root / "tokens" / "rh.json").read_text())
     assert stored["tokens"]["access_token"] and stored["client_info"]["client_id"]
-    assert json.loads((rig.root / "notified.json").read_text()) == []
+    assert json.loads((rig.root / NOTIFIED).read_text()) == []
     kinds = ["mcp_auth_needed", "mcp_auth_start", "mcp_auth_complete"]
     assert rig.audit_kinds == kinds
 

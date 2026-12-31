@@ -1351,7 +1351,7 @@ advertises a revocation endpoint (best effort), then deletes the file and ends t
 connection. The connection being ended can still refresh on its way out, so the
 deletion is preceded by shutting its token store: a late refresh cannot write the
 login back, and a restart cannot quietly reconnect as if nobody had logged out. The
-notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
+notice flag file (`data/state/mcp-oauth-notified.json`) holds server names only.
 
 **No agent tool can read the token file.** Mode 0600 keeps other OS users out; it
 does not keep the model out, so two mechanisms do:

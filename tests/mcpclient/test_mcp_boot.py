@@ -106,6 +106,19 @@ def supervise_tasks() -> set[asyncio.Task[Any]]:
     }
 
 
+async def test_boot_keeps_the_told_names_in_the_private_folder(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    for name in ("mcp-start-notified.json", "mcp-oauth-notified.json"):
+        (tmp_path / name).write_text('["a"]')
+
+    app, streams = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
+    await shutdown(app, streams)
+
+    for name in ("mcp-start-notified.json", "mcp-oauth-notified.json"):
+        assert json.loads((tmp_path / "state" / name).read_text()) == ["a"]
+
+
 async def test_booted_app_registers_a_manifest_declared_servers_tools(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
