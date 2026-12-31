@@ -15,6 +15,7 @@ from chief.restart.notice import RestartNotice, write_restart_notice
 
 logger = logging.getLogger(__name__)
 
+
 # How long to let in-flight turns commit before restarting anyway. A stuck
 # turn must not wedge the restart forever.
 DRAIN_TIMEOUT_SECONDS = 30.0
@@ -76,6 +77,13 @@ class RestartController:
         self._wanted: Callable[[], bool] | None = None
         self._active = 0
         self._outside = 0
+        # Of those outside, the calls that are over and wait for their outcome to be
+        # stored, which a held message of the same chat can put off.
+        self._storing = 0
+        #: For ``between_turns``: a change is due, and the door no turn passes shut.
+        self.changing = False
+        self.door = asyncio.Event()
+        self.door.set()
         self._admitting = asyncio.Event()
         self._admitting.set()  # open until a restart is requested
         self._idle = asyncio.Event()
@@ -348,7 +356,24 @@ class RestartController:
 
     def holds_spawns(self) -> bool:
         """Say whether a restart or update is pending, so no new subagent may start."""
-        return self._waiting or self._requested or self._installing > 0
+        return self.leaving() or self.changing
+
+    def leaving(self) -> bool:
+        """Say whether a restart, an update or a shutdown is pending."""
+        pending = self._waiting or self._requested or self._installing > 0
+        return pending or self._closed
+
+    def calls_running(self) -> bool:
+        """Say whether a turn or a call runs; not one whose outcome is being stored."""
+        return self._active > self._storing
+
+    def subagents(self) -> str:
+        """Describe the running subagents; empty when none runs."""
+        return self._listing()
+
+    def limits(self) -> tuple[float, float]:
+        """The seconds to wait at most for subagents, and then for turns."""
+        return self._limit, self._drain_timeout
 
     async def startable(self) -> bool:
         """Say whether chief can still start from its config, before a handover."""
@@ -364,11 +389,13 @@ class RestartController:
         self._waiting = self._requested = False
 
     async def enter_turn(self) -> None:
-        """Hold the caller while a restart is pending, then register it as active.
+        """Hold the caller while a restart or a change is due, then count it as active.
 
         Registering makes the drain wait for this turn to commit.
         """
-        await self._admitting.wait()
+        while not (self._admitting.is_set() and self.door.is_set()):
+            await self._admitting.wait()
+            await self.door.wait()
         self._active += 1
         self._idle.clear()
 
@@ -399,16 +426,30 @@ class RestartController:
             self.leave_turn()
 
     @contextmanager
-    def closing_card(self) -> Iterator[None]:
+    def closing_card(self) -> Iterator[Callable[[], None]]:
         """Count a closed card's call as work outside a turn, then fire its restart.
 
         If the call asked for one, no turn is sure to fire it: a message the restart
         holds can be ahead of the outcome's turn, or the chat gone. One that was due
         before is fired by whoever asked, once that turn has ended.
+
+        Yields:
+            To be called once the call is over and only its outcome is left to store:
+            a change between turns (``between_turns``) doesn't wait for that.
         """
+        over = False
+
+        def ran() -> None:
+            nonlocal over
+            self._storing += not over
+            over = True
+
         with self.outside_turn():
             due_already = self._requested  # after it took back one that can wait
-            yield
+            try:
+                yield ran
+            finally:
+                self._storing -= over
         if self._requested and not due_already:
             task = asyncio.create_task(self._fire_unattended())
             self._unattended.add(task)
