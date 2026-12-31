@@ -86,8 +86,8 @@ class SquadSettings(ProxyStore):
         """Set the permission groups squads' new members start with, in one commit.
 
         Args:
-            groups: Each squad's group names; empty clears them. Only new members
-                get them.
+            groups: Each squad's group names; empty follows the default. Only
+                new members get them.
         """
         async with self._factory() as db:
             for squad_id, names in groups.items():

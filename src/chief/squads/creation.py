@@ -1,6 +1,6 @@
 """Creating a squad, and adding sessions to one."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 
 from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
@@ -32,6 +32,8 @@ class SquadCreation(SquadProxies):
         origin: str | None = None,
     ) -> Squad:
         """Create a squad, optionally with one member.
+
+        A member created here starts on the default groups for new squad members.
 
         Args:
             name: Its name; None generates one.
@@ -71,10 +73,16 @@ class SquadCreation(SquadProxies):
                     squads, member, talks=True, leader=seat.thread_key
                 )
             )
+            groups: Sequence[str] = ()
+            if joining is not None and joining.created:
+                # Before the leader is made, as a refusal must write nothing.
+                groups = self._seats.starting_groups(name, (), origin)
             await self._seats.fill(seat, model, effort, origin)
             if joining is not None:
                 try:
-                    await self._seats.fill(joining, None, None, origin)
+                    await self._seats.fill(
+                        joining, None, None, origin, groups, or_makers=True
+                    )
                 except SquadError as error:
                     if not seat.created:
                         raise
@@ -139,8 +147,10 @@ class SquadCreation(SquadProxies):
             seat = await self._seats.joining(
                 squads, who, model, effort, talks=found.members_talk
             )
+            own = found.permission_groups
+            groups: Sequence[str] = ()
             if seat.created:
-                self._seats.check_groups(found, origin)
+                groups = self._seats.starting_groups(found.name, own, origin)
             if temporary and not seat.created:
                 raise SquadError(
                     f"{short_name(seat.thread_key)} already exists; only a new "
@@ -156,8 +166,9 @@ class SquadCreation(SquadProxies):
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"
                 )
-            groups = found.permission_groups if seat.created else ()
-            await self._seats.fill(seat, model, effort, origin, groups)
+            await self._seats.fill(
+                seat, model, effort, origin, groups, or_makers=not own
+            )
             await self._store.add_member(
                 found.id, seat.thread_key, seat.made, temporary
             )

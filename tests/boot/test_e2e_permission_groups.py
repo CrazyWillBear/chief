@@ -303,3 +303,38 @@ async def test_on_a_phone_nothing_spills_and_save_stays_in_reach(
         await expect(page.locator("#pg-save")).to_be_in_viewport()
         await expect(page.locator(".pg-tool").last).to_be_in_viewport()
         assert await page.evaluate(SPILLING) == []
+
+
+async def test_the_default_for_new_squad_members_is_ticked_saved_and_refused_empty(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        form = page.locator("#pg-default-form")
+        developer = form.get_by_role("checkbox", name="developer", exact=True)
+        basic = form.get_by_role("checkbox", name="basic", exact=True)
+        await expect(developer).to_be_checked()
+        await expect(basic).not_to_be_checked()
+        await expect(form).to_contain_text("Only for members made after you save")
+        by_default = "new squad members, by default"
+        await expect(page.locator(_row(page, "developer"))).to_contain_text(by_default)
+
+        # Moving a group reads the page again, which keeps ticks not saved yet.
+        await basic.check()
+        await developer.uncheck()
+        await page.get_by_role("button", name="Move basic up").click()
+        await expect(page.get_by_role("button", name="Move basic up")).to_be_focused()
+        await expect(basic).to_be_checked()
+        await form.get_by_role("button", name="Save default").click()
+        await expect(page.locator("#toast")).to_contain_text("Saved the default")
+        await expect(page.locator(_row(page, "basic"))).to_contain_text(by_default)
+        assert load_raw(Path("config.yaml"))["new_member_groups"] == ["basic"]
+
+        await basic.uncheck()
+        await form.get_by_role("button", name="Save default").click()
+        await expect(page.locator("#toast")).to_have_class("bad")
+        assert load_raw(Path("config.yaml"))["new_member_groups"] == ["basic"]
+
+        # Ticks never saved are gone once the page is opened again.
+        await page.locator('#buflist li[data-thread="web:Research"] .open').click()
+        await _open(page)
+        await expect(basic).to_be_checked()

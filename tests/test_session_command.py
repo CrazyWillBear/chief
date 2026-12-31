@@ -167,7 +167,11 @@ async def test_new_in_a_squad_adds_the_session_to_it(
     await squads.create("site", "lead")
     reply = await run(command, "new bob --squad site --model opus --effort high")
     assert reply == "session bob created in squad site"
-    assert disk_settings("web:bob") == {"model": "opus", "effort": "high"}
+    assert disk_settings("web:bob") == {
+        "model": "opus",
+        "effort": "high",
+        "tools": {"set": ["developer"]},
+    }
     assert await state(squads) == {"site": ("web:lead", ["web:bob"])}
 
 

@@ -19,7 +19,7 @@ so an edit applies to the next model call, and so does a change to the groups
 from collections.abc import Mapping, Sequence
 
 from chief.agent.reply_reminder import GROUP_CHAT
-from chief.config.schema import FULL, TEXTING, ToolProfile
+from chief.config.schema import FULL, NEW_MEMBER_GROUPS, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
 from chief.permissions import Permissions
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
@@ -128,6 +128,7 @@ class ToolSets:
         profiles: Mapping[str, ToolProfile] | None = None,
         servers: Mapping[str, str] | None = None,
         package_lists: Mapping[str, ToolProfile] | None = None,
+        new_members: Sequence[str] = NEW_MEMBER_GROUPS,
     ) -> None:
         """Create the answerer over a chat's settings.
 
@@ -138,11 +139,13 @@ class ToolSets:
             servers: Each MCP tool's server name (live), for ``server:`` entries.
             package_lists: The lists packages registered; one named like a
                 built-in or configured list is not used.
+            new_members: The lists a new squad member starts on by default.
         """
         self._files = files
         self._servers = {} if servers is None else servers
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
+        self._new_members = tuple(new_members)
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
 
@@ -150,6 +153,19 @@ class ToolSets:
     def lists(self) -> Mapping[str, ToolProfile]:
         """Every list by name, kept up to date in place."""
         return self._lists
+
+    @property
+    def new_members(self) -> tuple[str, ...]:
+        """The lists a new member of a squad with none of its own starts on."""
+        return self._new_members
+
+    def set_new_members(self, names: Sequence[str]) -> None:
+        """Replace the default lists for squad members made from now on.
+
+        Args:
+            names: The list names.
+        """
+        self._new_members = tuple(names)
 
     def with_profiles(self, profiles: Mapping[str, ToolProfile]) -> _Lists:
         """Return every list by name as it would be with other ``tool_profiles``.

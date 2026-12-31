@@ -20,6 +20,7 @@ from chief.config.schema import (
     DEFAULT_PACKAGES_REPO,
     DEFAULT_UPDATE_SOURCE,
     FULL,
+    NEW_MEMBER_GROUPS,
     OFF,
     TEXTING,
     AlwaysScope,
@@ -365,6 +366,28 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
     """
     entries = mapping(raw, "tool_profiles").items()
     return {str(name): tool_profile(str(name), spec) for name, spec in entries}
+
+
+def new_member_groups(raw: Any) -> tuple[str, ...]:
+    """Coerce ``new_member_groups``, the default groups for new squad members.
+
+    Args:
+        raw: The raw list of group names; None for the shipped default.
+
+    Returns:
+        The names, each once. Whether each is a group is not checked.
+
+    Raises:
+        ConfigError: If it is not a list of names, or is empty.
+    """
+    if raw is None:
+        return NEW_MEMBER_GROUPS
+    if isinstance(raw, list) and raw and all(isinstance(n, str) and n for n in raw):
+        return tuple(dict.fromkeys(raw))
+    raise ConfigError(
+        "new_member_groups must be a list of at least one permission group name; "
+        "for every tool, use [full]"
+    )
 
 
 def tool_profile(name: str, spec: Any) -> ToolProfile:

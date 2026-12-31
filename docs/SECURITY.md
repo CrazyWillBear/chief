@@ -710,8 +710,11 @@ chat with other people starts on `texting`, so on `own`. Only the owner changes 
 the chat's groups or in the files: no tool does, and an agent's write to them is always
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
 `all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
-the ones its maker also has, all of them only if the maker has `full`, and an add that has
-none of them is refused. So a group with `all` reaches such a member only from a maker
+the ones its maker also has, all of them only if the maker has `full`. A maker with none
+of them is refused where the owner picked them for that squad, and passes on its own groups
+where the squad follows the default (`new_member_groups`). Only the owner changes that
+default: on the Permission groups page, or in `config.yaml`, which no agent can write
+without the owner's card. So a group with `all` reaches such a member only from a maker
 that names it or has `full`. A member made this way is always a web chat, never one with
 other people in it. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read

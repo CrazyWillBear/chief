@@ -118,6 +118,7 @@ async def create_made(
     effort: str | None = None,
     stream_policy: dict[str, Any] | None = None,
     groups: Sequence[str] = (),
+    or_makers: bool = False,
 ) -> bool:
     """Create a session a session makes, copying the maker's limits to it.
 
@@ -141,6 +142,8 @@ async def create_made(
         stream_policy: See :func:`create_seeded`.
         groups: The permission group names the new session starts with; empty
             for none.
+        or_makers: A maker with none of ``groups`` gives the new session its own
+            groups, rather than being refused.
 
     Returns:
         True when the session is new.
@@ -171,7 +174,7 @@ async def create_made(
     if maker is not None:
         limits = await copied_limits(manager, limits, maker, thread_key, channel)
     if groups:
-        limits = _with_groups(limits, groups, has, maker)
+        limits = _with_groups(limits, groups, has, maker, or_makers)
     # The limits go in before the row, so a chat that exists always has them.
     try:
         manager.files.set_limits(thread_key, limits)
@@ -202,16 +205,19 @@ def _with_groups(
     groups: Sequence[str],
     has: list[str],
     maker: str | None,
+    or_makers: bool,
 ) -> dict[str, object]:
     """Replace a made session's permission groups with those its maker has too.
 
     Its ``off`` entries stay; its ``on`` tools go, as they are not the groups'.
 
     Raises:
-        PermissionError: If its maker has none of ``groups``.
+        PermissionError: If its maker has none of ``groups``, unless ``or_makers``.
     """
     kept = [name for name in groups if FULL in has or name in has]
-    if not kept:
+    if not kept and or_makers:
+        kept = has
+    elif not kept:
         raise PermissionError(
             f"{maker} has none of the squad's starting permission groups "
             f"({', '.join(groups)})"

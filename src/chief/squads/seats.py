@@ -177,24 +177,35 @@ class Seats:
                 return True
         return False
 
-    def check_groups(self, squad: Squad, maker: str | None) -> None:
-        """Refuse a new member while a permission group its squad names is gone.
+    def starting_groups(
+        self, squad: str, own: Sequence[str], maker: str | None
+    ) -> Sequence[str]:
+        """Return the permission groups a new member starts with, if all can be used.
 
         Args:
-            squad: The squad the new member would join.
+            squad: The name of the squad the new member would join.
+            own: The groups the owner picked for that squad; empty follows the
+                default for new squad members.
             maker: The agent adding it, if one is; it is told why, through its chat.
 
         Raises:
-            SquadError: If a group the squad starts members with is not defined, or
-                has no allow.
+            SquadError: If one of the groups is not defined, or has no allow.
         """
-        missing = self._tool_sets.unusable(squad.permission_groups)
+        groups = own or self._tool_sets.new_members
+        missing = self._tool_sets.unusable(groups)
         if not missing:
-            return
+            return groups
+        whose, where = (
+            ("its", "the squad's permission groups on its page's Settings tab")
+            if own
+            else (
+                "the default",
+                "the default for new squad members under Settings, Permission groups",
+            )
+        )
         message = (
-            f"no new member of squad {squad.name} can be made: its permission groups "
-            f"{', '.join(missing)} are not defined, or have no allow; change the "
-            "squad's permission groups on its page's Settings tab"
+            f"no new member of squad {squad} can be made: {whose} permission groups "
+            f"{', '.join(missing)} are not defined, or have no allow; change {where}"
         )
         if maker is not None:
             self._manager.files.add_problem(maker, message)
@@ -207,6 +218,7 @@ class Seats:
         effort: str | None,
         creator: str | None = None,
         groups: Sequence[str] = (),
+        or_makers: bool = False,
     ) -> None:
         """Make sure a seat's session exists, once every check has passed.
 
@@ -218,10 +230,11 @@ class Seats:
                 session records it as its maker.
             groups: The permission groups a new session starts with; see
                 :func:`create_made`.
+            or_makers: Whether a maker with none of ``groups`` passes on its own.
 
         Raises:
             SquadError: If the model is unknown, the name was just taken, or the
-                maker has none of ``groups``.
+                maker has none of ``groups`` and may not pass on its own.
         """
         self._check_model(model)
         try:
@@ -235,6 +248,7 @@ class Seats:
                 model=model,
                 effort=effort,
                 groups=groups,
+                or_makers=or_makers,
             )
         except OSError as error:
             raise SquadError(

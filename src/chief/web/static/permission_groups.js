@@ -18,6 +18,7 @@ function openSettings(){
     el("pane").classList.add("on-page"); el("settingspage").hidden = false;
     el("settings-open").setAttribute("aria-current", "page");
     renderHeader(); renderBuffers();
+    delete pageSig.default;  /* ticks left unsaved last time are not what is saved */
   }
   loadGroups();
 }
@@ -41,6 +42,7 @@ async function loadGroups(){
   pgPage = page;
   el("pg-notices").replaceChildren(...page.notices.map((t) => make("p", "set-notice", t)));
   drawGroups();
+  if (sectionChanged("default", page.new_members)) tickGroups(el("pg-default"), page.new_members);
 }
 /* also when a chat's name changes, as each group names its chats */
 function drawGroups(){
@@ -118,6 +120,18 @@ async function sendGroup(action, body){
 function showProblem(id, reason){
   el(id).textContent = reason ?? ""; el(id).hidden = !reason;
 }
+
+/* the default groups for new squad members, saved as a whole */
+el("pg-default-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const save = e.submitter, boxes = [...el("pg-default").querySelectorAll("input:checked")];
+  save.disabled = true;
+  const reason = await postJSON("/permission-groups/new-members",
+    {groups: boxes.map((box) => box.value)});
+  save.disabled = false;
+  if (reason) return notice(reason, "bad");
+  notice("Saved the default for new squad members."); await loadGroups();
+};
 
 /* ---- the editor ---- */
 function editGroup(group){

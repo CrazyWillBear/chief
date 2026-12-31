@@ -96,7 +96,17 @@ def build_permission_group_routes(
         groups.reorder(_strings(body, "names"))
         return PlainTextResponse("")
 
-    actions = {"place": place, "save": save, "delete": delete, "order": order}
+    async def new_members(body: dict[str, Any]) -> Response:
+        groups.set_new_members(_strings(body, "groups"))
+        return PlainTextResponse("")
+
+    actions = {
+        "place": place,
+        "save": save,
+        "delete": delete,
+        "order": order,
+        "new-members": new_members,
+    }
     return [
         Route("/permission-groups", show, methods=["GET"]),
         *(
