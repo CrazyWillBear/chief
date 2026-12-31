@@ -24,6 +24,8 @@ from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
+from chief.persistence.chat_schedules import SchedulesChangedError
+from chief.persistence.models import ScheduleRow
 from chief.persistence.session_dirs import tidy_key
 from chief.persistence.session_files import OWNER_HOLDER
 from chief.policy import (
@@ -35,6 +37,7 @@ from chief.policy import (
     partial_base,
 )
 from chief.provider.model_names import UnknownModelError
+from chief.schedule_text import ended_note
 from chief.tools import Tool, ToolContext, ToolRegistry, matches
 
 # Told once per ``tools`` change: the session changed, who changed it, the note.
@@ -218,7 +221,9 @@ def register_session_tools(
         )
         return f"error: {problem}" if problem else None
 
-    async def _delete(context: ToolContext, thread_key: str) -> str:
+    async def _delete(
+        context: ToolContext, thread_key: str, keep_commands: bool
+    ) -> str:
         # These send the caller to someone who may delete it; nobody may delete Main.
         if deletable(thread_key):
             if thread_key == context.thread_key:
@@ -229,15 +234,27 @@ def register_session_tools(
                 )
             if problem := await _wipe_problem(context, thread_key):
                 return problem
+        ended: list[ScheduleRow] = []
         try:
-            deleted = await manager.delete(thread_key)
+            deleted = await manager.delete(
+                thread_key,
+                keep_commands=keep_commands,
+                ended=ended,
+                shown=context.schedules,
+            )
+        except SchedulesChangedError as refusal:
+            return (
+                f"error: '{thread_key}' not deleted: {refusal} on the owner's card; "
+                "call delete again for a card with the ones it has now"
+            )
         except DeleteRefusedError as refusal:
             return f"error: '{thread_key}' can't be deleted: {refusal}"
         except ShieldedError as refusal:
             return f"error: {refusal}"
         if not deleted:
             return busy_error(thread_key)
-        return f"session '{thread_key}' deleted"
+        note = ended_note(thread_key, ended)
+        return f"session '{thread_key}' deleted" + (f"\n{note}" if note else "")
 
     async def _clear(context: ToolContext, thread_key: str) -> str:
         if thread_key == context.thread_key:
@@ -453,6 +470,7 @@ def register_session_tools(
         proxy: str = "",
         take: list[object] | None = None,
         give_back: list[object] | None = None,
+        keep_commands: bool = False,
     ) -> str:
         if context is None:
             return "error: session needs a session context"
@@ -483,7 +501,7 @@ def register_session_tools(
         if action == "create":
             return await _create(context, thread_key, channel, policy, model, effort)
         if action == "delete":
-            return await _delete(context, thread_key)
+            return await _delete(context, thread_key, keep_commands is True)
         return await _clear(context, thread_key)
 
     registry.register(Tool(SESSION_SPEC, session, wants_context=True))

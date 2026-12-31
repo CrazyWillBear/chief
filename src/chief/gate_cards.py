@@ -80,6 +80,8 @@ class Carded:
             files right in it.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.
+        schedules: The identities of the schedules the reason names, in id order; a
+            delete the card approves takes no other.
     """
 
     call: ToolCall
@@ -90,6 +92,7 @@ class Carded:
     folder: Path | None = None
     scope: str | None = None
     reason: str = ""
+    schedules: tuple[str, ...] = ()
 
 
 class RunNetworked(Protocol):
@@ -129,7 +132,7 @@ class CardFlow:
     on_always: AllowAlways
     post_tool: PostTool | None
     record: Callable[[ToolCall, str], None]
-    run: Callable[[ToolCall], Awaitable[str]]
+    run: Callable[[Carded], Awaitable[str]]
     run_networked: RunNetworked
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
     here: SessionFiles | None = None
@@ -274,7 +277,7 @@ class CardFlow:
         if carded.network is not None:
             ran = await self.run_networked(call, carded.network, apps=carded.apps)
             return notice + ran
-        result = await self.run(call)
+        result = await self.run(carded)
         # As it is without a notice: joining would drop a sent text's time.
         return notice + result if notice else result
 

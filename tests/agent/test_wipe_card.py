@@ -87,8 +87,8 @@ async def nothing_fires(message: Message) -> None:
     """Stands in for the dispatcher; no schedule fires in these tests."""
 
 
-def session_call(action: str, thread: str) -> ToolCall:
-    args = {"action": action, "thread_key": thread}
+def session_call(action: str, thread: str, **arguments: Any) -> ToolCall:
+    args = {"action": action, "thread_key": thread, **arguments}
     return ToolCall(id="1", name="session", arguments=args)
 
 
@@ -572,3 +572,85 @@ async def test_deleting_a_session_that_reads_fewer_chats_is_carded(
     )
     expected = WipeCard(WIPE_RULE, LIMITS_REASON) if carded else None
     assert await rule(session_call("delete", "web:mine"), AGENT) == expected
+
+
+async def test_deleting_a_session_whose_schedules_would_end_is_carded_with_them(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        prompt="p",
+    )
+    ending = await manager.ending_note(["web:mine"])
+    rule = wipe_rule(manager)
+    assert ending.text.startswith("web:mine's schedules end with it:")
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
+    )
+    assert await rule(session_call("clear", "web:mine"), AGENT) is None
+
+
+async def test_deleting_a_session_with_commands_names_them_as_ending(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        command="ls",
+    )
+    ending = await manager.ending_note(["web:mine"])
+    assert ending.text.startswith("web:mine's scheduled commands end with it:")
+    assert await wipe_rule(manager)(session_call("delete", "web:mine"), AGENT) == (
+        WipeCard(WIPE_RULE, ending.text, tuple(ending.ids["web:mine"]))
+    )
+
+
+async def test_keeping_commands_cards_them_as_staying(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        command="ls",
+    )
+    ending = await manager.ending_note(["web:mine"], keep_commands=True)
+    assert ending.text.startswith("web:mine's scheduled commands stay:")
+    kept = session_call("delete", "web:mine", keep_commands=True)
+    assert await wipe_rule(manager)(kept, AGENT) == WipeCard(
+        WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
+    )
+
+
+async def test_limits_and_schedules_that_would_end_share_one_card(
+    store: MessageStore, cron: CronService
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", "ask:\n  - web_fetch\n")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:mine",
+        prompt="p",
+    )
+    ending = await manager.ending_note(["web:mine"])
+    rule = wipe_rule(manager)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+        WIPE_RULE,
+        f"{LIMITS_REASON}\n{ending.text}",
+        tuple(ending.ids["web:mine"]),
+    )

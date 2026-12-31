@@ -26,7 +26,8 @@ class ToolContext:
     ``channel`` are then its parent's, so cards and wakes land on the parent.
     ``network_cwd`` is set by the gate alone, on a shell call it granted network:
     the directory the call was made in. ``apps`` says that grant lets the call make
-    other apps act too.
+    other apps act too. ``schedules`` is set by the gate alone too, on a call the owner
+    approved on a card: the identities of the schedules that card named, in id order.
     """
 
     thread_key: str
@@ -34,6 +35,7 @@ class ToolContext:
     subagent: str | None = None
     network_cwd: str | None = None
     apps: bool = False
+    schedules: tuple[str, ...] | None = None
 
 
 class NeedsNetwork(str):

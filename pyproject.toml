@@ -1,6 +1,6 @@
 [project]
 name = "chief"
-version = "0.32.1"
+version = "0.33.0"
 description = "Self-configuring agent harness with package-based capabilities."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -110,8 +110,8 @@ testpaths = ["tests"]
 timeout = 30
 # A passing test's files are of no use, and they fill a RAM-backed /tmp.
 tmp_path_retention_policy = "failed"
-# The browser e2e (#268) is opt-in: excluded by default, run with `-m browser`
-# in its own CI job (a real Chromium launch is slow and needs a browser binary).
+# The browser e2e (#268) is left out of a bare `pytest`; scripts/check.sh and CI
+# run it with `-m browser` (a real Chromium launch is slow and needs a binary).
 addopts = "-m 'not browser'"
 markers = [
     "timestamps: build transcript messages with real arrival stamps (default tests build them unstamped)",
