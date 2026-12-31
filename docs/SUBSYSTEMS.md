@@ -425,6 +425,7 @@ block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
 whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
 people, and its permission groups, even the default, are written into the new chat's `set`.
+A `send_msg` in its `on` is not copied: there it clears sends to the owner's chats.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
