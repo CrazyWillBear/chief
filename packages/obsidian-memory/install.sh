@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic install for obsidian-memory: copy the skill verbatim and write
-# the obsidian_memory config block. The interactive/customizable parts (vault
+# the obsidian_memory config block and the two MCP servers. The interactive/customizable parts (vault
 # mode, sync choice, layout, index scope, read-only vs writable paths) and the
 # Python-dependency step that pulls in the vector stack are NOT here — the
 # agent does them from INSTALL.md.
@@ -97,6 +97,34 @@ fi
 uv run python -m chief.config_apply \
   "obsidian_memory.vault_paths=[\"$VAULT_PATH\"]" \
   "obsidian_memory.writable_paths=$writable_yaml"
+
+# The package's two MCP servers. By path, so the daemon never takes the program from
+# a PATH entry the shell can write. Writing a chat's own notes and searching need no
+# card; saving in the owner's vault still asks.
+uv run python - "$(cd "$here/../.." && pwd)/.venv/bin/chief-memory" <<'PY'
+import sys
+
+from chief.config import load_raw, merge_config
+
+program = sys.argv[1]
+approved = list((load_raw().get("gate") or {}).get("approved") or [])
+for tool in ("mcp_chatnotes_write", "mcp_vault_search"):
+    if tool not in approved:
+        approved.append(tool)
+merge_config(
+    {
+        "mcp_servers": {
+            "chatnotes": {
+                "command": [program, "serve-chat-notes"],
+                "session_context": True,
+                "opt_in": True,
+            },
+            "vault": {"command": [program, "serve-vault"], "session_context": True},
+        },
+        "gate": {"approved": approved},
+    }
+)
+PY
 
 # Record the install in the registry so discovery and the hooks loader see
 # it — the one bookkeeping step that must never be left to hand-editing.
