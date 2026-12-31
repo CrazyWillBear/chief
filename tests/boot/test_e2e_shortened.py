@@ -44,6 +44,35 @@ async def _older_step(page: Page) -> None:
     await expect(page.locator(".msg")).not_to_have_count(before)
 
 
+async def _scroll_to(page: Page, text: str) -> None:
+    """Put the message ``text`` at the top of the view, which unpins the page. Waits for
+    the frame, so the scroll has reached the page's ``pinned`` flag."""
+    await page.evaluate(
+        """async (text) => {
+            const scroller = document.getElementById('scroll');
+            const body = [...document.querySelectorAll('.msg .body')]
+                .find((b) => b.textContent.trim() === text);
+            scroller.scrollTop += body.closest('.msg').getBoundingClientRect().top
+                - scroller.getBoundingClientRect().top;
+            await new Promise((done) => requestAnimationFrame(() => done()));
+        }""",
+        text,
+    )
+
+
+async def _top_of(page: Page, text: str) -> float:
+    """Where the message ``text`` sits, in pixels from the top of the view."""
+    return await page.evaluate(
+        """(text) => {
+            const body = [...document.querySelectorAll('.msg .body')]
+                .find((b) => b.textContent.trim() === text);
+            return body.closest('.msg').getBoundingClientRect().top
+                - document.getElementById('scroll').getBoundingClientRect().top;
+        }""",
+        text,
+    )
+
+
 async def _load_to_the_top(page: Page, first: str) -> None:
     """Load steps until the oldest message, ``first``, is on the page."""
     for _ in range(6):
@@ -88,10 +117,68 @@ async def test_a_shortening_while_the_page_is_open_leaves_each_message_once(
 
     await app.store.shorten("web:main", [note("summary three"), *talk(340, 20)], 20)
     await page.evaluate("resync(state.current)")  # what a finished turn triggers
-    await expect(page.locator(".shortened")).to_have_count(1)
+    await expect(page.locator(".shortened")).to_have_count(2)  # summary two loads above
+    await expect(page.get_by_text("m320", exact=True)).to_have_count(1)
     await expect(page.get_by_text("m340", exact=True)).to_have_count(1)
-    await expect(page.get_by_text("m320", exact=True)).to_have_count(0)
 
     await _load_to_the_top(page, "m0")
     for text in ["m0", "m200", "m300", "m339", "m340"]:
         await expect(page.get_by_text(text, exact=True)).to_have_count(1)
+
+
+async def test_a_shortening_while_scrolled_up_keeps_the_view_and_appends_its_folds(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.get_by_text("m340", exact=True)).to_have_count(1)  # history shown
+    await _older_step(page)  # loads note one's line too
+    await expect(page.locator(".shortened")).to_have_count(2)
+    await _scroll_to(page, "m330")  # m330 is about to be folded
+    assert await page.evaluate("pinned") is False
+    before = await _top_of(page, "m330")
+
+    await app.store.shorten("web:main", [note("summary three"), *talk(340, 20)], 20)
+    await page.evaluate("resync(state.current)")
+    assert abs(await _top_of(page, "m330") - before) <= 2
+    await expect(page.get_by_text("m320", exact=True)).to_have_count(1)
+    await expect(page.get_by_text("m330", exact=True)).to_have_count(1)
+    await expect(page.locator(".shortened")).to_have_count(3)  # one, two, three
+
+
+async def test_a_shortening_keeps_the_view_on_the_first_kept_message(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.get_by_text("m340", exact=True)).to_have_count(1)
+    await _scroll_to(page, "m340")  # the first kept message; a new line lands above
+    assert await page.evaluate("pinned") is False
+    before = await _top_of(page, "m340")
+
+    await app.store.shorten("web:main", [note("summary three"), *talk(340, 20)], 20)
+    await page.evaluate("resync(state.current)")
+    assert abs(await _top_of(page, "m340") - before) <= 2
+    await expect(page.get_by_text("m340", exact=True)).to_have_count(1)
+    await expect(page.locator(".shortened")).to_have_count(2)  # two, then three
+
+
+async def test_the_first_shortening_while_open_keeps_the_view_and_loads_what_it_folds(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await app.store.ensure_session("web:main", "web")
+    await app.store.append("web:main", talk(0, 300))
+    page = await signed_in(browser, base_url)
+    await expect(page.get_by_text("m299", exact=True)).to_have_count(1)
+    await _scroll_to(page, "m150")
+    before = await _top_of(page, "m150")
+
+    await app.store.shorten("web:main", [note("summary one"), *talk(260, 40)], 40)
+    await page.evaluate("resync(state.current)")
+    assert abs(await _top_of(page, "m150") - before) <= 2
+    await expect(page.get_by_text("m0", exact=True)).to_have_count(1)
+    await expect(page.get_by_text("m259", exact=True)).to_have_count(1)
+    await expect(page.locator(".shortened")).to_have_count(1)

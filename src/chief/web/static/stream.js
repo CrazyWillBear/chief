@@ -92,17 +92,20 @@ function addRow(r){
   else addMsg(r.role, r.text, r.unsent);
 }
 
-function paint(tk, rows){
+function paint(tk, rows, gap){
   const top = scroller.scrollTop, wasPinned = pinned;
+  const anchor = gap && viewAnchor();
   /* an open card outlives turns and is not in history: carry it over */
   const cards = [...log.querySelectorAll(".approval")];
   live = null; liveThink = null; log.replaceChildren();
   rows.forEach(addRow);
-  keepOlder(tk, cursorOf(rows));
+  keepOlder(tk, cursorOf(rows), gap);
   placeEphemeral(tk);
   log.append(...cards);
   if (!log.children.length) showEmpty();
-  if (wasPinned) toBottom(); else scroller.scrollTop = top;
+  if (wasPinned) toBottom();
+  else if (anchor) moveTo(anchor);
+  else scroller.scrollTop = top;
   fillOlder();
 }
 
@@ -116,10 +119,14 @@ async function resync(tk, repaint){
   const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
   if (seq !== resyncSeq) return;
   loaded = !!rows;
+  if (rows) keepUnstored(tk, rows);
+  const paintNow = !!rows && (repaint || !sameTranscript(shownRows(), rows));
+  /* a shortening that folded rows on screen: those rows come from history, above the line */
+  const gap = paintNow ? await foldedSince(tk, cursorOf(rows)) : null;
+  if (seq !== resyncSeq) return;
   const frames = held, shown = ownerRows().length; held = null;
   if (rows){
-    keepUnstored(tk, rows);
-    if (repaint || !sameTranscript(shownRows(), rows)) paint(tk, rows);
+    if (paintNow) paint(tk, rows, gap);
     reconcilePending(pending[tk] || [],
       rows.filter((r) => r.role === "owner").map((r) => r.text));
     renderPending();

@@ -28,9 +28,45 @@ function resetOlder(tk, line){
   older = {tk, line, before: line, busy: false};
   olderBox.replaceChildren();
 }
-/* what is loaded stays while it sits above the same line; a new line starts over */
-function keepOlder(tk, line){
-  if (older.tk !== tk || older.line !== line) resetOlder(tk, line);
+/* what is loaded stays while it sits above the same line. A shortening while the page
+   is open moves the line up: `gap` (from foldedSince) goes in below what is loaded,
+   and the older rows still load from where they did. Anything else starts over */
+function keepOlder(tk, line, gap){
+  if (older.tk === tk && older.line === line) return;
+  if (gap && older.tk === tk){ older.line = line; olderBox.append(rowsInto(gap)); }
+  else resetOlder(tk, line);
+}
+
+const olderUrl = (tk, before, since) => "/history/older?thread=" + encodeURIComponent(tk) +
+  "&before=" + before + (since == null ? "" : "&since=" + since);
+
+/* the folded rows from the line on screen up to `line`, which a shortening just made.
+   They were on screen, so they stay above the page. Null when they can't be had whole */
+async function foldedSince(tk, line){
+  const since = older.line;
+  if (older.tk !== tk || line == null || line === since) return null;
+  let rows = [], before = line;
+  while (before != null && (since == null || before > since)){
+    const data = await getJSON(olderUrl(tk, before, since));
+    if (!data) return null;
+    rows = [...data.rows, ...rows];
+    before = data.before;
+  }
+  return since == null || before === since ? rows : null;
+}
+
+/* the messages in the view, by place: a message's index keeps its place when rows
+   are added above it. Lines are not messages, so they don't count */
+const MSGS = "#older .msg, #log .msg:not(.eph)";
+function viewAnchor(){
+  const top = scroller.getBoundingClientRect().top;
+  const msgs = [...scroller.querySelectorAll(MSGS)];
+  const index = msgs.findIndex((m) => m.getBoundingClientRect().bottom > top);
+  return index < 0 ? null : {index, top: msgs[index].getBoundingClientRect().top};
+}
+function moveTo(anchor){
+  const msg = scroller.querySelectorAll(MSGS)[anchor.index];
+  if (msg) scroller.scrollTop += msg.getBoundingClientRect().top - anchor.top;
 }
 
 /* one step further up; false when none is left, or the page moved on meanwhile */
@@ -38,8 +74,7 @@ async function loadOlder(){
   const state = older;
   if (state.busy || state.before == null) return false;
   state.busy = true;
-  const data = await getJSON("/history/older?thread=" + encodeURIComponent(state.tk) +
-    "&before=" + state.before);
+  const data = await getJSON(olderUrl(state.tk, state.before));
   state.busy = false;
   if (!data || state !== older) return false;
   const fromBottom = scroller.scrollHeight - scroller.scrollTop;
