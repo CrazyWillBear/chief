@@ -153,8 +153,9 @@ when it goes. A finished chat's name stays taken until it is deleted.
 
 Client side: every chat but `web:main` has a delete (`×` on hover, and in the `⋯` menu
 on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
-that one still watched, or with a schedule, comes back empty when someone texts it or
-the schedule runs, since monitors and schedules aimed at a deleted chat are kept.
+that one chief still watches comes back empty when someone texts it, since monitors
+aimed at a deleted chat are kept. The dialog first names the schedules the delete
+would end (`GET /delete`), and the owner confirms with them in view.
 `Alt+1..9` opens the
 Nth chat shown, from the top. A new chat is named by its first message, less what a name
 can't hold (`chatKey`, `static/buffers_pure.js`), and exists only in the page until then. An iMessage group is **read-only** (input hidden,
@@ -173,6 +174,20 @@ history. It is the single guard shared by
 the `session` tool, `/session delete`, `/prune`, and the web console, and it refuses a
 [guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
+
+A delete also ends the chat's schedules, in the same commit: the ones that wake it and
+the commands it made under it (`MessageStore.schedules_of`). Each is taken off the cron,
+audited as `schedule_ended`, and a command of it that is running is ended too. Each
+maker still in another chat is told once (`schedules_ended`, `ended_schedules.py`).
+Before the delete goes ahead, every surface names them: `/session delete` and `/prune`
+refuse until `--end-schedules` is given, the `session` tool's delete is carded when
+any would end, a squad delete does the same for each chat it takes, and the web
+dialogs list them. `/clear`, compaction and renames keep them. The weekly cleanup of
+finished sessions ends them without asking, as it deletes without asking. A schedule
+that still runs for a chat that is gone (from before this rule, or a command made
+under a chat since deleted) is named to the owner once at boot, with its number to end
+it by; nothing is deleted for it (`name_left_behind`, the ids told kept in
+`left-behind-schedules-told`).
 
 ### Read marks
 
@@ -1130,8 +1145,9 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
 runs again at the next boot. With `--squad` the message is saved as mail from the
-owner instead) and `delete <name>`. It refuses
-Main and a leader with members, through the same rules as the web route.
+owner instead) and `delete <name> [--end-schedules]`. It refuses
+Main and a leader with members, through the same rules as the web route, and a chat
+whose schedules the delete would end, naming them, until `--end-schedules` is given.
 Both commands parse their words with the shared `verbs.py`.
 
 **Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag

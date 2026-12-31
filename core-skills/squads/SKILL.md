@@ -164,10 +164,10 @@ don't wait on members.
 ## Winding down
 
 Report the result and **ask the owner** before cleaning up. On a yes: make sure work
-worth keeping is committed and landed, delete schedules and monitors aimed at squad
-sessions (`schedule action=list`, `monitor action=list`), then
-`squad action=delete`. It asks the owner on a card, and again before deleting the
-sessions made for the squad. To drop one member, `squad action=remove session=<name>`.
+worth keeping is committed and landed, delete the monitors aimed at squad sessions
+(`monitor action=list`), then `squad action=delete`. Schedules aimed at those sessions
+end with them, and the card names them (`schedule action=list` shows them first). It
+asks the owner on a card, and again before deleting the sessions made for the squad. To drop one member, `squad action=remove session=<name>`.
 The shared folder stays, the squad's Instructions.md goes with the squad, and a
 worktree with unmerged work is kept, as is one with files git ignores, other than
 installed dependencies and caches.
