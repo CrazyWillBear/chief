@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 import subprocess
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -308,6 +309,7 @@ def test_a_package_that_loses_its_hooks_is_named(home: Path, packages: Path) -> 
     assert "- hooked: its hooks stop loading" in said
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac refuses such a name")
 def test_a_file_name_that_is_not_utf8_stops_nothing(home: Path, packages: Path) -> None:
     fetch(packages)
     (packages / "notes" / os.fsdecode(b"\xff.txt")).write_text("x")
