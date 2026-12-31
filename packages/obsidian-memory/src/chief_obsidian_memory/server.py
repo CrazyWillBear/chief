@@ -112,14 +112,23 @@ def vault_server() -> FastMCP:
 
         path: where in the vault, such as inbox/Trip to Rome.md.
         mode: new makes a note, append adds to one, replace overwrites one.
+
+        A chat with other people saves only in its own notes folder.
         """
         call = _call(ctx)
         if problem := folder_problem(path, ()):
             raise ToolError(problem)
-        _check_writable(call, path)
-        if not call.owners and call.folders.keeper(call.vault)(path) is not None:
-            raise ToolError(f"{path} is in a chat's own notes folder")
         folder, _, file = path.rpartition("/")
+        if not call.owners:
+            # Whatever its groups or approvals say: what other people said stays in
+            # their folder, which is what marks it as theirs.
+            if folder != call.folders.of(call.thread_key):
+                raise ToolError(
+                    "a chat with other people saves only in its own notes folder"
+                )
+            cap = call.settings.chat_notes_cap_tokens
+            return write_chat_note(call.vault, folder, file, text, mode, cap)
+        _check_writable(call, path)
         with open_folder(call.vault, folder, make=True) as folder_fd:
             write_note(folder_fd, file, text, mode, VAULT_NOTE_CHARS)
         return f"Saved {path}. Search finds it within about a minute."

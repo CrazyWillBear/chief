@@ -110,6 +110,30 @@ async def test_a_chat_given_the_vault_still_sees_no_other_chats_notes(rig: Rig) 
     assert not (rig.vault / "people/ben/x.md").exists()
 
 
+async def test_a_chat_with_other_people_saves_only_in_its_own_folder(
+    rig: Rig,
+) -> None:
+    async def save(chat: str, path: str) -> str:
+        return await rig.call(chat, "mcp_vault_save", path=path, text="MIA SAID SO")
+
+    refused = "only in its own notes folder"
+    for path in (
+        "inbox/x.md",
+        "x.md",
+        "people/x.md",
+        "people/Ben/x.md",
+        "people/mia/x.md",
+        "people/Mia/sub/x.md",
+    ):
+        assert refused in await save(MIA, path), path
+    assert refused in await save("+15550001234", "inbox/x.md")
+    assert not list(rig.vault.rglob("x.md"))
+    assert "Saved x.md" in await save(MIA, "people/Mia/x.md")
+    found = await rig.call(OWNER, "mcp_vault_search", query="mia said so", k=20)
+    [hit] = [part for part in found.split("\n\n[untrusted") if "MIA SAID SO" in part]
+    assert "a note about a chat with other people" in hit
+
+
 async def test_saving_follows_writable_paths(rig: Rig, tmp_path: Path) -> None:
     async def save(path: str) -> str:
         return await rig.call("cli:t", "mcp_vault_save", path=path, text="# Rome\nGo")
