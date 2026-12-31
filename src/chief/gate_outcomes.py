@@ -150,6 +150,25 @@ def pending_withdrawn(card_id: int, call: ToolCall) -> Outcome:
     return _outcome("withdrawn", card_id, call, "did not run: you withdrew it.")
 
 
+def pending_reloaded(card_id: int, call: ToolCall) -> Outcome:
+    """Build the outcome of a card a config reload overtook.
+
+    Args:
+        card_id: The card's number.
+        call: The call that did not run.
+
+    Returns:
+        The outcome.
+    """
+    return _outcome(
+        "reloaded",
+        card_id,
+        call,
+        "did not run: the owner reloaded the config meanwhile, which changed or took "
+        "away this tool. Ask again if it is still there and still wanted.",
+    )
+
+
 def scope_changed(card_id: int, call: ToolCall, pending: str) -> Outcome:
     """Build the outcome of an approved call whose scope moved under its card.
 

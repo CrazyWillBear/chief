@@ -412,6 +412,7 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 | `token_store.py` | `secrets/mcp-oauth/<server>.json`, the SDK's `TokenStorage` |
 | `auth_tools.py` | `server_login`, `server_login_complete`, `/login`, `/logout` and the pre-turn hint |
 | `../boot/mcp.py` | boot phase: the parsed configs, the broker, and the manager (`build_mcp`) |
+| `../reload/` | `reload` and `/reload`: what would change and its card (`plan.py`), then asking, preparing and swapping (`reloader.py`), between turns (`restart/quiet.py`) |
 
 `McpManager._register_tools` registers only the tools that pass the server's
 `include_tools` / `exclude_tools` globs (`ServerConfig.tool_enabled`); a filtered

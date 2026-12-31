@@ -56,7 +56,7 @@ def _saved_rules(policy: GatePolicy) -> str:
             *map(_rule_line, saved),
             "remove one: delete its line under gate.approved in config.yaml "
             "(rules saved before that: gate_approved.json in the data dir), "
-            "then restart chief",
+            "then /reload",
         ]
     )
 

@@ -288,7 +288,8 @@ path the shell can write and then opens it must do the same, resolving with
    read-only files below (`config.yaml`, the classifiers, the packages, the gate
    lists; #372), and `update`, which only switches core to a release tag of
    `update.source` and fetches `packages_repo` (#363, #568; both keys live in
-   `config.yaml`, so only the owner sets them, and no argument names an address)
+   `config.yaml`, so only the owner sets them, and no argument names an address),
+   and `reload`, which asks with its own card (below)
 6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
    a tool in `gate.always_scope` runs when the rule rendered from this call is
    in `approved`.
@@ -561,6 +562,26 @@ rules are read from that chat's `Settings.yaml`.
 
 `dispatch()` ignores its own `context` parameter and always uses `self._context`.
 Passing one does nothing.
+
+### `reload` — `reload/`
+
+A reload puts `config.yaml`'s MCP servers and gate lists in force, which a restart did
+with no card of its own. It always raises one, built from the diff against what runs:
+commands and addresses as written, old and new values of what changed, names of `env` and
+`headers` entries but never their values, every gate entry added or removed, and what lets
+a new or changed server act unasked (a server called `exa`, `"*"` or a saved "always"
+matching its tools) or learn who calls (`session_context`). It offers no "always", no hook
+and no auto mode answers it, and subagents never get the tool.
+
+What was on the card is what is applied: a file changed since is asked about again, the
+servers were parsed (secrets expanded) before the card, and only the gate rules the card
+added or removed change. A server never starts while it starts in a folder of the instance
+the shell can write, or runs files there it can still change, a failed one tried again
+included; only a start of chief may run it, and this is checked again right before. Waiting cards for a changed or
+removed server's tools are withdrawn in the same step, so a yes given for one server never
+runs on another. It is refused while boot is still connecting servers. What is shown,
+logged or audited carries no header or `env` value of a server that failed, no password
+or query of an address, and no quoted line of a `config.yaml` that doesn't parse.
 
 ## Approvals — `approvals.py`
 
@@ -1372,8 +1393,10 @@ does not keep the model out, so two mechanisms do:
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
-  directory included. The list is built at boot, so a new package or server is
-  covered from the next restart. Hard links to any of them are denied (macOS) or fail across the mounts
+  directory included. A server with no `cwd` whose command names no path in the instance
+  is started in the code folder, so nothing of the instance is picked up by a bare name.
+  The list is built at boot, so a new package or server is covered from the next
+  restart. Hard links to any of them are denied (macOS) or fail across the mounts
   (Linux). The directories above them can't be renamed, so they can't be
   swapped for a copy. The rest of the instance (memory, skills, prompts, new
   files) stays writable. The daemon rewrites `config.yaml` in place, because a
