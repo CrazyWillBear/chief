@@ -426,6 +426,59 @@ async def test_prune_carries_on_past_a_refused_delete(
     assert threads == {"web:lead", "web:member"}
 
 
+async def test_prune_keeps_a_buffer_with_schedules_until_told_to_end_them(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, _, _, cron = make_commands(FakeProvider([]), store, factory)
+    for name in ("web:scratch", "web:standing"):
+        await store.ensure_session(name, "web")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:standing",
+        prompt="p",
+    )
+
+    reply = await commands.run(msg("/prune"))
+
+    assert isinstance(reply, str)
+    assert reply.startswith("pruned 1 web buffer(s), kept 1 with schedules\n")
+    assert "web:standing's schedules end with it:" in reply
+    assert reply.endswith(
+        "To delete them too, ending their schedules: /prune --end-schedules"
+    )
+    assert await store.schedules_of("web:standing")
+
+    assert await commands.run(msg("/prune --end-schedules")) == (
+        "pruned 1 web buffer(s)"
+    )
+    assert await store.list_sessions() == []
+    assert await store.schedules_of("web:standing") == []
+
+
+async def test_prune_leaves_a_guarded_buffer_with_schedules_as_guarded(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, manager, _, cron = make_commands(FakeProvider([]), store, factory)
+    await store.ensure_session("web:keep", "web")
+    await manager.set_shielded("web:keep", True)
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:keep",
+        prompt="p",
+    )
+
+    reply = await commands.run(msg("/prune"))
+
+    assert reply == "pruned 0 web buffer(s), kept 1 guarded"
+    assert await store.schedules_of("web:keep")
+
+
 async def test_compact_forces_this_thread(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

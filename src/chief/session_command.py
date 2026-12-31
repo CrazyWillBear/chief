@@ -72,7 +72,13 @@ class SessionCommand:
                 1,
                 {"squad": True, "model": True, "effort": True, "message": True},
             ),
-            "delete": Verb(self._delete, "delete <name>", 1, 1),
+            "delete": Verb(
+                self._delete,
+                "delete <name> [--end-schedules]",
+                1,
+                1,
+                {"end-schedules": False},
+            ),
             "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
             "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
             "verify": Verb(partial(self._verify, True), "verify <name>", 1, 1),
@@ -224,6 +230,13 @@ class SessionCommand:
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
         thread = await self._find(name)
+        # Schedules end with their chat, so the owner must say so once they are named.
+        ending = await self._manager.ending_note([thread])
+        if ending and "end-schedules" not in parsed.switches:
+            hint = f"/session delete {short_name(thread)} --end-schedules"
+            raise SquadError(
+                f"not deleted; {ending}\nTo delete it and end them too: {hint}"
+            )
         try:
             deleted = await self._manager.delete(thread)
         except ShieldedError:

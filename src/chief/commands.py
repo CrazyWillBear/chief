@@ -189,7 +189,9 @@ class CommandSet:
         return "cleared this thread's history"
 
     async def _prune(self, args: str, message: Message) -> str:
-        return await prune(self._manager)
+        return await prune(
+            self._manager, end_schedules=args.strip() == "--end-schedules"
+        )
 
     async def _compact(self, args: str, message: Message) -> str:
         """Force-compact a thread now, bypassing the size threshold.
