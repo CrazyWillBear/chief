@@ -15,11 +15,11 @@ from chief.config import AlwaysScope
 from chief.gate_cards import RuleNotSaved
 from chief.gate_outcomes import Outcome
 from chief.hooks.pretool import Verdict
+from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import (
     SETTINGS_FILE,
     SETTINGS_MAX_CHARS,
     SessionFiles,
-    session_dir,
 )
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext

@@ -7,10 +7,11 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe import ShieldedError
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
-from chief.persistence.session_files import tidy_key
+from chief.persistence.session_dirs import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -76,6 +77,7 @@ class Seats:
         wake: Wake,
         proxies: Callable[[], Awaitable[Mapping[str, str]]],
         finished: Callable[[], Awaitable[set[str]]],
+        tool_sets: ToolSets,
         on_made: SessionMadeHook | None = None,
     ) -> None:
         """Bind to the sessions.
@@ -88,6 +90,7 @@ class Seats:
             wake: Runs the held input of a session leaving a stopped squad.
             proxies: Maps each session that has a proxy to it.
             finished: Lists the sessions that have finished, which take no role.
+            tool_sets: Names the permission groups, and tells which are unusable.
             on_made: Runs for each session an agent's squad creates.
         """
         self._manager = manager
@@ -97,6 +100,7 @@ class Seats:
         self._wake = wake
         self._proxies = proxies
         self._finished = finished
+        self._tool_sets = tool_sets
         self._on_made = on_made
 
     async def find(
@@ -173,12 +177,36 @@ class Seats:
                 return True
         return False
 
+    def check_groups(self, squad: Squad, maker: str | None) -> None:
+        """Refuse a new member while a permission group its squad names is gone.
+
+        Args:
+            squad: The squad the new member would join.
+            maker: The agent adding it, if one is; it is told why, through its chat.
+
+        Raises:
+            SquadError: If a group the squad starts members with is not defined, or
+                gives nothing.
+        """
+        missing = self._tool_sets.unusable(squad.permission_groups)
+        if not missing:
+            return
+        message = (
+            f"no new member of squad {squad.name} can be made: its permission groups "
+            f"{', '.join(missing)} are not defined, or give nothing; change the "
+            "squad's permission groups on its page's Settings tab"
+        )
+        if maker is not None:
+            self._manager.files.add_problem(maker, message)
+        raise SquadError(message)
+
     async def fill(
         self,
         seat: Seat,
         model: str | None,
         effort: str | None,
         creator: str | None = None,
+        groups: Sequence[str] = (),
     ) -> None:
         """Make sure a seat's session exists, once every check has passed.
 
@@ -188,9 +216,12 @@ class Seats:
             effort: A new session's reasoning effort.
             creator: The agent thread creating the squad, if an agent is; a new
                 session records it as its maker.
+            groups: The permission groups a new session starts with; see
+                :func:`create_made`.
 
         Raises:
-            SquadError: If the model is unknown or the name was just taken.
+            SquadError: If the model is unknown, the name was just taken, or the
+                maker has none of ``groups``.
         """
         self._check_model(model)
         try:
@@ -203,6 +234,7 @@ class Seats:
                 self._on_made,
                 model=model,
                 effort=effort,
+                groups=groups,
             )
         except OSError as error:
             raise SquadError(
@@ -259,16 +291,17 @@ class Seats:
             seat.channel, seat.thread_key
         )
 
-    async def outside(self, thread_key: str) -> bool:
+    async def outside(self, thread_key: str, *, gone: bool = False) -> bool:
         """Tell whether someone other than the owner is in a session's chat.
 
-        Chief, the owner and a deleted session have no channel, so it is not so.
+        Chief, the owner and a deleted session have no channel.
 
         Args:
             thread_key: The session.
+            gone: What to answer for one with no channel.
         """
         channel = await self._manager.channel(thread_key)
-        return channel is not None and not self._audience(channel, thread_key)
+        return gone if channel is None else not self._audience(channel, thread_key)
 
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.

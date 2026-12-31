@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.agent.tool_sets import ToolSets
 from chief.gitrun import GitClosedError
 from chief.home import code_dir
 from chief.persistence.db import make_session_factory
@@ -104,6 +105,7 @@ def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
         changed,
         lambda channel, thread_key: None,
         worktrees,
+        ToolSets(manager.files),
     )
     manager.set_squads(squads)
     return Box(squads, worktrees, store, tmp_path / "repo", instance, news)
@@ -148,6 +150,8 @@ async def test_setting_a_repo_serves_those_there_and_those_to_come(site: Box) ->
     # Only a member's shell is moved.
     assert await site.squads.worktree("web:a") == await site.folder("web:a")
     assert await site.squads.worktree("web:lead") is None
+    lead = await site.squads.worktree("web:lead", leading=True)
+    assert lead == await site.folder("web:lead")
     assert git(site.repo, "status", "--porcelain") == "" and site.news == []
 
 

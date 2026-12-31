@@ -91,24 +91,37 @@ class AlwaysScope:
     hook: str = ""
 
 
-# The built-in tool list a chat with other people takes when it names none; config's
-# tool_profiles may redefine it, but then it needs an allow.
+# The built-in permission group a chat with other people takes when it names none;
+# config's tool_profiles may redefine it, but then it needs an allow.
 TEXTING = "texting"
-# The built-in list of every tool, which an owner's chat takes when it names none.
+# The built-in group of every tool, which an owner's chat takes when it names none.
 FULL = "full"
 
 
 @dataclass(frozen=True)
 class ToolProfile:
-    """A named subagent tool profile (``tool_profiles``): allow and deny globs.
+    """A permission group (``tool_profiles``): allow and deny globs.
 
-    An empty ``allow`` admits every tool; ``deny`` then subtracts. ``permissions``
-    counts only for a chat that names the profile as its tool list.
+    ``permissions`` counts only for a chat that names the group.
     """
 
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
     permissions: Permissions = Permissions()
+
+    @property
+    def for_subagents(self) -> bool:
+        """Whether it gives a chat nothing, and a subagent all it doesn't deny.
+
+        A group without an ``allow`` does, unless it holds nothing but permissions:
+        that one is for chats, and gives a subagent no tool.
+        """
+        return not self.allow and (bool(self.deny) or not self.permissions.entries())
+
+    @property
+    def subagent_allow(self) -> tuple[str, ...]:
+        """What a subagent is let into, before ``deny`` subtracts."""
+        return ("*",) if self.for_subagents else self.allow
 
 
 @dataclass(frozen=True)
@@ -248,6 +261,8 @@ class Config:
     # slot is held only while a subagent turn runs, never while it sits idle.
     subagents_max_concurrent: PositiveInt = 6
     subagents_idle_timeout_s: PositiveInt = 1800
+    # A restart waits this long for running subagents (0: no wait).
+    subagents_restart_wait_s: NonNegativeInt = 600
     # Squads: members per squad (going past it asks the owner); their turns'
     # own cap, apart from max_concurrent_sessions; and the subagents a member
     # may run through the shared pool (one member holds at most 3 of it).
@@ -258,8 +273,9 @@ class Config:
     squads_quiet_minutes: NonNegativeInt = 10
     # Wakes an outside member's mail may make of its leader in an hour, then it waits.
     squads_outside_wakes_per_hour: PositiveInt = 6
-    # Named subagent tool profiles (``tool_profile`` in an agent file or a
-    # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
+    # The owner's permission groups, for chats and subagents (``permission_groups``
+    # in an agent file or a spawn); ``readonly`` is built in
+    # (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
     # Peer messaging loop guard: past this many messages between one pair of
     # sessions inside the rolling window, both sides get a warning (never refused).

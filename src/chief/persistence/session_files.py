@@ -2,6 +2,8 @@
 
 styleguide: file-length — one cohesive per-thread file store.
 
+Which folder is a thread's: ``chief.persistence.session_dirs``.
+
 ``Settings.yaml`` holds the thread's settings, cached until the file's mtime or
 size changes, so a write never reverts a hand edit; one over
 ``SETTINGS_MAX_CHARS`` cannot be used (see below).
@@ -19,29 +21,29 @@ auto-mode setting, true or false; absent means it follows the global switch) and
 ``tools`` (which tools the chat is offered; see ``chief.agent.tool_sets``),
 ``permissions`` (what the chat may reach; see ``chief.permissions``) and ``autocompact``
 (the chat's own compaction limit: tokens, a whole number above 0, or a share of the
-model's window, a decimal up to 1.0; set by ``/autocompact``). The thread key is
-percent-encoded into the directory name so no key can name a path outside the root;
-capitals are escaped as well so keys that differ only by case stay distinct on a
-case-insensitive disk. A settings file that cannot be used (YAML that does not parse,
-over the cap, not a mapping, unreadable, or in a symlinked folder, which is never
-followed) makes every call in its chat ask the owner, turns auto mode off, and refuses
-writes until it is fixed. A bad single key is kept as written and reported; ``_EFFECT``
-says what it does. A write of any key keeps the rest of the file as it is. The owner is
-told once (``take_problem``). Removal and the orphan sweep unlink a symlinked folder
-rather than delete through it.
+model's window, a decimal up to 1.0; set by ``/autocompact``). A settings file that
+cannot be used (YAML that does not parse, over the cap, not a mapping, unreadable, or in
+a symlinked folder, which is never followed) makes every call in its chat ask the owner,
+turns auto mode off, and refuses writes until it is fixed. A bad single key is kept as
+written and reported; ``_EFFECT`` says what it does. A write of any key keeps the rest
+of the file as it is. The owner is told once (``take_problem``). Removal unlinks a
+symlinked folder rather than delete through it.
 """
 
 import logging
-import re
 import shutil
-import urllib.parse
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, Literal, NamedTuple
 
 import yaml
 
-from chief.permissions import ChatScope, Permissions, read_permissions
+from chief.permissions import (
+    Permissions,
+    kept_by_copy,
+    read_permissions,
+)
+from chief.persistence.session_dirs import session_dir, session_keys
 from chief.persistence.session_settings import (
     KNOWN_KEYS,
     OWN_WRITER_KEYS,
@@ -59,7 +61,6 @@ from chief.tools.nofollow import is_link_refusal, read_no_link
 
 logger = logging.getLogger(__name__)
 
-SESSIONS_DIR = Path("data/sessions")
 SETTINGS_FILE = "Settings.yaml"
 INSTRUCTIONS_FILE = "Instructions.md"
 # The most of a session's Instructions.md that reaches the prompt.
@@ -75,7 +76,7 @@ OWNER_HOLDER = "owner"
 _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
-    "tools": "no tool list counts until the file is fixed",
+    "tools": "no permission group counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
     "permissions": "a bad entry counts as its narrowest value",
 }
@@ -97,73 +98,7 @@ class _Loaded(NamedTuple):
     unusable: str | None = None
 
 
-# A percent escape (always upper-case hex) or a bare ASCII capital.
-_ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
-# The longest file name common disks allow, in bytes.
-_MAX_FOLDER_NAME = 255
 _LINKED = "is a symlink, which is never followed"
-
-
-def _dir_name(thread_key: str) -> str:
-    """Encode a key so names differ even on a case-insensitive filesystem.
-
-    Percent-encoding leaves letters alone, so ``web:Foo`` and ``web:foo`` would
-    share a folder on macOS's default disk. Capitals are escaped too (``%46``);
-    escapes stay upper-case hex and every literal letter is lower-case, so two
-    distinct keys never collide when case is ignored.
-    """
-    quoted = urllib.parse.quote(thread_key, safe="")
-    return _ESCAPE_OR_CAPITAL.sub(
-        lambda m: m.group() if m.group().startswith("%") else f"%{ord(m.group()):02X}",
-        quoted,
-    )
-
-
-def session_dir(thread_key: str, root: Path | None = None) -> Path:
-    """Return the directory holding a thread's files.
-
-    Args:
-        thread_key: The thread's key; percent-encoded (capitals too) into one
-            path segment.
-        root: Parent directory; defaults to ``SESSIONS_DIR`` read at call time.
-
-    Returns:
-        The thread's directory (not created). A symlink there is returned as it
-        is; callers never read or write through it.
-
-    Raises:
-        ValueError: The key encodes to an empty name, which is the root itself.
-    """
-    root = SESSIONS_DIR if root is None else root
-    name = _dir_name(thread_key)
-    if name.startswith("."):
-        name = "%2E" + name[1:]
-    if not name:
-        raise ValueError(f"thread key {thread_key!r} escapes {root}")
-    return root / name
-
-
-def tidy_key(thread_key: str) -> str:
-    """Trim a new thread's key and collapse its runs of whitespace.
-
-    A key already stored is used as it is, spaces and all.
-
-    Args:
-        thread_key: The key as asked for.
-
-    Returns:
-        The key to store; empty when it was blank.
-    """
-    return " ".join(thread_key.split())
-
-
-def nameable(thread_key: str) -> bool:
-    """Tell whether a thread's folder name fits on disk, so its turns can run.
-
-    Args:
-        thread_key: The thread's key.
-    """
-    return len(session_dir(thread_key).name) <= _MAX_FOLDER_NAME
 
 
 class SessionFiles:
@@ -263,15 +198,34 @@ class SessionFiles:
 
     def with_auto(self) -> list[str]:
         """List the chats whose file holds an auto-mode setting of their own."""
-        root = SESSIONS_DIR if self._root is None else self._root
-        if root.is_symlink() or not root.is_dir():
-            return []
-        keys = [
-            urllib.parse.unquote(entry.name)
-            for entry in sorted(root.iterdir())
-            if entry.is_dir() and not entry.is_symlink()
+        return [key for key in session_keys(self._root) if self.auto(key) is not None]
+
+    def naming(self, list_name: str) -> dict[str, list[str]]:
+        """Return each chat whose file names a permission group, with all it names.
+
+        A chat whose ``tools`` block is bad names none.
+
+        Args:
+            list_name: The group's name.
+        """
+        found = {}
+        for key in session_keys(self._root):
+            chosen = (self.tools(key) or {}).get("set", [])
+            names = list(chosen) if isinstance(chosen, list) else [str(chosen)]
+            if list_name in names:
+                found[key] = names
+        return found
+
+    def unread(self) -> list[str]:
+        """List the chats whose permission groups can't be told.
+
+        That is a file that can't be used, or a bad ``tools`` block.
+        """
+        return [
+            key
+            for key in session_keys(self._root, linked=True)
+            if self.unusable(key) is not None or self.tools(key) is LOCKED_TOOLS
         ]
-        return [key for key in keys if self.auto(key) is not None]
 
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]
@@ -385,7 +339,7 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
-        """Set the tool lists a chat is offered from.
+        """Set the permission groups a chat is offered from.
 
         [] clears them, and the tools added on top of them.
 
@@ -424,25 +378,30 @@ class SessionFiles:
         """
         return read_permissions(self._settings(thread_key).get("permissions", {}))[1]
 
-    def set_chats(self, thread_key: str, chats: ChatScope | None) -> None:
-        """Set whose messages the chat's shell may read; None follows its lists.
+    def set_permission(self, thread_key: str, name: str, value: str | None) -> None:
+        """Set one of the chat's own ``permissions``; None follows its groups.
 
         Args:
             thread_key: The chat.
-            chats: The scope, or None.
+            name: The entry's name, one of ``CHOICES``.
+            value: One of its choices, or None.
 
         Raises:
             OSError: The chat's ``permissions`` are bad, or the write failed; the
                 old file and the cache are kept.
         """
         self._extendable(thread_key, "permissions")
-        self._store(thread_key, "permissions", {"chats": chats} if chats else None)
+        block = self.permissions(thread_key).entries()
+        block.pop(name, None)
+        if value is not None:
+            block[name] = value
+        self._store(thread_key, "permissions", block or None)
 
     def limits_of(self, source: str) -> dict[str, object]:
         """Return ``source``'s limits, which a chat it makes copies from.
 
         These are the ``ask`` rules, the ``tools`` block, the hidden MCP globs and
-        ``permissions`` narrower than the lists' (a wider one is the owner's to give);
+        ``permissions`` no wider than the default (a wider one is the owner's to give);
         a key present but bad is refused, since a copy would lose it.
 
         Raises:
@@ -464,8 +423,8 @@ class SessionFiles:
                 )
             if key == "mcp" and isinstance(value, dict):
                 value = {"hidden": value["hidden"]} if value.get("hidden") else None
-            if key == "permissions" and value != {"chats": "own"}:
-                continue
+            if key == "permissions":
+                value = kept_by_copy(self.permissions(source)) or None
             if value is not None:
                 limits[key] = value
         return limits
@@ -788,55 +747,6 @@ def read_instructions(path: Path) -> tuple[str, str | None]:
         return "", None
     except (OSError, UnicodeDecodeError) as error:
         return "", f"{path}: {_unreadable(error)} — ignored"
-
-
-def sweep_dirs(root: Path, keep: Callable[[str], bool]) -> list[Path]:
-    """Remove each directory or link in ``root`` whose name ``keep`` rejects.
-
-    A symlink is unlinked, never followed. Nothing is done when ``root`` is
-    itself a symlink or is missing.
-
-    Args:
-        root: The directory whose entries are checked.
-        keep: Called with each entry's name; False removes the entry.
-
-    Returns:
-        The entries removed, in name order.
-    """
-    if root.is_symlink() or not root.is_dir():
-        return []
-    removed: list[Path] = []
-    for entry in sorted(root.iterdir()):
-        # is_symlink before is_dir: is_dir follows a link out of the tree.
-        linked = entry.is_symlink()
-        if not linked and not entry.is_dir():
-            continue
-        if keep(entry.name):
-            continue
-        try:
-            # An orphaned link is unlinked, never followed.
-            entry.unlink() if linked else shutil.rmtree(entry)
-        except OSError:
-            # Left for the next boot's sweep to retry.
-            logger.warning("could not remove orphan dir %s", entry, exc_info=True)
-            continue
-        removed.append(entry)
-        logger.info("removed orphan dir %s", entry)
-    return removed
-
-
-def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
-    """Remove thread directories whose key has no session row.
-
-    Args:
-        live: Keys of the threads that still have a session row.
-        root: Sessions directory; defaults to ``SESSIONS_DIR`` read at call time.
-
-    Returns:
-        The directories removed, in name order.
-    """
-    root = SESSIONS_DIR if root is None else root
-    return sweep_dirs(root, lambda name: urllib.parse.unquote(name) in live)
 
 
 def _stamp(path: Path) -> _Stamp:

@@ -13,9 +13,11 @@ const STALE_MS = 40000;  /* well above HEARTBEAT_SECONDS in live.py */
 
 scroller.addEventListener("scroll", () => {
   pinned = nearBottom(scroller); if (pinned) el("jump").hidden = true;
+  if (scroller.scrollTop < TOP_MARGIN) fillOlder();
 });
 el("jump").onclick = () => toBottom();
 function follow(){
+  if (rowBox !== log) return;  /* older rows land above the view: it stays put */
   if (pinned) scroller.scrollTop = scroller.scrollHeight;
   else el("jump").hidden = false;
 }
@@ -81,36 +83,52 @@ function bumpThread(thread){
   loadSessions();
 }
 
-function paint(tk, rows){
+/* one history row, painted the way the live frame it came from was */
+function addRow(r){
+  if (r.role === "tool") addTool(r.call_id, r.name);
+  else if (r.role === "thinking") addThinking(r.text);
+  else if (r.role === "owner") addOwner(r);
+  else if (r.role === "shortened") addLine(r);
+  else addMsg(r.role, r.text, r.unsent);
+}
+
+function paint(tk, rows, gap){
   const top = scroller.scrollTop, wasPinned = pinned;
+  const anchor = gap && viewAnchor();
   /* an open card outlives turns and is not in history: carry it over */
   const cards = [...log.querySelectorAll(".approval")];
   live = null; liveThink = null; log.replaceChildren();
-  rows.forEach((r) => {
-    if (r.role === "tool") addTool(r.call_id, r.name);
-    else if (r.role === "thinking") addThinking(r.text);
-    else if (r.role === "owner") addOwner(r);
-    else addMsg(r.role, r.text, r.unsent);
-  });
+  rows.forEach(addRow);
+  keepOlder(tk, cursorOf(rows), gap);
   placeEphemeral(tk);
   log.append(...cards);
   if (!log.children.length) showEmpty();
-  if (wasPinned) toBottom(); else scroller.scrollTop = top;
+  if (wasPinned) toBottom();
+  else if (anchor) moveTo(anchor);
+  else scroller.scrollTop = top;
+  fillOlder();
 }
 
-const shownRows = () => [...log.querySelectorAll(".msg:not(.eph)")]
-  .map((n) => ({role: n.classList.contains("chief") ? "chief" : "owner", text: n.raw}));
+const shownRows = () => [...log.querySelectorAll(".msg:not(.eph), .shortened")]
+  .map((n) => n.classList.contains("shortened") ? {role: "shortened", summary: n.raw}
+    : {role: n.classList.contains("chief") ? "chief" : "owner", text: n.raw});
 
 /* only the newest call may act, so a slow fetch can't overwrite a later one */
 async function resync(tk, repaint){
   const seq = ++resyncSeq; held ||= [];
-  const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
+  let rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
   if (seq !== resyncSeq) return;
+  if (rows) keepUnstored(tk, rows);
+  const paintNow = !!rows && (repaint || !sameTranscript(shownRows(), rows));
+  /* a shortening that folded rows on screen: those rows come from history, above the line */
+  const gap = paintNow ? await foldedSince(tk, cursorOf(rows)) : null;
+  if (seq !== resyncSeq) return;
+  /* without those rows the page can't follow the shortening: it stays as it is */
+  if (gap === false) rows = null;
   loaded = !!rows;
   const frames = held, shown = ownerRows().length; held = null;
   if (rows){
-    keepUnstored(tk, rows);
-    if (repaint || !sameTranscript(shownRows(), rows)) paint(tk, rows);
+    if (paintNow) paint(tk, rows, gap);
     reconcilePending(pending[tk] || [],
       rows.filter((r) => r.role === "owner").map((r) => r.text));
     renderPending();
@@ -171,7 +189,8 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("online", checkStale);
 
 function openThread(tk){
-  log.replaceChildren(); finals = []; live = null; liveThink = null; pinned = true;
+  log.replaceChildren(); resetOlder(null, null);
+  finals = []; live = null; liveThink = null; pinned = true;
   working(null); renderPending();
   if (sessionOf(tk)?.draft) showEmpty();
   connect(tk);

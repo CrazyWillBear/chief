@@ -7,8 +7,8 @@
 
 const POST_STEP = 50;  /* posts per read; "Show older posts" adds this many */
 const spForm = {post: el("sp-post-form"), talk: el("sp-talk-form"),
-  instructions: el("sp-instructions-form"), repo: el("sp-repo-form"),
-  limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
+  groups: el("sp-groups-form"), instructions: el("sp-instructions-form"),
+  repo: el("sp-repo-form"), limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
@@ -20,7 +20,7 @@ let instructionSaves = 0;  /* a read from before a save must not bring the old t
 /* shows one squad in place of the chat, blank and locked until that squad is read */
 function openPage(name){
   if (state.page === name) return;
-  closeDrawer();
+  closeDrawer(); closeSettings();
   state.page = name; state.pageKey = state.squads.find((g) => g.name === name)?.key;
   pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
   clearPage(); taskDialog.close(); showTab(pageTab);
@@ -33,12 +33,13 @@ function openPage(name){
    on, or be saved to, the next one */
 function clearPage(){
   for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-direct", "sp-cards",
-    "sp-paused"])
+    "sp-paused", "sp-groups"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
-    el("sp-instructions-outside"), el("sp-outside-spend"), el("sp-mail-waiting"), spForm.proxy])
+    el("sp-instructions-outside"), el("sp-groups-problem"), el("sp-outside-spend"),
+    el("sp-mail-waiting"), spForm.proxy])
     box.hidden = true;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
@@ -62,6 +63,17 @@ function setSettings(repo, landing, limit, talk, instructions){
   el("sp-repo").defaultValue = repo;
   el("sp-landing").defaultValue = landing;
   el("sp-limit").defaultValue = limit;
+}
+
+/* one box per usable permission group, ticked as the squad gives it. A group the squad
+   gives that no longer exists is marked, and it refuses a new member until unticked */
+function paintGroups(groups){
+  checks(el("sp-groups"), "group",
+    groups.map((g) => [g.name, g.missing ? `${g.name} (no longer exists)` : g.name]),
+    groups.filter((g) => g.chosen).map((g) => g.name));
+  const boxes = [...el("sp-groups").querySelectorAll("input")];
+  for (const box of boxes) box.defaultChecked = box.checked;
+  el("sp-groups-problem").hidden = !groups.some((g) => g.chosen && g.missing);
 }
 
 /* back to the chat in view: the page and its dialog go (switchTo redraws the chrome) */
@@ -165,6 +177,8 @@ function paintPage(view){
   el("sp-instructions-outside").hidden = !view.outside;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
+  if (sectionChanged("groups", view.permission_groups))
+    paintGroups(view.permission_groups);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
 }
 
@@ -346,6 +360,15 @@ spForm.talk.onchange = async () => {
   const saved = await savePage(spForm.talk, "/squads/members-talk",
     {squad: state.page, talk});
   if (!saved && open === pageOpens) box.checked = !talk;
+};
+/* the ticked groups are saved as a whole; each box then keeps what was saved, since the
+   save's reset would otherwise untick it */
+spForm.groups.onsubmit = (e) => {
+  e.preventDefault();
+  const boxes = [...el("sp-groups").querySelectorAll("input")];
+  const groups = boxes.filter((box) => box.checked).map((box) => box.value);
+  savePage(spForm.groups, "/squads/permission-groups", {squad: state.page, groups},
+    () => { for (const box of boxes) box.defaultChecked = groups.includes(box.value); });
 };
 spForm.instructions.onsubmit = (e) => {
   e.preventDefault();

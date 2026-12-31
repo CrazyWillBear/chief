@@ -197,12 +197,21 @@ for name in "$@"; do
   esac
 done
 
+show_death() {  # the end of a pytest log that has no summary, as it says nothing else
+  case $1 in ruff|format|mypy) return ;; esac
+  ! grep -qE '^([0-9]+ [a-z]+|no tests ran).* in [0-9.]+s' "$out/$1.log" || return
+  echo "$1 died without a test summary; the end of its log:"
+  tail -n 20 "$out/$1.log"
+  echo  # what died mid-line left no newline
+}
+
 wait
 failed=
 for name in "${names[@]}"; do
   if [ ! -e "$out/$name.ok" ]; then
     failed="$failed $name"
     echo "failed: $name, see $out/$name.log"
+    show_death "$name"
   fi
 done
 grep -hE '^(FAILED|ERROR) [^ ]' "$out"/*.log

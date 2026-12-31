@@ -22,6 +22,7 @@ from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.store import MessageStore
+from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
 from chief.screen_outage import ScreenOutage
@@ -93,6 +94,8 @@ class App:
     inflight: InflightLog | None = None
     #: Only while chief's desktop is closed.
     give_way: GiveWay | None = None
+    #: A shutdown cancels its wait or pending restart for good.
+    restart: RestartController | None = None
     #: Run once the adapters are up, so a check can message the owner.
     boot_checks: tuple[Callable[[], Awaitable[None]], ...] = ()
 
@@ -128,10 +131,19 @@ class App:
                 # A dead sidecar must not keep the whole daemon down.
                 logger.exception("mcp server %s failed to connect", server.name)
 
+    def begin_stop(self) -> None:
+        """Start a shutdown: no restart may exec from here on.
+
+        Call it before anything is cancelled: a card closed by a cancel keeps its
+        row, and a restart waiting on subagents is dropped, not run.
+        """
+        self.cards.approvals.begin_stop()
+        if self.restart is not None:
+            self.restart.close()
+
     async def stop(self) -> None:
         """Stop every service and adapter, then dispose the database engine."""
-        # Before anything is cancelled: a card closed by a cancel keeps its row.
-        self.cards.approvals.begin_stop()
+        self.begin_stop()
         # Before the adapters and the store close: a running turn needs them.
         await self.dispatcher.aclose()
         # First: a /session --message turn still needs the MCP servers, the

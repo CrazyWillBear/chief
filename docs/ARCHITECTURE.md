@@ -134,7 +134,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   compaction** is `src/chief/agent/idle_compact.py` — a loop started beside
   cron that compacts a thread once after it sits idle; the timer is three
   columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
-  sets it.
+  sets it. A shortening keeps the folded rows as `only_for = 'page'` in the store
+  instead of deleting them; the page loads them a step at a time through
+  `web/static/older.js`, above a line that opens to the note. A kept message that was
+  trimmed is stored twice: in full for the page, then the copy the model reads
+  (`only_for = 'model'`).
 - **Agent-loop hooks** — `src/chief/hooks/`: `registry.py` (the store),
   `runner.py` (timeout-bounded execution, `<hook>` rendering),
   `context.py` (`HookContext` and the per-turn `TurnContext`), `loader.py` (the
@@ -197,6 +201,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
   (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
   checks the names it uses against the live specs.
+- **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
+  `permission_groups_pure.js`) is the page and its Permission groups tab, over
+  `src/chief/web/permission_group_routes.py`; the rules are in
+  `src/chief/web/permission_groups.py`. What a chat is offered is decided in
+  `src/chief/agent/tool_sets.py`, never there.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never
@@ -224,7 +233,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the
-  restart), `update_guard.py` (revert a release that fails to boot).
+  wait for subagents and the restart), `update_guard.py` (revert a release that fails to boot).
   `scripts/release.py` cuts the releases. Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
@@ -240,7 +249,18 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   live `config.yaml` (`src/chief/startcheck.py` builds the same provider, quiet
   hours and shell folders a start would), records the call in the audit log, and
   asks for the exec. No commit, no checks.
-- `controller.py` holds the request and fires the deferred exec.
+- `controller.py` holds the request and fires the deferred exec. With subagents
+  running, a request waits for them, up to `subagents.restart_wait_s`, while turns
+  are still admitted; `SubagentPool.spawn` refuses new subagents meanwhile
+  (`holds_spawns`). `now` ends the wait. `App.begin_stop` cancels it, so a shutdown
+  never execs; the boot revert (`update_guard`) never waits. Every exec waits for an
+  update still moving the code, so a restart due meanwhile holds new turns until it ends.
+  A desktop handover first checks the config (`startable`), as a restart that waited does.
+  A handover's wait ends when its desktop closes (`withdraw`), unless a restart or an
+  update joined it. The `update` tool looks for a newer release first; with one, it waits
+  the same way (`wait_to_update`) before anything on disk moves, then installs and
+  restarts without a second wait, so the old code hardly runs on the new files. The
+  outcome is saved as mail to the chat that asked, read after the restart.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports
@@ -251,12 +271,15 @@ boot, so a package with hooks, an MCP server, gate entries or other config, or o
 named in `typesafe.screen_tools`, waits for a `restart` at install and removal. A
 package that brings only skills needs none: `SkillsPoller` picks its skills up.
 Agents, classifiers and the owner's prompt files are read from disk as they are
-used. A needless restart cuts off subagents and open approval cards.
+used. A needless restart cuts off open approval cards, and running subagents too once
+it has waited `subagents.restart_wait_s` for them.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`
 where the reply is still unsent. New turns are held while in-flight ones drain,
-bounded by a timeout, then `os.execv`.
+bounded by a timeout, then the MCP servers and shells are ended (with what runs in
+them), then `os.execv`. The exec keeps the process and so any child still running;
+the new chief collects each of those as it ends (`collect_leftovers`).
 
 Nothing is rolled back. A boot that fails stays failed under the service manager
 until someone fixes it; `data/config-history/` holds healthy-boot copies of

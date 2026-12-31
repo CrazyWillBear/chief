@@ -11,10 +11,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from chief.adapters.base import Message
+from chief.agent.mcp_globs import McpGlobs
+from chief.agent.tool_sets import ToolSets
 from chief.audit import AuditLog
 from chief.config import ToolProfile
 from chief.home import code_dir
 from chief.hooks.posttool import PostTool
+from chief.persistence.session_files import SessionFiles
 from chief.provider.base import Completion, ToolCall, ToolSpec
 from chief.skills import Skill, SkillLibrary, register_skill_tools
 from chief.subagents import (
@@ -24,6 +27,7 @@ from chief.subagents import (
     register_spawn_tool,
 )
 from chief.subagents.drive import RunDeps
+from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.subagents.tool_filter import ToolFilter, resolve_tool_filter
 from chief.tools import Tool, ToolContext, ToolRegistry
@@ -41,6 +45,7 @@ Say hello enthusiastically.
 AGENT_MD = """---
 name: researcher
 description: Reads things and summarizes.
+permission_groups: [full]
 tools: [echo]
 ---
 You are a focused researcher. Answer tersely.
@@ -350,6 +355,13 @@ def spawn_registry(
     """A registry with spawn_agent over a real pool whose runs get the echo
     tools (ungated here; the gated path is covered in test_subagents_async)."""
     registry = echo_registry()
+    files = SessionFiles(tmp_path / "chats")
+    groups = PassableGroups(
+        ToolSets(files, tool_profiles or {}),
+        registry.specs,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+    )
     deps = RunDeps(
         provider, lambda: DEFAULT_MODEL, asyncio.Semaphore(2), post_tool=post_tool
     )
@@ -367,7 +379,7 @@ def spawn_registry(
         pool,
         model_aliases=model_aliases,
         default_model=lambda: DEFAULT_MODEL,
-        tool_profiles=tool_profiles or {},
+        groups=groups,
     )
     return registry
 
@@ -392,7 +404,7 @@ async def _ok() -> str:
 
 
 def only(*names: str) -> ToolFilter:
-    return resolve_tool_filter(None, names, (), {})
+    return resolve_tool_filter([], names, (), {})
 
 
 async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> None:
@@ -401,8 +413,8 @@ async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> Non
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
-    wide = resolve_tool_filter(None, ("echo", "hidden", "restart"), (), {})
-    narrow = resolve_tool_filter(None, (), ("hidden",), {})
+    wide = resolve_tool_filter([], ("echo", "hidden", "restart"), (), {})
+    narrow = resolve_tool_filter([], (), ("hidden",), {})
     filtered = FilteredTools(registry, (wide, narrow), subagent=True)
     # send_msg is always admitted, restart never, whatever the layers say.
     assert [s.name for s in filtered.specs()] == ["echo", "send_msg"]
@@ -544,6 +556,7 @@ name: pinned
 description: Runs on a pinned model and effort.
 model: a/b
 effort: low
+permission_groups: [full]
 ---
 You are pinned. Answer tersely.
 """
@@ -593,3 +606,85 @@ async def test_an_unknown_spawn_model_is_refused_before_any_run(
         ToolCall(id="2", name="spawn_agent", arguments={"action": "list"}), CONTEXT
     )
     assert listing == "no subagents running"
+
+
+@pytest.mark.parametrize(
+    ("line", "changed"),
+    [
+        ("tool_profile: mine", 'tool_profile: "yes"'),
+        ("tool_profile: 'mine'  # why", 'tool_profile: "yes"  # why'),
+        ('tool_profile:   "mine" # a: mine', 'tool_profile: "yes" # a: mine'),
+        ("tool_profile: mine\r", 'tool_profile: "yes"\r'),
+        ("tool_profile: >-\n  mine", 'tool_profile: "yes"'),
+        ("permission_groups: [mine]  # why", 'permission_groups: ["yes"]  # why'),
+        ("permission_groups:\n  - mine  # why", 'permission_groups: ["yes"]  # why'),
+    ],
+)
+def test_an_agent_files_group_is_changed_and_nothing_else(
+    tmp_path: Path, line: str, changed: str
+) -> None:
+    path = tmp_path / "a.md"
+    text = (
+        f"---\nname: helper\n{line}\ntools: [x]  # mine\n---\nUse tool_profile: mine\n"
+    )
+    path.write_bytes(text.encode())
+    path.chmod(0o640)
+    (tmp_path / "b.md").write_text("---\nname: b\n---\nhi\n")
+    agents = AgentRegistry(tmp_path)
+    assert list(agents.using("mine")) == [path]
+
+    agents.set_groups(path, ["yes"])
+
+    assert agents.using("mine") == {}
+    assert agents.using("yes")[path].permission_groups == ("yes",)
+    assert path.read_bytes().decode() == text.replace(line, changed, 1)
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "permission_groups: [mine, readonly, notes]  # why",
+        "permission_groups:\n- mine\n- readonly\n- notes  # why",
+        "permission_groups:\n  - mine\n  # between\n  - readonly\n  - notes  # why",
+    ],
+)
+def test_an_agent_file_may_name_several_groups(tmp_path: Path, written: str) -> None:
+    path = tmp_path / "a.md"
+    path.write_text(f"---\n{written}\nname: helper\n---\nhi\n")
+    agents = AgentRegistry(tmp_path)
+    assert list(agents.using("readonly")) == list(agents.using("notes")) == [path]
+
+    agents.set_groups(path, ["readonly", "a, b"])
+
+    assert path.read_text() == (
+        '---\npermission_groups: ["readonly", "a, b"]  # why\nname: helper\n---\nhi\n'
+    )
+
+
+def test_a_file_with_another_mistake_still_counts_as_using_its_groups(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.md"
+    path.write_text("---\npermission_groups: [mine]\ntools: 3\n---\nhi\n")
+    [definition] = AgentRegistry(tmp_path).using("mine").values()
+    assert definition.invalid
+
+
+def test_an_agent_file_whose_group_cannot_be_changed_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    shared = tmp_path / "shared.md"
+    shared.write_text("---\ntool_profile: &g mine\ndescription: *g\n---\nhi\n")
+    link = tmp_path / "link.md"
+    target = tmp_path / "target.txt"
+    target.write_text("---\nname: b\ntool_profile: mine\n---\nhi\n")
+    link.symlink_to(target)
+    agents = AgentRegistry(tmp_path)
+
+    for path in (shared, link):
+        before = path.read_text()
+        with pytest.raises(OSError, match=path.name):
+            agents.set_groups(path, ["yours"])
+        assert path.read_text() == before
+    assert link.is_symlink()

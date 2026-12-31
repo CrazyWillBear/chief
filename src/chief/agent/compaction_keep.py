@@ -17,10 +17,9 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from chief.provider.base import parse_arguments
+from chief.provider.base import is_note, parse_arguments
 
 CHARS_PER_TOKEN = 4  # the coarse estimate every compaction budget uses
-NOTE_PREFIX = "[compacted history summary]\n"
 TRIM_MARK = "\n[trimmed for compaction]\n"
 
 
@@ -36,13 +35,6 @@ class Split:
     def kept(self) -> list[dict[str, Any]]:
         """The messages that stay verbatim: the pin, then the tail."""
         return [*([self.pinned] if self.pinned else []), *self.tail]
-
-
-def is_note(message: dict[str, Any]) -> bool:
-    """Report whether ``message`` is a compaction summary note."""
-    return message.get("role") == "system" and str(
-        message.get("content", "")
-    ).startswith(NOTE_PREFIX)
 
 
 def split_tail(

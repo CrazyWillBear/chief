@@ -6,12 +6,11 @@ from typing import Any
 import pytest
 
 from chief.agent.compaction import Compactor, estimate_tokens
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
 from chief.hooks import HookRegistry, TurnContext
 from chief.persistence.store import MessageStore
-from chief.provider.base import STAMP_KEY, Completion, Usage
+from chief.provider.base import NOTE_PREFIX, STAMP_KEY, Completion, Usage
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 
@@ -83,15 +82,15 @@ def test_a_stamp_counts_toward_the_compaction_threshold() -> None:
 async def test_the_summary_sees_stamps_and_the_kept_tail_keeps_them() -> None:
     provider = FakeProvider([text_turn("summary")])
     messages = [{**m, STAMP_KEY: STAMP} if m["role"] == "user" else m for m in chat(6)]
-    compacted = await compactor_for(provider, messages, keep_recent=2).compact(
+    shortened = await compactor_for(provider, messages, keep_recent=2).compact(
         messages, system="s", force=True
     )
-    assert compacted is not None
+    assert shortened is not None
     # When things happened is exactly what a summary of the past must keep ...
     assert STAMP in provider.calls[0][1]["content"]
     # ... and what stays verbatim keeps its stamp key, so its prefix never moves.
-    assert compacted[1:] == messages[-2:]
-    assert compacted[1][STAMP_KEY] == STAMP
+    assert shortened.messages[1:] == messages[-2:]
+    assert shortened.messages[1][STAMP_KEY] == STAMP
 
 
 async def test_under_threshold_is_untouched() -> None:
@@ -128,9 +127,9 @@ async def test_force_compacts_below_threshold() -> None:
     compactor = Compactor(
         provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
     )
-    compacted = await compactor.compact(messages, system="s", force=True)
-    assert compacted is not None
-    assert compacted[0]["content"] == NOTE_PREFIX + "forced summary"
+    shortened = await compactor.compact(messages, system="s", force=True)
+    assert shortened is not None
+    assert shortened.messages[0]["content"] == NOTE_PREFIX + "forced summary"
 
 
 async def test_empty_summary_aborts_instead_of_destroying_history() -> None:
@@ -149,8 +148,9 @@ async def test_compacts_old_history_into_a_leading_note() -> None:
     provider = FakeProvider([text_turn("the dense summary")])
     messages = chat(20)
     compactor = compactor_for(provider, messages, keep_recent=4)
-    compacted = await compactor.compact(messages, system="s")
-    assert compacted is not None
+    shortened = await compactor.compact(messages, system="s")
+    assert shortened is not None
+    compacted = shortened.messages
     assert compacted[0]["role"] == "system"
     assert compacted[0]["content"] == NOTE_PREFIX + "the dense summary"
     tail = compacted[1:]
@@ -172,8 +172,9 @@ async def test_split_never_severs_a_tool_exchange() -> None:
     )
     provider = FakeProvider([text_turn("s")])
     compactor = compactor_for(provider, messages, keep_recent=3)
-    compacted = await compactor.compact(messages, system="s")
-    assert compacted is not None
+    shortened = await compactor.compact(messages, system="s")
+    assert shortened is not None
+    compacted = shortened.messages
     # keep_recent=3 would cut inside the tool exchange; the whole exchange
     # gets summarized instead, and nothing dangles.
     assert all(m.get("role") != "tool" for m in compacted[:1])

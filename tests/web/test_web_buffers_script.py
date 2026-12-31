@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from chief.persistence.session_files import session_dir, tidy_key
+from chief.persistence.session_dirs import session_dir, tidy_key
 from chief.squads.text import _KEPT_NAMES, clean_name
 from chief.web.assets import CHAT_PAGE, read
 from tests.node_js import needs_node, run_js

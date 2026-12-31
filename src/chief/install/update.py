@@ -65,6 +65,7 @@ def update(
     sync: Callable[[Path], str | None] = sync_deps,
     on_switched: Callable[[str], None] | None = None,
     retry_reverted: bool = False,
+    only_look: Callable[[str], None] | None = None,
 ) -> int:
     """Switch the checkout to the source's newest release and sync its deps.
 
@@ -75,6 +76,7 @@ def update(
         sync: Installs the dependencies; returns an error message or ``None``.
         on_switched: Called with the tag once the checkout has moved to it.
         retry_reverted: Whether to try a release again that this box reverted.
+        only_look: Called with the tag of a newer release instead of moving to it.
 
     Returns:
         ``0`` updated or nothing to do, ``1`` refused or failed.
@@ -100,6 +102,9 @@ def update(
                     "The owner can try it again with `chief update` in a terminal."
                 )
                 return 1
+            if only_look is not None:
+                only_look(release.tag)
+                return 0
             if not _switch(repo_dir, release, say, sync):
                 return 1
     except checkout.GitError as exc:

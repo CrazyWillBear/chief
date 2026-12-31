@@ -248,6 +248,7 @@ def build_squads(
         resync,
         wake,
         worktrees,
+        tool_sets=core.tool_sets,
         on_made=on_made,
     )
     core.manager.set_squads(service)

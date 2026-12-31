@@ -267,10 +267,13 @@ update:
 # Async subagents (`spawn_agent`). `max_concurrent` caps subagent turns running
 # at once, separate from max_concurrent_sessions so a fan-out can't starve your
 # chat threads; an idle subagent (waiting on its parent) holds no slot. One idle
-# longer than `idle_timeout_s` is killed and its parent told.
+# longer than `idle_timeout_s` is killed and its parent told. A restart or
+# core update waits up to `restart_wait_s` seconds for running subagents, holding new
+# ones back meanwhile; 0 waits for none.
 subagents:
   max_concurrent: 6
   idle_timeout_s: 1800
+  restart_wait_s: 600
 
 # Squads (`squad` tool). `max_members` is the most members a squad may have
 # before each extra one asks you; `max_concurrent` caps member turns running at
@@ -282,16 +285,20 @@ subagents:
 #   max_subagents: 6
 #   outside_wakes_per_hour: 6
 
-# Named subagent tool profiles, picked by `tool_profile` in an agent file or a
-# spawn_agent call. Globs match tool names; an empty `allow` means every tool,
-# then `deny` subtracts. `readonly` is built in (every tool flagged read-only;
-# MCP tools are not) and can't be redefined. A pattern in both lists, or a deny
-# of send_msg (a subagent's line to its parent), fails boot.
+# Permission groups: lists of tools a chat may be given, or a subagent through
+# `permission_groups` in its file or a spawn_agent call. The web page's Settings makes
+# and changes them here. Globs match tool names; for a subagent an empty `allow` means
+# every tool, then `deny` subtracts (no tool if it holds only `permissions`). `color` is only for that page. `readonly` is built
+# in (every tool flagged read-only; MCP tools are not) and can't be redefined. A pattern
+# in both lists, or a deny of send_msg (a subagent's line to its parent), fails boot.
 # tool_profiles:
 #   researcher:
 #     allow: [read_file, load_skill, "mcp_docs_*"]
+#     color: teal
 #   no-shell:
 #     deny: [shell]
+# The order that page shows them in, top to bottom; it changes nothing they allow.
+# tool_list_order: [full, researcher]
 
 # Session-to-session messaging (`send_msg`). Past `loop_warn_count` messages
 # between the same two sessions within `loop_window_s` seconds, both get a

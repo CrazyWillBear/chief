@@ -35,16 +35,14 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from chief.agent.compaction_keep import (
-    NOTE_PREFIX,
     Split,
-    is_note,
     split_tail,
     trim_messages,
 )
 from chief.agent.compaction_note import instruction, write_note
 from chief.agent.loop import OnUsage
 from chief.home import code_dir
-from chief.provider.base import Provider, ToolSpec, for_model
+from chief.provider.base import NOTE_PREFIX, Provider, ToolSpec, for_model, is_note
 from chief.provider.images import IMAGE_TOKENS, image_count
 
 Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budget?
@@ -87,6 +85,15 @@ def limit_tokens(limit: int | float, window: int) -> int:
         The tokens the setting asks for, before the cap and the floor.
     """
     return round(limit * window) if isinstance(limit, float) else limit
+
+
+@dataclass(frozen=True)
+class Shortened:
+    """A compacted transcript, and how many of its last messages are the kept tail."""
+
+    messages: list[dict[str, Any]]
+    # The last ``tail`` messages are the stored transcript's own tail rows.
+    tail: int
 
 
 @dataclass(frozen=True)
@@ -236,7 +243,7 @@ class Compactor:
         tools: Sequence[ToolSpec] = (),
         on_usage: OnUsage | None = None,
         own_limit: int | float | None = None,
-    ) -> list[dict[str, Any]] | None:
+    ) -> Shortened | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
         Args:
@@ -262,7 +269,8 @@ class Compactor:
                 ``force`` is set.
 
         Returns:
-            The compacted transcript, or None when nothing needs compacting.
+            The compacted transcript and its kept tail's length, or None when
+            nothing needs compacting.
 
         Raises:
             CompactionError: If no note could be written; ``messages`` is
@@ -294,7 +302,10 @@ class Compactor:
         logger.info(
             "compacted %d messages into a note, kept %d", len(split.old), len(kept)
         )
-        return [{"role": "system", "content": NOTE_PREFIX + note}, *kept]
+        return Shortened(
+            messages=[{"role": "system", "content": NOTE_PREFIX + note}, *kept],
+            tail=len(split.tail),
+        )
 
     async def usage(
         self,

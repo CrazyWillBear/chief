@@ -8,12 +8,12 @@ import pytest
 
 from chief.agent.compaction import Compactor
 from chief.agent.compaction_keep import (
-    NOTE_PREFIX,
     TRIM_MARK,
     split_tail,
     trim_messages,
     trim_text,
 )
+from chief.provider.base import NOTE_PREFIX
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn
 
@@ -184,8 +184,9 @@ def compactor(provider: FakeProvider) -> Compactor:
 async def test_a_compaction_keeps_the_last_ten_chat_messages_by_default() -> None:
     provider = FakeProvider([text_turn("note")])
     messages = chat(20)
-    compacted = await compactor(provider).compact(messages, system="s", force=True)
-    assert compacted == [
+    shortened = await compactor(provider).compact(messages, system="s", force=True)
+    assert shortened is not None
+    assert shortened.messages == [
         {"role": "system", "content": NOTE_PREFIX + "note"},
         *messages[-10:],
     ]
@@ -203,9 +204,9 @@ async def test_a_tool_run_keeps_the_request_and_trims_what_it_keeps() -> None:
     final = {"role": "assistant", "content": "migrated"}
     messages = [*chat(2), request, *steps, final]
     provider = FakeProvider([text_turn("note")])
-    compacted = await compactor(provider).compact(messages, system="s", force=True)
-    assert compacted is not None
-    note, pinned, *tail = compacted
+    shortened = await compactor(provider).compact(messages, system="s", force=True)
+    assert shortened is not None
+    note, pinned, *tail = shortened.messages
     assert note["content"] == NOTE_PREFIX + "note"
     assert pinned == request
     assert len(tail) == 19 and tail[-1] == final
@@ -216,11 +217,23 @@ async def test_a_tool_run_keeps_the_request_and_trims_what_it_keeps() -> None:
     assert messages[-2]["content"] == "R" * 40_000
 
 
+async def test_a_shortening_says_how_many_of_its_messages_are_the_kept_tail() -> None:
+    request = {"role": "user", "content": "migrate the thing"}
+    steps = [m for i in range(30) for m in step(i)]
+    messages = [*chat(2), request, *steps, {"role": "assistant", "content": "done"}]
+    provider = FakeProvider([text_turn("note")])
+    shortened = await compactor(provider).compact(messages, system="s", force=True)
+    assert shortened is not None
+    assert shortened.tail == 19
+    assert len(shortened.messages) == 2 + shortened.tail
+
+
 async def test_compacting_twice_is_nothing_to_compact() -> None:
     provider = FakeProvider([text_turn("note")])
     first = await compactor(provider).compact(chat(20), system="s", force=True)
     assert first is not None
-    assert await compactor(provider).compact(first, system="s", force=True) is None
+    again = await compactor(provider).compact(first.messages, system="s", force=True)
+    assert again is None
     assert len(provider.calls) == 1
 
 
@@ -231,16 +244,18 @@ async def test_a_long_tool_run_twice_is_nothing_to_compact() -> None:
     ]
     provider = FakeProvider([text_turn("note")])
     first = await compactor(provider).compact(messages, system="s", force=True)
-    assert first is not None and first[1] == messages[0]
-    assert await compactor(provider).compact(first, system="s", force=True) is None
+    assert first is not None and first.messages[1] == messages[0]
+    again = await compactor(provider).compact(first.messages, system="s", force=True)
+    assert again is None
 
 
 async def test_an_old_note_is_folded_into_the_new_one() -> None:
     provider = FakeProvider([text_turn("newer note")])
     old_note = {"role": "system", "content": NOTE_PREFIX + "older note"}
     messages = [old_note, *chat(20)]
-    compacted = await compactor(provider).compact(messages, system="s", force=True)
-    assert compacted == [
+    shortened = await compactor(provider).compact(messages, system="s", force=True)
+    assert shortened is not None
+    assert shortened.messages == [
         {"role": "system", "content": NOTE_PREFIX + "newer note"},
         *messages[-10:],
     ]
