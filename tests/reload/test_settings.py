@@ -341,6 +341,28 @@ def test_a_removed_default_backend_says_where_chats_go_and_which_key() -> None:
     assert any(line.endswith(", with no key") for line in said)
 
 
+@pytest.mark.parametrize(
+    "key,source,said",
+    [
+        ("sk-two", "secrets/two", "changed, now from secrets/two"),
+        ("sk-two", "env var TWO_KEY", "changed, now from env var TWO_KEY"),
+        ("", "", "changed, now with no key"),
+        ("sk-two", "env var ONE_KEY", "changed"),
+    ],
+)
+def test_a_backend_that_switches_its_key_source_names_the_new_one(
+    key: str, source: str, said: str
+) -> None:
+    def backend(key: str, source: str) -> Config:
+        spec = BackendSpec("https://one", key, key_source=source)
+        return Config(provider_backends={"b": spec})
+
+    was = backend("sk-one", "env var ONE_KEY")
+    [line] = setting_lines(was, backend(key, source))
+    assert line.startswith(f'provider_backends."b".api_key: {said}: check this one')
+    assert "sk-" not in line
+
+
 def test_a_new_or_moved_backend_names_where_its_key_comes_from() -> None:
     def backend(url: str, key: str, source: str) -> Config:
         spec = BackendSpec(url, key, key_source=source)

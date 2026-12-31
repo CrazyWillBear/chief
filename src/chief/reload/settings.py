@@ -321,7 +321,11 @@ def _backend_lines(old: Config, new: Config) -> list[str]:
         now = new.provider_backends.get(name)
         entry = f"{yaml_key('provider_backends')}.{json.dumps(name)}"
         if was and now and was.api_key != now.api_key:
-            lines.append(f"{entry}.api_key: changed: {_CHECK}")
+            said = "changed"
+            if was.key_source != now.key_source:
+                source = now.key_source
+                said += f", now from {source}" if source else ", now with no key"
+            lines.append(f"{entry}.api_key: {said}: {_CHECK}")
         # Compared as written: two addresses may read the same once masked.
         if (was and (was.kind, was.base_url)) == (now and (now.kind, now.base_url)):
             continue
