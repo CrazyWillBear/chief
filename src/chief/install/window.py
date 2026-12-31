@@ -11,7 +11,7 @@ import plistlib
 import re
 from pathlib import Path
 
-from chief.install.account_steps import Step
+from chief.install.account import Step
 from chief.install.units import Runner, default_runner
 
 RELAY = "com.chief.relay"

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
+from chief.boot.monitors import PHOTOS_DIR
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.contacts import CONTACTS_NAME
@@ -28,7 +29,6 @@ from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
-from chief.monitors.build import PHOTOS_DIR
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name

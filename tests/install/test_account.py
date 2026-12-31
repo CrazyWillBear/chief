@@ -11,10 +11,9 @@ import pytest
 
 from chief.entrypoint import refuse_wrong_account
 from chief.install import account_setup, identity
-from chief.install.account import account_plan
+from chief.install.account import Step, account_plan
 from chief.install.account_ask import ask, unusable_reason
 from chief.install.account_setup import Setup, setup_account
-from chief.install.account_steps import Step
 from chief.install.identity import admin_reason, boot_refusal
 from chief.install.old_install import old_command_steps
 from chief.install.record import (
@@ -23,7 +22,7 @@ from chief.install.record import (
     record_path,
     recorded_account,
 )
-from chief.install.wizard_io import WizardIO
+from chief.install.wizard import WizardIO
 from tests.install.fakes import (
     FAKE_CHIEF_UID,
     FakeRunner,

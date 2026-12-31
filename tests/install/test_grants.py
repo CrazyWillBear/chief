@@ -14,7 +14,7 @@ from chief.install.account import grant_steps
 from chief.install.account_ask import Answers, ask
 from chief.install.account_setup import setup_account
 from chief.install.grant_check import grant_reason
-from chief.install.wizard_io import WizardIO
+from chief.install.wizard import WizardIO
 
 
 def _grant_io(*answers: str, said: list[str] | None = None) -> WizardIO:
