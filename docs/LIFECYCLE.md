@@ -255,9 +255,10 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
 1. Checks `budget.status()`. `EXHAUSTED` with no `downgrade_model` →
    `refuse_over_budget` commits the user message and a refusal to the transcript
    and **never reaches the provider**. Otherwise the downgrade model is swapped in.
-2. `_maybe_compact()` → `Compactor.compact`, replacing both in-memory history and
-   the stored copy. The thread's own model writes the note from the whole
-   transcript (`agent/compaction_note.py`); a `CompactionError` is logged and
+2. `_maybe_compact()` → `Compactor.compact`, then `MessageStore.shorten` in one
+   commit (the folded rows stay for the page only), then in-memory history. The
+   thread's own model writes the note from the whole transcript
+   (`agent/compaction_note.py`); a `CompactionError` is logged and
    the turn goes ahead on the full history — a compaction that fails changes
    nothing.
 3. `_assemble_system(turn)`, then commits the user message to the
