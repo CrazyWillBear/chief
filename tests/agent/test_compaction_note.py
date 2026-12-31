@@ -47,9 +47,10 @@ async def compact(
 ) -> list[dict[str, Any]] | None:
     cap = kwargs.pop("cap", 7500)
     messages = kwargs.pop("messages", chat(20))
-    return await compactor(provider, tmp_path, cap).compact(
+    shortened = await compactor(provider, tmp_path, cap).compact(
         messages, system=SYSTEM, force=True, **kwargs
     )
+    return None if shortened is None else shortened.messages
 
 
 async def test_the_request_is_the_whole_transcript_under_the_system_prompt(

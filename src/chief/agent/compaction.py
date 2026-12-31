@@ -90,6 +90,15 @@ def limit_tokens(limit: int | float, window: int) -> int:
 
 
 @dataclass(frozen=True)
+class Shortened:
+    """A compacted transcript, and how many of its last messages are the kept tail."""
+
+    messages: list[dict[str, Any]]
+    # The last ``tail`` messages are the stored transcript's own tail rows.
+    tail: int
+
+
+@dataclass(frozen=True)
 class Limit:
     """A chat's compaction limit and where it came from.
 
@@ -236,7 +245,7 @@ class Compactor:
         tools: Sequence[ToolSpec] = (),
         on_usage: OnUsage | None = None,
         own_limit: int | float | None = None,
-    ) -> list[dict[str, Any]] | None:
+    ) -> Shortened | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
         Args:
@@ -262,7 +271,8 @@ class Compactor:
                 ``force`` is set.
 
         Returns:
-            The compacted transcript, or None when nothing needs compacting.
+            The compacted transcript and its kept tail's length, or None when
+            nothing needs compacting.
 
         Raises:
             CompactionError: If no note could be written; ``messages`` is
@@ -294,7 +304,10 @@ class Compactor:
         logger.info(
             "compacted %d messages into a note, kept %d", len(split.old), len(kept)
         )
-        return [{"role": "system", "content": NOTE_PREFIX + note}, *kept]
+        return Shortened(
+            messages=[{"role": "system", "content": NOTE_PREFIX + note}, *kept],
+            tail=len(split.tail),
+        )
 
     async def usage(
         self,

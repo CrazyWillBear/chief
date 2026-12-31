@@ -52,6 +52,21 @@ async def test_a_compaction_reports_what_it_did(store: MessageStore) -> None:
     assert (again.status, again.message) == ("nothing", "nothing to compact")
 
 
+async def test_a_compaction_leaves_the_page_its_folded_rows(
+    store: MessageStore,
+) -> None:
+    history = chat(20)
+    session, _ = await session_over(store, [text_turn("note")], history)
+
+    assert (await session.compact()).status == "compacted"
+
+    assert await store.load("t") == session._messages
+    shown = await store.shown("t")
+    assert shown.first_id is not None
+    folded = await store.shown_before("t", shown.first_id, size=100)
+    assert folded.messages == history[:30]
+
+
 async def test_a_busy_thread_is_refused_not_waited_for(store: MessageStore) -> None:
     session, provider = await session_over(store, [])
     async with session.lock:
