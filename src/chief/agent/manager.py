@@ -176,6 +176,7 @@ class SessionManager:
                 budget=self._budget,
                 downgrade_model=self._downgrade_model,
                 compactor=self._compactor,
+                limit_reader=partial(self._files.autocompact, thread_key),
                 restart_gate=self._restart_gate,
                 origin_channel=origin,
                 owner_only=self._audience(origin or channel, thread_key),
@@ -189,6 +190,7 @@ class SessionManager:
                     self._files.instructions_path(thread_key)
                 ),
                 standing_reader=partial(self._standing, thread_key, origin or channel),
+                squad_instructions_reader=partial(self._squad_instructions, thread_key),
                 # Through self: the squad service is attached later.
                 tasks_reader=lambda: self._squads.open_tasks(thread_key),
                 mail_messages=lambda rows: self._squads.mail_messages(thread_key, rows),
@@ -462,6 +464,30 @@ class SessionManager:
         """
         self._default_model = name
 
+    async def set_autocompact(
+        self, thread_key: str, channel: str, limit: int | float | None
+    ) -> None:
+        """Set or clear a chat's own compaction limit, live and in its Settings.yaml.
+
+        Args:
+            thread_key: Chat to set it on.
+            channel: Channel the chat belongs to.
+            limit: Tokens (an int) or a share of the window (a float), or None to
+                follow the default.
+        """
+        await self.get_or_create(thread_key, channel)
+        self._files.set(thread_key, "autocompact", limit)
+
+    def set_default_autocompact(self, limit: int | float) -> None:
+        """Change the live default limit; chats without their own follow it at once.
+
+        Args:
+            limit: The new default, as tokens or a share of the window; 0 for the
+                built-in default (not persisted here; ``compaction.limit`` is).
+        """
+        if self._compactor is not None:
+            self._compactor.default_limit = limit
+
     async def set_effort(
         self, thread_key: str, channel: str, effort: str | None
     ) -> None:
@@ -614,6 +640,11 @@ class SessionManager:
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))
+
+    async def _squad_instructions(self, thread_key: str) -> str:
+        """Read the squad's Instructions.md a thread's prompt carries, if it has one."""
+        path = await self._squads.instructions_file(thread_key)
+        return "" if path is None else self._files.instructions(thread_key, path)
 
     async def _member_slot(self, thread_key: str) -> asyncio.Semaphore | None:
         """The cap a member's turns run under; None for any other thread."""

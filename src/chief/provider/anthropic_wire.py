@@ -20,11 +20,18 @@ logger = logging.getLogger(__name__)
 # unlisted model (a dated snapshot, a future release) is a per-token key
 # spending real money, so it is priced at the table's top rate, never 0.
 PRICES: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2": (8.0, 40.0),
+    "claude-opus-5-6": (4.0, 20.0),
+    "claude-sonnet-5-6": (2.0, 10.0),
     "claude-fable-5-1": (10.0, 50.0),
     "claude-opus-5-5": (4.0, 20.0),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-4-5": (1.0, 5.0),
+}
+#: What a whole call costs once its prompt is over so many tokens, where that differs.
+LONG_PRICES: dict[str, tuple[int, tuple[float, float]]] = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50)),
 }
 
 
@@ -52,6 +59,8 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
                 model,
                 *price,
             )
+    if (long := LONG_PRICES.get(model)) and input_tokens > long[0]:
+        price = long[1]
     price_in, price_out = price
     return (input_tokens * price_in + output_tokens * price_out) / 1_000_000
 

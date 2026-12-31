@@ -22,6 +22,7 @@ from chief.persistence.session_files import (
     SETTINGS_FILE,
     SETTINGS_MAX_CHARS,
     SessionFiles,
+    read_instructions,
     session_dir,
     sweep_orphans,
 )
@@ -101,6 +102,40 @@ def test_a_bad_effort_is_ignored_with_one_problem(tmp_path: Path) -> None:
     problem = files.take_problem("cli:t")
     assert problem is not None and "'effort' must be a non-empty string" in problem
     assert files.take_problem("cli:t") is None
+
+
+@pytest.mark.parametrize("value", [100_000, 0.4, 1.0])
+def test_autocompact_round_trips_and_clears(tmp_path: Path, value: int | float) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:t", "autocompact", value)
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    assert yaml.safe_load(path.read_bytes()) == {"autocompact": value}
+    # Read back from disk: a share must not come back as a count of tokens.
+    stored = SessionFiles(tmp_path).autocompact("cli:t")
+    assert (stored, type(stored)) == (value, type(value))
+    files.set("cli:t", "autocompact", None)
+    assert files.autocompact("cli:t") is None
+
+
+@pytest.mark.parametrize("text", ["100k", "true", "0", "-1", "0.0", "1.5", ".nan"])
+def test_a_bad_autocompact_is_ignored_with_one_problem(
+    tmp_path: Path, text: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(f"autocompact: {text}\n".encode())
+    files = SessionFiles(tmp_path)
+    assert files.autocompact("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert "'autocompact' must be a number of tokens above 0" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def test_autocompact_is_not_copied_to_a_chat_an_agent_makes(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:src", "autocompact", 100_000)
+    assert files.limits_of("cli:src") == {}
 
 
 def test_clearing_with_no_file_creates_no_directory(tmp_path: Path) -> None:
@@ -257,7 +292,7 @@ def test_sweep_logs_and_skips_an_orphan_it_cannot_remove(
     with caplog.at_level(logging.WARNING, logger="chief.persistence.session_files"):
         assert sweep_orphans(set(), tmp_path) == []
     assert orphan.exists()
-    assert "could not remove orphan session dir" in caplog.text
+    assert "could not remove orphan dir" in caplog.text
 
 
 def test_mcp_lists_are_set_and_cleared_one_at_a_time(tmp_path: Path) -> None:
@@ -608,6 +643,76 @@ def test_a_symlinked_instructions_file_is_not_read(tmp_path: Path) -> None:
     assert problem is not None and "symlink" in problem
     files.instructions("cli:t")
     assert files.take_problem("cli:t") is None
+
+
+def _squad_file(root: Path) -> Path:
+    """A squad's Instructions.md path under ``root``, its folder made."""
+    path = root / "squads" / "1-x" / INSTRUCTIONS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_read_instructions_gives_the_whole_text_uncapped(tmp_path: Path) -> None:
+    path = _squad_file(tmp_path)
+    path.write_text("x" * (MAX + 1) + "\n")
+    assert read_instructions(path) == ("x" * (MAX + 1), None)
+
+
+def test_a_squad_file_is_capped_and_its_notice_queued_once(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = _squad_file(tmp_path)
+    path.write_text("x" * (MAX + 1))
+    assert files.instructions("cli:t", path) == "x" * MAX + "\n" + OVERSIZE_MARKER
+    problem = files.take_problem("cli:t")
+    assert problem is not None and str(path) in problem
+    files.instructions("cli:t", path)
+    assert files.take_problem("cli:t") is None
+
+
+def test_the_session_file_and_a_squad_file_keep_separate_notice_states(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    squad = _squad_file(tmp_path)
+    squad.write_text("x" * (MAX + 1))
+    own = _instructions_path(tmp_path)
+    own.write_text("y" * (MAX + 1))
+    files.instructions("cli:t", squad)
+    files.instructions("cli:t")
+    problem = files.take_problem("cli:t")
+    assert problem is not None and str(squad) in problem and str(own) in problem
+    squad.write_text("short")
+    assert files.instructions("cli:t", squad) == "short"
+    squad.write_text("x" * (MAX + 1))
+    files.instructions("cli:t", squad)
+    assert files.take_problem("cli:t") is not None  # clean in between, so told again
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None  # the session's own is not repeated
+
+
+def test_a_symlinked_squad_file_is_not_read_nor_its_target(tmp_path: Path) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("hunter2")
+    path = _squad_file(tmp_path)
+    path.symlink_to(secret)
+    files = SessionFiles(tmp_path)
+    assert files.instructions("cli:t", path) == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+    assert secret.read_text() == "hunter2"
+
+
+def test_a_symlinked_squad_folder_is_not_read(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / INSTRUCTIONS_FILE).write_text("hunter2")
+    link = tmp_path / "squads" / "1-x"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(elsewhere, target_is_directory=True)
+    files = SessionFiles(tmp_path)
+    assert files.instructions("cli:t", link / INSTRUCTIONS_FILE) == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
 
 
 def test_a_symlinked_settings_file_is_not_read(tmp_path: Path) -> None:

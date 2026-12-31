@@ -8,7 +8,7 @@ don't build against code that's about to change.
 ## Dev setup
 
 ```sh
-git clone https://github.com/Wilcus-Industries/chief
+git clone https://github.com/CrazyWillBear/chief
 cd chief
 uv sync --group dev
 CHIEF_DEV=1 CHIEF_HOME=/tmp/chief-dev uv run python -m chief.entrypoint
@@ -28,14 +28,15 @@ uv run ruff check .
 uv run mypy .
 ```
 
-CI runs the same four plus `shellcheck` on the installer scripts.
+`scripts/check.sh` runs all four at once. CI runs it too, plus `shellcheck` on the
+installer scripts.
 
 ## Conventions
 
 - [STYLEGUIDE.md](./STYLEGUIDE.md) is the rulebook — read it first.
 - Write tests first. One job per file; past 600 lines CI asks for a reason.
 - Packages generally belong in
-  [chief-packages](https://github.com/Wilcus-Industries/chief-packages), not
+  [chief-packages](https://github.com/CrazyWillBear/chief-packages), not
   this repo — see [CLAUDE.md](./CLAUDE.md) for the boundary.
 
 ## Security

@@ -3,6 +3,7 @@ first, then tasks, then tabs. Chromium against a real daemon; only the LLM is
 stubbed. Opt-in: marked ``browser`` like the other squad tests.
 """
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Literal
@@ -12,7 +13,9 @@ from playwright.async_api import Browser, Page, Route, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.persistence.session_files import SESSION_INSTRUCTIONS_MAX_CHARS
 from chief.persistence.tasks import SquadTask
+from chief.squads.instructions import squad_instructions_file
 from tests.boot.test_e2e_squads import (
     _crew,
     _row,
@@ -28,7 +31,11 @@ from tests.fakes import FakeProvider, text_turn, tool_turn
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 # Elements on the page drawn past the right edge of the window. Tabs scroll
 # along their own row by design, so their contents are left out.
@@ -478,3 +485,122 @@ async def test_the_squad_page_at_each_width_and_theme(
         await page.screenshot(
             path=f"{shots}/squad-page-{width}-{theme}.png", full_page=True
         )
+
+    await page.get_by_role("tab", name="Settings").click()
+    await page.locator("#sp-instructions").fill("Ship on Fridays.")
+    async with page.expect_response("**/squads/instructions"):
+        async with page.expect_response(lambda r: "/squads/page" in r.url):
+            await page.locator("#sp-instructions-form button").click()
+    await expect(page.locator("#sp-instructions")).to_have_value("Ship on Fridays.")
+    if shots:
+        await page.screenshot(
+            path=f"{shots}/squad-settings-{width}-{theme}.png", full_page=True
+        )
+
+
+async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    box = page.locator("#sp-instructions")
+    save = page.locator("#sp-instructions-form button")
+
+    async def save_and_repaint() -> None:
+        async with page.expect_response("**/squads/instructions"):
+            async with page.expect_response(lambda r: "/squads/page" in r.url):
+                await save.click()
+
+    await box.fill("Ship on Fridays.")
+    await save_and_repaint()
+    await expect(box).to_have_value("Ship on Fridays.")
+    [crew] = await _squads(app).all()
+    assert squad_instructions_file(crew.key).read_text() == "Ship on Fridays.\n"
+
+    # Saving again with nothing typed must keep the saved text, not a stale default.
+    await save_and_repaint()
+    assert squad_instructions_file(crew.key).read_text() == "Ship on Fridays.\n"
+
+    too_long = "x" * (SESSION_INSTRUCTIONS_MAX_CHARS + 1)
+    await box.fill(too_long)
+    await save.click()
+    await expect(page.locator("#toast")).to_contain_text(
+        str(SESSION_INSTRUCTIONS_MAX_CHARS)
+    )
+    await expect(box).to_have_value(too_long)
+
+
+async def test_a_save_is_refused_when_the_file_changed_while_the_owner_typed(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    [crew] = await _squads(app).all()
+    path = squad_instructions_file(crew.key)
+    path.parent.mkdir(parents=True)
+    # Windows line ends, which a textarea's value would not give back.
+    path.write_bytes(b"First.\r\nSecond.\r\n")
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    box = page.locator("#sp-instructions")
+    await expect(box).to_have_value("First.\nSecond.")
+
+    await box.fill("Mine.")
+    path.write_text("Theirs.\n")
+    await page.evaluate("refreshPage()")  # a live refresh must not hide the change
+    await page.locator("#sp-instructions-form button").click()
+
+    await expect(page.locator("#toast")).to_contain_text("changed since")
+    await expect(box).to_have_value("Mine.")
+    assert path.read_text() == "Theirs.\n"
+
+    # Back to the text it was loaded with, the box holds no draft: it follows the file.
+    await box.fill("First.\nSecond.")
+    await page.evaluate("refreshPage()")
+    await expect(box).to_have_value("Theirs.")
+
+
+async def test_a_late_or_failed_read_does_not_undo_a_save_of_the_instructions(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    box = page.locator("#sp-instructions")
+    save = page.locator("#sp-instructions-form button")
+    await expect(save).to_be_enabled()
+    fetched, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_one_then_fail(route: Route) -> None:
+        if fetched.is_set():
+            await route.abort()
+            return
+        answer = await route.fetch()  # from before the save
+        fetched.set()
+        await release.wait()
+        await route.fulfill(response=answer)
+
+    await page.route("**/squads/page?*", hold_one_then_fail)
+    await page.evaluate("void (window.read = refreshPage())")
+    await fetched.wait()
+    await box.fill("Ship on Fridays.")
+    async with page.expect_response("**/squads/instructions"):
+        await save.click()
+    await expect(box).to_have_value("Ship on Fridays.")
+    release.set()
+    await page.evaluate("window.read")
+    await expect(box).to_have_value("Ship on Fridays.")
+
+    # The saved text is what the next save says it replaces.
+    await box.fill("Ship on Mondays.")
+    async with page.expect_response("**/squads/instructions") as saved:
+        await save.click()
+    assert (await saved.value).status == 200
+    [crew] = await _squads(app).all()
+    assert squad_instructions_file(crew.key).read_text() == "Ship on Mondays.\n"

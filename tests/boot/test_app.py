@@ -729,11 +729,9 @@ async def web_cockpit(
     tmp_path: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
 ) -> AsyncIterator[tuple[App, httpx.AsyncClient, asyncio.Queue[dict[str, Any]]]]:
     """A booted daemon, a logged-in web client and the frames of thread WEB."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free_port = probe.getsockname()[1]
+    # Port 0: the kernel picks a free one, and the client dials the app itself.
     config = carding_config(
-        tmp_path, sock_path, web_password="hunter2", web_port=free_port, **overrides
+        tmp_path, sock_path, web_password="hunter2", web_port=0, **overrides
     )
     app, streams = await boot(config, provider)
     assert app.web_server is not None
@@ -963,15 +961,12 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
     # the web hub. Only the model (FakeProvider) and the device transport (the
     # capturing adapter's send) are faked. (A stranger's thread stays quiet
     # instead: test_owner_audience.)
-    # An ephemeral port, so the test never collides with a live daemon on 8130.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free_port = probe.getsockname()[1]
+    # Port 0, so the test never collides with a live daemon on 8130.
     config = make_config(
         tmp_path,
         sock_path,
         web_password="hunter2",
-        web_port=free_port,
+        web_port=0,
         imessage_owner_handles=("+15551234567",),
     )
     provider = FakeProvider(

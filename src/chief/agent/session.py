@@ -19,7 +19,13 @@ from functools import partial
 from typing import Any
 
 from chief.agent.activity import Activity, read_activity, typed_by_owner
-from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
+from chief.agent.compaction import (
+    Compactor,
+    CompactResult,
+    Limit,
+    announce,
+    estimate_tokens,
+)
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
     AsMessages,
@@ -145,6 +151,7 @@ class Session:
         budget: Budget | None = None,
         downgrade_model: str | None = None,
         compactor: Compactor | None = None,
+        limit_reader: Callable[[], int | float | None] | None = None,
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
         owner_only: bool = False,
@@ -153,6 +160,7 @@ class Session:
         skills_reader: Callable[[], str] | None = None,
         session_instructions_reader: Callable[[], str] | None = None,
         session_instructions_path: str | None = None,
+        squad_instructions_reader: Callable[[], Awaitable[str]] | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
@@ -189,6 +197,8 @@ class Session:
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
+            limit_reader: Returns the chat's own compaction limit, or
+                None to use the default; read fresh each time it is needed.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from.
             owner_only: Whether nobody but the owner reads the thread; without it
@@ -205,6 +215,9 @@ class Session:
             session_instructions_path: Where this session's ``Instructions.md``
                 lives, named to the agent in the base prompt so it knows where
                 to write; no line is added when None.
+            squad_instructions_reader: Returns the squad's Instructions.md text
+                for its ``<squad_instructions>`` section, read fresh each turn;
+                None for a session that is in no squad.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key and user text after every turn,
@@ -268,6 +281,7 @@ class Session:
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
+        self._limit_reader = limit_reader or (lambda: None)
         self._gate: RestartGate = restart_gate or NullGate()
         self._origin_channel = origin_channel
         self._owner_only = owner_only
@@ -278,6 +292,7 @@ class Session:
         self._read_skills = skills_reader or (lambda: "")
         self._read_session_instructions = session_instructions_reader or (lambda: "")
         self._session_instructions_path = session_instructions_path
+        self._read_squad_instructions = squad_instructions_reader
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -875,6 +890,7 @@ class Session:
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
             skills_reader=self._offered_skills,
+            squad_instructions_reader=self._read_squad_instructions,
             turn=turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
@@ -919,6 +935,7 @@ class Session:
                 thread=thread,
                 tools=self._tools.specs(),
                 on_usage=on_usage,
+                own_limit=self._limit_reader(),
             )
         except CompactionError as error:
             # The history is untouched, so the turn runs on all of it. Retrying
@@ -946,6 +963,23 @@ class Session:
         )
         return (len(self._system_prompt) + len(specs)) // 4
 
+    async def usage(self, *, own: bool = True) -> tuple[int, Limit] | None:
+        """Measure the transcript against the chat's compaction limit.
+
+        Args:
+            own: False ignores the chat's own limit and measures against the default.
+
+        Returns:
+            Tokens used now and the limit they are measured against, or None
+            when compaction is not configured.
+        """
+        if self._compactor is None:
+            return None
+        own_limit = self._limit_reader() if own else None
+        return await self._compactor.usage(
+            self._messages, self.model, self._overhead, own_limit=own_limit
+        )
+
     async def context(self) -> str:
         """Describe context usage in one line, for the ``/context`` command.
 
@@ -954,16 +988,15 @@ class Session:
             calibrated to the provider's reported prompt size, against the
             compaction threshold.
         """
-        if self._compactor is None:
+        measured = await self.usage()
+        if measured is None:
             return "compaction is not configured"
-        used, threshold, window = await self._compactor.usage(
-            self._messages, self.model, self._overhead
-        )
-        pct = round(100 * used / threshold) if threshold else 0
+        used, limit = measured
+        pct = round(100 * used / limit.tokens) if limit.tokens else 0
         return (
-            f"~{used // 1000}k / {threshold // 1000}k tokens before compaction "
-            f"({pct}%), window {window // 1000}k, {len(self._messages)} messages, "
-            f"model {self.model}"
+            f"~{used // 1000}k / {limit.tokens // 1000}k tokens before compaction "
+            f"({pct}%), window {limit.window // 1000}k, "
+            f"{len(self._messages)} messages, model {self.model}"
         )
 
     async def compact(self, focus: str | None = None) -> CompactResult:

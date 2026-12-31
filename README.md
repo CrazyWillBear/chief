@@ -46,7 +46,7 @@ until the bundled `build-imessage` package sets it up.
 Everything else (Google, a browser, memory, other channels) is a package. A
 package can be as simple as a setup script, or walk an OAuth flow and configure
 an integration. Ask for one in chat and Chief installs it. More live in
-[chief-packages](https://github.com/Wilcus-Industries/chief-packages).
+[chief-packages](https://github.com/CrazyWillBear/chief-packages).
 
 ## What you can build
 
@@ -70,7 +70,7 @@ switches models and keeps going).
 macOS or Debian-family Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Wilcus-Industries/chief/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/CrazyWillBear/chief/main/bootstrap.sh | bash
 ```
 
 Read the script before you run it. The URL above is the whole thing.

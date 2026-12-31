@@ -56,6 +56,11 @@ INSTRUCTIONS_INTRO = (
     "This is your global Instructions.md (data/memory/Instructions.md, read by "
     "every session); always follow these instructions:"
 )
+SQUAD_INSTRUCTIONS_INTRO = (
+    "This is your squad's Instructions.md, shared by its leader and every member; "
+    "it is neither the global one above nor this session's own. Always follow "
+    "these instructions:"
+)
 SESSION_INSTRUCTIONS_INTRO = (
     "This is this session's own Instructions.md, separate from the global one "
     "above; always follow these instructions in this conversation:"
@@ -148,6 +153,7 @@ async def assemble_system(
     instructions_reader: Callable[[], str],
     session_instructions_reader: Callable[[], str],
     skills_reader: Callable[[], str],
+    squad_instructions_reader: Callable[[], Awaitable[str]] | None = None,
     turn: TurnContext,
     timeout: float,
     logger: logging.Logger,
@@ -155,10 +161,10 @@ async def assemble_system(
     """Compose the per-turn system message.
 
     The base prompt comes first, then the soul, the global instructions, the
-    session's own instructions and the skills index, each as a tagged section
-    (see :func:`render_section`; an empty one is omitted). A later section wins
-    on a conflict, so the session's instructions sit after the global ones. Hook
-    output is never here:
+    squad's Instructions.md, the session's own instructions and the skills
+    index, each as a tagged section (see :func:`render_section`; an empty one is
+    omitted). A later section wins on a conflict, so the session's instructions
+    sit after the global and squad ones. Hook output is never here:
     :func:`chief.hooks.messages.assemble_hook_messages` places it next to the
     user turn.
 
@@ -168,6 +174,8 @@ async def assemble_system(
         instructions_reader: Returns the global instructions text.
         session_instructions_reader: Returns this session's instructions text.
         skills_reader: Returns the skills index, one line per skill.
+        squad_instructions_reader: Returns the squad's Instructions.md text for
+            a squad's leader and members; None for every other session.
         turn: Forwarded to every section reader.
         timeout: Seconds each reader may take.
         logger: Where failed readers are logged.
@@ -177,19 +185,24 @@ async def assemble_system(
     """
     system = base
     sections = (
-        ("soul", SOUL_INTRO, soul_reader),
-        ("instructions", INSTRUCTIONS_INTRO, instructions_reader),
+        ("soul", SOUL_INTRO, _sync(soul_reader)),
+        ("instructions", INSTRUCTIONS_INTRO, _sync(instructions_reader)),
+        (
+            "squad_instructions",
+            SQUAD_INSTRUCTIONS_INTRO,
+            _async(squad_instructions_reader),
+        ),
         (
             "session_instructions",
             SESSION_INSTRUCTIONS_INTRO,
-            session_instructions_reader,
+            _sync(session_instructions_reader),
         ),
-        ("skills", SKILLS_INTRO, skills_reader),
+        ("skills", SKILLS_INTRO, _sync(skills_reader)),
     )
-    for tag, intro, reader in sections:
+    for tag, intro, read in sections:
         # A raising reader is dropped by the runner, so it can't crash the turn.
         # Core's own sections, not hooks: every chat gets them.
-        found = await collect_context([(tag, _sync(reader))], turn, timeout, logger)
+        found = await collect_context([(tag, read)], turn, timeout, logger)
         body = found[0][1].strip() if found else ""
         if body:
             system += f"\n\n{render_section(tag, intro, body)}"
@@ -203,5 +216,16 @@ def _sync(
 
     async def read(_turn: TurnContext) -> str | None:
         return reader()
+
+    return read
+
+
+def _async(
+    reader: Callable[[], Awaitable[str]] | None,
+) -> Callable[[TurnContext], Awaitable[str | None]]:
+    """Adapt an async reader to the context-hook seam; None when there is none."""
+
+    async def read(_turn: TurnContext) -> str | None:
+        return await reader() if reader else None
 
     return read

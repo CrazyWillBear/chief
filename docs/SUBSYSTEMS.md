@@ -55,12 +55,13 @@ file-length cap):
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
-| `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
+| `POST /squads/delete` | `{squad, sessions?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
+| `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a symlinked folder) |
 | `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
@@ -236,7 +237,7 @@ finished temporary sessions are folded below, read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
 a task opens to its result and notes, newest last, and its form adds a note);
 Group chat (posts, the owner's post form, older posts 50 at a time; no tab while members
-talk is off); Settings (the [members talk](#members-talk) switch, repo,
+talk is off); Settings (the [members talk](#members-talk) switch, the squad's Instructions.md, repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
 
@@ -1229,6 +1230,8 @@ group chat and what is unread; deleting the squad deletes the posts.
 too long to post. Each squad session's `<squad>` section names it. It is named by the
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
+
+**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why; one is refused when the file changed since the box was loaded). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through.
 
 ### Members talk
 

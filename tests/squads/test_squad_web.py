@@ -46,6 +46,7 @@ SQUAD_ROUTES = (
     "/squads/post",
     "/squads/tasks",
     "/squads/repo",
+    "/squads/instructions",
     "/squads/limit",
     "/squads/stop",
     "/squads/resume",

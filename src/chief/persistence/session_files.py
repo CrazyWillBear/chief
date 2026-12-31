@@ -6,7 +6,8 @@ styleguide: file-length — one cohesive per-thread file store.
 size changes, so a write never reverts a hand edit; one over
 ``SETTINGS_MAX_CHARS`` cannot be used (see below).
 ``Instructions.md`` holds the session's own instructions and is read fresh on
-every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
+every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``. A squad's file is read
+the same way, through ``SessionFiles.instructions(thread, path)``.
 
 Keys (``KNOWN_KEYS``): ``model`` (a model override), ``effort`` (the ``/effort``
 level), ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
@@ -16,7 +17,9 @@ the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
 ``ask`` cards it here even when the lists approve it) and ``auto`` (the
 chat's own auto-mode setting, true or false; absent means it follows the global
 switch) and ``tools`` (which tools the chat is offered; see
-``chief.agent.tool_sets``). The thread key is
+``chief.agent.tool_sets``) and ``autocompact`` (the chat's own compaction limit:
+tokens, a whole number above 0, or a share of the model's window, a decimal up to
+1.0; set by ``/autocompact``). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A settings file that cannot be used (YAML
@@ -33,7 +36,7 @@ import logging
 import re
 import shutil
 import urllib.parse
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, TypeGuard
 
@@ -53,10 +56,13 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 SETTINGS_MAX_CHARS = 8000
 # _invalid says what each may hold; _load reports any other value.
 KNOWN_KEYS = frozenset(
-    {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools"}
+    {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools", "autocompact"}
 )
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
+_AUTOCOMPACT_REASON = (
+    "'autocompact' must be a number of tokens above 0, or a share like 0.4"
+)
 _TOOLS_REASON = (
     "'tools' must map set to a name or names, on to tool names, off to {tool: who}"
 )
@@ -179,8 +185,9 @@ class SessionFiles:
         self._cache: dict[str, tuple[_Stamp, _Loaded]] = {}
         # Pending owner notices, one string per thread; several are joined.
         self._problems: dict[str, str] = {}
-        # Threads whose Instructions.md notice is out until the file reads clean.
-        self._instr_told: set[str] = set()
+        # (thread, file) pairs whose Instructions.md notice is out until the file
+        # reads clean; a squad's file is told once per thread that reads it.
+        self._instr_told: set[tuple[str, Path]] = set()
 
     def model(self, thread_key: str) -> str | None:
         """Return the thread's model override, or None."""
@@ -189,6 +196,16 @@ class SessionFiles:
     def effort(self, thread_key: str) -> str | None:
         """Return the thread's ``/effort`` level, or None for the model's default."""
         return self._string(thread_key, "effort")
+
+    def autocompact(self, thread_key: str) -> int | float | None:
+        """Return the chat's own compaction limit, or None for the default.
+
+        An int is tokens, a float a share of the model's window.
+        """
+        value = self._settings(thread_key).get("autocompact")
+        if isinstance(value, int | float) and _invalid("autocompact", value) is None:
+            return value
+        return None
 
     def pinned(self, thread_key: str) -> bool:
         """Tell whether the thread is pinned in the web sidebar."""
@@ -577,8 +594,8 @@ class SessionFiles:
             return False
         return True
 
-    def instructions(self, thread_key: str) -> str:
-        """Return the thread's ``Instructions.md`` as it is on disk right now.
+    def instructions(self, thread_key: str, path: Path | None = None) -> str:
+        """Return an ``Instructions.md`` as it is on disk right now.
 
         Read on every call and never cached, so an edit shows up on the next
         turn. The text is stripped, and one over ``SESSION_INSTRUCTIONS_MAX_CHARS``
@@ -588,39 +605,31 @@ class SessionFiles:
         file reads clean again.
 
         Args:
-            thread_key: The thread whose file to read.
+            thread_key: The thread whose prompt reads the file; it owns the notice.
+            path: The file to read; defaults to the thread's own session file.
 
         Returns:
             The text to put in the prompt, or ``""``.
         """
-        text, problem = self._read_instructions(thread_key)
+        path = self.instructions_path(thread_key) if path is None else path
+        text, problem = read_instructions(path)
+        cap = SESSION_INSTRUCTIONS_MAX_CHARS
+        if problem is None and len(text) > cap:
+            marker = (
+                f"[truncated: this file is {len(text)} chars; "
+                f"only the first {cap} are shown]"
+            )
+            problem = (
+                f"{path}: {len(text)} chars exceeds the {cap}-char cap — truncated"
+            )
+            text = f"{text[:cap]}\n{marker}"
+        key = (thread_key, path)
         if problem is None:
-            self._instr_told.discard(thread_key)
-        elif thread_key not in self._instr_told:
-            self._instr_told.add(thread_key)
+            self._instr_told.discard(key)
+        elif key not in self._instr_told:
+            self._instr_told.add(key)
             self.add_problem(thread_key, problem)
         return text
-
-    def _read_instructions(self, thread_key: str) -> tuple[str, str | None]:
-        """Return the capped text and the problem to report, if the file has one."""
-        path = self.instructions_path(thread_key)
-        if path.parent.is_symlink():
-            return "", f"{path.parent}: {_LINKED} — ignored"
-        try:
-            text = read_no_link(path).decode("utf-8").strip()
-        except FileNotFoundError:
-            return "", None
-        except (OSError, UnicodeDecodeError) as error:
-            return "", f"{path}: {_unreadable(error)} — ignored"
-        cap = SESSION_INSTRUCTIONS_MAX_CHARS
-        if len(text) <= cap:
-            return text, None
-        marker = (
-            f"[truncated: this file is {len(text)} chars; "
-            f"only the first {cap} are shown]"
-        )
-        problem = f"{path}: {len(text)} chars exceeds the {cap}-char cap — truncated"
-        return f"{text[:cap]}\n{marker}", problem
 
     def remove(self, thread_key: str) -> None:
         """Delete the thread's directory and forget it."""
@@ -635,7 +644,7 @@ class SessionFiles:
             shutil.rmtree(folder, ignore_errors=True)
         self._cache.pop(thread_key, None)
         self._problems.pop(thread_key, None)
-        self._instr_told.discard(thread_key)
+        self._instr_told = {key for key in self._instr_told if key[0] != thread_key}
 
     def add_problem(self, thread_key: str, text: str) -> None:
         """Queue an owner notice, after any not yet taken, so none is lost.
@@ -730,6 +739,64 @@ class SessionFiles:
         return _Loaded({}, reason)
 
 
+def read_instructions(path: Path) -> tuple[str, str | None]:
+    """Return an Instructions.md's whole text, stripped, and any problem with it.
+
+    The file is opened as a session's own is: a symlinked file or folder is
+    never followed. No cap is applied here; the caller decides what to keep.
+
+    Args:
+        path: The file to read; it may not exist.
+
+    Returns:
+        The stripped text (``""`` when missing, refused or unreadable) and the
+        owner notice for a refused or unreadable file, else None.
+    """
+    if path.parent.is_symlink():
+        return "", f"{path.parent}: {_LINKED} — ignored"
+    try:
+        return read_no_link(path).decode("utf-8").strip(), None
+    except FileNotFoundError:
+        return "", None
+    except (OSError, UnicodeDecodeError) as error:
+        return "", f"{path}: {_unreadable(error)} — ignored"
+
+
+def sweep_dirs(root: Path, keep: Callable[[str], bool]) -> list[Path]:
+    """Remove each directory or link in ``root`` whose name ``keep`` rejects.
+
+    A symlink is unlinked, never followed. Nothing is done when ``root`` is
+    itself a symlink or is missing.
+
+    Args:
+        root: The directory whose entries are checked.
+        keep: Called with each entry's name; False removes the entry.
+
+    Returns:
+        The entries removed, in name order.
+    """
+    if root.is_symlink() or not root.is_dir():
+        return []
+    removed: list[Path] = []
+    for entry in sorted(root.iterdir()):
+        # is_symlink before is_dir: is_dir follows a link out of the tree.
+        linked = entry.is_symlink()
+        if not linked and not entry.is_dir():
+            continue
+        if keep(entry.name):
+            continue
+        try:
+            # An orphaned link is unlinked, never followed.
+            entry.unlink() if linked else shutil.rmtree(entry)
+        except OSError:
+            # Left for the next boot's sweep to retry.
+            logger.warning("could not remove orphan dir %s", entry, exc_info=True)
+            continue
+        removed.append(entry)
+        logger.info("removed orphan dir %s", entry)
+    return removed
+
+
 def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
     """Remove thread directories whose key has no session row.
 
@@ -741,28 +808,7 @@ def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]
         The directories removed, in name order.
     """
     root = SESSIONS_DIR if root is None else root
-    if root.is_symlink() or not root.is_dir():
-        return []
-    removed: list[Path] = []
-    for entry in sorted(root.iterdir()):
-        # is_symlink before is_dir: is_dir follows a link out of the tree.
-        linked = entry.is_symlink()
-        if not linked and not entry.is_dir():
-            continue
-        if urllib.parse.unquote(entry.name) in live:
-            continue
-        try:
-            # An orphaned link is unlinked, never followed.
-            entry.unlink() if linked else shutil.rmtree(entry)
-        except OSError:
-            # Left for the next boot's sweep to retry.
-            logger.warning(
-                "could not remove orphan session dir %s", entry, exc_info=True
-            )
-            continue
-        removed.append(entry)
-        logger.info("removed orphan session dir %s", entry)
-    return removed
+    return sweep_dirs(root, lambda name: urllib.parse.unquote(name) in live)
 
 
 def _stamp(path: Path) -> _Stamp:
@@ -787,6 +833,10 @@ def _invalid(key: str, value: object) -> str | None:
         return None if _valid_tools(value) else _TOOLS_REASON
     if key == "mcp":
         return None if _valid_mcp(value) else _MCP_REASON
+    if key == "autocompact":
+        tokens = type(value) is int and value > 0
+        share = isinstance(value, float) and 0 < value <= 1
+        return None if tokens or share else _AUTOCOMPACT_REASON
     if key in ("pinned", "auto"):
         return None if isinstance(value, bool) else f"{key!r} must be true or false"
     if key in RULE_LISTS:

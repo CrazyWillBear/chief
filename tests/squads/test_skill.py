@@ -32,6 +32,7 @@ NAMED = {
     "@everyone",
     "<squad>",
     "squad/<squad>/<name>",
+    "squads/<folder>/Instructions.md",
     "auto-tool-approval",
 }
 #: Names that must not appear in prose: a command, or a tool or parameter name.

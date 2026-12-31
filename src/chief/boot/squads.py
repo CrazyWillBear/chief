@@ -35,6 +35,7 @@ from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
 from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
+from chief.squads.instructions import sweep_instructions
 from chief.squads.notices import QuietNotices, StopNotices
 from chief.squads.repo_git import RepoGit
 from chief.squads.seats import WEB_CHANNEL
@@ -66,7 +67,8 @@ class Squads:
         cleanup: Deletes finished sessions; to start and stop with the daemon.
         quiet: Tells a leader its quiet member; None when ``squads_quiet_minutes``
             is 0. To start and stop with the daemon.
-        sweep: Drops departed assignees, for the boot checks.
+        sweep: Drops departed assignees and the Instructions.md folders of gone
+            squads, for the boot checks.
         statuses: Each chat's status, for the sidebar.
     """
 
@@ -210,10 +212,14 @@ def build_squads(
         tell_leader,
     )
 
+    async def sweep() -> None:
+        await tasks.sweep()
+        sweep_instructions([squad.key for squad in await squads.all()])
+
     async def resync(squad_keys: set[str]) -> None:
         await core.cards.refresh()
         # Before the worktrees: git can be slow, and the leader's notice need not wait.
-        await tasks.sweep()
+        await sweep()
         for key in squad_keys:
             await worktrees.sync(key)
 
@@ -348,6 +354,4 @@ def build_squads(
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(
-        service, command, routes, worktrees, cleanup, quiet, tasks.sweep, statuses
-    )
+    return Squads(service, command, routes, worktrees, cleanup, quiet, sweep, statuses)

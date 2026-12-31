@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.compaction import Compactor
+from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.inbox import Injected, WokenBy
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import (
@@ -35,6 +36,7 @@ from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
+    SessionFiles,
     session_dir,
 )
 from chief.persistence.store import MessageStore
@@ -135,6 +137,7 @@ def make_manager(
     squads: SquadLink | None = None,
     audience: Audience | None = None,
     hooks: HookRegistry | None = None,
+    files: SessionFiles | None = None,
 ) -> SessionManager:
     manager = SessionManager(
         provider=provider,
@@ -153,6 +156,7 @@ def make_manager(
         budget=budget,
         audience=audience,
         hooks=hooks,
+        files=files,
     )
     if squads is not None:
         manager.set_squads(squads)
@@ -1982,3 +1986,62 @@ async def test_a_deleted_session_file_is_not_recreated_for_other_channels(
     path.unlink()
     await manager.get_or_create("cli:t", "cli")
     assert not path.exists()
+
+
+async def test_a_hand_written_autocompact_applies_at_the_next_turn(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("summary note"), text_turn("the reply")])
+    compactor = Compactor(provider, "m", FixedWindow(10_000_000), keep_recent=4)
+    files = SessionFiles(tmp_path)
+    manager = make_manager(provider, store, compactor=compactor, files=files)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(200))
+    session = await manager.get_or_create("cli:t", "cli")
+    assert "300k tokens before compaction" in await session.context()
+
+    # Edited on disk while the daemon runs: no restart, no command.
+    settings = files.settings_path("cli:t")
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("autocompact: 1\n")
+    assert "300k tokens before compaction" not in await session.context()
+
+    await session.run_turn("new question", noop_delta, sender="owner")
+    persisted = await store.load("cli:t")
+    assert persisted[0]["content"].startswith(NOTE_PREFIX + "summary note")
+
+
+async def test_set_autocompact_changes_the_live_limit_and_its_file(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    files = SessionFiles(tmp_path)
+    provider = FakeProvider([])
+    compactor = Compactor(provider, "m", FixedWindow(10_000_000))
+    manager = make_manager(provider, store, compactor=compactor, files=files)
+    session = await manager.get_or_create("cli:t", "cli")
+
+    await manager.set_autocompact("cli:t", "cli", 20_000)
+    assert files.autocompact("cli:t") == 20_000
+    assert "20k tokens before compaction" in await session.context()
+
+    await manager.set_autocompact("cli:t", "cli", None)
+    assert files.autocompact("cli:t") is None
+    assert "300k tokens before compaction" in await session.context()
+
+
+async def test_set_default_autocompact_moves_only_chats_without_their_own(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([])
+    compactor = Compactor(provider, "m", FixedWindow(10_000_000))
+    manager = make_manager(
+        provider, store, compactor=compactor, files=SessionFiles(tmp_path)
+    )
+    plain = await manager.get_or_create("cli:a", "cli")
+    owned = await manager.get_or_create("cli:b", "cli")
+    await manager.set_autocompact("cli:b", "cli", 50_000)
+
+    manager.set_default_autocompact(20_000)
+
+    assert "20k tokens before compaction" in await plain.context()
+    assert "50k tokens before compaction" in await owned.context()

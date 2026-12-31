@@ -77,6 +77,7 @@ imessage:
   poll_seconds: 5
 compaction:
   ratio: 0.8
+  limit: 250000
   keep_chat: 4
   keep_recent: 8
   trim_tool_tokens: 200
@@ -149,6 +150,7 @@ EVERY_FIELD = {
     "imessage_owner_db_path": Path("/o/chat.db"),
     "imessage_poll_seconds": 5.0,
     "compaction_ratio": 0.8,
+    "compaction_limit": 250000,
     "compaction_keep_chat": 4,
     "compaction_keep_recent": 8,
     "compaction_trim_tool_tokens": 200,
@@ -789,6 +791,9 @@ def test_every_default_is_written_once(
         ("compaction.ratio", "0"),
         ("compaction.ratio", "1.5"),
         ("compaction.ratio", ".nan"),
+        ("compaction.limit", "-1"),
+        ("compaction.limit", "1.5"),
+        ("compaction.limit", "true"),
         ("compaction.windows.opus", "big"),
         ("compaction.keep_chat", "0"),
         ("compaction.keep_recent", "-1"),
@@ -815,6 +820,16 @@ def test_a_bad_value_is_refused_by_its_yaml_key(
     path.write_text(f"{opened}{'  ' * len(blocks)}{last}: {value}\n")
     with pytest.raises(ConfigError, match=rf"^{re.escape(key)}\b"):
         load_config(path)
+
+
+@pytest.mark.parametrize("value", [0, 1, 0.4, 1.0])
+def test_a_compaction_limit_is_tokens_or_a_share(
+    tmp_path: Path, value: int | float
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"compaction:\n  limit: {value}\n")
+    loaded = load_config(path).compaction_limit
+    assert (loaded, type(loaded)) == (value, type(value))
 
 
 def test_an_empty_value_reads_as_unset(tmp_path: Path) -> None:

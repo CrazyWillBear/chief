@@ -58,7 +58,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
   `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
-  Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); a new iMessage thread's file is seeded at creation from the template in `core-sessions/imessage/` (only new threads are seeded)
+  Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); every new thread's file is seeded at creation (from the template in `core-sessions/imessage/` for an iMessage thread, empty otherwise; only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default. The directory follows its thread: `/clear` keeps it,
   deleting the thread removes it, and boot sweeps out any with no session row.
@@ -105,7 +105,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   base, how the session reaches the owner (`agent/reach.py`), and, for a session in a
   squad, its `<squad>` section, and for one with or acting as a proxy, its `<proxy>`
   section, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
-  (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
+  (`data/memory/Instructions.md`), `<squad_instructions>` (only for a squad's leader and members: the squad's `Instructions.md`, in `squads/<folder>/`, beside `data/squads/`), `<session_instructions>` (the thread's own
   `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
   from the shared `SkillLibrary` cache), in that order, so a session's text wins a
   conflict with the global text. The base also names that session file's path,
@@ -124,7 +124,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
   edits apply to existing threads on the next turn.
-- **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;
+- **Compaction** — the limit (`Limit`: the chat's own, else the default, set as tokens or a share of the window) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model
   writes under a token cap, and its retry ladder, is `compaction_note.py`,
@@ -170,7 +170,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override),
   `/model-global <model>` (the default for every thread), `/effort`, `/compact`,
-  `/idle-compact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
+  `/idle-compact`, `/autocompact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
   `/squad`, `/proxy`, `/session`, …). These run *before* a turn. Commands that take
   words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
@@ -180,7 +180,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   tool, schema in `tool_spec.py`, cards in `cards.py`, `report.py` for `members`,
   `worktrees.py` and `repo_git.py` for each session's git worktree; `board.py` is the
   group chat, `mentions.py` whom a post names, `group_text.py` how posts read in a
-  transcript, `board_tool.py` its `group_chat` tool, `shared.py` the shared folder),
+  transcript, `board_tool.py` its `group_chat` tool, `shared.py` the shared folder, `instructions.py` a squad's `Instructions.md`, kept beside it),
   rows in `src/chief/persistence/squads.py`, `board.py`, `worktrees.py` and `tasks.py`.
   The task board is `tasks.py` (`TaskBoard`), `task_rules.py`, `task_notes.py`,
   `task_text.py`, `task_tool.py` (the `squad_task` tool), `task_command.py`
@@ -209,7 +209,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   shell can't run `chief.registry_apply`), then `restart`.
 - **Chief's own account and service** — `src/chief/install/`: `account.py` +
   `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
-  (ask, show, run), `identity.py` (which account is chief's, and the boot refusal),
+  (ask, show, run), `identity.py` (which account may be chief's, and the boot refusal),
+  `record.py` (the installer's sealed record of it, which uninstall goes by),
   `session.py` (a Mac's desktop login), `window.py` (the window to that desktop at the
   owner's login), `browser.py` (Chrome and its virtual screen),
   `service.py` + `units.py` (systemd, launchd), `src/chief/handover.py` +
@@ -220,8 +221,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the
-  restart), `update_guard.py` (revert a release that fails to boot),
-  `release.py` (`chief release`). Judgment lives in the `self-update` skill.
+  restart), `update_guard.py` (revert a release that fails to boot).
+  `scripts/release.py` cuts the releases. Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
   `src/chief/boot/mcp.py`). The entrypoint

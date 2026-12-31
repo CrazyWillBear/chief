@@ -34,6 +34,7 @@ from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
+from chief.autocompact_command import AutocompactCommand
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
@@ -465,6 +466,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))
+    commands.register("autocompact", AutocompactCommand(core.manager).handle)
     squads = build_squads(
         core,
         config,

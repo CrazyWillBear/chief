@@ -28,6 +28,8 @@ Ratio = Annotated[float, Field(gt=0, le=1)]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
 # Zero is meaningful where it means "off" (the compaction.idle_* keys).
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0)]
+# Strict, so a bool or a string is not read as a share.
+Share = Annotated[float, Field(strict=True, gt=0, le=1)]
 
 
 class ConfigError(ValueError):
@@ -57,7 +59,7 @@ class BackendSpec:
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
 #: Where updates come from: the repo ``bootstrap.sh`` clones.
-DEFAULT_UPDATE_SOURCE = "https://github.com/Wilcus-Industries/chief.git"
+DEFAULT_UPDATE_SOURCE = "https://github.com/CrazyWillBear/chief.git"
 
 
 @dataclass(frozen=True)
@@ -159,7 +161,7 @@ class Config:
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     packages_dir: Path = code_dir() / "packages"
-    packages_repo: str = "https://github.com/Wilcus-Industries/chief-packages"
+    packages_repo: str = "https://github.com/CrazyWillBear/chief-packages"
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True
@@ -186,10 +188,15 @@ class Config:
     # chief answer itself in a loop.
     imessage_self_handles: tuple[str, ...] = ()
     # Context compaction: fold old history into a summary note when a thread's
-    # transcript nears the model's context window. Threshold = ratio * window;
-    # the window is the thread's *current* model's, resolved per turn (config
-    # override -> OpenRouter metadata -> default_window fallback).
+    # transcript nears the model's context window. The threshold is a token
+    # limit: the chat's own /autocompact setting, else limit, else ratio
+    # if it is set to anything but 0.40, else 300k; capped at 80% of the window
+    # and raised to the floor. The window is the thread's *current* model's,
+    # resolved per turn (config override -> OpenRouter metadata -> default_window).
     compaction_ratio: Ratio = 0.40
+    # For chats without their own limit: tokens, or a share of the window (0.4 is
+    # 40%, unlike in ratio); 0 means none is set. Written by /autocompact default.
+    compaction_limit: NonNegativeInt | Share = 0
     # What a compaction keeps word for word: the last keep_chat chat messages,
     # capped at keep_recent messages of any kind; kept tool output over
     # trim_tool_tokens is cut to its head and tail.

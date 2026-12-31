@@ -46,6 +46,13 @@ class SquadLink(Protocol):
         """Describe a thread's squad and proxy for its system prompt."""
         ...
 
+    async def instructions_file(self, thread_key: str) -> Path | None:
+        """Find the squad Instructions.md a thread's prompt carries, if it has one.
+
+        Only a squad's leader and members have one; any other thread gets None.
+        """
+        ...
+
     async def open_tasks(self, thread_key: str) -> str:
         """Name a squad session's open tasks, for a message just before its turn."""
         ...
@@ -185,6 +192,10 @@ class NoSquads:
     async def block(self, thread_key: str) -> str:
         """Return no text."""
         return ""
+
+    async def instructions_file(self, thread_key: str) -> Path | None:
+        """Return no file: there are no squads."""
+        return None
 
     async def open_tasks(self, thread_key: str) -> str:
         """Return no text."""

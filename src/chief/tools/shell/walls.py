@@ -78,6 +78,10 @@ def macos_args(
         "(version 1)(allow default)"
         f"(deny file-read-data file-write* file-link file-clone {subpaths})"
         "(deny signal (target others))"
+        # A debugger reads and changes the process it attaches to. The shell's own
+        # programs may still be debugged.
+        "(deny mach-priv-task-port (target others))"
+        "(allow mach-priv-task-port (target same-sandbox))"
         # launchd runs a job outside the walls (launchctl submit/bootstrap), as
         # systemd-run does on Linux; no grant reopens it.
         "(deny job-creation)"

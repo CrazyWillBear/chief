@@ -423,7 +423,7 @@ Rules that matter:
   A saved `session_start` block is added again on every restart, so leave a
   constant note (a capability reminder) at `False` — `obsidian-memory`'s
   reminder does — or it stacks a copy per restart. A per-call override is
-  [#383](https://github.com/Wilcus-Industries/chief/issues/383), not yet built.
+  [#383](https://github.com/CrazyWillBear/chief/issues/383), not yet built.
 - A `post_tool` hook may **annotate** (a `<hook>` note above the payload) or
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto

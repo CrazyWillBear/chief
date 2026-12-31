@@ -7,13 +7,15 @@
 
 const POST_STEP = 50;  /* posts per read; "Show older posts" adds this many */
 const spForm = {post: el("sp-post-form"), talk: el("sp-talk-form"),
-  repo: el("sp-repo-form"), limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
+  instructions: el("sp-instructions-form"), repo: el("sp-repo-form"),
+  limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
 let pageOpens = 0;       /* opens and closes: a late save leaves a later page alone */
 let pageTab = "posts";   /* the open tab: a live refresh leaves it as it is */
 let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-read reads again */
+let instructionSaves = 0;  /* a read from before a save must not bring the old text back */
 
 /* shows one squad in place of the chat, blank and locked until that squad is read */
 function openPage(name){
@@ -35,10 +37,11 @@ function clearPage(){
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
-    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), spForm.proxy])
+    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
+    spForm.proxy])
     box.hidden = true;
-  setSettings("", "", "", true);  /* before the reset, which goes back to these */
   Object.values(spForm).forEach((f) => f.reset());
+  setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
   lockPage(true);
 }
 
@@ -48,9 +51,14 @@ function lockPage(locked){
 }
 
 /* the values the settings forms show until the owner types, and go back to on a reset */
-function setSettings(repo, landing, limit, talk){
+function setSettings(repo, landing, limit, talk, instructions){
   el("sp-talk").defaultChecked = talk;
   el("sp-tab-posts").hidden = !talk;  /* no group chat, so no tab for it */
+  /* a draft keeps the text it was started from, which its save must name; the default is
+     as the server sent it, but the value never holds a \r */
+  const box = el("sp-instructions");
+  if (box.value === box.defaultValue.replace(/\r\n?/g, "\n"))
+    box.value = box.defaultValue = instructions;
   el("sp-repo").defaultValue = repo;
   el("sp-landing").defaultValue = landing;
   el("sp-limit").defaultValue = limit;
@@ -94,12 +102,14 @@ async function refreshPage(thread){
   try {
     do {
       pageDirty = false;
-      const name = state.page, before = rowChanges;
+      const name = state.page, before = rowChanges, saves = instructionSaves;
       const view = await getJSON(
         `/squads/page?squad=${encodeURIComponent(name)}&posts=${pagePosts}`);
       if (state.page !== name) continue;
       if (before !== rowChanges) pageDirty = true;  /* its statuses may be older */
       else if (view) readStatuses(view.members);
+      if (view && saves !== instructionSaves)
+        view.instructions = el("sp-instructions").defaultValue;
       if (view) paintPage(view);
       else if (!pageView)
         notice("Couldn\u2019t load this squad. Close and reopen it to try again.", "bad");
@@ -128,7 +138,10 @@ function paintPage(view){
     paintPosts(view, numbers);
   showWakes();
   setSettings(view.repo || "", view.landing || "",
-    view.limit == null ? "" : String(view.limit), view.members_talk);
+    view.limit == null ? "" : String(view.limit), view.members_talk, view.instructions);
+  const problem = el("sp-instructions-problem");  /* why the file is not read, if it is not */
+  problem.textContent = view.instructions_problem || "";
+  problem.hidden = !view.instructions_problem;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
@@ -267,13 +280,14 @@ function paintFinished(threads){
 }
 
 /* a page form's save: the reply's text is shown. A refusal keeps what was typed; a save
-   resets the fields that still hold what was sent and reads the squad again. True when
-   it saved and the page stayed open */
-async function savePage(form, path, body){
+   resets the fields that still hold what was sent and reads the squad again. onSaved runs
+   just before that reset. True when it saved and the page stayed open */
+async function savePage(form, path, body, onSaved){
   const open = pageOpens, sent = [...form.elements].map((f) => [f, f.value]);
   const reason = await postJSON(path, body, notice);
   if (reason){ notice(reason, "bad"); return false; }
   if (open !== pageOpens) return false;
+  onSaved?.();
   const typed = sent.filter(([f, value]) => f.value !== value).map(([f]) => f);
   typed.forEach((f) => f.setAttribute("form", ""));  /* in no form, so the reset skips it */
   form.reset();
@@ -310,6 +324,13 @@ spForm.talk.onchange = async () => {
   const saved = await savePage(spForm.talk, "/squads/members-talk",
     {squad: state.page, talk});
   if (!saved && open === pageOpens) box.checked = !talk;
+};
+spForm.instructions.onsubmit = (e) => {
+  e.preventDefault();
+  const box = el("sp-instructions"), text = box.value;
+  savePage(spForm.instructions, "/squads/instructions",
+    {squad: state.page, text, before: box.defaultValue},
+    () => { box.defaultValue = text; instructionSaves++; });
 };
 spForm.repo.onsubmit = (e) => {
   e.preventDefault();
