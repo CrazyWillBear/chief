@@ -340,7 +340,7 @@ navEl.addEventListener("contextmenu", (e) => {
 });
 
 /* ---- by keyboard ---- */
-const say = (text) => { el("movesay").textContent = text; };
+const sayMove = (text) => { el("movesay").textContent = text; };
 
 /* "Move…": the arrows go through every place a drag could end, Enter drops there. The
    bar's buttons do the same without a keyboard */
@@ -355,7 +355,7 @@ function startMove(from, li){
   const r = li.getBoundingClientRect();
   fillLabel(`Move ${rowTitle(from)}`, "", false);
   placePopover(label, r.left + 24, r.bottom + 4);
-  say(`Moving ${rowTitle(from)}. Up and down arrows choose a place, Enter drops it `
+  sayMove(`Moving ${rowTitle(from)}. Up and down arrows choose a place, Enter drops it `
     + "there, Escape cancels.");
 }
 function stepMove(by){
@@ -367,18 +367,18 @@ function stepMove(by){
   fillLabel(drop.label ?? drop.words, drop.sub, false);
   placePopover(label, r.left + 24, r.bottom + 4);
   /* a member's place already names its squad */
-  say(drop.words.endsWith(drop.sub) ? drop.words
+  sayMove(drop.words.endsWith(drop.sub) ? drop.words
     : [drop.words, drop.sub].filter(Boolean).join(". "));
 }
 /* a keyboard move ends where it began: on the moved row's ⋯ */
 const focusRow = ({thread, squad}) =>
   (squad ? headOf[squad] : rowOf[thread])?.querySelector(".more").focus();
 async function endMove(){
-  if (!moving.drop){ say("Choose a place first."); return; }
+  if (!moving.drop){ sayMove("Choose a place first."); return; }
   const {drop, from} = stopMoving();
-  say(""); await doDrop(drop); focusRow(from);
+  sayMove(""); await doDrop(drop); focusRow(from);
 }
-function cancelMove(){ const {from} = stopMoving(); say("Not moved."); focusRow(from); }
+function cancelMove(){ const {from} = stopMoving(); sayMove("Not moved."); focusRow(from); }
 const MOVE_KEYS = {ArrowUp: () => stepMove(-1), ArrowDown: () => stepMove(1),
   Enter: endMove, Escape: cancelMove, Tab: cancelMove};
 /* first of all: Escape would close the drawer too, and Enter press the row's button */

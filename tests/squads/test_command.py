@@ -452,7 +452,7 @@ async def test_a_refused_member_gives_the_ones_before_it_their_proxies_back(
     await proxy(command, "other", thread="web:b")
     before = await squads.proxies()
     reply = await run(command, "new site --members a,b,lead")
-    assert reply.startswith("error: lead leads site")
+    assert reply.startswith("error: lead is already in site")
     assert await state(squads) == {}
     assert await squads.proxies() == before
 
@@ -476,7 +476,7 @@ async def test_a_proxy_that_cannot_be_given_back_hides_neither_error_nor_the_res
 
     monkeypatch.setattr(squads, "set_proxy", only_b)
     reply = await run(command, "new site --members a,b,lead")
-    assert reply.startswith("error: lead leads site")
+    assert reply.startswith("error: lead is already in site")
     assert await squads.proxies() == {"web:b": "web:main"}
     assert "web:a" in caplog.text and "no session called" in caplog.text
 
