@@ -140,6 +140,7 @@ class PermissionGroups:
                     "name": name,
                     "server": self._servers.get(name),
                     "powerful": name in POWERFUL,
+                    "opt_in": self._sets.is_opt_in(name),
                 }
                 for name in tools
             ],

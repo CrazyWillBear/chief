@@ -47,7 +47,7 @@ class Page:
         self.agents_dir.mkdir()
         packages = {"memory": ToolProfile(allow=("read_file", "load_skill"))}
         profiles = load_config(self.config).tool_profiles
-        self.sets = ToolSets(self.files, profiles, SERVERS, packages)
+        self.sets = ToolSets(self.files, profiles, SERVERS, packages, {"mail"})
         agents = AgentRegistry(self.agents_dir)
         self.pool = make_pool(root, FakeProvider([text_turn("done")]), lambda: "")
         self.groups = PermissionGroups(
@@ -880,3 +880,18 @@ def test_a_built_in_group_coming_back_wider_is_refused_past_such_a_file(
     page.config.write_text(text)
     with pytest.raises(GroupError, match="Settings"):
         page.groups.delete("file-ops", None, others=[], agreed="")
+
+
+def test_the_page_says_which_tools_are_off_by_default(page: Page) -> None:
+    tools = page.groups.read({})["tools"]
+    assert [tool["name"] for tool in tools if tool["opt_in"]] == ["mcp_mail_send"]
+
+
+def test_naming_an_opt_in_server_asks_where_other_people_would_get_it(
+    page: Page,
+) -> None:
+    page.save("wide", allow=["*"])
+    page.files.set_tools_list("+1555", ["wide"])
+    named = ["*", "server:mail"]
+    asked = page.save("wide", was="wide", allow=named, others=["+1555"])
+    assert asked is not None and "+1555" in asked

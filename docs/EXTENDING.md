@@ -93,10 +93,13 @@ session paying for its specs, mark it `opt_in: true`:
 mcp_servers:
   big:
     command: [big-mcp]
-    opt_in: true   # hidden from every session until that session opts in
+    opt_in: true   # hidden from every session until it is given to one
 ```
 
-The two halves live in different places on purpose:
+The owner gives it to a chat with a permission group that names the server, such as
+`allow: ["server:big"]` ([CONFIG.md](./CONFIG.md), "Permission groups"); `"*"` and `mcp_*`
+don't count as naming it. A session can also ask for it. The two halves live in different
+places on purpose:
 
 - **`config.yaml` says the server is hidden by default.** An `opt_in` server
   still connects once at boot like any other; its tools just aren't shown to,
@@ -105,8 +108,9 @@ The two halves live in different places on purpose:
 - **Each session's `Settings.yaml` says which threads see it.** A session enables tools with
   `session action=mcp mcp=["mcp_big_*"]`, globs over the *full* registered names
   (`mcp_big_search`, not `search`). `thread_key` defaults to the calling thread,
-  so a session can enable them for itself, and any session can do it for
-  another. `mcp=[]` hides them again; leaving `mcp` out reports the current list.
+  so a session can ask for itself or for another. Each change raises an owner approval
+  card, and shows nothing the thread's permission groups or Off switches leave out: the
+  answer names those tools. `mcp=[]` hides them again; leaving `mcp` out reports the current list.
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.
   The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under

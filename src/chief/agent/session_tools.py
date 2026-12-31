@@ -30,7 +30,7 @@ from chief.policy import (
     partial_base,
 )
 from chief.provider.model_names import UnknownModelError
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools import Tool, ToolContext, ToolRegistry, matches
 
 # Told once per ``tools`` change: the session changed, who changed it, the note.
 ToolsChangedHook = Callable[[str, str, str], Awaitable[None]]
@@ -96,8 +96,8 @@ def register_session_tools(
         primary: The ``(channel, thread)`` from ``owner.primary_target``, tagged
             ``(owner, primary)``: the one thread a forward to the owner goes to.
         model_aliases: Configured model aliases ``create``'s ``model`` accepts.
-        ask: Approval-card path a hide-list or proxy change raises; without it,
-            ``mcp_hide`` and ``proxy`` can only report.
+        ask: Approval-card path an MCP list or proxy change raises; without it,
+            ``mcp``, ``mcp_hide`` and ``proxy`` can only report.
         on_made: Told each time ``create`` makes a new thread, with its maker.
         tool_sets: The per-session tool offers ``tools`` changes.
         audit: Where each ``tools`` change is recorded.
@@ -265,10 +265,7 @@ def register_session_tools(
         state = manager.mcp
         action: GlobAction = "hide" if hide else "show"
         current = state.hidden(target) if hide else state.shown(target)
-        # Hiding always asks; showing asks only in another session, and a list
-        # that changes nothing never asks.
-        asks = hide or target != context.thread_key
-        if globs is not None and globs != current and asks:
+        if globs is not None and globs != current:  # else nothing to ask
             if not await approve_glob_change(ask, context, target, globs, action):
                 # ``ApprovalBroker.ask`` DENY also covers an unanswered card.
                 return f"{action} list not changed: it was not approved"
@@ -280,6 +277,20 @@ def register_session_tools(
         else:
             names, kind, label = state.opt_in, "opt-in", "opt-in"
         shown = f"session '{target}' {label} MCP tools: {', '.join(current) or 'none'}"
+        left_out = [
+            name
+            for name in sorted(names)
+            if not hide
+            and matches(name, current)
+            and not tool_sets.admits(
+                target, name, other_people=not manager.owner_only(channel, target)
+            )
+        ]
+        if left_out:
+            shown += (
+                f" (still not offered, as its groups or Off switches leave them out: "
+                f"{', '.join(left_out)})"
+            )
         return shown + unmatched_note(current, names, kind)
 
     async def _may_change(caller: str, target: str) -> bool:

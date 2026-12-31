@@ -291,3 +291,37 @@ def test_a_long_group_counts_what_it_does_not_name() -> None:
         "Can run commands, read files, load a skill, finish and report back, "
         "and use 2 more tools."
     )
+
+
+OPT_IN: dict[str, Any] = {
+    **PAGE,
+    "tools": [{**t, "opt_in": t["server"] == "mail"} for t in PAGE["tools"]],
+}
+
+
+@pytest.mark.parametrize(
+    ("given", "state"),
+    [
+        (group("*"), "none"),
+        (group("mcp_*"), "none"),
+        (group("*", "server:mail"), "all"),
+        (group("mcp_mail_*"), "some"),
+        (group("*", "mcp_mail_read"), "some"),
+        (group("server:mail", deny=("mcp_*",)), "all"),
+    ],
+)
+def test_an_opt_in_service_is_on_only_where_the_group_names_it(
+    given: Group, state: str
+) -> None:
+    page = {**OPT_IN, "patterns": {**OPT_IN["patterns"], "mcp_*": MAIL}}
+    assert call("serviceState", given, "mail", page=page) == state
+
+
+def test_an_opt_in_service_is_put_on_in_a_group_of_every_tool() -> None:
+    on = group("*", "server:mail")
+    assert call("setService", group("*"), "mail", "all", page=OPT_IN) == on
+    read = next(t for t in OPT_IN["tools"] if t["name"] == "mcp_mail_read")
+    one = group("*", "mcp_mail_read")
+    assert call("tick", group("*"), read, True, page=OPT_IN) == one
+    said = call("groupSentence", group("*"), page=OPT_IN)
+    assert said == "Can use every tool. Leaves out Mail."

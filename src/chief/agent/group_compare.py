@@ -5,7 +5,7 @@ two groups are compared entry by entry, not only by the tools there are now.
 """
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 
 from chief.config.schema import ToolProfile
 from chief.tools.registry import matches
@@ -22,6 +22,7 @@ def open_gains(
     held: list[ToolProfile],
     known: set[str],
     say: Callable[[str], str | None],
+    opt_in: Collection[str],
 ) -> list[str]:
     """What a list offers beyond the lists held, of the tools not registered now.
 
@@ -33,11 +34,13 @@ def open_gains(
         held: The lists the chat has now.
         known: Tools that are registered or switched off, which are compared by name.
         say: Puts an entry in words; None for one that does not matter.
+        opt_in: The servers whose tools only an entry of their own gives.
     """
     words: list[str] = []
     for entry in offered.allow:
         if entry in known or say(entry) is None:
             continue
+        only = next((s for s in opt_in if of_server((entry,), s)), None)
         gains: list[list[str]] = [
             [
                 word
@@ -47,13 +50,28 @@ def open_gains(
                 and (word := say(deny))
             ]
             for profile in held
-            if _within(entry, profile.allow)
+            if _within(entry, of_server(profile.allow, only) if only else profile.allow)
         ]
         # A tool's own name that no list held lets in is compared already.
-        uncovered = [say(entry) or ""] if _is_open(entry) else []
+        uncovered = [say(entry) or ""] if only or _is_open(entry) else []
         least = min(gains, key=len, default=uncovered)
         words += least
     return words
+
+
+def of_server(entries: tuple[str, ...], server: str | None) -> tuple[str, ...]:
+    """The entries that stand for tools of one MCP server alone."""
+    start = f"mcp_{server}_"
+    return tuple(
+        entry
+        for entry in entries
+        if entry == f"server:{server}" or _literal(entry).startswith(start)
+    )
+
+
+def _literal(entry: str) -> str:
+    """An entry's text up to its first wildcard."""
+    return re.split(r"[*?[]", entry)[0]
 
 
 def _leaves_out(deny: str, entry: str, held: ToolProfile, offered: ToolProfile) -> bool:
@@ -62,7 +80,7 @@ def _leaves_out(deny: str, entry: str, held: ToolProfile, offered: ToolProfile) 
     if deny.startswith("server:"):
         # A server's tools are named after it, up to the first wildcard here.
         start = f"mcp_{deny.removeprefix('server:')}_"
-        text = re.split(r"[*?[]", entry)[0]
+        text = _literal(entry)
         if entry.startswith("server:"):
             touches = entry == deny
         else:

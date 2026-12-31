@@ -15,11 +15,11 @@ panel warns about. The block is read live, so an edit applies to the next model 
 and so does a change to the groups (``set_profiles``).
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
-from chief.agent.group_compare import has_glob, open_gains, patterns
+from chief.agent.group_compare import has_glob, of_server, open_gains, patterns
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
@@ -138,6 +138,7 @@ class ToolSets:
         profiles: Mapping[str, ToolProfile] | None = None,
         servers: Mapping[str, str] | None = None,
         package_lists: Mapping[str, ToolProfile] | None = None,
+        opt_in: Collection[str] = (),
     ) -> None:
         """Create the answerer over a chat's settings.
 
@@ -148,9 +149,11 @@ class ToolSets:
             servers: Each MCP tool's server name (live), for ``server:`` entries.
             package_lists: The lists packages registered; one named like a
                 built-in or configured list is not used.
+            opt_in: The MCP servers whose tools only a list that names them gives.
         """
         self._files = files
         self._servers = {} if servers is None else servers
+        self._opt_in = frozenset(opt_in)
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.
@@ -207,6 +210,44 @@ class ToolSets:
             thread_key, name, other_people=other_people
         ) and name not in self.off(thread_key)
 
+    def is_opt_in(self, name: str) -> bool:
+        """Tell whether a tool is an ``opt_in`` server's.
+
+        Args:
+            name: The tool's name.
+        """
+        return self._servers.get(name) in self._opt_in
+
+    def names_tool(self, thread_key: str, name: str, *, other_people: bool) -> bool:
+        """Tell whether a session's lists or ``on`` name an MCP tool or its server.
+
+        That gives it a tool of an ``opt_in`` server, which ``*`` and ``mcp_*`` don't.
+
+        Args:
+            thread_key: The session.
+            name: The tool's name.
+            other_people: Whether the session's chat reaches anyone but the owner.
+        """
+        block = self._files.tools(thread_key)
+        return name in _on(block) or any(
+            self._names(profile, name) and self._admits(profile, name)
+            for profile in self._profiles(block, other_people=other_people)
+        )
+
+    def _names(self, profile: ToolProfile, name: str) -> bool:
+        """Whether a list's ``allow`` has a tool by name, server or prefix."""
+        server = self._servers.get(name)
+        return name in profile.allow or any(
+            matches(name, (entry,), self._servers)
+            for entry in of_server(profile.allow, server)
+        )
+
+    def _gives_tool(self, profile: ToolProfile, name: str) -> bool:
+        """Whether a list alone gives a chat a tool, an ``opt_in`` server's too."""
+        return self._admits(profile, name) and (
+            not self.is_opt_in(name) or self._names(profile, name)
+        )
+
     def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Whether a session's lists and ``on`` offer a tool, whatever is off."""
         self._tell_skipped(thread_key, other_people=other_people)
@@ -221,14 +262,19 @@ class ToolSets:
         *,
         other_people: bool,
         lists: _Lists | None = None,
+        gives: bool = False,
     ) -> bool:
-        """Whether a ``tools`` block's lists and ``on`` offer a tool."""
+        """Whether a ``tools`` block's lists and ``on`` offer a tool.
+
+        With ``gives``, a tool of an ``opt_in`` server counts only where it is named.
+        """
         if block is LOCKED_TOOLS:
             return False
         profiles = self._usable(_set_names(block, other_people=other_people), lists)
         if other_people and not profiles:
             return False
-        return name in _on(block) or any(self._admits(p, name) for p in profiles)
+        admits = self._gives_tool if gives else self._admits
+        return name in _on(block) or any(admits(p, name) for p in profiles)
 
     def permissions(
         self, thread_key: str, *, other_people: bool, cut_off: bool = False
@@ -300,15 +346,17 @@ class ToolSets:
         lists = self._profiles(self._files.tools(target), other_people=other_people)
         known = {*tool_names, *taken}
         if any(
-            open_gains(profile, lists, known, str)
+            open_gains(profile, lists, known, str, self._opt_in)
             for profile in self._profiles(block, other_people=other_people)
         ):
             return True
         return any(
             name not in taken
-            and self._block_lists(block, name, other_people=other_people)
+            and self._block_lists(block, name, other_people=other_people, gives=True)
             and not always_offered(name, other_people=other_people)
-            and not self._listed(target, name, other_people=other_people)
+            and not self._block_lists(
+                self._files.tools(target), name, other_people=other_people, gives=True
+            )
             for name in (*tool_names, *patterns(self._lists.values()), *_on(block))
         )
 
@@ -368,14 +416,18 @@ class ToolSets:
             steer_words(name, self._servers)
             for name in candidates
             if name not in _off(before)
-            and self._block_lists(after, name, other_people=True, lists=lists)
-            and not self._block_lists(before, name, other_people=True)
+            and self._block_lists(
+                after, name, other_people=True, lists=lists, gives=True
+            )
+            and not self._block_lists(before, name, other_people=True, gives=True)
         ]
         held = self._profiles(before, other_people=True)
         offered = self._profiles(after, other_people=True, lists=lists)
         known = {*tool_names, *_off(before)}
         words += [
-            word for p in offered for word in open_gains(p, held, known, steer_words)
+            word
+            for p in offered
+            for word in open_gains(p, held, known, steer_words, self._opt_in)
         ]
         given = self.given(after, other_people=True, lists=lists)
         words += permission_words(given, self.given(before, other_people=True))
@@ -418,11 +470,12 @@ class ToolSets:
         if group in names:
             return True
         held, other = self._usable(names), self._lists.get(group)
-        if other is None or open_gains(other, held, set(), str):
+        if other is None or open_gains(other, held, set(), str, self._opt_in):
             return False
         candidates = {*self._servers, *patterns([*held, other])}
         return not any(
-            self._admits(other, name) and not any(self._admits(p, name) for p in held)
+            self._gives_tool(other, name)
+            and not any(self._gives_tool(p, name) for p in held)
             for name in candidates
         )
 

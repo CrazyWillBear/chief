@@ -752,7 +752,7 @@ async def test_unknown_action_errors(engine: AsyncEngine, store: MessageStore) -
 async def test_mcp_sets_this_threads_opt_in_globs_live_and_persisted(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
-    registry, manager = make_registry(store)
+    registry, manager = make_registry(store, ask=_Card(Approval.ONCE))
     await store.ensure_session("cli:self", "cli")
     result = await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
     assert "mcp_big_*" in result
@@ -816,15 +816,27 @@ async def test_a_stranger_showing_in_another_session_also_needs_the_card(
     assert len(card.questions) == 1
 
 
-async def test_showing_in_its_own_session_needs_no_card(
+async def test_showing_in_its_own_session_needs_a_card_too(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     card = _Card(Approval.DENY)
     registry, manager = make_registry(store, ask=card)
     await store.ensure_session("cli:self", "cli")
-    await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
-    assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
-    assert card.questions == []
+    result = await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
+    assert result == "show list not changed: it was not approved"
+    assert manager.mcp.shown("cli:self") == ()
+    assert len(card.questions) == 1
+
+
+async def test_showing_gives_no_tool_the_chat_is_without_and_says_so(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, ask=_Card(Approval.ONCE))
+    manager.mcp.opt_in.update({"mcp_big_read", "mcp_big_send"})
+    await store.ensure_session("cli:self", "cli")
+    write_settings("cli:self", "tools: {off: {mcp_big_send: owner}}\n")
+    said = await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
+    assert "still not offered" in said and "leave them out: mcp_big_send)" in said
 
 
 async def test_showing_an_unchanged_list_in_another_session_raises_no_card(
@@ -840,7 +852,7 @@ async def test_showing_an_unchanged_list_in_another_session_raises_no_card(
 async def test_mcp_without_a_list_reports_the_threads_globs(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
-    registry, _ = make_registry(store)
+    registry, _ = make_registry(store, ask=_Card(Approval.ONCE))
     await store.ensure_session("cli:self", "cli")
     assert "none" in await registry.dispatch(call("mcp"), context=CTX)
     await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
@@ -864,7 +876,7 @@ async def test_mcp_refuses_a_bare_string_and_strips_padded_globs(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     """A string would iterate into one-char globs, `*` among them."""
-    registry, manager = make_registry(store)
+    registry, manager = make_registry(store, ask=_Card(Approval.ONCE))
     await store.ensure_session("cli:self", "cli")
     bare = await registry.dispatch(call("mcp", mcp="mcp_big_*"), context=CTX)
     assert bare.startswith("error:")
@@ -877,7 +889,7 @@ async def test_mcp_flags_a_glob_matching_no_opt_in_tool(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     """A short name (`search`, not `mcp_big_search`) is the likely mistake."""
-    registry, manager = make_registry(store)
+    registry, manager = make_registry(store, ask=_Card(Approval.ONCE))
     manager.mcp.opt_in.add("mcp_big_search")
     await store.ensure_session("cli:self", "cli")
     result = await registry.dispatch(
@@ -1011,17 +1023,6 @@ async def test_mcp_hide_notes_a_glob_matching_no_mcp_tool(
     assert "matches no MCP tool: search" in result
     assert "mcp_exa_*" not in result.split("matches no")[1]
     assert manager.mcp.hidden("cli:self") == ("mcp_exa_*", "search")
-
-
-async def test_plain_mcp_action_never_raises_a_card(
-    engine: AsyncEngine, store: MessageStore
-) -> None:
-    card = _Card(Approval.DENY)
-    registry, manager = make_registry(store, ask=card)
-    await store.ensure_session("cli:self", "cli")
-    await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
-    assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
-    assert card.questions == []
 
 
 async def test_mcp_hide_card_text_cannot_be_forged_by_a_glob(
