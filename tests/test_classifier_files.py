@@ -13,6 +13,7 @@ from chief.classifier_defs import ClassifierRegistry, LabelSafeLoader
 from chief.classifier_files import Record, StaleVersion
 from chief.config.write import pinned
 from chief.frontmatter import FrontmatterError, parse
+from chief.pkg import Package
 
 WAKE = (
     "---\n"
@@ -474,6 +475,30 @@ def test_the_kept_copy_is_invisible_to_the_registry(tmp_path: Path) -> None:
     cf.keep_copy(folder, "wake-judge.md", RETITLED, now=NOW)
 
     assert [d.name for d in ClassifierRegistry(folder).scan()] == ["wake-judge"]
+
+
+def test_installed_sources_counts_only_an_installed_packages_file_as_shipped(
+    tmp_path: Path,
+) -> None:
+    code = tmp_path / "code"
+    (code / "core-classifiers").mkdir(parents=True)
+    (code / "core-classifiers" / "a.md").write_text(WAKE)
+    for name in ("p1", "p2"):
+        (code / "packages" / name / "classifiers").mkdir(parents=True)
+        (code / "packages" / name / "classifiers" / f"{name}.md").write_text(WAKE)
+    installed = tmp_path / "installed.yaml"
+    installed.write_text("p1: {source: bundled}\n")
+    packages = [
+        Package("p1", "", code / "packages" / "p1"),
+        Package("p2", "", code / "packages" / "p2"),
+    ]
+
+    found = cf.installed_sources(code, packages, installed)
+
+    assert found == {
+        "a.md": ("chief", code / "core-classifiers" / "a.md"),
+        "p1.md": ("p1", code / "packages" / "p1" / "classifiers" / "p1.md"),
+    }
 
 
 def test_shipped_sources_names_each_file_by_its_origin(tmp_path: Path) -> None:

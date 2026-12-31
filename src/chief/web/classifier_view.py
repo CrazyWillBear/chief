@@ -18,6 +18,7 @@ from chief.classifier_defs import ClassifierDef, parse_definition, problems
 from chief.classifier_files import (
     Record,
     digest,
+    installed_sources,
     load_records,
     shipped_sources,
     split_model,
@@ -29,7 +30,6 @@ from chief.classifiers import Classifier
 from chief.config import Config, ConfigError, load_config
 from chief.persistence.models import MonitorRow
 from chief.pkg.loader import PackageLibrary
-from chief.registry_apply import load_installed
 from chief.web.classifier_words import WORDS, score_words, words_for
 
 _FIRST = tuple(WORDS)
@@ -156,14 +156,11 @@ class ClassifierView:
         except (ConfigError, yaml.YAMLError, OSError) as exc:
             config, version, problem = self._boot, "", str(exc) or type(exc).__name__
         packages = PackageLibrary((config.packages_dir, self._cloned)).scan()
-        installed_names = load_installed(self._registry).keys()
         return Snapshot(
             config=config,
             problem=problem,
             version=version,
-            installed=shipped_sources(
-                self._code, [p.path for p in packages if p.name in installed_names]
-            ),
+            installed=installed_sources(self._code, packages, self._registry),
             available=shipped_sources(self._code, [p.path for p in packages]),
         )
 
