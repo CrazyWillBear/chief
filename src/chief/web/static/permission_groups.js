@@ -33,10 +33,12 @@ function showSettingsTab(name){
   }
 }
 function closeSettings(){
-  if (!state.settings) return;
-  state.settings = false; pgDialog.close(); pgDelete.close();
+  if (!state.settings) return true;
+  if (!mayLeaveSettings()) return false;
+  state.settings = false; pgDialog.close(); pgDelete.close(); el("cl-dialog").close();
   el("pane").classList.remove("on-page"); el("settingspage").hidden = true;
   el("settings-open").removeAttribute("aria-current");
+  return true;
 }
 function settingsHeader(){
   el("title").textContent = "Settings"; el("title").title = "";

@@ -106,6 +106,7 @@ function renderHeader(){
 }
 
 function switchTo(tk){
+  if (!mayLeaveSettings()) return;
   const open = tk === state.current;
   /* what a running turn wrote on screen is read, though its tick is still to come;
      news the page has not caught up with is not */

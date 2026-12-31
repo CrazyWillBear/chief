@@ -437,3 +437,21 @@ async def test_delete_asks_first_keeps_a_copy_and_drops_the_row(
         await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
         assert not (Path.cwd() / "classifiers" / "escalations.md").exists()
         assert list((Path.cwd() / "classifiers" / "kept").glob("escalations.*.md"))
+
+
+async def test_leaving_settings_with_unsaved_changes_asks_and_dismiss_stays(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(page.locator("#cl-bar")).to_be_visible()
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        await page.click("#newbuf")
+        await expect(page.locator("#cl-judge")).to_have_value("test-model")
+        await expect(page.locator("#cl-list")).to_be_visible()
+        page.once("dialog", lambda dialog: dialog.accept())
+        await page.click("#newbuf")
+        await expect(page.locator("#cl-list")).to_be_hidden()
+        await page.click("#settings-open")
+        await page.click("#st-tab-classifiers")
+        await expect(page.locator("#cl-judge")).to_have_value("")

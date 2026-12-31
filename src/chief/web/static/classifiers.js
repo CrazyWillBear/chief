@@ -261,6 +261,20 @@ function clDrop(){
   clPaint();
 }
 
+/* whether the classifiers tab holds changes nobody has saved */
+const clDirty = () => clDraft !== null;
+
+/* whether Settings may close: unsaved classifier changes are asked about first, and dropped
+   when the owner agrees to leave */
+function mayLeaveSettings(){
+  if (!clDirty()) return true;
+  if (!confirm("Leave Settings without saving your classifier changes?")) return false;
+  clDrop();
+  return true;
+}
+
+window.addEventListener("beforeunload", (e) => { if (clDirty()) e.preventDefault(); });
+
 /* asks the server what the draft would do; a reply to an older request is ignored */
 async function clPreview(){
   const seq = ++clSeq;
