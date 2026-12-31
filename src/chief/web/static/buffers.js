@@ -256,6 +256,9 @@ async function fetchSessions(){
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
   readStatuses(fetched || []);
+  /* a renamed chat or a changed contacts file: the page's posts and answers name chats
+     too, so every section repaints */
+  if (learnNames(fetched || []) && state.page){ pageSig = {}; refreshPage(); }
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;

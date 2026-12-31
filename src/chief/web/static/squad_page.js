@@ -38,7 +38,7 @@ function clearPage(){
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
-    spForm.proxy])
+    el("sp-instructions-outside"), spForm.proxy])
     box.hidden = true;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
@@ -75,7 +75,7 @@ function closePage(){
 /* the top bar while the page is open: the squad, and who leads it */
 function pageHeader(){
   const squad = state.squads.find((g) => g.name === state.page);
-  el("title").textContent = "Squad " + state.page;
+  el("title").textContent = "Squad " + state.page; el("title").title = "";
   document.title = "Squad " + state.page + " \u2013 Chief";
   el("model").textContent = squad
     ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
@@ -142,6 +142,7 @@ function paintPage(view){
   const problem = el("sp-instructions-problem");  /* why the file is not read, if it is not */
   problem.textContent = view.instructions_problem || "";
   problem.hidden = !view.instructions_problem;
+  el("sp-instructions-outside").hidden = !view.outside;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
@@ -151,7 +152,7 @@ function paintPage(view){
 function paintMembers(){
   if (!pageView) return;
   const rows = pageView.members.map(({thread, name, role}) =>
-    ({thread, name, role, words: statusLine(statusOf[thread])}));
+    ({thread, name: chatNames.get(thread) ?? name, role, words: statusLine(statusOf[thread])}));
   if (sectionChanged("members", rows)) setItems(el("sp-members"), rows.map(memberRow));
 }
 
@@ -171,6 +172,7 @@ function setItems(box, items){
 function memberRow(m){
   const li = make("li"), open = make("button", "link", m.name);
   open.type = "button"; open.dataset.key = m.thread;
+  open.title = chatNames.has(m.thread) ? m.thread : "";  /* the id, behind its label */
   open.onclick = () => switchTo(m.thread);
   li.append(open, span("sp-role", m.role === "leader" ? "Leader" : "Member"),
     span("sp-state", m.words));

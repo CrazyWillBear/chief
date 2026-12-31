@@ -1,5 +1,7 @@
 """scripts/check.sh runs every test file in exactly one group, and stops cleanly.
 
+CI's jobs, which each call it with some of the groups, run every file once too.
+
 Nothing real runs here. A fake ``uv`` and ``df`` sit first on PATH and record each
 call the script makes. Knobs make the fake misbehave on purpose: ``FAIL`` fails a
 call, ``HANG`` blocks it on a child process, ``TRACK`` records how many calls run at
@@ -19,12 +21,14 @@ from pathlib import Path
 from typing import TypedDict
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "check.sh"
-# One group per entry the real repo starts: ruff, format, mypy, daemon, squads,
-# boot, web, rest, top, browser.
-REAL_GROUPS = 10
+CI_JOBS = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())["jobs"]
+# One group per entry the real repo starts: ruff, format, mypy, daemon1-4,
+# squads1-3, rest1-3, boot1-2, web, top, browser.
+REAL_GROUPS = 18
 NEW_TESTS = [
     "tests/newthing/test_a.py",
     "tests/squads/deeper/test_b.py",
@@ -185,10 +189,17 @@ def _kill_quietly(pid: int) -> None:
         os.kill(pid, signal.SIGKILL)
 
 
-def test_every_test_file_runs_in_exactly_one_group(tmp_path: Path) -> None:
+@pytest.mark.parametrize("where", ["one machine", "CI"])
+def test_every_test_file_runs_in_exactly_one_group(tmp_path: Path, where: str) -> None:
     env = _env(tmp_path)
-    result = _run(SCRIPT, env)
-    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = [""]
+    if where == "CI":
+        jobs = CI_JOBS["groups"]["strategy"]["matrix"]["groups"]
+        steps = [step.get("run") for step in CI_JOBS["groups"]["steps"]]
+        assert "scripts/check.sh ${{ matrix.groups }}" in steps
+    for groups in jobs:
+        result = _run(SCRIPT, env, *groups.split())
+        assert result.returncode == 0, result.stdout + result.stderr
     calls = _calls(env)
 
     ran = sorted(f for call in calls if _is_pytest(call) for f in _files(call))
@@ -200,7 +211,8 @@ def test_every_test_file_runs_in_exactly_one_group(tmp_path: Path) -> None:
         for call in calls
         if _is_pytest(call) and not _files(call) and not _is_browser(call)
     ] == []
-    assert sum(_is_browser(call) for call in calls) == 1
+    # CI has no browser; cockpit-e2e.yml runs those tests.
+    assert sum(_is_browser(call) for call in calls) == (where == "one machine")
 
     argvs = [call["argv"] for call in calls]
     for command in (
@@ -208,7 +220,7 @@ def test_every_test_file_runs_in_exactly_one_group(tmp_path: Path) -> None:
         ["run", "ruff", "check", "."],
         ["run", "mypy", "."],
     ):
-        assert command in argvs
+        assert argvs.count(command) == 1
     assert len({call["TMPDIR"] for call in calls}) == len(calls)
     assert not any(Path(call["TMPDIR"]).exists() for call in calls)
     assert all(call["CHIEF_REQUIRE_SANDBOX"] == "1" for call in calls)
@@ -235,6 +247,51 @@ def test_new_folders_and_files_are_picked_up(tmp_path: Path) -> None:
     assert all(_files(call) for call in pytest_calls)
 
 
+def test_only_the_named_groups_run(tmp_path: Path) -> None:
+    env = _env(tmp_path, PROBE_EXIT="3")
+    result = _run(SCRIPT, env, "-j", "2", "web", "mypy")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "check passed"
+    pytest_call, mypy_call = sorted(_calls(env), key=lambda c: "mypy" in c["argv"])
+    assert "tests/web/test_web.py" in _files(pytest_call)
+    assert mypy_call["argv"] == ["run", "mypy", "."]
+
+
+@pytest.mark.parametrize(
+    ("results", "passes"),
+    [
+        ("success", True),
+        ("failure", False),
+        ("cancelled", False),
+        ("skipped", False),
+        ("success failure", False),
+        ("failure success", False),
+        ("", False),
+    ],
+)
+def test_the_ci_gate_passes_only_when_every_job_succeeded(
+    results: str, passes: bool
+) -> None:
+    (gate_id,) = (
+        key for key, job in CI_JOBS.items() if job["name"] == "pytest + ruff + mypy"
+    )
+    gate = CI_JOBS[gate_id]
+    # Without always(), a failed job leaves the gate skipped, which reads as passed.
+    assert gate["if"] == "always()"
+    assert {gate_id, *gate["needs"]} == set(CI_JOBS)
+    (step,) = gate["steps"]
+    assert step["env"] == {"RESULTS": "${{ join(needs.*.result, ' ') }}"}
+
+    ran = subprocess.run(
+        ["/bin/bash", "-e", "-c", step["run"]],
+        env={**os.environ, "RESULTS": results},
+        capture_output=True,
+        check=False,
+    )
+    assert (ran.returncode == 0) is passes
+
+
 def test_a_failing_group_fails_the_check(tmp_path: Path) -> None:
     env = _env(tmp_path, FAIL="mypy")
     result = _run(SCRIPT, env)
@@ -258,7 +315,10 @@ def test_skipped_browser_tests_are_named(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("args", [["-j", "0"], ["-j", "00"], ["-j", "x"], ["extra"]])
+@pytest.mark.parametrize(
+    "args",
+    [["-j", "0"], ["-j", "00"], ["-j", "x"], ["extra"], ["web", "extra"], ["web mypy"]],
+)
 def test_bad_arguments_print_usage_and_exit_two(
     tmp_path: Path, args: list[str]
 ) -> None:
@@ -338,13 +398,13 @@ def test_a_killed_runs_folders_are_cleared_once_nothing_of_it_runs(
         script.kill()
         script.wait()
         assert _run(SCRIPT, next_env).returncode == 0
-        assert (killed / "boot").is_dir()  # its pytest still runs in there
+        assert (killed / "boot1").is_dir()  # its pytest still runs in there
 
         os.killpg(script.pid, signal.SIGKILL)
         _wait_until(lambda: not any(_alive(int(p.stem)) for p in calls.glob("*.json")))
         assert _run(SCRIPT, next_env).returncode == 0
         assert [p.name for p in killed.iterdir() if p.is_dir()] == []
-        assert (killed / "boot.log").exists()
+        assert (killed / "boot1.log").exists()
     finally:
         with suppress(ProcessLookupError):
             os.killpg(script.pid, signal.SIGKILL)

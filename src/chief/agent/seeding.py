@@ -94,6 +94,9 @@ async def copied_limits(
         # They do nothing here, but would count once the chat names a list.
         tools.pop("on", None)
     rest = {key: value for key, value in limits.items() if key != "tools"}
+    # Its squad holds the maker to its own chat, which is in no file either.
+    if manager.squads.cut_off(maker) and not manager.files.permissions(maker).chats:
+        rest["permissions"] = {"chats": "own"}
     return {**rest, "tools": tools} if tools else rest
 
 

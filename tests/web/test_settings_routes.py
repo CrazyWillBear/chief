@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.config.schema import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 from chief.policy import owner_audience
 from tests.web.test_web import WebParts, build_app, login
@@ -533,3 +534,61 @@ async def test_a_usable_chat_leaves_auto_mode_open(panel: WebParts) -> None:
     await _signed_in(panel)
 
     assert (await _panel(panel))["auto_locked"] is False
+
+
+async def _set_chats(parts: WebParts, value: object, thread: str = "web:a") -> int:
+    body = {"thread": thread, "chats": value}
+    return (await parts[0].post("/settings/permissions", json=body)).status_code
+
+
+async def test_the_owner_sets_whose_messages_a_chat_may_read(panel: WebParts) -> None:
+    await _signed_in(panel)
+    assert (await _panel(panel))["permissions"] == {"chats": {"set": None, "all": True}}
+    for value, reads_all in (("own", False), ("all", True)):
+        assert await _set_chats(panel, value) == 200
+        shown = (await _panel(panel))["permissions"]["chats"]
+        assert shown == {"set": value, "all": reads_all}
+    assert await _set_chats(panel, "") == 200
+    assert (await _panel(panel))["permissions"]["chats"]["set"] is None
+
+
+async def test_a_bad_scope_or_chat_is_refused(panel: WebParts) -> None:
+    await _signed_in(panel)
+    assert await _set_chats(panel, "everything") == 400
+    assert await _set_chats(panel, ["all"]) == 400
+    assert await _set_chats(panel, "all", "web:nobody") == 404
+
+
+async def test_a_bad_permissions_entry_is_named_and_not_overwritten(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    path = panel[4].files.settings_path("web:a")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("permissions: {chats: ALL}\n")
+    body = await _panel(panel)
+    assert body["permissions"]["chats"]["all"] is False
+    assert any("own or all" in notice for notice in body["notices"])
+    assert await _set_chats(panel, "all") == 409
+
+
+async def test_reading_all_chats_warns_in_a_chat_with_other_people(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles={
+            "reader": ToolProfile(allow=("reply",), permissions=Permissions("all"))
+        },
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    body = (await _get(parts, STRANGER)).json()
+    warn = ["reading all your chats"]
+    assert body["permissions"]["chats"] == {"set": None, "all": False, "warn": warn}
+    options = {o["value"]: o for o in body["lists"]["options"]}
+    assert options["reader"]["warn"] == warn
+    assert options["reader"]["label"] == "reader (reads all chats)"
+    assert options["texting"]["label"] == "texting"

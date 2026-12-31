@@ -5,11 +5,12 @@ tests patch to isolate a boot from the operator's install state (see
 ``tests/conftest.py``).
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 from chief.audit import AuditLog
 from chief.budget import Budget
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config, load_raw
 from chief.home import chief_home, code_dir
@@ -19,6 +20,7 @@ from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
 from chief.install.updatecheck import STATUS_PATH, session_start_notice
 from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary
+from chief.pkg.sync import recover_clone
 from chief.provider.base import Provider
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.screen import (
@@ -48,16 +50,15 @@ def build_hooks(
     """Build the hook registry, the classifier, and the tool screen.
 
     The classifier is built first and returned because hooks *and* monitors
-    share it; the screen rides on it (TypeSafe first, ``screen_fallback``
-    model second) and is registered as the core ``post_tool`` hook. Both
-    follow ``default_model`` on each call unless ``default_classifier`` or
-    ``screen_fallback`` pins them in config.
+    share it; the screen rides on it and is registered as the core ``post_tool``
+    hook. Where config names no backup model, both follow ``default_model`` on
+    each call.
 
     Args:
         config: Daemon config supplying models, timeouts and screen settings.
         provider: Model provider the classifier calls.
         budget: Spend tracker shared with TypeSafe and the classifier.
-        audit: Log the screen records its verdicts to, if any.
+        audit: Log the classifier and the screen record their runs to, if any.
         default_model: Reads the live default model on each call.
         squads: What package hooks may read about squads.
         sessions: What package hooks may read and write about each chat's own
@@ -86,18 +87,19 @@ def build_hooks(
     classifier = Classifier(
         provider,
         ClassifierRegistry(config.classifiers_dir),
-        _classifier_default(config.models, default_model),
+        default_model,
         typesafe=typesafe,
+        models=ClassifierModels(config.models, config.classifiers),
+        audit=audit,
+        # As for TypeSafe: a stalled first model leaves the backup its half.
+        timeout_s=base_s / 2,
     )
     screen = Screen(
         classifier,
         threshold=config.typesafe_screen_threshold,
-        # None falls through to the classifier's default, the live model.
-        fallback_model=config.models.get(
-            "screen_fallback", config.models.get("default_classifier")
-        ),
         audit=audit,
     )
+    recover_clone(CLONED_PACKAGES_DIR)  # before anything in it is loaded
     load_hooks(
         library=PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR)),
         installed=load_installed(INSTALLED_REGISTRY),
@@ -132,13 +134,3 @@ def build_hooks(
         )
     )
     return hooks, classifier, screen
-
-
-def _classifier_default(
-    models: Mapping[str, str], default_model: Callable[[], str]
-) -> Callable[[], str]:
-    """Return the pinned ``default_classifier`` if set, else the live default."""
-    if "default_classifier" in models:
-        pinned = models["default_classifier"]
-        return lambda: pinned
-    return default_model

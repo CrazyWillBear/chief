@@ -1,8 +1,8 @@
 """The config schema: every key the daemon knows, as one typed dataclass.
 
 Models ship with exactly one role — ``default``. The agent invents further
-roles via self-config; core never hardcodes any (``downgrade`` and
-``default_classifier`` are honored when present, never required).
+roles via self-config; core never hardcodes any (``downgrade``, ``classifier``
+and ``classifier_backup`` are honored when present, never required).
 
 A default is written here and nowhere else: :func:`chief.config.load.load_config`
 validates only the keys config.yaml actually sets (pydantic, against these
@@ -16,6 +16,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from chief.home import code_dir
+from chief.permissions import Permissions
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 # Load-time constraints; a ``Config(...)`` built in code is not checked.
@@ -59,6 +60,7 @@ class BackendSpec:
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
 #: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_PACKAGES_REPO = "https://github.com/CrazyWillBear/chief-packages"
 DEFAULT_UPDATE_SOURCE = "https://github.com/CrazyWillBear/chief.git"
 
 
@@ -101,10 +103,12 @@ class ToolProfile:
     """A permission group (``tool_profiles``): allow and deny globs.
 
     For a subagent an empty ``allow`` admits every tool; ``deny`` then subtracts.
+    ``permissions`` counts only for a chat that names the group.
     """
 
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+    permissions: Permissions = Permissions()
 
 
 @dataclass(frozen=True)
@@ -115,12 +119,15 @@ class Config:
         default_factory=lambda: {"default": "qwen/qwen3-coder"}
     )
     temperature: float = 0.0
+    # Each classifier's own model by name, read from ``classifiers.<name>.model``;
+    # beats its file's ``model:`` (chief.classifier_models has the whole order).
+    classifiers: dict[str, str] = field(default_factory=dict)
     db_path: Path = Path("data/chief.db")
     socket_path: Path = Path("data/chief.sock")
     max_concurrent_sessions: int = 10
     openrouter_api_key: str = ""
-    # TypeSafe (System One): classifier backend + the core injection screen.
-    # No key = the screen runs on models.screen_fallback (docs/SECURITY.md).
+    # TypeSafe (System One) answers the classifiers whose model is ``jev``.
+    # No key = their backup model answers (docs/CONFIG.md).
     typesafe_api_key: str = ""
     typesafe_base_url: str = "https://api.typesafe.ai/v1"
     typesafe_model: str = "jev-latest"
@@ -161,7 +168,7 @@ class Config:
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     packages_dir: Path = code_dir() / "packages"
-    packages_repo: str = "https://github.com/CrazyWillBear/chief-packages"
+    packages_repo: str = DEFAULT_PACKAGES_REPO
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True

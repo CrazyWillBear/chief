@@ -172,7 +172,7 @@ async def test_live_add_race_never_commits_a_secret(tmp_path: Path) -> None:
         deadline = time.monotonic() + RACE_SECONDS
         landed = False
         while time.monotonic() < deadline and KEY not in _objects(inst):
-            landed |= bool(await history.commit_turn("t", "turn"))
+            landed |= bool(await history.commit_turn("t"))
     assert landed  # a box that broke git would pass the next line too
     assert KEY not in _objects(inst)
 
@@ -187,7 +187,7 @@ async def test_live_restore_race_never_writes_behind_a_wall(
     commits = []
     for body in ("P1", "P2", "x"):
         (inst / "d" / "p.md").write_text(body)
-        commits.append(await history.commit_turn("t", "turn"))
+        commits.append(await history.commit_turn("t"))
     _, second, third = commits
     assert second and third
     behind = inst / wall / "p.md"

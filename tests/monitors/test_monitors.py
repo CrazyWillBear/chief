@@ -1,5 +1,6 @@
 """Monitors: predicates, scope, the screen, wakes, and the ``monitor`` tool."""
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
+from chief.audit import AuditLog
 from chief.bus import Event, EventBus
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.contacts import Roster
 from chief.monitors.router import UNTRUSTED_THREAD_OPEN
@@ -59,6 +62,8 @@ class Rig:
         typesafe: Any = None,
         screened: bool = False,
         roster: Roster | None = None,
+        models: ClassifierModels | None = None,
+        audit: AuditLog | None = None,
     ) -> MonitorService:
         """Wire a fresh service over the same database."""
         self._bus = EventBus()
@@ -68,15 +73,15 @@ class Rig:
             ClassifierRegistry(REPO / "core-classifiers"),
             "judge-model",
             typesafe=typesafe,
+            models=models or ClassifierModels({"screen_fallback": "haiku"}),
+            audit=audit,
         )
         self.service = MonitorService(
             self._factory,
             self._bus,
             self._wake,
             classifier,
-            Screen(classifier, threshold=0.5, fallback_model="haiku")
-            if screened
-            else None,
+            Screen(classifier, threshold=0.5) if screened else None,
             owner_handles=(OWNER_HANDLE,),
             roster=roster,
         )
@@ -312,6 +317,61 @@ async def test_judges_fall_back_to_the_model_when_typesafe_fails(
     assert rig.judge.models == ["haiku", "judge-model"]
     assert ("Is it about rent?" in str(rig.judge.calls[1])) is bool(instruction)
     assert "urgent?" in rig.wakes[0].text
+
+
+@pytest.mark.parametrize(
+    ("screen", "judge", "requests", "models"),
+    [
+        ("jev", "jev", [{"injection", "judge_1"}], []),
+        ("jev", "haiku", [{"injection"}], ["haiku"]),
+        ("haiku", "jev", [{"label"}], ["haiku"]),
+        ("haiku", "haiku", [], ["haiku", "haiku"]),
+    ],
+)
+async def test_the_screen_and_the_judge_may_use_different_models(
+    rig: Rig,
+    tmp_path: Path,
+    screen: str,
+    judge: str,
+    requests: list[set[str]],
+    models: list[str],
+) -> None:
+    def reply(state: dict[str, Any], questions: dict[str, Any]) -> dict[str, Any]:
+        answers: dict[str, Any] = ts_reply(0.1)(state, questions)
+        return {**answers, "label": {"type": "choice", "choice": "YES"}}
+
+    client, bodies = typesafe_stub(reply)
+    replies = ["CLEAN"] * (screen == "haiku") + ["YES"] * (judge == "haiku")
+    own = {"injection-screen": screen, "wake-judge": judge}
+    log = tmp_path / "audit.jsonl"
+    rig.start(
+        says(*replies),
+        typesafe=client,
+        screened=True,
+        models=ClassifierModels(own=own),
+        audit=AuditLog(log),
+    )
+    await rig.add(JUDGE)
+    assert await rig.hears("the invoice") == ["cli:home"]
+    assert "the invoice" in rig.wakes[0].text
+    assert [set(body["questions"]) for body in bodies] == requests
+    assert "Is this about an invoice?" in str(bodies) + str(rig.judge.calls)
+    assert rig.judge.models == models
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [(r["classifier"], r["model"], r["backup"]) for r in rows] == [
+        ("injection-screen", screen, False),
+        ("wake-judge", judge, False),
+    ]
+
+
+async def test_an_undeclared_pick_from_the_screens_request_goes_to_the_backup(
+    rig: Rig,
+) -> None:
+    client, bodies = typesafe_stub(ts_reply(0.1, judge="PERHAPS"))
+    rig.start(says("YES"), typesafe=client, screened=True)
+    await rig.add(JUDGE)
+    assert await rig.hears("the invoice") == ["cli:home"]
+    assert len(bodies) == 1 and rig.judge.models == ["judge-model"]
 
 
 async def test_the_owners_words_in_a_group_are_never_screened(rig: Rig) -> None:

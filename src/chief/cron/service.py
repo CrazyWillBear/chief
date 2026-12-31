@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,6 +14,7 @@ from chief.cron.firing import ClearSession, Firing, NotifyOwner, RunCommand
 from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
+from chief.persistence.stopping import end_tasks
 from chief.persistence.store import MessageStore
 from chief.wake_target import RetargetStatus, delete_row, repoint, waking
 
@@ -44,6 +46,7 @@ class CronService:
         run_command: RunCommand | None = None,
         clear_session: ClearSession | None = None,
         notify: NotifyOwner | None = None,
+        on_delete: Callable[[int], None] = lambda schedule_id: None,
     ) -> None:
         """Set up the service; nothing runs until :meth:`start`.
 
@@ -55,11 +58,13 @@ class CronService:
             run_command: Runs a command schedule; without it none can fire.
             clear_session: Wipes a fresh schedule's target transcript.
             notify: Tells the owner of a wipe that a guard prevented.
+            on_delete: Told the id of each schedule that is deleted.
         """
         self._factory = factory
         self.store = MessageStore(factory)  # the tool resolves wake targets here
         self._firing = Firing(factory, wake, run_command, clear_session, notify)
         self._quiet = quiet
+        self._on_delete = on_delete
         self._poll = poll_seconds
         self._task: asyncio.Task[None] | None = None
         self._clocks: dict[int, _Clock] = {}
@@ -72,14 +77,8 @@ class CronService:
     async def stop(self) -> None:
         """Cancel the schedule loop and every running schedule, and wait for them."""
         if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-        for run in self._runs:
-            run.cancel()
-        await asyncio.gather(*self._runs, return_exceptions=True)
+            await end_tasks([self._task])
+        await end_tasks(self._runs)
 
     async def create(
         self,
@@ -197,7 +196,10 @@ class CronService:
         Returns:
             True if it existed.
         """
-        return await delete_row(self._factory, ScheduleRow, schedule_id)
+        deleted = await delete_row(self._factory, ScheduleRow, schedule_id)
+        if deleted:
+            self._on_delete(schedule_id)
+        return deleted
 
     async def delete_waking(self, thread_key: str) -> None:
         """Delete every schedule that wakes a session.

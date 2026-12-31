@@ -11,6 +11,7 @@ from chief.agent.tool_sets import (
     steer_words,
 )
 from chief.config.schema import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 
 ALL_TOOLS = (
@@ -57,6 +58,8 @@ LISTS = {
     "bare": ToolProfile(deny=("web_fetch",)),
     "files": ToolProfile(allow=("read_file",)),
     "terminal": ToolProfile(allow=("shell",)),
+    "reader": ToolProfile(allow=("shell",), permissions=Permissions("all")),
+    "hollow": ToolProfile(permissions=Permissions("all")),
 }
 
 
@@ -368,6 +371,7 @@ def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
         "file-ops",
         "files",
         "full",
+        "reader",
         "research",
         "terminal",
         "texting",
@@ -424,3 +428,39 @@ def test_dropping_a_deny_gives_the_chat_what_it_held_back(tmp_path: Path) -> Non
     found = sets.newly_steerable("cli:t", ["all-but-shell"], lists, [])
 
     assert found == ["terminal commands, which reach past this chat"]
+
+
+@pytest.mark.parametrize(
+    ("text", "owners", "with_others", "cut_off"),
+    [
+        (None, True, False, False),
+        ("tools: {set: full}", True, True, False),
+        ("tools: {set: basic}", False, False, False),
+        ("tools: {set: developer}", False, False, False),
+        ("tools: {set: terminal}", False, False, False),
+        ("tools: {set: [basic, reader]}", True, True, False),
+        ("tools: {set: hollow}", False, False, False),
+        ("tools: {set: nosuch}", False, False, False),
+        ("tools: {set: 7}", False, False, False),
+        ("tools: {set: full}\npermissions: {chats: own}", False, False, False),
+        ("tools: {set: full}\npermissions: {chats: nonsense}", False, False, False),
+        ("tools: {set: basic}\npermissions: {chats: all}", True, True, True),
+        ("tools: {set: full}\n: ][", False, False, False),
+    ],
+)
+def test_who_reads_all_chats(
+    tmp_path: Path, text: str | None, owners: bool, with_others: bool, cut_off: bool
+) -> None:
+    """The chat's own entry, else its widest list; a cut-off member only by entry."""
+    sets = _sets(tmp_path, text)
+    assert sets.reads_all_chats("cli:t", other_people=False) is owners
+    assert sets.reads_all_chats("cli:t", other_people=True) is with_others
+    held = sets.reads_all_chats("cli:t", other_people=False, cut_off=True)
+    assert held is cut_off
+
+
+def test_a_list_that_reads_all_chats_is_named_in_the_warning(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    assert "reading all your chats" in sets.steerable(["reader"])
+    assert "reading all your chats" in sets.steerable(["full"])
+    assert "reading all your chats" not in sets.steerable(["terminal", "hollow"])

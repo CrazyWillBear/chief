@@ -11,20 +11,20 @@ set login_password "e2e-login-pass1"
 set auto_login [expr {[info exists env(E2E_AUTO_LOGIN)] ? $env(E2E_AUTO_LOGIN) : "n"}]
 spawn -noecho {*}[lrange $argv 2 end]
 expect {
-  -ex {[C/e]: }                          { send "c\r"; exp_continue }
-  -ex {account name [chief]: }           { send "\r"; exp_continue }
-  -ex {Will chief use a web browser? [Y/n]: } { send "$desktop\r"; exp_continue }
-  -ex {(it needs its own Apple ID) [Y/n]: } { send "$desktop\r"; exp_continue }
-  -ex {chief may read, space-separated (empty = none): } { send "$folder\r"; exp_continue }
-  -ex {chief may read and write, space-separated (empty = none): } { send "\r"; exp_continue }
-  -re {login password \(min \d+ chars\): } { send "$login_password\r"; exp_continue }
+  -ex {e for an existing one [Enter = c]: } { send "c\r"; exp_continue }
+  -ex {account name [Enter = chief]: }   { send "\r"; exp_continue }
+  -ex {Web browser, y or n [Enter = y]: } { send "$desktop\r"; exp_continue }
+  -ex {iMessage, y or n [Enter = y]: }   { send "$desktop\r"; exp_continue }
+  -ex {folders to read [Enter = none]: } { send "$folder\r"; exp_continue }
+  -ex {folders to read and write [Enter = none]: } { send "\r"; exp_continue }
+  -ex {chief's new login password: }     { send "$login_password\r"; exp_continue }
   -ex {chief's login password: }         { send "$login_password\r"; exp_continue }
-  -re {Should macOS log \w+ in by itself\? \[y/N\]: } { send "$auto_login\r"; exp_continue }
-  -ex {confirm: }                        { send "$login_password\r"; exp_continue }
-  -ex {run them? [Y/n]: }                { send "y\r"; exp_continue }
-  -ex {empty to skip): }                { send "\r"; exp_continue }
-  -ex {(empty = unlimited): }            { send "\r"; exp_continue }
-  -ex {09:00 UTC? [Y/n]: }               { send "n\r"; exp_continue }
+  -re {log \w+ in by itself, y or n \[Enter = n\]: } { send "$auto_login\r"; exp_continue }
+  -ex {the same again: }                 { send "$login_password\r"; exp_continue }
+  -ex {run them, y or n [Enter = y]: }   { send "y\r"; exp_continue }
+  -ex {[Enter = skip]: }                 { send "\r"; exp_continue }
+  -ex {[Enter = no limit]: }             { send "\r"; exp_continue }
+  -ex {daily updates, y or n [Enter = y]: } { send "n\r"; exp_continue }
   timeout { puts stderr "\nFAILED: nothing happened for $timeout seconds"; exit 1 }
   eof
 }

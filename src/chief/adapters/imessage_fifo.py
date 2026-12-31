@@ -21,6 +21,7 @@ from chief.agent.restart_gate import (
     RestartBoundary,
     TurnTicket,
 )
+from chief.persistence.stopping import end_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -95,11 +96,6 @@ class ThreadFifo:
 
     async def stop(self) -> None:
         """Cancel every worker and drop the queues."""
-        for task in self._workers.values():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+        await end_tasks(self._workers.values())
         self._workers.clear()
         self._queues.clear()

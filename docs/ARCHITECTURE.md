@@ -5,8 +5,8 @@ file instead of re-deriving the layout every time. Human contributors, Claude
 Code sessions, and chief itself read the same map.
 
 On a box the code checkout is read-only to chief by policy: chief shapes its
-instance (`~/.chief`) and `restart`s to load it. **Read a file before you change
-it.**
+instance (`~/.chief`), and `restart`s for the changes that [need one](#restart).
+**Read a file before you change it.**
 
 Symbols are named rather than line-pinned throughout these docs, so they don't
 rot as lines move; grep the symbol.
@@ -58,6 +58,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
   `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
+  Agents read old messages through `src/chief/chat_history.py`, asked by the
+  `chat-history` skill's script over the shell's line (`tools/shell/line.py`).
   Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); every new thread's file is seeded at creation (from the template in `core-sessions/imessage/` for an iMessage thread, empty otherwise; only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default. The directory follows its thread: `/clear` keeps it,
@@ -211,7 +213,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`
   with your file tools, record installs in `data/installed.yaml` (a sandboxed
-  shell can't run `chief.registry_apply`), then `restart`.
+  shell can't run `chief.registry_apply`), then `restart` if the package
+  [needs one](#restart).
 - **Chief's own account and service** — `src/chief/install/`: `account.py` +
   `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
   (ask, show, run), `identity.py` (which account may be chief's, and the boot refusal),
@@ -238,17 +241,22 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 
 `src/chief/restart/` is the plain reboot:
 
-- `tool.py` — the `restart` tool. It refuses when the live `config.yaml` fails to
-  load, records the call in the audit log, and asks for the exec. No commit, no
-  checks.
+- `tool.py` — the `restart` tool. It refuses when chief could not start from the
+  live `config.yaml` (`src/chief/startcheck.py` builds the same provider, quiet
+  hours and shell folders a start would), records the call in the audit log, and
+  asks for the exec. No commit, no checks.
 - `controller.py` holds the request and fires the deferred exec.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports
   "restart success" back to the right place.
 
-Python does not reload live imports, so package, config and prompt changes wait
-for a `restart`.
+**When one is needed.** Python does not reload live imports, and config is read at
+boot, so a package with hooks, an MCP server, gate entries or other config, or one
+named in `typesafe.screen_tools`, waits for a `restart` at install and removal. A
+package that brings only skills needs none: `SkillsPoller` picks its skills up.
+Agents, classifiers and the owner's prompt files are read from disk as they are
+used. A needless restart cuts off subagents and open approval cards.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`

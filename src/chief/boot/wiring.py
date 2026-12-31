@@ -44,7 +44,7 @@ from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
-from chief.monitors.build import photo_stash
+from chief.monitors.build import contacts_roster, photo_stash
 from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
@@ -52,6 +52,7 @@ from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.screen_outage import ScreenOutage
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.subagents import AgentRegistry
@@ -59,6 +60,7 @@ from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
+from chief.web.chat_names import ChatNames
 from chief.web.live import mark_chat_read
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
@@ -98,6 +100,7 @@ class Core:
     skills_poller: SkillsPoller
     hooks: HookRegistry
     cards: CardSurface
+    outage: ScreenOutage
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
     post_tool: PostTool | None = None
@@ -277,6 +280,12 @@ def build_adapters(
         def tool_names() -> list[str]:
             return [spec.name for spec in core.registry.specs()]
 
+        # Messages is read only where iMessage is on; the owner's own db is optional.
+        chat_dbs = [config.imessage_db_path, config.imessage_owner_db_path]
+        chat_names = ChatNames(
+            [db for db in chat_dbs if db] if config.imessage_enabled else [],
+            contacts_roster(config),
+        )
         web_app = build_web_app(
             Auth(config.web_password, load_or_create_secret()),
             web_adapter,
@@ -312,6 +321,7 @@ def build_adapters(
                     audience,
                 ),
             ],
+            chat_names=chat_names,
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
     return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server)

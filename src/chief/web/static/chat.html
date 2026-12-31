@@ -139,6 +139,7 @@
           <label class="sp-switch">Members can talk to each other
             <input type="checkbox" class="switch" id="sp-talk" checked></label>
           <p class="meta">Off: members reach only the leader, and there is no group chat.
+            An iMessage chat with someone else can be a member only while this is off.
             Turning it off drops whatever is unread there or between members. What
             members have already read stays in their chats.</p>
         </form>
@@ -146,6 +147,9 @@
           <label>Instructions for the squad
             <textarea id="sp-instructions" rows="8" autocomplete="off"></textarea></label>
           <p id="sp-instructions-problem" class="meta" hidden></p>
+          <p id="sp-instructions-outside" class="meta" hidden>A member's chat has other
+            people in it. That chat gets this text too and could be talked into repeating
+            it, so put nothing private here.</p>
           <p class="meta">The leader and every member read this on each turn, up to
             8000 characters. An agent needs your approval to change it.</p>
           <button class="box" type="submit">Save instructions</button>

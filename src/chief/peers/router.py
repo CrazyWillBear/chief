@@ -39,6 +39,7 @@ from chief.peers.loopguard import LOOP_WARNING, PairCounter
 from chief.peers.pauses import Pauses
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
 from chief.persistence.models import Base, DirectRow
+from chief.persistence.stopping import end_tasks
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.recipients import Recipients
@@ -106,7 +107,7 @@ class PeerRouter:
         self._wake = wake
         self._counter = counter
         self._pauses = pauses
-        self._tasks: set[asyncio.Future[None]] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
         self.pool: Subagents | None = None
 
@@ -434,9 +435,7 @@ class PeerRouter:
     async def aclose(self) -> None:
         """Cancel wakes still in flight and start no more (daemon shutdown)."""
         self._closed = True
-        for task in list(self._tasks):
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await end_tasks(self._tasks)
 
     @staticmethod
     def _envelope(

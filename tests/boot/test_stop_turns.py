@@ -12,12 +12,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from chief import dispatch
 from chief.adapters.base import OWNER, Message
 from chief.boot.app import App, build_app
 from chief.budget import Budget
 from chief.config import Config
 from chief.entrypoint import resume_messages
+from chief.persistence import stopping
+from chief.persistence.stopping import STOP_DB_POLL
 from chief.restart.resume import resume_plan
 from tests.boot.test_app import make_config
 from tests.fakes import FakeProvider, text_turn
@@ -151,7 +152,7 @@ async def test_a_stop_with_nothing_running_waits_for_no_turn(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A stop that waited even one step would hang past the test's own limit.
-    monkeypatch.setattr(dispatch, "STOP_STEP", 1000.0)
+    monkeypatch.setattr(stopping, "STOP_STEP", 1000.0)
     app, _ = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
     await asyncio.wait_for(app.stop(), BOUND)
 
@@ -162,8 +163,8 @@ async def test_a_turn_that_ignores_the_cancel_is_logged_not_waited_for(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(dispatch, "STOP_LIMIT", 0.0)
-    monkeypatch.setattr(dispatch, "STOP_STEP", 0.0)
+    monkeypatch.setattr(stopping, "STOP_LIMIT", 0.0)
+    monkeypatch.setattr(stopping, "STOP_STEP", 0.0)
     reading = asyncio.Event()
     never = asyncio.Event()
 
@@ -224,7 +225,7 @@ async def test_a_stop_leaves_a_turn_inside_a_database_call_until_it_leaves(
     await asyncio.wait_for(reading.wait(), BOUND)
 
     stopping = asyncio.create_task(app.dispatcher.aclose())
-    await asyncio.sleep(3 * dispatch.STOP_DB_POLL)  # several rounds while it is held
+    await asyncio.sleep(3 * STOP_DB_POLL)  # several rounds while it is held
     assert cut_inside == []
     assert not stopping.done()
 
@@ -276,7 +277,7 @@ async def test_a_resumed_turn_inside_a_database_call_survives_the_stop(
     second, resuming = await boot(config, FakeProvider([]))
     await asyncio.wait_for(reading.wait(), BOUND)
     stopping = asyncio.create_task(second.stop())
-    await asyncio.sleep(3 * dispatch.STOP_DB_POLL)
+    await asyncio.sleep(3 * STOP_DB_POLL)
     assert cut_inside == []
     assert not stopping.done()
 

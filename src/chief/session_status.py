@@ -49,9 +49,18 @@ class Board:
     subagents: frozenset[str]
 
 
-def _cut(text: str) -> str:
+def cut_line(text: str, limit: int = REASON_MAX) -> str:
+    """Make a text one line and cut it to a length, with an ellipsis when cut.
+
+    Args:
+        text: Any text, possibly with newlines or runs of spaces.
+        limit: The most characters the line may have, the ellipsis included.
+
+    Returns:
+        The text as one line, at most ``limit`` characters long.
+    """
     line = " ".join(text.split())
-    return line if len(line) <= REASON_MAX else line[: REASON_MAX - 1] + "…"
+    return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
 def status_of(thread: str, board: Board, error: str | None) -> Status:
@@ -68,9 +77,11 @@ def status_of(thread: str, board: Board, error: str | None) -> Status:
     shown = [c for c in board.cards if c.shown_in == thread and not c.held]
     if shown:
         call = shown[0].call
-        return NEEDS_YOU, _cut(f"wants to use {call}" if call else "wants your answer")
+        return NEEDS_YOU, cut_line(
+            f"wants to use {call}" if call else "wants your answer"
+        )
     if error:
-        return ERROR, _cut(error)
+        return ERROR, cut_line(error)
     if thread in board.busy:
         return WORKING, ""
     squad = squad_of(board.squads, thread)

@@ -49,6 +49,7 @@ packages_repo: file:///pkgs
 quiet_hours: 22-7
 mcp_servers: {hound: {url: http://h}}
 models: {default: test/model, default_classifier: test/cheap, temperature: 0.7}
+classifiers: {wake-judge: {model: jev}}
 provider_backends: {proxy: {base_url: http://b}}
 provider_aliases: {opus: {backend: proxy, model: m, effort: xhigh}}
 tool_profiles:
@@ -120,6 +121,7 @@ EVERY_FIELD = {
     # ``temperature`` sits in the block but is no role.
     "models": {"default": "test/model", "default_classifier": "test/cheap"},
     "temperature": 0.7,
+    "classifiers": {"wake-judge": "jev"},
     "provider_backends": {"proxy": BackendSpec(base_url="http://b", api_key="")},
     "provider_aliases": {"opus": AliasSpec("proxy", "m", effort="xhigh")},
     "tool_profiles": {
@@ -236,8 +238,9 @@ def test_each_env_override_beats_the_yaml(
 ) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(f"{name}: 1\n" if name.startswith(("max", "web_p")) else "")
-    monkeypatch.setenv(f"CHIEF_{name.upper()}", "77")
-    assert str(getattr(load_config(path), name)) == "77"
+    value = "/77" if name == "packages_repo" else "77"
+    monkeypatch.setenv(f"CHIEF_{name.upper()}", value)
+    assert str(getattr(load_config(path), name)) == value
 
 
 def test_typesafe_key_resolves_secret_then_env(
@@ -768,6 +771,10 @@ def test_every_default_is_written_once(
         ("gate.always_scope.t", "3"),
         ("shell.timeout_seconds", "fast"),
         ("models.temperature", "warm"),
+        ("classifiers", "[a]"),
+        ("classifiers.x", "haiku"),
+        ("classifiers.x", "{modle: haiku}"),
+        ("classifiers.x.model", "5"),
         ("provider_backends", "[a]"),
         ("provider_backends.x.kind", "gemini"),
         ("provider_backends.x", "{}"),
@@ -780,6 +787,9 @@ def test_every_default_is_written_once(
         ("update.source", "--upload-pack=x"),
         ("update.source", "http://example.com/c.git"),
         ("update.source", "7"),
+        ("packages_repo", "'ext::sh -c x'"),
+        ("packages_repo", "--upload-pack=x"),
+        ("packages_repo", "7"),
         # A bare +1555... parses as an int without its "+": the chat scope would
         # silently match nobody (this once put a box in a boot loop).
         ("imessage.owner_handles", "+15551234567"),
@@ -874,6 +884,15 @@ def test_a_blank_model_role_reads_as_unset(tmp_path: Path) -> None:
     assert load_config(path).models == {"default": "x"}
 
 
+@pytest.mark.parametrize(
+    "block", ["", " {x: }", " {x: {model: }}", " {x: {model: ''}}"]
+)
+def test_a_blank_classifier_model_reads_as_unset(tmp_path: Path, block: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"classifiers:{block}\n")
+    assert load_config(path).classifiers == {}
+
+
 def test_an_unreadable_secret_loads_as_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -911,12 +930,23 @@ def test_code_owned_paths_default_to_the_code_dir() -> None:
         "/srv/chief",
     ],
 )
-def test_update_source_accepts_repo_urls_and_local_paths(
+def test_both_git_sources_accept_repo_urls_and_local_paths(
     tmp_path: Path, source: str
 ) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text(f"update:\n  source: '  {source} '\n")
-    assert load_config(path).update_source == source
+    path.write_text(f"update:\n  source: '  {source} '\npackages_repo: ' {source}'\n")
+    config = load_config(path)
+    assert (config.update_source, config.packages_repo) == (source, source)
+
+
+def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("packages_repo: ''\n")
+    assert load_config(path).packages_repo == ""
+    path.write_text("packages_repo:\n")
+    assert load_config(path).packages_repo == Config().packages_repo
 
 
 @pytest.mark.parametrize(
@@ -1151,3 +1181,26 @@ def test_an_entry_others_share_can_be_removed(tmp_path: Path) -> None:
     edit_tool_profiles({"a": None}, path=path)
 
     assert load_raw(path)["tool_profiles"] == {"b": {"allow": ["x"]}}
+
+
+@pytest.mark.parametrize(
+    ("block", "chats", "warned"),
+    [
+        ("{chats: all}", "all", False),
+        ("{chats: own}", "own", False),
+        ("{chats: everything}", "own", True),
+        ("all", "own", True),
+        ("{network: true}", None, True),
+    ],
+)
+def test_a_lists_permissions_are_narrow_when_bad(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    block: str,
+    chats: str | None,
+    warned: bool,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"tool_profiles: {{p: {{allow: [shell], permissions: {block}}}}}\n")
+    assert load_config(path).tool_profiles["p"].permissions.chats == chats
+    assert ("tool_profiles.p" in caplog.text) is warned

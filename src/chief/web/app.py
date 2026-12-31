@@ -1,5 +1,6 @@
 """The web UI's ASGI app: login, chat, sessions, SSE stream, monitor list."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 
 from starlette.applications import Starlette
@@ -28,6 +29,7 @@ from chief.session_status import SessionStatuses
 from chief.web.adapter import WebAdapter
 from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
+from chief.web.chat_names import ChatNames
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes, readable_override
@@ -58,6 +60,7 @@ def build_web_app(
     shell_problem: str | None = None,
     squad_routes: Sequence[Route] = (),
     settings_routes: Sequence[Route] = (),
+    chat_names: ChatNames | None = None,
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -90,6 +93,8 @@ def build_web_app(
         squad_routes: The sidebar's squad routes, behind the owner login.
         settings_routes: The tools-and-rules panel's and the settings page's routes,
             behind the login.
+        chat_names: Names the iMessage rows of ``/sessions`` (a ``name`` field
+            where it has one); omitted, the rows keep their ids.
 
     Returns:
         The ASGI app.
@@ -129,6 +134,12 @@ def build_web_app(
                 channel, thread, override, channel_defaults, owner_handles
             )
             row["verifiable"] = manager.verifiable(channel, thread)
+        if chat_names is not None:
+            imessage = [str(r["thread"]) for r in rows if r["channel"] == "imessage"]
+            labels = await asyncio.to_thread(chat_names.names, imessage)
+            for row in rows:
+                if label := labels.get(str(row["thread"])):
+                    row["name"] = label
         return JSONResponse(rows)
 
     async def history(request: Request) -> Response:
