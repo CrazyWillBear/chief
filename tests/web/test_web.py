@@ -713,7 +713,7 @@ async def test_sessions_names_imessage_chats_and_leaves_web_chats_alone(
     await store.ensure_session("+15559999999", "imessage")
 
     rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
-    assert rows["chat123456789"]["name"] == "Family (group)"
+    assert rows["chat123456789"]["name"] == "Group: Family"
     assert rows["+15551234567"]["name"] == "Ana"
     assert "name" not in rows["+15559999999"]
     assert "name" not in rows["web:main"]

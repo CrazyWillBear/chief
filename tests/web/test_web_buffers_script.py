@@ -266,12 +266,12 @@ def test_learning_names_reports_only_a_change_and_drops_one_no_longer_given() ->
 def test_a_server_name_titles_its_chat_but_not_main_or_a_draft() -> None:
     assert call(
         """(() => {
-        learnNames([{thread: "chat123456789", name: "Family (group)"},
+        learnNames([{thread: "chat123456789", name: "Group: Family"},
                     {thread: "web:main", name: "Ana"}, {thread: DRAFT, name: "Ana"}]);
         return [threadTitle("chat123456789"), threadTitle("web:main"),
                 threadTitle(DRAFT)];
     })()"""
-    ) == ["Family (group)", "Main", "New chat"]
+    ) == ["Group: Family", "Main", "New chat"]
 
 
 def test_a_group_without_a_name_keeps_its_group_title() -> None:

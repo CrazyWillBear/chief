@@ -33,20 +33,20 @@ def test_a_named_group_shows_its_name_marked_as_a_group(
 ) -> None:
     db.add_group("chat1", "Family", [ANA, BEN])
     cn = ChatNames([db.path], roster(tmp_path))
-    assert cn.names(["chat1"]) == {"chat1": "Family (group)"}
+    assert cn.names(["chat1"]) == {"chat1": "Group: Family"}
 
 
 def test_a_group_named_main_cannot_pass_as_main(tmp_path: Path, db: FakeStore) -> None:
     db.add_group("chat2", "Main", [ANA])
     assert ChatNames([db.path], roster(tmp_path)).names(["chat2"]) == {
-        "chat2": "Main (group)"
+        "chat2": "Group: Main"
     }
 
 
 @pytest.mark.parametrize(
     ("handles", "label"),
     [
-        ([ANA], "Ana (group)"),
+        ([ANA], "Group: Ana"),
         ([ANA, BEN], "Ana and Ben"),
         ([ANA, BEN, CY], "Ana, Ben and Cy"),
         ([ANA, BEN, CY, UNLISTED], "Ana, Ben and 2 more"),
@@ -78,10 +78,26 @@ def test_a_group_name_is_cleaned_and_cut_and_a_blank_one_falls_back_to_people(
     db.add_group("chat14", "Fam\U0001f468\u200d\U0001f469", [])
     cn = ChatNames([db.path], roster(tmp_path))
     assert cn.names(["chat5", "chat6", "chat7", "chat14"]) == {
-        "chat5": "Hi there (group)",
-        "chat6": "x" * 59 + "\u2026 (group)",
+        "chat5": "Group: Hi there",
+        "chat6": "Group: " + "x" * 59 + "\u2026",
         "chat7": "Ana and Ben",
-        "chat14": "Fam\U0001f468\u200d\U0001f469 (group)",
+        "chat14": "Group: Fam\U0001f468\u200d\U0001f469",
+    }
+
+
+BLANKS = "\u3164\u2800\u115f\u1160\uffa0\U0001d159"  # drawn as empty space
+
+
+def test_blank_looking_characters_count_as_spaces(
+    tmp_path: Path, db: FakeStore
+) -> None:
+    db.add_group("chat16", "Main" + BLANKS * 20 + "x", [])
+    db.add_group("chat17", BLANKS, [ANA, BEN])
+    text = f'"{ANA}": "{BLANKS}Main{BLANKS}"\n"{BEN}": "{BLANKS}"\n'
+    cn = ChatNames([db.path], roster(tmp_path, text))
+    assert cn.names(["chat16", "chat17", ANA, BEN, "\u3164"]) == {
+        "chat16": "Group: Main x",
+        "chat17": f"{ANA} and {BEN}",
     }
 
 
@@ -95,15 +111,15 @@ def test_a_one_to_one_chat_shows_the_contact_name_else_nothing_for_a_number(
 def test_an_sms_sender_id_is_marked_so_it_cannot_read_as_main(tmp_path: Path) -> None:
     cn = ChatNames([], roster(tmp_path))
     assert cn.names(["Main", "Amazon"]) == {
-        "Main": "Main (SMS)",
-        "Amazon": "Amazon (SMS)",
+        "Main": "SMS: Main",
+        "Amazon": "SMS: Amazon",
     }
 
 
 def test_a_contact_named_blank_or_main_counts_as_absent(tmp_path: Path) -> None:
     text = f'"{ANA}": "Ma\u200bin"\n"{BEN}": "\u200b"\nAmazon: " New  chat "\n'
     cn = ChatNames([], roster(tmp_path, text))
-    assert cn.names([ANA, BEN, "Amazon"]) == {"Amazon": "Amazon (SMS)"}
+    assert cn.names([ANA, BEN, "Amazon"]) == {"Amazon": "SMS: Amazon"}
 
 
 def test_a_contact_named_main_behind_a_joiner_or_a_mark_counts_as_absent(
@@ -146,7 +162,7 @@ def test_a_later_store_names_a_group_the_first_lacks(tmp_path: Path) -> None:
     second = FakeStore(tmp_path / "b.db")
     second.add_group("chat10", "Team", [ANA])
     cn = ChatNames([first.path, second.path], roster(tmp_path))
-    assert cn.names(["chat10"]) == {"chat10": "Team (group)"}
+    assert cn.names(["chat10"]) == {"chat10": "Group: Team"}
 
 
 def test_the_first_store_names_a_group_both_hold(tmp_path: Path) -> None:
@@ -155,7 +171,7 @@ def test_the_first_store_names_a_group_both_hold(tmp_path: Path) -> None:
     first.add_group("chat11", "Chief's", [ANA])
     second.add_group("chat11", "Owner's", [ANA])
     cn = ChatNames([first.path, second.path], roster(tmp_path))
-    assert cn.names(["chat11"]) == {"chat11": "Chief's (group)"}
+    assert cn.names(["chat11"]) == {"chat11": "Group: Chief's"}
 
 
 def test_a_renamed_group_and_an_edited_contacts_file_show_on_the_next_call(
@@ -165,11 +181,11 @@ def test_a_renamed_group_and_an_edited_contacts_file_show_on_the_next_call(
     contacts = tmp_path / "contacts.yaml"
     contacts.write_text(f'"{ANA}": Ana\n')
     cn = ChatNames([db.path], Roster(contacts))
-    assert cn.names(["chat12", ANA]) == {"chat12": "Old (group)", ANA: "Ana"}
+    assert cn.names(["chat12", ANA]) == {"chat12": "Group: Old", ANA: "Ana"}
     with sqlite3.connect(db.path) as conn:
         conn.execute(
             "UPDATE chat SET display_name = 'New' WHERE chat_identifier = ?",
             ("chat12",),
         )
     contacts.write_text(f'"{ANA}": Anna\n')
-    assert cn.names(["chat12", ANA]) == {"chat12": "New (group)", ANA: "Anna"}
+    assert cn.names(["chat12", ANA]) == {"chat12": "Group: New", ANA: "Anna"}

@@ -22,6 +22,9 @@ NAME_MAX = 60  # a chat's name on the page
 PERSON_MAX = 24  # one person's name in a group's list of people
 RESERVED = frozenset({"main", "new chat"})  # labels the page gives its own chats
 ZWJ = "\u200d"  # kept, so emoji sequences such as family emoji stay whole
+# Drawn as empty space though Unicode calls them letters or symbols: the Hangul
+# fillers, the blank braille pattern and the null notehead.
+BLANKS = dict.fromkeys(map(ord, "\u115f\u1160\u3164\uffa0\u2800\U0001d159"), " ")
 
 
 def _seen(text: str) -> str:
@@ -35,6 +38,8 @@ def _seen(text: str) -> str:
 def _clean(raw: str, limit: int) -> str:
     """Drop invisible and control characters, then make one line cut to the limit.
 
+    Characters that only look blank count as spaces.
+
     Args:
         raw: A chat's name, a contact's name or a handle.
         limit: The most characters the result may have.
@@ -43,7 +48,9 @@ def _clean(raw: str, limit: int) -> str:
         The cleaned text, empty when nothing visible is left.
     """
     kept = "".join(
-        c for c in raw if c.isspace() or c == ZWJ or unicodedata.category(c)[0] != "C"
+        c
+        for c in raw.translate(BLANKS)
+        if c.isspace() or c == ZWJ or unicodedata.category(c)[0] != "C"
     )
     line = cut_line(kept, limit)
     return line if _seen(line) else ""
@@ -69,14 +76,15 @@ def _people(handles: Sequence[str], contacts: dict[str, str]) -> list[str]:
 
 def _group_label(group: GroupChat, contacts: dict[str, str]) -> str | None:
     """A group's Messages name marked as a group, else its people shortened."""
+    # The marker leads because the page cuts a long label at its end.
     if name := _clean(group.name, NAME_MAX):
-        return f"{name} (group)"
+        return f"Group: {name}"
     people = _people(group.handles, contacts)
     if len(people) > 3:
         return f"{people[0]}, {people[1]} and {len(people) - 2} more"
     if len(people) > 1:
         return f"{', '.join(people[:-1])} and {people[-1]}"
-    return f"{people[0]} (group)" if people else None
+    return f"Group: {people[0]}" if people else None
 
 
 def _label(
@@ -87,9 +95,10 @@ def _label(
         return _group_label(group, contacts)
     if name := _contact(contacts.get(thread), NAME_MAX):
         return name
-    # The suffix keeps a sender id such as "Amazon" from passing for the page's "Main".
-    if not is_address(thread) and any(c.isalpha() for c in thread):
-        return f"{_clean(thread, NAME_MAX)} (SMS)"
+    # The marker keeps a sender id such as "Main" from passing for the page's own chat.
+    sender = _clean(thread, NAME_MAX)
+    if not is_address(thread) and any(c.isalpha() for c in sender):
+        return f"SMS: {sender}"
     return None
 
 
