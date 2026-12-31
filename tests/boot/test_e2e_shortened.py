@@ -13,7 +13,11 @@ from tests.boot.test_e2e_squads import browser, live, provider, signed_in
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 
 def talk(start: int, count: int) -> list[dict[str, str]]:
