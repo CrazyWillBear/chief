@@ -82,6 +82,11 @@ class MessageRow(_Stamped, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_key: Mapped[str] = mapped_column(String, index=True)
     message: Mapped[dict[str, object]] = mapped_column(JSON)
+    # Set when a shortening takes a row out of the model's view. "page": folded
+    # away, shown only above the shortening's line. "model": a copy the model sees
+    # but the page does not. None: both see it. Nullable so _reconcile_columns
+    # adds it to legacy DBs.
+    only_for: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class DirectRow(Base):
