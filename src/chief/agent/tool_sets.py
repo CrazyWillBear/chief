@@ -447,7 +447,7 @@ class ToolSets:
 
 def _gives(profile: ToolProfile) -> bool:
     """Whether a list gives a chat anything: tools, or permissions alone."""
-    return bool(profile.allow or profile.permissions.entries())
+    return not profile.for_subagents
 
 
 def permission_words(

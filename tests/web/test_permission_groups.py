@@ -12,12 +12,10 @@ from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.subagents import AgentRegistry
-from chief.web.permission_groups import (
-    GroupError,
-    PermissionGroups,
-    ordered,
-    starting_place,
-)
+from chief.web.group_order import ordered, starting_place
+from chief.web.permission_groups import GroupError, PermissionGroups
+from tests.fakes import FakeProvider, text_turn
+from tests.subagents.test_subagent_instructions import RESEARCHER, make_pool
 
 TOOLS = [
     *("read_file", "write_file", "edit_file", "shell", "spawn_agent"),
@@ -50,8 +48,10 @@ class Page:
         profiles = load_config(self.config).tool_profiles
         self.sets = ToolSets(self.files, profiles, SERVERS, packages)
         agents = AgentRegistry(self.agents_dir)
+        self.pool = make_pool(root, FakeProvider([text_turn("done")]), lambda: "")
         self.groups = PermissionGroups(
-            self.sets, self.files, agents, lambda: TOOLS, SERVERS, self.config
+            *(self.sets, self.files, agents, self.pool),
+            *(lambda: TOOLS, SERVERS, self.config),
         )
 
     def names(self) -> list[str]:
@@ -78,8 +78,14 @@ class Page:
         )
 
     def agent(self, name: str, group: str) -> Path:
+        return self._agent(name, f"tool_profile: {group}")
+
+    def agent_with(self, name: str, *groups: str) -> Path:
+        return self._agent(name, f"permission_groups: [{', '.join(groups)}]")
+
+    def _agent(self, name: str, line: str) -> Path:
         path = self.agents_dir / f"{name}.md"
-        path.write_text(f"---\nname: {name}\ntool_profile: {group}\n---\nhi\n")
+        path.write_text(f"---\nname: {name}\n{line}\n---\nhi\n")
         return path
 
     def profiles(self) -> Any:
@@ -337,7 +343,7 @@ def _stuck(page: Page) -> dict[str, list[str]]:
     page.files.set_tools_list("web:two", ["basic", "notes"])
     page.agent("a", "notes")
     path = page.agent("z", "notes")
-    path.write_text("---\nname: z\ntool_profile: >-\n  notes\n---\nhi\n")
+    path.write_text("---\nname: z\ntool_profile: &g notes\nmodel: *g\n---\nhi\n")
     return page.files.naming("notes")
 
 
@@ -395,6 +401,51 @@ def test_an_agent_never_loses_its_group_without_a_replacement(page: Page) -> Non
         page.groups.delete("notes", None, others=[], agreed="")
     page.groups.delete("notes", "basic", others=[], agreed="")
     assert 'tool_profile: "basic"' in path.read_text()
+
+
+def test_an_agent_with_several_groups_is_found_and_moved_by_each(page: Page) -> None:
+    path = page.agent_with("helper", "notes", "readonly", "terminal")
+    assert page.group("notes")["agents"] == page.group("terminal")["agents"]
+    assert page.group("notes")["agents"] == ["helper"]
+    assert page.group("notes")["stranded"] == []  # it has two more
+
+    page.save("diary", was="notes")
+    assert '["diary", "readonly", "terminal"]' in path.read_text()
+
+    page.groups.delete("terminal", None, others=[], agreed="")
+    assert '["diary", "readonly"]' in path.read_text()
+
+    page.agent_with("helper", "diary")
+    assert page.group("diary")["stranded"] == ["subagent helper"]
+    with pytest.raises(GroupError, match="helper"):
+        page.groups.delete("diary", None, others=[], agreed="")
+    page.groups.delete("diary", "basic", others=[], agreed="")
+    assert '["basic"]' in path.read_text()
+
+
+def test_a_rename_reaches_an_agent_file_that_mixes_the_old_key_with_tools(
+    page: Page,
+) -> None:
+    path = page.agent("old", "notes")
+    path.write_text(path.read_text().replace("\n---\nhi", "\ntools: [shell]\n---\nhi"))
+    assert page.group("notes")["agents"] == ["old"]
+    page.save("diary", was="notes")
+    assert 'tool_profile: "diary"\ntools: [shell]' in path.read_text()
+
+
+async def test_the_page_names_the_running_subagents_that_have_a_group(
+    page: Page,
+) -> None:
+    given = [["basic"], ["notes", "readonly"]]
+    await page.pool.spawn("web:a", "web", RESEARCHER, "dig", groups=given)
+    try:
+        assert page.group("notes")["agents"] == ["researcher (running in web:a)"]
+        assert page.group("notes")["stranded"] == []  # it just loses the tools
+        page.save("diary", was="notes")
+        assert page.group("diary")["agents"] == ["researcher (running in web:a)"]
+        assert given == [["basic"], ["diary", "readonly"]]
+    finally:
+        await page.pool.aclose()
 
 
 def test_giving_other_people_a_powerful_tool_asks_first_and_names_the_chat(

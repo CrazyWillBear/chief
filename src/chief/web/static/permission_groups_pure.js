@@ -96,15 +96,20 @@ function toolWords(tools){
 }
 const moreTools = (n) => `${n} more tool${n === 1 ? "" : "s"}`;
 
-/* what a group's chats can do; one without an allow is for subagents, which its
-   permissions don't count for */
+/* a group without an allow is for subagents, which get every tool it doesn't leave out
+   and none of its permissions; one that holds nothing but permissions is for chats */
+const onlyPermissions = (group) => !group.allow.length && !group.deny.length
+  && Object.values(group.permissions ?? {}).some(Boolean);
+const forSubagents = (group) => !group.allow.length && !onlyPermissions(group);
+
 const groupSentence = (page, group) => toolSentence(page, group)
-  + (group.allow.length && group.permissions?.chats === "all"
+  + (!forSubagents(group) && group.permissions?.chats === "all"
     ? " Can read all chats\u2019 messages." : "");
 
 /* "Can reply in the chat, and use all of Web search." */
 function toolSentence(page, group){
-  const subagents = !group.allow.length;  /* no allow: every tool, for a subagent */
+  if (onlyPermissions(group)) return "Gives permissions and no tools.";
+  const subagents = forSubagents(group);
   if (subagents || group.allow.includes("*")){
     const [out, more] = toolWords(page.tools.filter((t) => hits(page, group.deny, t)));
     if (more) out.push(moreTools(more));

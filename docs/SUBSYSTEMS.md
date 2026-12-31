@@ -410,7 +410,8 @@ A session is offered what any of its permission groups allows, less what is off
 (`agent/tool_sets.py`; the groups and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 `HookRegistry.tool_lists` holds the groups packages register. The owner changes groups on
-the web UI's Settings page: `web/permission_groups.py` has every rule, saves with
+the web UI's Settings page: `web/permission_groups.py` has every rule (the order shown is
+in `web/group_order.py`), saves with
 `config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
 subagent spawns read too.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
@@ -694,12 +695,12 @@ No shipped file names a `model:`.
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
-`SUBAGENT_NEVER`, below), `model | None`, `effort | None`, `tool_profile | None`,
-`deny_tools`, and `invalid | None` (why a bad tool list makes the file unrunnable).
+`SUBAGENT_NEVER`, below), `permission_groups` (a legacy `tool_profile` is one group),
+`model | None`, `effort | None`, `deny_tools`, and `invalid | None` (why a bad permission group or tool makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
-- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `tool_profile`,
+- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `permission_groups`,
   `tools`, `deny_tools`) starts a `SubagentRun` in
   the `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
   messages are `PREAMBLE`, the owner's global `<instructions>` section
@@ -721,8 +722,11 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   model that refuses it is handled by the provider's refusal path (see
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
   downgrade wins over every override once the budget is spent.
-  **Tools**: the spawn's `tool_profile`/`tools`/`deny_tools` are a second
-  filter layer on the file's (below), so they only narrow. An invalid file
+  **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
+  filter layer on the file's (below), so they only narrow what the file allows. A file
+  that names no groups leaves them to the spawn, which may name only groups its chat is
+  offered (`spawn_agent`'s description lists them). `tools` without `permission_groups`
+  is refused, as it only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
@@ -770,16 +774,29 @@ parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
 `admits` (`subagents/tool_filter.py`) is the agent file's filter, then the
-spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
-allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
-`ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
-globs and `server:<name>` entries, empty = all), `allow` admits it (empty = all), and neither the
-profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
+spawn's; a tool must pass both. Each layer is `resolve_tool_filter(groups,
+allow, deny, lists, servers)`. A `deny` glob that matches the tool refuses it
+(`tools.registry.matches`, fnmatchcase). With groups, the tool is admitted when
+one group admits it or an `allow` glob matches it: a group admits its own
+`allow` globs and `server:<name>` entries (empty means all) less its own `deny`,
+and `readonly` admits the specs flagged `ToolSpec.read_only`, so MCP tools are
+out. Without groups, `allow` narrows to the tools it matches (empty means all).
 It reads the spec when the filter runs, so late MCP tools are classified too;
-a name with no spec passes, for the registry's own unknown-tool refusal. A
-pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
-`ToolFilterError` (the same check, `config.coerce.list_problem`,
+a name with no spec passes, for the registry's own unknown-tool refusal. An
+allow/deny pattern shared by both lists, an unknown group, or a deny matching
+`send_msg` is a `ToolFilterError` (the same check, `config.coerce.list_problem`,
 refuses a bad `tool_profiles` at boot).
+
+`PassableGroups` (`subagents/passable.py`) decides which permission groups a chat
+can pass on, writes the `spawn_agent` description's group lines (through
+`OfferScope`'s `notes`, re-read on each `specs()`) and words the refusals. A chat with
+other people hears only of its own groups, `readonly` and `full`, and a group's line
+leaves out what the chat is not offered.
+`FilteredTools` holds a run to the tools it had when it was made, `send_msg` included,
+so the chat's groups and Off switches and the run's own groups, all read at each of its
+calls, only take tools away. A deleted group admits nothing. The run keeps the names its
+layers read (`SubagentRun.groups`): the Settings page lists it under those groups, and a
+rename there changes them (`SubagentPool.using`, `rename_group`).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
 `group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the

@@ -1018,9 +1018,22 @@ notice does not.
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
-is. A spawn's tool filters are a second filter on the definition's, so a parent can only
-narrow a subagent's tools, never hand a `readonly` agent a shell. A subagent's own
-`finish` never reaches the gate (it only ends the run).
+is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
+so a parent can narrow a subagent's tools but never widen them past its agent file, and
+a file that names no groups leaves the choice to the parent, capped at what the parent's
+own chat is offered. An agent whose file names only `readonly`, and no `tools`, never gets
+a shell. An older file with `tool_profile` and `tools` runs nothing: its `tools` narrowed
+the profile and would now add to it. A spawn's `tools` with no groups named is refused
+too, since the caller meant to limit the run. In a chat with other people, the
+description and errors of `spawn_agent` name no groups but the chat's own, `readonly` and
+`full`, and in every chat a group's line leaves out the tools the chat isn't offered, so
+it gives no hint of a hidden MCP tool. The chat's groups and Off
+switches, and the groups the run was given, are read at each of its tool calls, and a
+tool it did not have at its start never appears. So a change to either while it runs, on
+the Settings page too, only takes tools away; a deleted group admits nothing. A group's
+`permissions` count only for chats, so naming one with `chats: all` lets a subagent read
+no more than its chat may. A subagent's own `finish` never reaches the gate (it only
+ends the run).
 
 ## Audit — `audit.py`
 

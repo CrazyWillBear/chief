@@ -598,3 +598,16 @@ def test_a_group_that_gives_the_internet_offers_more(tmp_path: Path) -> None:
 
     assert more("online") and more("hollow")
     assert not more("offline") and not more("terminal")
+
+
+def test_a_group_that_only_leaves_tools_out_gives_a_chat_no_permission(
+    tmp_path: Path,
+) -> None:
+    """It is for subagents, as the Permission groups page says of it."""
+    files = SessionFiles(tmp_path)
+    wide = Permissions("all", "yes")
+    sets = ToolSets(files, {"most": ToolProfile(deny=("shell",), permissions=wide)})
+    files.set_tools_list("web:a", ["basic", "most"])
+    assert sets.skipped("web:a", other_people=False) == ["most"]
+    held = sets.permissions("web:a", other_people=False, cut_off=False)
+    assert held == Permissions("own", "ask")
