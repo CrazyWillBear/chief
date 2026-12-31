@@ -40,7 +40,8 @@ def commit(repo: Path, **files: str) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "change")
+    who = ("-c", "user.name=T", "-c", "user.email=t@test")  # a clone names nobody
+    git(repo, *who, "commit", "-q", "-m", "change")
     return _head(repo)
 
 
