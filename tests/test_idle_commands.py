@@ -14,6 +14,7 @@ from chief.idle_commands import (
     parse_duration,
     save_compaction,
 )
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from tests.agent.test_idle_compact import service_for
 
@@ -40,8 +41,8 @@ def message(thread: str = "web:a") -> Message:
 def setup(
     store: MessageStore, *, global_s: int = 0
 ) -> tuple[IdleCompactCommand, IdleCompactService]:
-    service, _, _ = service_for(store, [], global_s=global_s)
-    return IdleCompactCommand(service, store, default_s=3600), service
+    service, manager, _ = service_for(store, [], global_s=global_s)
+    return IdleCompactCommand(service, manager, store, default_s=3600), service
 
 
 async def say(command: IdleCompactCommand, args: str, thread: str = "web:a") -> str:
@@ -128,6 +129,14 @@ async def test_a_thread_setting_works_in_a_thread_with_no_row_yet(
     command, _ = setup(store)
     await say(command, "1h", thread="web:brand-new")
     assert await store.idle_pins() == {"web:brand-new": 3600}
+
+
+async def test_a_thread_setting_seeds_a_new_threads_instructions_file(
+    store: MessageStore,
+) -> None:
+    command, _ = setup(store)
+    await say(command, "1h", thread="web:brand-new")
+    assert SessionFiles().instructions_path("web:brand-new").exists()
 
 
 @pytest.mark.parametrize("args", ["45s", "soon", "30m extra", "clear 30m", "5"])
