@@ -143,3 +143,136 @@ async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
         manager, ALIASES, "+15550000001", "imessage", "web:maker", None
     )
     assert disk_settings("+15550000001") == {"tools": {"set": ["texting"]}}
+
+
+async def test_a_made_session_without_a_maker_gets_the_groups(
+    manager: SessionManager,
+) -> None:
+    groups = ["basic", "file-ops"]
+    assert await create_made(
+        manager, ALIASES, "web:a", "web", None, None, groups=groups
+    )
+    assert disk_settings("web:a") == {"tools": {"set": ["basic", "file-ops"]}}
+
+
+async def test_a_made_session_with_no_tools_block_gets_all_the_groups(
+    manager: SessionManager,
+) -> None:
+    write_maker("ask:\n  - web_fetch\n")
+    assert await create_made(
+        manager,
+        ALIASES,
+        "web:a",
+        "web",
+        "web:maker",
+        None,
+        groups=["basic", "file-ops"],
+    )
+    assert disk_settings("web:a") == {
+        "ask": ["web_fetch"],
+        "tools": {"set": ["basic", "file-ops"]},
+    }
+
+
+async def test_a_made_session_gets_only_the_groups_its_maker_has(
+    manager: SessionManager,
+) -> None:
+    write_maker(
+        "ask:\n  - web_fetch\n"
+        "tools:\n  set: [basic]\n  on: [shell]\n  off: {web_fetch: owner}\n"
+    )
+    assert await create_made(
+        manager,
+        ALIASES,
+        "web:a",
+        "web",
+        "web:maker",
+        None,
+        groups=["basic", "developer"],
+    )
+    assert disk_settings("web:a") == {
+        "ask": ["web_fetch"],
+        "tools": {"set": ["basic"], "off": {"web_fetch": "owner"}},
+    }
+
+
+async def test_a_maker_offered_everything_passes_on_all_the_groups(
+    manager: SessionManager,
+) -> None:
+    write_maker("tools:\n  set: full\n  off: {shell: owner}\n")
+    assert await create_made(
+        manager,
+        ALIASES,
+        "web:a",
+        "web",
+        "web:maker",
+        None,
+        groups=["basic", "developer"],
+    )
+    assert disk_settings("web:a") == {
+        "tools": {"set": ["basic", "developer"], "off": {"shell": "owner"}}
+    }
+
+
+async def test_a_maker_with_none_of_the_groups_makes_nothing(
+    manager: SessionManager,
+) -> None:
+    write_maker("tools:\n  set: basic\n")
+    with pytest.raises(PermissionError, match="none of the squad's starting"):
+        await create_made(
+            manager, ALIASES, "web:a", "web", "web:maker", None, groups=["file-ops"]
+        )
+    assert await manager.channel("web:a") is None
+    assert not session_dir("web:a").exists()
+
+
+async def test_a_maker_with_a_bad_tools_block_makes_nothing(
+    manager: SessionManager,
+) -> None:
+    write_maker("tools:\n  set: []\n")
+    with pytest.raises(OSError):
+        await create_made(
+            manager, ALIASES, "web:a", "web", "web:maker", None, groups=["basic"]
+        )
+    assert await manager.channel("web:a") is None
+    assert not session_dir("web:a").exists()
+
+
+async def test_groups_leave_an_existing_session_alone(
+    manager: SessionManager,
+) -> None:
+    write_maker("tools:\n  set: [basic]\n")
+    await manager.set_model("web:a", "web", "opus")
+    assert not await create_made(
+        manager, ALIASES, "web:a", "web", "web:maker", None, groups=["basic"]
+    )
+    assert disk_settings("web:a") == {"model": "opus"}
+
+
+async def test_without_a_maker_a_failing_limit_save_makes_nothing(
+    manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(thread_key: str, limits: dict[str, object]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager.files, "set_limits", refuse)
+    with pytest.raises(OSError):
+        await create_made(
+            manager, ALIASES, "web:a", "web", None, None, groups=["basic"]
+        )
+    assert await manager.channel("web:a") is None
+    assert not session_dir("web:a").exists()
+
+
+async def test_a_session_made_from_groups_alone_has_no_maker_to_record(
+    manager: SessionManager,
+) -> None:
+    told: list[tuple[str, str]] = []
+
+    async def on_made(thread_key: str, maker: str) -> None:
+        told.append((thread_key, maker))
+
+    assert await create_made(
+        manager, ALIASES, "web:a", "web", None, on_made, groups=["basic"]
+    )
+    assert told == []

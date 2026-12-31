@@ -702,7 +702,9 @@ sends none of it there is a rule in a prompt and the card or judge on its messag
 chat with other people starts on `texting`, so on `own`. Only the owner changes it, by
 the chat's groups or in the files: no tool does, and an agent's write to them is always
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
-`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+`all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
+the ones its maker also has, all of them only if the maker has `full`, and an add that has
+none of them is refused. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats.
 

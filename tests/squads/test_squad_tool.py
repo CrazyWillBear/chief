@@ -16,14 +16,17 @@ from chief.adapters.base import Message
 from chief.approvals import Card
 from chief.boot.app import App
 from chief.card_frame import card_frame
+from chief.config import ToolProfile
 from chief.peers.envelope import CHIEF
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
 from chief.squads.instructions import save_instructions
 from chief.squads.service import SquadService
 from chief.squads.tool_spec import SQUAD_SPEC
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
+from tests.squads.test_service import store_groups
 from tests.squads.test_squad_daemon import (
     member_turns,
     on_web,
@@ -343,6 +346,41 @@ async def test_a_recruit_runs_on_the_model_and_effort_it_was_given(
         await app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO recruit"))
         await ticks.wait("web:b")
         assert runs_of(provider, "Your role: member") == [("v/opus", "high")]
+
+
+async def test_a_leader_recruit_gets_only_the_groups_the_leader_also_has(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("noted")])
+    add = {"action": "add", "name": "site", "session": "b", "message": "B-GO"}
+    provider.route("LEAD-GO", [tool_turn("squad", add), text_turn("recruited")])
+    provider.route("B-GO", [text_turn("b here")])
+    # Only a list that allows the squad tool lets a leader use it.
+    lead = {"lead": ToolProfile(allow=("squad",))}
+    async with squad_of_two(tmp_path, sock_path, provider, tool_profiles=lead) as app:
+        await store_groups(app.engine, "site", ["basic", "lead"])
+        folder = session_dir("web:lead")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / SETTINGS_FILE).write_text("tools:\n  set: [lead]\n")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO recruit"))
+        await ticks.wait("web:b")
+        assert disk_settings("web:b") == {"tools": {"set": ["lead"]}}
+
+
+async def test_a_leader_recruit_is_refused_with_the_reason_while_a_group_is_gone(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    add = {"action": "add", "name": "site", "session": "b"}
+    provider.route("LEAD-GO", [tool_turn("squad", add), text_turn("recruited")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await store_groups(app.engine, "site", ["basic", "gone"])
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO recruit"))
+        [refused] = await results(app, "web:lead")
+        assert "gone" in refused and "no new member" in refused
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
 
 
 async def test_a_member_cannot_add_or_remove_squad_sessions(

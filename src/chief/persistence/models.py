@@ -163,6 +163,11 @@ class SquadRow(_Stamped, Base):
     # Nullable so _reconcile_columns adds it: False closes the members' talk to each
     # other and to the group chat; NULL or True is the default, talk on.
     members_talk: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The permission group names a new member starts with. Nullable so
+    # _reconcile_columns adds it; NULL and [] both mean none.
+    permission_groups: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), default=None
+    )
 
 
 class SquadMemberRow(_Stamped, Base):

@@ -229,3 +229,37 @@ async def test_a_squad_from_before_the_members_talk_column_talks(
         await db.commit()
     [squad] = await squads.all()
     assert squad.members_isolated is False
+
+
+async def test_a_new_squad_has_no_permission_groups(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert squad.permission_groups == ()
+
+
+async def test_permission_groups_round_trip(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await squads.set_permission_groups(squad.id, ["basic", "file-ops"])
+    [stored] = await squads.all()
+    assert stored.permission_groups == ("basic", "file-ops")
+
+
+async def test_setting_no_permission_groups_clears_them(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await squads.set_permission_groups(squad.id, ["basic"])
+    await squads.set_permission_groups(squad.id, [])
+    [stored] = await squads.all()
+    assert stored.permission_groups == ()
+
+
+async def test_a_squad_row_without_permission_groups_has_none(
+    engine: AsyncEngine, squads: SquadStore
+) -> None:
+    async with make_session_factory(engine)() as db:
+        db.add(
+            SquadRow(
+                name="old", leader="web:lead", leader_made=False, permission_groups=None
+            )
+        )
+        await db.commit()
+    [squad] = await squads.all()
+    assert squad.permission_groups == ()

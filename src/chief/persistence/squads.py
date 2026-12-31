@@ -47,6 +47,8 @@ class Squad:
         origin: The chat or leader whose auto-mode setting the squad was made with.
         members_talk: Whether its members may talk to each other; see
             :attr:`members_isolated`.
+        permission_groups: The permission group names a new member starts with;
+            empty for none.
     """
 
     id: int
@@ -63,6 +65,7 @@ class Squad:
     temporary: set[str] = field(default_factory=set)
     origin: str | None = None
     members_talk: bool = True
+    permission_groups: tuple[str, ...] = ()
 
     @property
     def members_isolated(self) -> bool:
@@ -88,6 +91,7 @@ def _squad(row: SquadRow) -> Squad:
         limit_usd=row.limit_usd,
         origin=row.origin,
         members_talk=row.members_talk is not False,
+        permission_groups=tuple(row.permission_groups or ()),
     )
 
 

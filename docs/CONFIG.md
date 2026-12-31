@@ -220,6 +220,7 @@ Notes on specific keys:
   left, an owner's chat keeps only the reporting tools and its `on` tools, and a chat
   with other people is offered nothing. The panel warns before it gives a chat with other people a list
   or tool that lets them steer chief (`load_skill` included).
+  A squad's starting permission groups are these same names: a member an agent adds gets only those its maker has too.
   A chat's prompt lists the skills only while it is offered `load_skill`.
 - **`permissions: {chats: own|all}`** on a permission group (a tool list) says whose
   stored messages a chat with that group may read (the `chat-history` skill): only its
