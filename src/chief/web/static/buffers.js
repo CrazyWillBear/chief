@@ -257,8 +257,11 @@ async function fetchSessions(){
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
   readStatuses(fetched || []);
   /* a renamed chat or a changed contacts file: the page's posts and answers name chats
-     too, so every section repaints */
-  if (learnNames(fetched || []) && state.page){ pageSig = {}; refreshPage(); }
+     too, so every section repaints, and so do the permission groups */
+  if (learnNames(fetched || [])){
+    if (state.page){ pageSig = {}; refreshPage(); }
+    if (state.settings) drawGroups();
+  }
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;

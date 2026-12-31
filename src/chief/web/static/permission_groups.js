@@ -28,7 +28,8 @@ function closeSettings(){
   el("settings-open").removeAttribute("aria-current");
 }
 function settingsHeader(){
-  el("title").textContent = "Settings"; el("model").textContent = "";
+  el("title").textContent = "Settings"; el("title").title = "";
+  el("model").textContent = "";
   document.title = "Settings \u2013 Chief";
   el("policy-btn").hidden = true;
 }
@@ -39,7 +40,11 @@ async function loadGroups(){
   if (!page) return notice("Couldn\u2019t load the permission groups. Open Settings again.", "bad");
   pgPage = page;
   el("pg-notices").replaceChildren(...page.notices.map((t) => make("p", "set-notice", t)));
-  setItems(el("pg-list"), page.groups.map(groupRow));
+  drawGroups();
+}
+/* also when a chat's name changes, as each group names its chats */
+function drawGroups(){
+  if (pgPage) setItems(el("pg-list"), pgPage.groups.map(groupRow));
 }
 
 const swatch = (color) => {
@@ -101,12 +106,8 @@ async function sendGroup(action, body){
   let question = "";
   const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
   if (reason || !question) return reason;
-  /* each chat's line starts with its key; say the name it has in the sidebar */
-  const words = question.split("\n").map((line) => {
-    const s = state.sessions.find(({thread}) => line.startsWith(thread + ": "));
-    return s ? chatNamed(s.thread) + line.slice(s.thread.length) : line;
-  }).join("\n");
-  if (!await ask("Give other people more?", words, "Allow it")) return "Nothing was changed.";
+  if (!await ask("Give other people more?", withNames(question), "Allow it"))
+    return "Nothing was changed.";
   return sendGroup(action, {...body, agreed: true});
 }
 function showProblem(id, reason){
@@ -162,7 +163,8 @@ function drawEditor(){
   el("pg-nothing").hidden = !!shown.length;
   const chosen = pgDraft.allow.length > 0;
   el("pg-subagents").hidden = chosen || !pgWas || !!pgWas.allow.length;
-  el("pg-says").textContent = chosen ? groupSentence(pgPage, pgDraft) : "";
+  el("pg-says").textContent = chosen
+    ? groupSentence(pgPage, {...pgDraft, permissions: pgWas?.permissions}) : "";
   sayPlace();
 }
 function redraft(draft){ pgDraft = draft; drawEditor(); }
@@ -231,7 +233,7 @@ el("pg-form").onsubmit = async (e) => {
   e.preventDefault();
   const save = el("pg-save"), was = pgWas; save.disabled = true;
   const reason = await sendGroup("save", {...pgDraft, name: pgName.value, was: was?.name ?? "",
-    before: was && {allow: was.allow, deny: was.deny},
+    before: was && {allow: was.allow, deny: was.deny, permissions: was.permissions},
     color: pgDialog.querySelector('[name="pg-color"]:checked').value});
   save.disabled = false;
   showProblem("pg-problem", reason);

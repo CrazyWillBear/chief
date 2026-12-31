@@ -68,6 +68,11 @@ function usersOf(squads, group){
   return [...loose, ...teams.filter(Boolean), ...group.agents.map((a) => `subagent ${a}`)];
 }
 
+/* a question from the server, each chat's line starting with the name it has in the
+   sidebar in place of its key. What follows the key holds no ": " */
+const withNames = (question) =>
+  question.replace(/^(.+): /gm, (_, tk) => threadTitle(tk) + ": ");
+
 const listed = (parts) => parts.length < 2 ? parts.join("")
   : `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
 const SENTENCE_TOOLS = 4;  /* tools named before "N more tools" */
@@ -82,8 +87,14 @@ function toolWords(tools){
 }
 const moreTools = (n) => `${n} more tool${n === 1 ? "" : "s"}`;
 
+/* what a group's chats can do; one without an allow is for subagents, which its
+   permissions don't count for */
+const groupSentence = (page, group) => toolSentence(page, group)
+  + (group.allow.length && group.permissions?.chats === "all"
+    ? " Can read all chats\u2019 messages." : "");
+
 /* "Can reply in the chat, and use all of Web search." */
-function groupSentence(page, group){
+function toolSentence(page, group){
   const subagents = !group.allow.length;  /* no allow: every tool, for a subagent */
   if (subagents || group.allow.includes("*")){
     const [out, more] = toolWords(page.tools.filter((t) => hits(page, group.deny, t)));

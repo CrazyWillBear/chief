@@ -10,6 +10,7 @@ from playwright.async_api import Browser, Page, ViewportSize, expect
 
 from chief.boot.app import App
 from chief.config import load_raw
+from chief.contacts import CONTACTS_NAME
 from chief.persistence.session_files import SessionFiles
 from tests.boot.browser import live_config, login, serving
 from tests.boot.test_e2e_squads import browser
@@ -37,6 +38,7 @@ async def _settings(
 ) -> AsyncIterator[tuple[App, Page]]:
     """A daemon with two chats, one of them a stranger's, and its settings page."""
     config = live_config(tmp_path, sock_path)
+    (config.db_path.parent / CONTACTS_NAME).write_text("+15550001111: Ana Silva\n")
     async with serving(config, FakeProvider([])) as (app, base):
         await app.store.ensure_session("web:Research", "web")
         await app.store.ensure_session("+15550001111", "imessage")
@@ -82,15 +84,35 @@ async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(
         assert names[:3] == ["full", "developer", "file-ops"]
         assert names[-2:] == ["basic", "texting"]
         texting = page.locator(_row(page, "texting"))
-        await expect(texting).to_contain_text("Used by +15550001111")
+        await expect(texting).to_contain_text("Used by Ana Silva")
+        await expect(texting).not_to_contain_text("read all chats")
         full = page.locator(_row(page, "full"))
-        await expect(full).to_contain_text("Can use every tool.")
+        await expect(full).to_contain_text(
+            "Can use every tool. Can read all chats\u2019 messages."
+        )
         await expect(full.get_by_role("button", name="Change full")).to_have_count(0)
 
         await page.locator('#buflist li[data-thread="web:Research"] .open').click()
         await expect(page.locator("#settingspage")).to_be_hidden()
         await expect(page.locator("#title")).to_have_text("Research")
         await expect(page.locator("#input")).to_be_visible()
+
+
+async def test_a_chat_renamed_meanwhile_shows_its_new_name(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        chat = page.locator('#buflist li[data-thread="+15550001111"] .open')
+        await chat.click()
+        await expect(page.locator("#title")).to_have_attribute("title", "+15550001111")
+        await _open(page)
+        await expect(page.locator("#title")).to_have_attribute("title", "")
+
+        (tmp_path / CONTACTS_NAME).write_text("+15550001111: Ana Costa\n")
+        await page.evaluate("loadSessions()")
+
+        texting = page.locator(_row(page, "texting"))
+        await expect(texting).to_contain_text("Used by Ana Costa")
 
 
 async def test_a_group_is_made_moved_by_keyboard_renamed_and_deleted(
@@ -145,7 +167,9 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         shell = page.locator('[data-key="tool shell"]')
         await shell.check()
         await page.click("#pg-save")
-        await expect(page.locator("#ask-body")).to_contain_text("+15550001111")
+        body = page.locator("#ask-body")
+        await expect(body).to_contain_text("\nAna Silva: terminal commands")
+        await expect(body).not_to_contain_text("+15550001111")
         await page.locator("#ask").get_by_role("button", name="Cancel").click()
         await expect(page.locator("#pg-problem")).to_have_text("Nothing was changed.")
         await expect(shell).to_be_checked()
@@ -171,7 +195,8 @@ async def test_a_broken_entry_shows_and_a_pattern_survives_a_save(
 ) -> None:
     async with _settings(tmp_path, sock_path, browser) as (_, page):
         Path("config.yaml").write_text(
-            "tool_profiles: {odd: {allow: 3}, mine: {allow: ['read_*']}}\n"
+            "tool_profiles: {odd: {allow: 3}, mine: {allow: ['read_*'], "
+            "permissions: {chats: all}}}\n"
         )
         await _open(page)
         await expect(page.locator(_row(page, "odd"))).to_contain_text("must be a list")
@@ -184,10 +209,16 @@ async def test_a_broken_entry_shows_and_a_pattern_survives_a_save(
         await expect(page.locator("#pg-hand")).to_have_text("Lets in read_*")
         await page.locator('[data-key="tool read_file"]').uncheck()
         await page.locator('[data-key="tool reply"]').check()
+        says = page.locator("#pg-says")
+        await expect(says).to_contain_text("Can read all chats\u2019 messages.")
         await page.click("#pg-save")
         await expect(page.locator("#pg-dialog")).to_be_hidden()
         saved = load_raw(Path("config.yaml"))["tool_profiles"]["mine"]
-        assert saved == {"allow": ["read_*", "reply"], "deny": ["read_file"]}
+        assert saved == {
+            "allow": ["read_*", "reply"],
+            "deny": ["read_file"],
+            "permissions": {"chats": "all"},
+        }
 
 
 async def test_on_a_phone_nothing_spills_and_save_stays_in_reach(

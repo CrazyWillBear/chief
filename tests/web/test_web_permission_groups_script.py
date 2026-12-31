@@ -159,6 +159,35 @@ def test_a_group_reads_as_one_sentence(given: Group, sentence: str) -> None:
     assert call("groupSentence", given).startswith(sentence)
 
 
+@pytest.mark.parametrize(
+    ("chats", "allow", "says"),
+    [("all", ["reply"], True), ("own", ["reply"], False), (None, ["reply"], False)]
+    + [("all", [], False)],  # only for subagents, so no chat gets it
+)
+def test_a_group_says_when_its_chats_read_every_chat(
+    chats: str | None, allow: list[str], says: bool
+) -> None:
+    given = {**group(*allow), "permissions": {"chats": chats}}
+    said = call("groupSentence", given)
+    assert said.endswith(" Can read all chats\u2019 messages.") is says
+
+
+def test_a_question_and_the_users_name_chats_as_the_sidebar_does() -> None:
+    source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
+    used = {"chats": ["+1555", "web:a"], "agents": []}
+    asked = "Could steer:\n+1555: x, y\nweb:a: b: x\nweb:main: x\n+1999: x"
+    said = run_js(
+        f"""{source}
+        learnNames([{{thread: "+1555", name: "Ana: work"}}]);
+        process.stdout.write(JSON.stringify(
+          [usersOf([], {json.dumps(used)}), withNames({json.dumps(asked)})]));"""
+    )
+    assert said == [
+        ["Ana: work", "a"],
+        "Could steer:\nAna: work: x, y\na: b: x\nMain: x\n+1999: x",
+    ]
+
+
 def test_a_long_group_counts_what_it_does_not_name() -> None:
     names = ("read_file", "load_skill", "finish", "text_owner", "reply", "shell")
     tools = [{"name": n, "server": None, "powerful": n == "shell"} for n in names]
