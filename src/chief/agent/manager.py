@@ -14,6 +14,7 @@ from typing import Any
 from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.inbox import WokenBy
 from chief.agent.mcp_globs import McpGlobs
+from chief.agent.model_defaults import ModelDefaults
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import INTERRUPTED_RESULT, Session, unanswered_calls
@@ -63,6 +64,7 @@ class SessionManager:
         tools_factory: ToolsFactory,
         store: MessageStore,
         default_model: str,
+        default_effort: str | None = None,
         system_prompt: str,
         max_concurrent: int,
         max_concurrent_members: int | None = None,
@@ -89,6 +91,7 @@ class SessionManager:
                 ``(thread_key, channel)``.
             store: Persisted transcripts.
             default_model: Model for threads with no override.
+            default_effort: Effort for threads on that model with none of their own.
             system_prompt: System prompt for every session.
             max_concurrent: Cap on turns running at once across threads.
             max_concurrent_members: Cap on squad members' turns running at once,
@@ -117,7 +120,7 @@ class SessionManager:
         self._provider = provider
         self._tools_factory = tools_factory
         self._store = store
-        self._default_model = default_model
+        self.defaults = ModelDefaults(default_model, default_effort)
         self._system_prompt = system_prompt
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._member_semaphore = (
@@ -178,7 +181,7 @@ class SessionManager:
                 tools=self._tools_factory(thread_key, origin or channel),
                 store=self._store,
                 model=override,
-                default_model=lambda: self._default_model,
+                defaults=self.defaults,
                 settings_problem=partial(self._files.take_problem, thread_key),
                 clear_effort=partial(self._files.set, thread_key, "effort", None),
                 system_prompt=self._system_prompt,
@@ -447,7 +450,7 @@ class SessionManager:
     @property
     def default_model(self) -> str:
         """The model a thread runs on with no override — see ``set_model``."""
-        return self._default_model
+        return self.defaults.model
 
     async def set_model(self, thread_key: str, channel: str, model: str) -> None:
         """Override a thread's model on the live session and in its Settings.yaml.
@@ -478,7 +481,7 @@ class SessionManager:
         Args:
             name: The new default model (not persisted here).
         """
-        self._default_model = name
+        self.defaults.model = name
 
     async def set_autocompact(
         self, thread_key: str, channel: str, limit: int | float | None
@@ -493,6 +496,11 @@ class SessionManager:
         """
         await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "autocompact", limit)
+
+    @property
+    def compactor(self) -> Compactor | None:
+        """What shortens the chats and holds the default limit, if anything does."""
+        return self._compactor
 
     def set_default_autocompact(self, limit: int | float) -> None:
         """Change the live default limit; chats without their own follow it at once.
@@ -513,7 +521,7 @@ class SessionManager:
             thread_key: Thread to set it on.
             channel: Channel the thread belongs to.
             effort: The level its calls ask for from now on; None returns the
-                thread to its model's default.
+                thread to the default.
         """
         session = await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "effort", effort)

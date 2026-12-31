@@ -10,19 +10,22 @@ from dataclasses import replace
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
-from chief.config import OFF, AliasSpec, ConfigError, merge_config
+from chief.config import AliasSpec
 from chief.cron.service import CronService
 from chief.idle_commands import IdleCompactCommand
+from chief.model_settings import ModelSettings
 from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError, validate_model_name
-from chief.provider.sampling import DEFAULT, MEDIUM
+from chief.provider.sampling import DEFAULT
 from chief.prune_command import prune
 from chief.skills import SkillLibrary
 from chief.subagents.pool import SubagentPool
 from chief.verbs import UsageError, split_words
 
 logger = logging.getLogger(__name__)
+
+_EFFORT_SOURCES = {"chat": "this thread", "default": "follows the default"}
 
 CommandHandler = Callable[[str, Message], Awaitable[str]]
 
@@ -63,7 +66,9 @@ class CommandSet:
         self._skills = skills
         self._model_aliases = model_aliases
         self._pool = pool
-        self._alias_settings = {} if alias_settings is None else alias_settings
+        self.models = ModelSettings(
+            manager, model_aliases, {} if alias_settings is None else alias_settings
+        )
         self._commands: dict[str, CommandHandler] = {
             "help": self._help,
             "monitors": self._list_monitors,
@@ -71,6 +76,7 @@ class CommandSet:
             "model": self._model,
             "model-global": self._model_global,
             "effort": self._effort,
+            "effort-global": self._effort_global,
             "clear": self._clear,
             "prune": self._prune,
             "compact": self._compact,
@@ -243,25 +249,14 @@ class CommandSet:
         """Change the default model, persisted to config.yaml and live."""
         if not args:
             return f"default model: {self._manager.default_model}"
-        try:
-            name = validate_model_name(
-                args,
-                aliases=self._model_aliases,
-                default_model=self._manager.default_model,
-            )
-        except UnknownModelError as exc:
-            return f"error: {exc}"
-        try:
-            merge_config({"models": {"default": name}})
-        except (ConfigError, OSError) as exc:
-            return f"error: {exc}"
-        self._manager.set_default_model(name)
+        if (error := self.models.save_model(args)) is not None:
+            return f"error: {error}"
         pinned = sorted(
             (row["thread"], row["model"])
             for row in await self._manager.list_sessions()
             if row["model"]
         )
-        head = f"default model set to {name}"
+        head = f"default model set to {self._manager.default_model}"
         if not pinned:
             return f"{head}\nall sessions follow the default"
         lines = "\n".join(f"- {thread}: {model}" for thread, model in pinned)
@@ -274,21 +269,44 @@ class CommandSet:
         """
         tk, channel = message.thread_key, message.channel
         session = await self._manager.get_or_create(tk, channel)
-        alias = self._alias_settings.get(session.model)
-        configured = alias.effort if alias else None
-        off = f"config has {session.model} effort off"
+        unsent = self._unsent(session.model)
         if args == DEFAULT:
             await self._manager.set_effort(tk, channel, None)
         elif args:
             await self._manager.set_effort(tk, channel, args)
             reply = f"effort set to {args} for this thread"
-            if configured == OFF:
-                reply += f" — it applies after switching models: {off}"
+            if unsent:
+                reply += f" — it applies after switching models: {unsent}"
             return reply
-        if session.effort:
-            line = f"effort: {session.effort} (this thread)"
-        elif configured not in (None, OFF):
-            line = f"effort: {configured} (config)"
+        level, source = self.models.effort(session.effort, session.model)
+        line = f"effort: {level} ({_EFFORT_SOURCES.get(source, source)})"
+        return f"{line} — not sent: {unsent}" if unsent else line
+
+    async def _effort_global(self, args: str, message: Message) -> str:
+        """Show, set or clear the default model's effort; owner only."""
+        if message.sender != OWNER:
+            return "error: only the owner can use /effort-global."
+        if args and (error := self.models.save_effort(args)) is not None:
+            return f"error: {error}"
+        model, level = self._manager.default_model, self._manager.defaults.effort
+        if level is None:
+            now, source = self.models.effort(None, model)
+            head = "cleared" if args else "not set"
+            line = f"default effort {head}; {model} runs on {now} ({source})"
+        elif args:
+            line = f"default effort set to {level} for {model}"
         else:
-            line = f"effort: {MEDIUM} (default)"
-        return f"{line} — not sent: {off}" if configured == OFF else line
+            line = f"default effort: {level}, for {model}"
+        if unsent := self._unsent(model):
+            line += f" — not sent: {unsent}"
+        if level is None or not args:
+            return line
+        count = await self.models.followers()
+        verb = "follows" if count.effort == 1 else "follow"
+        return f"{line}\n{count.effort} of {count.chats} chats {verb} it"
+
+    def _unsent(self, model: str) -> str:
+        """Say why ``model`` is sent no effort at all; empty when it is sent one."""
+        if self.models.takes_effort(model):
+            return ""
+        return f"config has {model} effort off"

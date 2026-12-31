@@ -376,7 +376,8 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
 `run_turn` loops up to `MAX_ITERATIONS`:
 
 1. `stream_once` (`agent/model_call.py`) iterates `provider.stream(...)` over
-   `for_model(messages)`, asking for the thread's `/effort` level (the
+   `for_model(messages)`, asking for the thread's `/effort` level, else the
+   default effort on the default model (the
    sampling policy decides what is actually sent); each `TextDelta` is
    awaited straight out to the adapter, each `ReasoningDelta` to
    `on_reasoning`. The terminal `Completion` is captured; a stream ending

@@ -484,6 +484,17 @@ Rules that matter:
   the chat's own. It is asked while squad changes wait, so keep it a cheap read. A
   raise or timeout counts as True, so the owner is asked; with no such hook
   installed nobody is.
+- A `chat_card` hook, `(thread_key, name, is_group, maker_thread) -> str | None`, adds a
+  line to the card that asks the owner to set up a chat with another person or group
+  (`chat_setup`): say what your `chat_ready` hook will do, or what your `session_made`
+  hook will copy. `maker_thread` is the chat that asks, whose settings the new one
+  copies; None when the chat is there already. Nothing is set up yet, and
+  the owner may say no, so change nothing. A raise or timeout shows on the card.
+- A `chat_ready` hook, `(thread_key, name, is_group) -> None`, is told once such a chat
+  is set up, a chat that was there already included, so it may run twice for one
+  chat. A raise or timeout undoes nothing: the owner is told that your package's part
+  is missing. `name` can come from other people (a group's name does), so treat
+  it as data.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
   a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
   package answers `site=<host>` for its click tool. One per package. A raise,

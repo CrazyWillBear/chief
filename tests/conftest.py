@@ -31,6 +31,24 @@ from chief.persistence.store import MessageStore
 _FIXTURE_VAULT = Path(__file__).parent / "fixtures" / "vault"
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> Iterator[None]:
+    """Stop a run that has a browser test whose file doesn't say ``mark.browser``.
+
+    scripts/check.sh finds the browser tests by that text, so one marked only from
+    elsewhere (an import, a conftest hook) would run nowhere, with CI still green.
+    """
+    collected = list(items)  # before -m deselects any
+    yield  # after every hook that adds a mark
+    marked = {item.path for item in collected if item.get_closest_marker("browser")}
+    unwritten = [p for p in sorted(marked) if "mark.browser" not in p.read_text()]
+    if unwritten:
+        names = ", ".join(map(str, unwritten))
+        raise pytest.UsageError(
+            f"write pytest.mark.browser in {names}: scripts/check.sh looks for it"
+        )
+
+
 @pytest.fixture
 def _isolated(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
