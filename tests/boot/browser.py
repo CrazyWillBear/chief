@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from playwright.async_api import Page, expect
+from playwright.async_api import Locator, Page, expect
 
 from chief.boot.app import App, build_app
 from chief.config import Config
@@ -74,6 +74,35 @@ async def serving(
         yield app, base_url
     finally:
         await app.stop()
+
+
+async def hold_over(page: Page, source: Locator, target: Locator, at: float) -> None:
+    """Drag a row by mouse to a share of the way down another, and keep it there."""
+    start = await source.bounding_box()
+    assert start
+    await page.mouse.move(start["x"] + 40, start["y"] + start["height"] / 2)
+    await page.mouse.down()
+    await page.mouse.move(start["x"] + 50, start["y"] + start["height"] / 2 + 3)
+    # Read once the drag is on: the take-out box shows only then, and moves the rest.
+    await expect(page.locator("#dragghost")).to_be_visible()
+    end = await target.bounding_box()
+    assert end
+    x, y = end["x"] + 60, end["y"] + end["height"] * at
+    await page.mouse.move(x, y, steps=5)
+
+
+async def drag_onto(page: Page, source: Locator, target: Locator) -> None:
+    """Drag a row onto the middle of another, and drop it once the box has taken."""
+    await hold_over(page, source, target, 0.5)
+    await expect(page.locator("[data-drop=ready], [data-drop=no]")).to_have_count(1)
+    await page.mouse.up()
+
+
+async def drag_line(page: Page, source: Locator, target: Locator, side: str) -> None:
+    """Drag a row onto the line at the ``top`` or ``bottom`` of another."""
+    await hold_over(page, source, target, 0.1 if side == "top" else 0.9)
+    await expect(page.locator("[data-drop=top], [data-drop=bottom]")).to_have_count(1)
+    await page.mouse.up()
 
 
 async def login(page: Page, base_url: str) -> None:

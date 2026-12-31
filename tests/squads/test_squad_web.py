@@ -41,6 +41,7 @@ SQUAD_ROUTES = (
     "/squads",
     "/squads/create",
     "/squads/add",
+    "/squads/place",
     "/squads/remove",
     "/squads/leader",
     "/squads/delete",
@@ -78,7 +79,9 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
                 "members": ["web:a", "web:b"],
                 "made": ["web:lead", "web:a", "web:b"],
                 "stopped": False,
+                "members_talk": True,
                 "waiting": 0,
+                "instructions": False,
             }
         ]
 
@@ -453,12 +456,50 @@ class _KeepsBusyChat:
         return Deletion(sessions=[], kept=["web:beta"])
 
 
+async def test_a_member_is_placed_as_it_joins_or_later(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (_, client, _q):
+
+        async def post(path: str, **body: Any) -> httpx.Response:
+            return await client.post(path, json={"squad": "squad-1", **body})
+
+        async def members() -> list[str]:
+            [squad] = (await client.get("/squads")).json()["squads"]
+            listed: list[str] = squad["members"]
+            return listed
+
+        await post("/squads/create", leader="lead", member="a")
+        assert (await post("/squads/add", session="b", before="web:a")).is_success
+        assert await members() == ["web:b", "web:a"]
+        assert (await post("/squads/place", session="web:b", before=None)).is_success
+        assert await members() == ["web:a", "web:b"]
+        refused = await post("/squads/place", session="web:lead", before="web:a")
+        assert refused.status_code == 409 and "stays first" in refused.text
+
+
+async def test_the_list_says_who_a_squad_would_refuse(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (_, client, _q):
+        problems = (await client.get("/squads")).json()["problems"]
+        refused = await client.post(
+            "/squads/create", json={"leader": "lead", "member": "web:main"}
+        )
+        assert refused.status_code == 409
+        assert problems["web:main"]["join"] == refused.text
+
+
 async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
     async def covered(thread_key: str) -> bool:
         return True
 
     routes = build_squad_routes(
-        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker(), covered
+        cast(SquadService, _KeepsBusyChat()),
+        frozenset(),
+        ApprovalBroker(),
+        covered,
+        covered,
     )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -568,3 +609,38 @@ async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
         page = await client.get("/squads/page", params={"squad": "squad-1"})
         assert page.json()["paused"] == []
         await wakes_done(app)
+
+
+async def test_no_member_is_placed_above_the_leader(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        await on_web(app, "/squad add site b")
+        above = {"squad": "site", "before": "web:lead"}
+        for path, who in (("/squads/place", "b"), ("/squads/add", "c")):
+            refused = await client.post(path, json={**above, "session": who})
+            assert (refused.status_code, refused.text) == (
+                409,
+                "the leader stays first",
+            )
+        assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
+
+
+async def test_the_list_says_what_a_drop_should_warn_of(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        for leader in ("lead", "boss"):
+            await client.post("/squads/create", json={"leader": leader})
+        squads = app.dispatcher._manager.squads
+        assert isinstance(squads, SquadService)
+        await squads.set_instructions("squad-1", "keep the receipts", "")
+        await app.store.ensure_session("web:x", "web")
+        await app.store.ensure_session("+15550000000", "imessage")
+        await squads.set_proxy("web:x", "web:main")
+        body = (await client.get("/squads")).json()
+        assert [s["instructions"] for s in body["squads"]] == [True, False]
+        assert body["proxied"] == ["web:x"]
+        assert body["outside"] == ["+15550000000"]

@@ -191,14 +191,17 @@ async def test_one_squad_per_session_and_the_error_names_it(
     await squads.add("site", "a")
     await squads.create("shop", "other")
     for taken in ("lead", "a"):
-        with pytest.raises(SquadError, match="in squad site"):
+        with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.add("shop", taken)
-        with pytest.raises(SquadError, match="in squad site"):
+        with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.create("third", taken)
-        with pytest.raises(SquadError, match="in squad site"):
+        with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.set_leader("shop", taken)
-    with pytest.raises(SquadError, match="in squad site"):
-        await squads.add("site", "a")
+    for inside in ("lead", "a"):
+        with pytest.raises(SquadError, match=f"^{inside} is already in site$"):
+            await squads.add("site", inside)
+        with pytest.raises(SquadError, match=f"^{inside} is already in site$"):
+            await squads.check_joining("site", f"web:{inside}", "web")
 
 
 @pytest.mark.parametrize("thread", [STRANGER, GROUP, "cli:t"])
@@ -231,7 +234,7 @@ async def test_a_chat_with_others_joins_only_once_members_cannot_talk(
     squads: SquadService, thread: str
 ) -> None:
     await squads.create("site", "lead")
-    with pytest.raises(SquadError, match="can't be a member while"):
+    with pytest.raises(SquadError, match="where members can't talk"):
         await squads.add("site", thread)
     await squads.set_members_talk("site", False)
     await squads.add("site", thread)
@@ -257,7 +260,7 @@ async def test_members_talk_stays_off_while_a_chat_with_others_is_a_member(
 async def test_a_new_squad_talks_so_it_takes_no_chat_with_others(
     squads: SquadService,
 ) -> None:
-    with pytest.raises(SquadError, match="can't be a member while"):
+    with pytest.raises(SquadError, match="where members can't talk"):
         await squads.create("site", "lead", member=STRANGER)
     assert await state(squads) == {}
 
@@ -772,7 +775,7 @@ async def test_an_invalid_add_on_a_full_squad_gets_its_own_error(
 ) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a", limit=1)
-    with pytest.raises(SquadError, match="can't be a member"):
+    with pytest.raises(SquadError, match="other people in it"):
         await squads.add("site", STRANGER, limit=1)
 
 
@@ -903,7 +906,7 @@ async def test_a_create_with_a_member_already_grouped_is_refused(
 ) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a")
-    with pytest.raises(SquadError, match="already in squad site"):
+    with pytest.raises(SquadError, match="is in site"):
         await squads.create("shop", "b", member="a")
     assert await state(squads) == {"site": ("web:lead", ["web:a"])}
 
@@ -1050,3 +1053,64 @@ async def test_saving_permission_groups_drops_repeats(squads: SquadService) -> N
     await squads.set_permission_groups("site", ["basic", "basic", "file-ops"])
     [stored] = await squads.all()
     assert stored.permission_groups == ("basic", "file-ops")
+
+
+async def test_a_member_is_placed_among_the_others_and_a_leader_never(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    for who in ("a", "b", "other"):
+        await squads.add("site", who)
+    await squads.place("site", "other", "web:a")
+    assert await state(squads) == {
+        "site": ("web:lead", ["web:other", "web:a", "web:b"])
+    }
+    await squads.place("site", "web:other", "web:gone")
+    assert await state(squads) == {
+        "site": ("web:lead", ["web:a", "web:b", "web:other"])
+    }
+    with pytest.raises(SquadError, match="stays first"):
+        await squads.place("site", "lead", "web:a")
+    with pytest.raises(SquadError, match="not in squad site"):
+        await squads.place("site", STRANGER, None)
+
+
+async def _refused(change: Awaitable[object]) -> str:
+    with pytest.raises(SquadError) as refusal:
+        await change
+    return str(refusal.value)
+
+
+async def test_the_reasons_given_before_a_drop_are_those_it_is_refused_with(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead", member="a")
+    await squads.set_members_talk("site", False)
+    await squads.set_proxy("other", "b")
+    problems = await squads.drop_problems()
+
+    for key in ("web:main", "web:a", "web:b", HANDLE, STRANGER, GROUP, "cli:t"):
+        assert problems[key]["join"] == await _refused(
+            squads.create(None, "other", member=key)
+        )
+    for key in ("web:lead", STRANGER, GROUP, "cli:t"):
+        assert problems[key]["lead"] == await _refused(squads.create(None, key))
+    for key in ("web:main", "web:b", HANDLE, "cli:t"):
+        assert problems[key]["join_closed"] == await _refused(squads.add("site", key))
+    assert "join_closed" not in problems[GROUP]  # it may join while no one talks
+    assert "lead" not in problems["web:main"]
+    assert "web:other" not in problems
+    assert problems["web:main"]["join"].startswith("Main is your main chat")
+    assert problems["web:a"]["join"] == "a is in site. Take it out first"
+    assert problems["web:lead"]["join"] == "lead leads site"
+    assert problems[GROUP]["join"] == (
+        f"{GROUP} has other people in it. It can join only a squad where members "
+        "can't talk to each other. The owner can turn that off on the squad page"
+    )
+
+
+async def test_the_primary_chat_is_refused_before_it_has_a_row(
+    engine: AsyncEngine, manager: SessionManager, told: Told, woken: Woken
+) -> None:
+    squads = make_service(engine, manager, told, woken, primary="web:home")
+    assert "main chat" in (await squads.drop_problems())["web:home"]["join"]
