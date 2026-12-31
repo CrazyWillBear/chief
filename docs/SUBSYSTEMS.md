@@ -41,7 +41,8 @@ file-length cap):
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
 | `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`) |
-| `POST /delete` | buffer deletion |
+| `GET /delete` | `?thread=`: the schedules a delete of that chat would end, as `{wakes, commands}` (text for the dialog) |
+| `POST /delete` | `{thread, keep_commands?}`: buffer deletion; only a true `keep_commands` keeps the chat's commands running, its wakes end either way |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
@@ -55,7 +56,7 @@ file-length cap):
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
-| `POST /squads/delete` | `{squad, sessions?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
+| `POST /squads/delete` | `{squad, sessions?, keep_commands?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names; `keep_commands` keeps their commands running |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
@@ -156,7 +157,8 @@ Client side: every chat but `web:main` has a delete (`×` on hover, and in the `
 on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
 that one chief still watches comes back empty when someone texts it, since monitors
 aimed at a deleted chat are kept. The dialog first names the schedules the delete
-would end (`GET /delete`), and the owner confirms with them in view.
+would end (`GET /delete`), asks about its commands when it has any, and the owner confirms
+with them in view.
 `Alt+1..9` opens the
 Nth chat shown, from the top. A new chat is named by its first message, less what a name
 can't hold (`chatKey`, `static/buffers_pure.js`), and exists only in the page until then. An iMessage group is **read-only** (input hidden,
@@ -176,20 +178,25 @@ the `session` tool, `/session delete`, `/prune`, and the web console, and it ref
 [guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 
-A delete also ends the chat's schedules, in the same commit: the ones that wake it and
-the commands it made under it (`MessageStore.schedules_of`). Each is taken off the cron,
-audited as `schedule_ended`, and a command of it that is running is ended too. Each
-maker still in another chat is told once (`schedules_ended`, `ended_schedules.py`).
-Before the delete goes ahead, every surface names them: `/session delete` refuses, and
-`/prune` keeps such a chat, until `--end-schedules` is given; the `session` tool's
-delete is carded when any would end; a squad delete does the same for each chat it
-takes; and the web dialogs list them. `/clear`, compaction and renames keep them. The
-weekly cleanup of finished sessions ends them without asking, as it deletes without
-asking. A schedule that still runs for a chat that is gone (from before this rule, or a
-command made under a chat since deleted) is named to the owner once, with its number to
-end it by; nothing is deleted for it. The notice is recorded in the owner's main chat
-once a boot's resumed turns are done, or at the next boot if it can't be
-(`name_left_behind`, the ids told kept in `left-behind-schedules-told`).
+A delete also ends the chat's schedules, in the same commit: the ones that wake it always,
+and the commands it made under it (`MessageStore.schedules_of`) unless the delete keeps
+them (`keep_commands`). Each one ended is taken off the cron, audited as `schedule_ended`,
+and a command of it that is running is ended too; a kept command is marked `kept` and
+runs on with no chat. Each maker still in another chat is told once (`schedules_ended`,
+`ended_schedules.py`). Before the delete goes ahead, every surface names what would end
+or be kept: the web dialog asks Yes or No when there are commands (Yes, the default, ends
+them; No keeps them; Cancel deletes nothing); `/session delete`, `/prune` and
+`/squad delete --sessions` end them and print what ended, unless `--keep-commands` is
+given; the `session` tool's delete is carded when any would end or be kept, and takes
+`keep_commands` (only a true value keeps); a squad delete does the same for each chat it
+takes. Each list names at most three schedules per chat and group, then "and N more".
+`/clear`, compaction and renames keep them. The weekly cleanup of finished sessions ends
+them without asking, as it deletes without asking. A schedule that still runs for a chat
+that is gone (from before this rule, or a command made under a chat since deleted) is
+named to the owner once, with its number to end it by; nothing is deleted for it, and a
+kept command is never named, since the owner chose to keep it. The notice is recorded in
+the owner's main chat once a boot's resumed turns are done, or at the next boot if it
+can't be (`name_left_behind`, the ids told in `left-behind-schedules-told`).
 
 ### Read marks
 
@@ -980,7 +987,8 @@ a `squads` frame, so every open page refetches `GET /squads`.
 A replaced leader stays on as a member if it may be one. The new leader gets a
 code-written summary as its first message, through `PeerRouter.deliver`: the squad, its
 members, the leader before it and any open tasks. Deleting a squad keeps its sessions;
-`--sessions` also deletes those made for it.
+`--sessions` also deletes those made for it, and their schedules end with them unless
+`--keep-commands` keeps their commands running.
 
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
@@ -1170,9 +1178,10 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
 runs again at the next boot. With `--squad` the message is saved as mail from the
-owner instead) and `delete <name> [--end-schedules]`. It refuses
-Main and a leader with members, through the same rules as the web route, and a chat
-whose schedules the delete would end, naming them, until `--end-schedules` is given.
+owner instead) and `delete <name> [--keep-commands]`. It refuses
+Main and a leader with members, through the same rules as the web route. The chat's
+wakes end with it, and so do its commands unless `--keep-commands` keeps them; the reply
+names what ended.
 Both commands parse their words with the shared `verbs.py`.
 
 **Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag
