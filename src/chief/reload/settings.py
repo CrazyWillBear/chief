@@ -53,38 +53,57 @@ def _quiet_minutes(raw: str) -> set[int]:
     return {m % 1440 for m in range(start, end if start <= end else end + 1440)}
 
 
-def _raised(why: str) -> Callable[[Any, Any], str]:
+# What a change loosens, "" for nothing, None where there is no rule for it.
+_Rule = Callable[[Any, Any], str | None]
+_CHECK = "check this one"
+_REPLACES = "replaces the schedule there is now, also if it was changed since"
+
+
+def _raised(why: str) -> _Rule:
     return lambda old, new: why if new > old else ""
 
 
-# What to add to a line whose change loosens something, by field.
-_LOOSENS: dict[str, Callable[[Any, Any], str]] = {
-    "budget_cap_usd": lambda old, new: (
-        ""
-        if not old  # there was no cap
-        else "there is no spending cap"
-        if not new
-        else "more can be spent"
-        if new > old
-        else ""
-    ),
-    "quiet_hours": lambda old, new: (
-        "scheduled prompts can wake it at times that were quiet"
-        if _quiet_minutes(old) - _quiet_minutes(new)
-        else ""
-    ),
+def _cap(old: float, new: float) -> str:
+    if not old:  # there was no cap
+        return ""
+    if not new:
+        return "there is no spending cap"
+    return "more can be spent" if new > old else ""
+
+
+def _quiet(old: str, new: str) -> str:
+    if _quiet_minutes(old) - _quiet_minutes(new):
+        return "scheduled prompts can wake it at times that were quiet"
+    return ""
+
+
+def _threshold(old: float, new: float) -> str:
+    # Text scoring at or above it is flagged, so a higher one lets more through.
+    return f"{'less' if new > old else 'more'} is flagged as a prompt injection"
+
+
+def _guard(old: StreamPolicy | None, new: StreamPolicy | None) -> str | None:
+    if old and old.send_guard and not (new and new.send_guard):
+        return "sends are no longer guarded"
+    return None
+
+
+# A setting without one is always to be checked, as is a change its rule passes over.
+_RULES: dict[str, _Rule] = {
+    "budget_cap_usd": _cap,
+    "budget_warn_ratio": _raised("you are warned later"),
+    "quiet_hours": _quiet,
     "shell_timeout_seconds": _raised("a command can run longer"),
     "shell_output_limit": _raised("more of a command's output reaches the model"),
-    # Text scoring at or above it is flagged, so a higher one lets more through.
-    "typesafe_screen_threshold": lambda old, new: (
-        "less is flagged as a prompt injection"
-        if new > old
-        else "more is flagged as a prompt injection"
-    ),
+    "typesafe_screen_threshold": _threshold,
+    "stream_channel_defaults": _guard,
     "squads_max_members": _raised("more members join without asking you"),
+    "squads_max_concurrent": _raised("more squad turns run at once"),
+    "squads_max_subagents": _raised("squad members can run more subagents"),
     "squads_outside_wakes_per_hour": _raised(
         "outside members can wake their leader more often"
     ),
+    "peers_loop_warn_count": _raised("a loop between chats is flagged later"),
 }
 
 
@@ -96,7 +115,8 @@ def setting_lines(old: Config, new: Config) -> list[str]:
         new: What config.yaml says now.
 
     Returns:
-        ``key: old -> new`` for each changed one, a mapping's entry by entry.
+        ``key: old -> new`` for each changed one, a mapping's entry by entry, with
+        what it loosens or that it is to be checked.
 
     Raises:
         ValueError: If a changed update schedule is no schedule.
@@ -107,30 +127,49 @@ def setting_lines(old: Config, new: Config) -> list[str]:
         if was == now:
             continue
         key = yaml_key(name)
-        if isinstance(was, Mapping):
+        if name == "update_schedule":
+            lines.append(_schedule_line(key, was, new))
+        elif isinstance(was, Mapping):
             lines += [
-                f"{key}.{entry}: {_shown(was.get(entry))} -> {_shown(now.get(entry))}"
+                _line(
+                    f"{key}.{json.dumps(entry)}", name, was.get(entry), now.get(entry)
+                )
                 for entry in sorted({*was, *now})
                 if was.get(entry) != now.get(entry)
             ]
-            continue
-        line = f"{key}: {_shown(was)} -> {_shown(now)}"
-        if why := _LOOSENS.get(name, lambda *_: "")(was, now):
-            line += f": {why}"
-        if name == "update_schedule" and now:
-            line += _check_schedule(new)
-        lines.append(line)
+        else:
+            lines.append(_line(key, name, was, now))
     return lines
 
 
-def _check_schedule(new: Config) -> str:
+def _line(key: str, name: str, was: Any, now: Any) -> str:
+    rule = _RULES.get(name)
+    why = None if rule is None else rule(was, now)
+    why = _CHECK if why is None else why
+    line = f"{key}: {_shown(was)} -> {_shown(now)}"
+    return f"{line}: {why}" if why else line
+
+
+def _schedule_line(key: str, was: str, new: Config) -> str:
+    now = new.update_schedule
+    line = f"{key}: {_shown(was)} -> {_shown(now)}"
+    if not now:
+        return (
+            f"{line}: removes the schedule there is now, also if it was changed since"
+        )
     # A boot only logs a bad one, but here it would take the working one with it.
     try:
-        validate_spec(new.update_schedule)
+        validate_spec(now)
     except ValueError as exc:
         raise ValueError(f"update.schedule: {exc}") from None
-    off = new.update_autonomy == "off"
-    return ": update.autonomy is off, so no update check is scheduled" if off else ""
+    if new.update_autonomy == "off":
+        return f"{line}: update.autonomy is off, so no update check is scheduled"
+    why = (
+        _CHECK
+        if was
+        else "updates then install by themselves, as update.autonomy allows"
+    )
+    return f"{line}: {why}; {_REPLACES}"
 
 
 def _shown(value: object) -> str:

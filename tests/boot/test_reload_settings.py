@@ -187,7 +187,7 @@ async def test_stream_defaults_and_the_screen_threshold(
         stream={"channel_defaults": {"cli": {"tools": True}}},
         typesafe={"screen_tools": ["nothing"], "screen_threshold": 0.5},
     )
-    assert "stream.channel_defaults.web" in card
+    assert 'stream.channel_defaults."web"' in card
     assert box.app.dispatcher._channel_defaults is shared
     assert list(shared) == ["cli"] and shared["cli"].tools
     [screen] = screens

@@ -344,7 +344,7 @@ it is.
   or reaches (the names of its `env` and `headers` entries, never their values), its
   tools, each gate entry added or removed, and each other key as `key: old -> new`. A
   line that loosens something (a higher spending cap or none, a longer shell timeout,
-  shorter quiet hours, and the like) says so. There is no "always" for this card.
+  shorter quiet hours, and the like) says so, and one chief can't judge says to check it. There is no "always" for this card.
   Only trying failed servers again needs none.
 - **The update schedule** is replaced only when `update.schedule` itself changed, so
   one chief retuned or deleted stays otherwise. Emptied, it is removed; with
