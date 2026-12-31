@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.handover import take_turn
-from chief.home import code_dir, enter_home, seed_instance
+from chief.home import code_dir, enter_home
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
@@ -28,7 +28,7 @@ from chief.install.update_guard import (
 from chief.instance_lock import AlreadyRunning
 from chief.jsonlog import JsonFormatter
 from chief.persistence.state_dir import adopt_old_records
-from chief.restart.controller import restart_daemon
+from chief.restart.controller import collect_leftovers, restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
 
@@ -291,6 +291,8 @@ async def amain() -> None:
             if isinstance(entry, dict) and entry.get("source") == "bundled"
         )
         kept: list[tuple[str, Path | None]] = []
+        from chief.instance_seed import seed_instance
+
         for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()
@@ -338,10 +340,10 @@ async def amain() -> None:
     if app.give_way is not None:
         app.give_way.start()
     await stop.wait()
+    # First: a restart waiting on subagents must not exec while chief goes down.
+    app.begin_stop()
     if app.give_way is not None:
         await app.give_way.stop()
-    # Before anything is cancelled: a card closed by a cancel must keep its row.
-    app.cards.approvals.begin_stop()
     # The notices go first, so neither can follow a resumed turn that stops early.
     # A resumed turn still running is cut off by app.stop like any other; its
     # record survives, and the next boot gives up on it (one retry). A restart
@@ -353,6 +355,9 @@ async def amain() -> None:
 
 def main() -> None:
     """Run the daemon until it is signalled to stop."""
+    # Before anything here starts a child. Not in amain, which tests run in their own
+    # process: the children there are theirs.
+    collect_leftovers()
     asyncio.run(amain())
 
 

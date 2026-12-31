@@ -1,8 +1,7 @@
-"""Build the monitor service from config: roster, thread history, cursors.
+"""Boot phase for monitors: the roster, the thread history and the cursors.
 
-Kept out of boot/app.py: which channels have a record a wake can read (today only
-iMessage's ``chat.db``), and where the per-monitor cursors live, are monitor
-concerns, not app wiring.
+Which channels have a record a wake can read (today only iMessage's ``chat.db``),
+and where the per-monitor cursors live, are decided here.
 """
 
 from chief.adapters.base import HandleMessage

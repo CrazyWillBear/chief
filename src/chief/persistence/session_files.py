@@ -2,6 +2,8 @@
 
 styleguide: file-length — one cohesive per-thread file store.
 
+Which folder is a thread's: ``chief.persistence.session_dirs``.
+
 ``Settings.yaml`` holds the thread's settings, cached until the file's mtime or
 size changes, so a write never reverts a hand edit; one over
 ``SETTINGS_MAX_CHARS`` cannot be used (see below).
@@ -9,84 +11,60 @@ size changes, so a write never reverts a hand edit; one over
 every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``. A squad's file is read
 the same way, through ``SessionFiles.instructions(thread, path)``.
 
-Keys (``KNOWN_KEYS``): ``model`` (a model override), ``effort`` (the ``/effort``
-level), ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
-created, so a hand edit applies after a restart), ``pinned`` (``true`` keeps
-the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
-(gate rules for this chat only: ``allow`` clears a call here without a card,
-``ask`` cards it here even when the lists approve it) and ``auto`` (the
-chat's own auto-mode setting, true or false; absent means it follows the global
-switch) and ``tools`` (which tools the chat is offered; see
-``chief.agent.tool_sets``), ``permissions`` (what the chat may reach; see
-``chief.permissions``) and ``autocompact`` (the chat's own compaction limit:
-tokens, a whole number above 0, or a share of the model's window, a decimal up to
-1.0; set by ``/autocompact``). The thread key is
-percent-encoded into the directory name so no key can name a path outside the
-root; capitals are escaped as well so keys that differ only by case stay
-distinct on a case-insensitive disk. A settings file that cannot be used (YAML
-that does not parse, over the cap, not a mapping, unreadable, or in a symlinked
-folder, which is never followed) makes every call in its chat ask the owner,
-turns auto mode off, and refuses writes until it is fixed. A bad single key is
-kept as written and reported; ``_EFFECT`` says what it does. A write of any key
-keeps the rest of the file as it is. The owner is told once (``take_problem``).
-Removal and the orphan sweep unlink a symlinked folder rather than delete
-through it.
+Keys (what each may hold is ``session_settings``'s): ``model`` (a model override),
+``effort`` (the ``/effort`` level), ``mcp`` (``shown`` and ``hidden`` glob lists, read
+when the session is created, so a hand edit applies after a restart), ``pinned``
+(``true`` keeps the chat at the top of the web sidebar; display only) and ``allow`` /
+``ask`` (gate rules for this chat only: ``allow`` clears a call here without a card,
+``ask`` cards it here even when the lists approve it) and ``auto`` (the chat's own
+auto-mode setting, true or false; absent means it follows the global switch) and
+``tools`` (which tools the chat is offered; see ``chief.agent.tool_sets``),
+``permissions`` (what the chat may reach; see ``chief.permissions``) and ``autocompact``
+(the chat's own compaction limit: tokens, a whole number above 0, or a share of the
+model's window, a decimal up to 1.0; set by ``/autocompact``). A settings file that
+cannot be used (YAML that does not parse, over the cap, not a mapping, unreadable, or in
+a symlinked folder, which is never followed) makes every call in its chat ask the owner,
+turns auto mode off, and refuses writes until it is fixed. A bad single key is kept as
+written and reported; ``_EFFECT`` says what it does. A write of any key keeps the rest
+of the file as it is. The owner is told once (``take_problem``). Removal unlinks a
+symlinked folder rather than delete through it.
 """
 
 import logging
-import re
 import shutil
-import urllib.parse
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, Literal, NamedTuple, TypeGuard
+from typing import Final, Literal, NamedTuple
 
 import yaml
 
 from chief.permissions import ChatScope, Permissions, read_permissions
+from chief.persistence.session_dirs import session_dir, session_keys
+from chief.persistence.session_settings import (
+    KNOWN_KEYS,
+    OWN_WRITER_KEYS,
+    RULE_LISTS,
+    RuleList,
+    invalid,
+    rule_texts,
+    tools_names,
+    valid_mcp,
+    valid_rules,
+    valid_tools,
+)
 from chief.private_file import write_private
 from chief.tools.nofollow import is_link_refusal, read_no_link
 
 logger = logging.getLogger(__name__)
 
-SESSIONS_DIR = Path("data/sessions")
 SETTINGS_FILE = "Settings.yaml"
 INSTRUCTIONS_FILE = "Instructions.md"
 # The most of a session's Instructions.md that reaches the prompt.
 SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 # A longer Settings.yaml cannot be used: YAML cut short is not YAML.
 SETTINGS_MAX_CHARS = 8000
-# _invalid says what each may hold; _load reports any other value.
-KNOWN_KEYS = frozenset(
-    {
-        "model",
-        "effort",
-        "mcp",
-        "pinned",
-        "allow",
-        "ask",
-        "auto",
-        "tools",
-        "permissions",
-        "autocompact",
-    }
-)
-MCP_LISTS = ("shown", "hidden")
-_MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
-_AUTOCOMPACT_REASON = (
-    "'autocompact' must be a number of tokens above 0, or a share like 0.4"
-)
-_TOOLS_REASON = (
-    "'tools' must map set to a name or names, on to tool names, off to {tool: who}"
-)
 # What tools() returns for a bad block: it names no usable list.
 LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
-# The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
-RuleList = Literal["allow", "ask"]
-RULE_LISTS = frozenset({"allow", "ask"})
-# Keys written only through their own method (add_rule, set_auto, set_tool,
-# set_tools_off, set_chats), which check what they write; set() refuses them.
-OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools", "permissions"})
 # The holder of a tool the owner switched off in the settings panel; no session
 # may give it back, and no session may be named this (see session action=tools).
 OWNER_HOLDER = "owner"
@@ -94,7 +72,7 @@ OWNER_HOLDER = "owner"
 _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
-    "tools": "no tool list counts until the file is fixed",
+    "tools": "no permission group counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
     "permissions": "a bad entry counts as its narrowest value",
 }
@@ -116,73 +94,7 @@ class _Loaded(NamedTuple):
     unusable: str | None = None
 
 
-# A percent escape (always upper-case hex) or a bare ASCII capital.
-_ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
-# The longest file name common disks allow, in bytes.
-_MAX_FOLDER_NAME = 255
 _LINKED = "is a symlink, which is never followed"
-
-
-def _dir_name(thread_key: str) -> str:
-    """Encode a key so names differ even on a case-insensitive filesystem.
-
-    Percent-encoding leaves letters alone, so ``web:Foo`` and ``web:foo`` would
-    share a folder on macOS's default disk. Capitals are escaped too (``%46``);
-    escapes stay upper-case hex and every literal letter is lower-case, so two
-    distinct keys never collide when case is ignored.
-    """
-    quoted = urllib.parse.quote(thread_key, safe="")
-    return _ESCAPE_OR_CAPITAL.sub(
-        lambda m: m.group() if m.group().startswith("%") else f"%{ord(m.group()):02X}",
-        quoted,
-    )
-
-
-def session_dir(thread_key: str, root: Path | None = None) -> Path:
-    """Return the directory holding a thread's files.
-
-    Args:
-        thread_key: The thread's key; percent-encoded (capitals too) into one
-            path segment.
-        root: Parent directory; defaults to ``SESSIONS_DIR`` read at call time.
-
-    Returns:
-        The thread's directory (not created). A symlink there is returned as it
-        is; callers never read or write through it.
-
-    Raises:
-        ValueError: The key encodes to an empty name, which is the root itself.
-    """
-    root = SESSIONS_DIR if root is None else root
-    name = _dir_name(thread_key)
-    if name.startswith("."):
-        name = "%2E" + name[1:]
-    if not name:
-        raise ValueError(f"thread key {thread_key!r} escapes {root}")
-    return root / name
-
-
-def tidy_key(thread_key: str) -> str:
-    """Trim a new thread's key and collapse its runs of whitespace.
-
-    A key already stored is used as it is, spaces and all.
-
-    Args:
-        thread_key: The key as asked for.
-
-    Returns:
-        The key to store; empty when it was blank.
-    """
-    return " ".join(thread_key.split())
-
-
-def nameable(thread_key: str) -> bool:
-    """Tell whether a thread's folder name fits on disk, so its turns can run.
-
-    Args:
-        thread_key: The thread's key.
-    """
-    return len(session_dir(thread_key).name) <= _MAX_FOLDER_NAME
 
 
 class SessionFiles:
@@ -217,7 +129,7 @@ class SessionFiles:
         An int is tokens, a float a share of the model's window.
         """
         value = self._settings(thread_key).get("autocompact")
-        if isinstance(value, int | float) and _invalid("autocompact", value) is None:
+        if isinstance(value, int | float) and invalid("autocompact", value) is None:
             return value
         return None
 
@@ -260,7 +172,7 @@ class SessionFiles:
         loaded = self._loaded(thread_key)
         if loaded.unusable is not None:
             return loaded.unusable
-        return _invalid("ask", loaded.settings.get("ask", []))
+        return invalid("ask", loaded.settings.get("ask", []))
 
     def set_auto(self, thread_key: str, value: bool | None) -> None:
         """Set the chat's auto-mode setting (None clears it) and persist it.
@@ -282,15 +194,34 @@ class SessionFiles:
 
     def with_auto(self) -> list[str]:
         """List the chats whose file holds an auto-mode setting of their own."""
-        root = SESSIONS_DIR if self._root is None else self._root
-        if root.is_symlink() or not root.is_dir():
-            return []
-        keys = [
-            urllib.parse.unquote(entry.name)
-            for entry in sorted(root.iterdir())
-            if entry.is_dir() and not entry.is_symlink()
+        return [key for key in session_keys(self._root) if self.auto(key) is not None]
+
+    def naming(self, list_name: str) -> dict[str, list[str]]:
+        """Return each chat whose file names a permission group, with all it names.
+
+        A chat whose ``tools`` block is bad names none.
+
+        Args:
+            list_name: The group's name.
+        """
+        found = {}
+        for key in session_keys(self._root):
+            chosen = (self.tools(key) or {}).get("set", [])
+            names = list(chosen) if isinstance(chosen, list) else [str(chosen)]
+            if list_name in names:
+                found[key] = names
+        return found
+
+    def unread(self) -> list[str]:
+        """List the chats whose permission groups can't be told.
+
+        That is a file that can't be used, or a bad ``tools`` block.
+        """
+        return [
+            key
+            for key in session_keys(self._root, linked=True)
+            if self.unusable(key) is not None or self.tools(key) is LOCKED_TOOLS
         ]
-        return [key for key in keys if self.auto(key) is not None]
 
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]
@@ -304,14 +235,14 @@ class SessionFiles:
         if "mcp" not in settings:
             return ()
         block = settings["mcp"]
-        if not isinstance(block, dict) or not _valid_mcp(block):
+        if not isinstance(block, dict) or not valid_mcp(block):
             return ("*",) if which == "hidden" else ()
         return tuple(block.get(which, ()))
 
     def rules(self, thread_key: str, which: RuleList) -> tuple[str, ...]:
         """Return one of the chat's gate rule lists, or () when unset."""
         value = self._settings(thread_key).get(which)
-        return tuple(value) if _valid_rules(value) else ()
+        return tuple(value) if valid_rules(value) else ()
 
     def add_rule(self, thread_key: str, which: RuleList, rule: str) -> None:
         """Add a rule to one of the chat's gate lists and persist it; once only.
@@ -382,7 +313,7 @@ class SessionFiles:
         if "tools" not in settings:
             return None
         value = settings["tools"]
-        return value if _valid_tools(value) else LOCKED_TOOLS
+        return value if valid_tools(value) else LOCKED_TOOLS
 
     def set_tools_off(self, thread_key: str, off: Mapping[str, str]) -> None:
         """Set which tools are taken from the chat and who took each; {} clears it.
@@ -404,7 +335,7 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
-        """Set the tool lists a chat is offered from.
+        """Set the permission groups a chat is offered from.
 
         [] clears them, and the tools added on top of them.
 
@@ -476,7 +407,7 @@ class SessionFiles:
             if key not in loaded.settings:
                 continue
             value = loaded.settings[key]
-            if reason := _invalid(key, value):
+            if reason := invalid(key, value):
                 raise OSError(
                     f"{source}'s settings ({path}): {reason}; not copied, "
                     "fix the file first"
@@ -708,9 +639,7 @@ class SessionFiles:
 
     def _string(self, thread_key: str, key: str) -> str | None:
         value = self._settings(thread_key).get(key)
-        return (
-            value if isinstance(value, str) and _invalid(key, value) is None else None
-        )
+        return value if isinstance(value, str) and invalid(key, value) is None else None
 
     def _extendable(self, thread_key: str, key: str) -> None:
         """Refuse a write that extends ``key`` while its value in the file is bad.
@@ -721,7 +650,7 @@ class SessionFiles:
             OSError: The key is bad, and nothing is written.
         """
         settings = self._settings(thread_key)
-        reason = _invalid(key, settings[key]) if key in settings else None
+        reason = invalid(key, settings[key]) if key in settings else None
         if reason is not None:
             path = self.settings_path(thread_key)
             raise OSError(f"{path}: {reason}; not saved, fix the file first")
@@ -766,15 +695,15 @@ class SessionFiles:
         loaded: dict[str, object] = {}
         for key, value in (raw or {}).items():
             if key == "tools":
-                value = _tools_names(value)
+                value = tools_names(value)
             elif key in RULE_LISTS:
-                value = _rule_texts(value)
+                value = rule_texts(value)
             if key not in KNOWN_KEYS:
                 reasons.append(f"unknown key {key!r} — ignored")
                 continue
             # Kept even when bad, so a write of another key does not drop it.
             loaded[key] = value
-            if reason := _invalid(key, value):
+            if reason := invalid(key, value):
                 reasons.append(
                     f"{reason} — {_EFFECT.get(key, 'ignored, defaults apply')}"
                 )
@@ -811,55 +740,6 @@ def read_instructions(path: Path) -> tuple[str, str | None]:
         return "", f"{path}: {_unreadable(error)} — ignored"
 
 
-def sweep_dirs(root: Path, keep: Callable[[str], bool]) -> list[Path]:
-    """Remove each directory or link in ``root`` whose name ``keep`` rejects.
-
-    A symlink is unlinked, never followed. Nothing is done when ``root`` is
-    itself a symlink or is missing.
-
-    Args:
-        root: The directory whose entries are checked.
-        keep: Called with each entry's name; False removes the entry.
-
-    Returns:
-        The entries removed, in name order.
-    """
-    if root.is_symlink() or not root.is_dir():
-        return []
-    removed: list[Path] = []
-    for entry in sorted(root.iterdir()):
-        # is_symlink before is_dir: is_dir follows a link out of the tree.
-        linked = entry.is_symlink()
-        if not linked and not entry.is_dir():
-            continue
-        if keep(entry.name):
-            continue
-        try:
-            # An orphaned link is unlinked, never followed.
-            entry.unlink() if linked else shutil.rmtree(entry)
-        except OSError:
-            # Left for the next boot's sweep to retry.
-            logger.warning("could not remove orphan dir %s", entry, exc_info=True)
-            continue
-        removed.append(entry)
-        logger.info("removed orphan dir %s", entry)
-    return removed
-
-
-def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
-    """Remove thread directories whose key has no session row.
-
-    Args:
-        live: Keys of the threads that still have a session row.
-        root: Sessions directory; defaults to ``SESSIONS_DIR`` read at call time.
-
-    Returns:
-        The directories removed, in name order.
-    """
-    root = SESSIONS_DIR if root is None else root
-    return sweep_dirs(root, lambda name: urllib.parse.unquote(name) in live)
-
-
 def _stamp(path: Path) -> _Stamp:
     """Return the file's (mtime, size), or None when there is none to read."""
     try:
@@ -874,95 +754,3 @@ def _unreadable(error: OSError | UnicodeDecodeError) -> str:
     if isinstance(error, OSError) and is_link_refusal(error):
         return _LINKED
     return f"could not be read ({type(error).__name__})"
-
-
-def _invalid(key: str, value: object) -> str | None:
-    """Say why a known key's value is unusable, or None when it is fine."""
-    if key == "tools":
-        return None if _valid_tools(value) else _TOOLS_REASON
-    if key == "permissions":
-        return read_permissions(value)[1]
-    if key == "mcp":
-        return None if _valid_mcp(value) else _MCP_REASON
-    if key == "autocompact":
-        tokens = type(value) is int and value > 0
-        share = isinstance(value, float) and 0 < value <= 1
-        return None if tokens or share else _AUTOCOMPACT_REASON
-    if key in ("pinned", "auto"):
-        return None if isinstance(value, bool) else f"{key!r} must be true or false"
-    if key in RULE_LISTS:
-        return (
-            None if _valid_rules(value) else f"{key!r} must be a list of rule strings"
-        )
-    if isinstance(value, str) and value:
-        return None
-    return f"{key!r} must be a non-empty string"
-
-
-_BOOL_KEY_NAMES: Final = {True: "on", False: "off"}
-
-
-def _tools_names(value: object) -> object:
-    """Read hand-typed ``on:``/``off:`` keys as names; YAML 1.1 makes them booleans."""
-    if not isinstance(value, dict):
-        return value
-    return {
-        (_BOOL_KEY_NAMES[key] if isinstance(key, bool) else key): item
-        for key, item in value.items()
-    }
-
-
-def _rule_texts(value: object) -> object:
-    """Read a hand-typed ``- shell: git push`` item, a one-key mapping, as its rule."""
-    if not isinstance(value, list):
-        return value
-    return [
-        f"{key}: {text}"
-        if isinstance(item, dict)
-        and len(item) == 1
-        and isinstance(key := next(iter(item)), str)
-        and isinstance(text := item[key], str)
-        else item
-        for item in value
-    ]
-
-
-def _valid_rules(value: object) -> TypeGuard[list[str]]:
-    """Whether ``value`` is a list of non-empty rule strings."""
-    return isinstance(value, list) and all(
-        isinstance(rule, str) and rule for rule in value
-    )
-
-
-def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
-    """Whether ``value`` maps only set, on and off, each to its shape."""
-    if not isinstance(value, dict) or not set(value) <= {"set", "on", "off"}:
-        return False
-    if "set" in value and not _list_names(value["set"]):
-        return False
-    on, off = value.get("on", []), value.get("off", {})
-    if not isinstance(on, list) or not all(_text(name) for name in on):
-        return False
-    return isinstance(off, dict) and all(_text(k) and _text(v) for k, v in off.items())
-
-
-def _text(value: object) -> bool:
-    """Whether ``value`` is a non-empty string."""
-    return isinstance(value, str) and bool(value)
-
-
-def _list_names(value: object) -> bool:
-    """Whether ``value`` is one list name, or a non-empty list of them."""
-    if isinstance(value, list):
-        return bool(value) and all(_text(name) for name in value)
-    return _text(value)
-
-
-def _valid_mcp(value: object) -> bool:
-    """Whether ``value`` maps only shown/hidden to lists of non-empty strings."""
-    return isinstance(value, dict) and all(
-        key in MCP_LISTS
-        and isinstance(globs, list)
-        and all(isinstance(glob, str) and glob for glob in globs)
-        for key, globs in value.items()
-    )

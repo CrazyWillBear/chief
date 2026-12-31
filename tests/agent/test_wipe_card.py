@@ -32,7 +32,8 @@ from chief.gate_rules import CoreRules
 from chief.gate_text import pending_text
 from chief.permissions import Permissions
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
 from chief.policy import Audience, owner_audience
 from chief.provider.base import SENDER_KEY, ToolCall

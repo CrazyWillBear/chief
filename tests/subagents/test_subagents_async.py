@@ -17,9 +17,11 @@ from typing import Any
 
 import pytest
 
+from chief.agent.tool_sets import ToolSets
 from chief.boot.app import App, build_app
 from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
+from chief.install.update_tool import register_update_tool
 from chief.peers.envelope import PeerMessage
 from chief.recipients import Recipients
 from chief.restart.controller import RestartController
@@ -33,13 +35,17 @@ from tests.fakes import (
     text_turn,
     tool_turn,
 )
+from tests.install.test_update import _head, _release, box, upstream
 from tests.peers.test_peers import Ticks, mail_in, owner, running, user_texts
+
+__all__ = ["box", "upstream"]  # fixtures, borrowed from the update tests
 
 SUB = "sub:cli:a:abc123"
 SUB_PROMPT = "You are a focused researcher."
 AGENT_MD = f"""---
 name: researcher
 description: Reads things and summarizes.
+permission_groups: [full]
 ---
 {SUB_PROMPT}
 """
@@ -203,7 +209,41 @@ async def test_a_spawn_model_and_effort_reach_the_subagent_through_boot(
         assert subcalls == [("vendor/pick", "high")]
 
 
-async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_boot(
+@pytest.mark.parametrize("group", ["lean", "file-ops"])
+async def test_a_spawn_takes_a_group_as_it_is_now_built_in_ones_too(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, group: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN", [spawn(permission_groups=[group]), text_turn("spawned it")])
+    lean = {"lean": ToolProfile(allow=("shell",))}
+    built: list[ToolSets] = []
+
+    def build(*args: Any) -> ToolSets:
+        built.append(ToolSets(*args))
+        return built[-1]
+
+    monkeypatch.setattr("chief.boot.app.ToolSets", build)
+    async with daemon(
+        tmp_path, sock_path, provider, tool_profiles=lean, **SPAWN_PASSES
+    ) as (app, cli, _ticks):
+        built[0].set_profiles({"lean": ToolProfile(allow=("read_file",))})
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+    offered = [
+        {spec.name for spec in specs}
+        for call, specs in zip(provider.calls, provider.tool_specs, strict=True)
+        if SUB_PROMPT in json.dumps(call)
+    ]
+    files = (
+        {"read_file"} if group == "lean" else {"read_file", "write_file", "edit_file"}
+    )
+    assert offered == [files | {"send_msg", "finish"}]
+
+
+async def test_a_spawn_group_and_deny_shape_the_subagent_tools_through_boot(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -213,7 +253,7 @@ async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_bo
     provider.route(
         "SPAWN-LEAN",
         [
-            spawn(tool_profile="lean", deny_tools=["read_file"]),
+            spawn(permission_groups=["lean"], deny_tools=["read_file"]),
             text_turn("spawned it"),
         ],
     )
@@ -730,3 +770,182 @@ async def test_a_run_being_reported_is_not_live_but_kept_for_a_restart(
         assert notice["parent_key"] == "cli:a"
         assert "killed by restart" in notice["text"]
         release.set()
+
+
+def waiting_routes(provider: FakeProvider, hold: asyncio.Event) -> None:
+    """Script a parent that spawns a slow subagent, then asks for a restart.
+
+    Routes are matched in the order given, so each later marker is listed first.
+    """
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")], hold=hold)
+    provider.route("from subagent", [text_turn("noted")])
+    provider.route("SECOND-SPAWN", [spawn(task="second job"), text_turn("refused")])
+    provider.route(
+        "RESTART-IT",
+        [tool_turn("restart", {"reason": "reload"}), text_turn("restart queued")],
+    )
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
+
+
+#: ``restart`` needs approval, as the owner's config grants it.
+RESTART_APPROVED = {
+    "gate_approved": ("send_msg", "read_file", "spawn_agent", "restart")
+}
+
+
+async def test_a_restart_waits_for_a_running_subagent_and_refuses_new_ones(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    waiting_routes(provider, hold)
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (
+        app,
+        _cli,
+        ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "RESTART-IT"))
+        await ticks.wait("cli:a", 2)
+        assert app.restart is not None and app.restart.waiting()
+        await app.dispatcher.handle(owner("cli", "cli:a", "SECOND-SPAWN"))
+        await ticks.wait("cli:a", 3)
+        refusals = [
+            r
+            for call in parent_calls(provider, "SECOND-SPAWN")
+            for r in tool_results(call)
+            if r.startswith("error: a restart is waiting")
+        ]
+        assert refusals and len(pool(app).live()) == 1
+        assert execs == []  # the subagent still runs: nothing restarts yet
+        hold.set()
+        await until(lambda: execs == [True])
+    assert execs == [True]
+
+
+async def test_a_shutdown_while_a_restart_waits_never_restarts(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    provider = FakeProvider([])
+    waiting_routes(provider, asyncio.Event())  # the subagent never finishes
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (
+        app,
+        _cli,
+        ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "RESTART-IT"))
+        await ticks.wait("cli:a", 2)
+        assert app.restart is not None and app.restart.waiting()
+    assert execs == []
+
+
+async def test_a_restart_with_a_broken_config_is_dropped_and_the_owner_told(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("models:\n  default: test-model\n")
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    waiting_routes(provider, hold)
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (
+        app,
+        _cli,
+        ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "RESTART-IT"))
+        await ticks.wait("cli:a", 2)
+        (tmp_path / "config.yaml").write_text("subagents:\n  restart_wait_s: -5\n")
+        hold.set()
+        web = app.dispatcher.adapter("web")  # the owner's primary surface here
+        assert isinstance(web, CapturingAdapter)
+        await until(lambda: any("Not restarted" in t for _, t in web.sent))
+    assert execs == []
+
+
+async def test_an_update_waits_for_a_subagent_and_its_report_outlives_the_restart(
+    tmp_path: Path,
+    sock_path: Path,
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    before = _head(box)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        f"update:\n  source: {upstream}\npackages_repo: {tmp_path}/none\n"
+    )
+    monkeypatch.setattr("chief.boot.tools.code_dir", lambda: box)
+    monkeypatch.setattr("chief.boot.peers.code_dir", lambda: box)
+    assert register_update_tool.__kwdefaults__ is not None
+    monkeypatch.setitem(register_update_tool.__kwdefaults__, "sync", lambda repo: None)
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route("UPDATE-IT", [tool_turn("update", {}), text_turn("it waits")])
+    waiting_routes(provider, hold)
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (app, _cli, ticks):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "UPDATE-IT"))
+        await ticks.wait("cli:a", 2)
+        last = parent_calls(provider, "UPDATE-IT")[-1]
+        assert "v0.4.0 is out" in tool_results(last)[-1]
+        assert _head(box) == before and execs == []
+        hold.set()
+        await until(lambda: execs == [True])
+        assert _head(box) == release
+        # Kept for the next boot, which wakes the chat with it.
+        assert ("cli:a", "cli") in await app.store.unread_threads()
+
+
+async def test_a_handover_check_on_a_broken_config_tells_the_owner_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("models:\n  default: test-model\n")
+    async with daemon(
+        tmp_path, sock_path, FakeProvider([]), **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (app, _cli, _ticks):
+        (tmp_path / "config.yaml").write_text("subagents:\n  restart_wait_s: -5\n")
+        assert app.restart is not None
+        # The desktop's handover asks again on every tick; the owner hears once.
+        assert not await app.restart.startable()
+        assert not await app.restart.startable()
+        web = app.dispatcher.adapter("web")
+        assert isinstance(web, CapturingAdapter)
+        assert sum("Not restarted" in t for _, t in web.sent) == 1

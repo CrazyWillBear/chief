@@ -9,7 +9,8 @@ import pytest
 from playwright.async_api import Browser, Page, ViewportSize, expect
 
 from chief.boot.app import build_app
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.tools.registry import Tool, ToolRegistry
 from chief.web.assets import read
 from tests.boot.browser import live_config, login, serving

@@ -7,14 +7,10 @@ The CLI owns a local clone of the chief-packages repo and reads across two
 roots — bundled ``packages/`` and the clone — bundled winning name collisions.
 Install/uninstall are document-driven; there is no ``remove`` here (PRD #198).
 
-The clone is refreshed on **every** invocation, and ``update`` does the same
-thing explicitly and reports what moved. The split from ``chief update``
-matters: that one moves core (plus the bundled packages, same repo) and
-restarts the daemon; this one only moves the clone, which is data the agent
-reads — no running code changes, so nothing restarts. Both the auto-pull and
-the one-time clone are bounded and fail soft: a stale clone beats a wedged CLI,
-and ``chief-pkg`` runs through the single dispatcher, so hanging here hangs the
-whole daemon.
+Outside the sandbox every invocation refreshes the clone first, and ``update`` does
+only that and reports what moved. The sandboxed shell can do neither (no network, and
+the clone is read-only there): the daemon's ``update`` tool does it. The refresh is
+bounded and fails soft: a stale clone beats a wedged CLI.
 """
 
 import argparse
@@ -28,7 +24,8 @@ from chief.config import Config, load_config, load_raw
 from chief.home import code_dir, enter_home
 from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary, dep_importable
 from chief.pkg.env import PACKAGE_ENVS_DIR, env_missing
-from chief.pkg.sync import clone_if_missing, pull_clone
+from chief.pkg.sync import PULL_TIMEOUT_SECONDS, CloneError
+from chief.pkg.update import refresh, update_packages
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.tools.shell.sandbox import SANDBOXED_ENV
 
@@ -231,19 +228,29 @@ def main(argv: list[str] | None = None) -> None:
         argv: Command-line arguments; ``None`` reads ``sys.argv``.
 
     Raises:
-        SystemExit: On a usage error, an unknown package, or an incomplete
-            install found by ``verify``.
+        SystemExit: On a usage error, an unknown package, an incomplete install
+            found by ``verify``, or an ``update`` that moved nothing because it failed.
     """
     args = sys.argv[1:] if argv is None else argv
     enter_home()
     config = load_config()
-    clone_if_missing(config.packages_repo, CLONED_PACKAGES_DIR)
-    # Every invocation refreshes the clone: the agent reads packages straight
-    # off disk, so a stale clone silently serves yesterday's skills.
-    summary = pull_clone(CLONED_PACKAGES_DIR)
+    sandboxed = bool(os.environ.get(SANDBOXED_ENV))
     if args[:1] == ["update"]:
-        print(f"packages: {summary}")
+        if sandboxed:
+            raise SystemExit(
+                "the sandboxed shell can't fetch packages: call the `update` tool "
+                "with packages_only"
+            )
+        if not update_packages(config.packages_repo, config.packages_dir):
+            raise SystemExit(1)
         return
+    if config.packages_repo and not sandboxed:
+        # The agent reads packages straight off disk, so a stale clone silently
+        # serves yesterday's: refresh it, and say so when that fails.
+        try:
+            refresh(config.packages_repo, config.packages_dir, PULL_TIMEOUT_SECONDS)
+        except (CloneError, OSError) as exc:
+            print(f"warning: packages may be out of date: {exc}", file=sys.stderr)
     if args[:1] == ["verify"]:
         if len(args) != 2:
             raise SystemExit("usage: chief-pkg verify <name>")

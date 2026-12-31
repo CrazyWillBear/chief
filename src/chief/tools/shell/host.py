@@ -518,6 +518,7 @@ class ShellHost:
     async def aclose(self) -> None:
         """Terminate every live shell."""
         await asyncio.gather(*self._closing, return_exceptions=True)
-        for shell in self._shells.values():
+        # A copy: before a restart, a turn cut short may still start one.
+        for shell in list(self._shells.values()):
             await shell.close()
         self._shells.clear()

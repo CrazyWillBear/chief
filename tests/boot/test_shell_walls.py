@@ -22,7 +22,7 @@ from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
 from chief.handover import STATE
 from chief.home import code_dir
-from chief.persistence.session_files import SESSIONS_DIR
+from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.squads.instructions import SQUADS_DIR
 from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
@@ -286,16 +286,31 @@ def test_prepare_hidden_makes_what_it_hides_and_the_records_private(
     monkeypatch.setattr("chief.boot.walls.code_dir", lambda: tmp_path)  # no git here
     records = tmp_path / DECISIONS_DIR
     records.mkdir(parents=True, mode=0o755)
-    assert prepare_hidden(Config(), tmp_path) == (records, tmp_path / STATE)
+    lock = tmp_path / "data/packages.lock"
+    assert prepare_hidden(Config(), tmp_path) == (records, tmp_path / STATE, lock)
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
     assert stat.S_IMODE(records.stat().st_mode) == 0o700
     moved = Config(db_path=Path("elsewhere/chief.db"))
     hidden = prepare_hidden(moved, tmp_path / "new")
-    folders = (DECISIONS_DIR, Path("elsewhere/state"), STATE)
-    assert hidden == tuple(tmp_path / "new" / folder for folder in folders)
-    assert all(folder.is_dir() for folder in hidden)
+    names = (DECISIONS_DIR, Path("elsewhere/state"), STATE, Path("data/packages.lock"))
+    assert hidden == tuple(tmp_path / "new" / folder for folder in names)
+    assert all(folder.is_dir() for folder in hidden[:-1])
 
 
 def test_the_handover_files_are_walled_wherever_the_database_is(tmp_path: Path) -> None:
     config = Config(db_path=Path("elsewhere/chief.db"))
     paths = prepare_read_only(config, tmp_path)
     assert {tmp_path / "elsewhere/state", tmp_path / STATE} <= set(paths)
+
+
+async def test_a_missing_ssh_folder_is_made_so_that_it_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = tmp_path / "user"
+    user.mkdir()
+    monkeypatch.setenv("HOME", str(user))
+    config = Config(socket_path=Path("chief.sock"), shell_sandbox=False)
+    blocked, _, shells = await build_shell(config, tmp_path, (), ())
+    await shells.aclose()
+    assert user / ".ssh" in blocked
+    assert stat.S_IMODE((user / ".ssh").stat().st_mode) == 0o700

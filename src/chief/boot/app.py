@@ -37,6 +37,7 @@ from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
+from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.squads import build_squads
@@ -87,7 +88,6 @@ from chief.install.update_guard import switching
 from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
-from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
@@ -97,7 +97,8 @@ from chief.peers.trust import (
 )
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
-from chief.persistence.session_files import SessionFiles, sweep_orphans
+from chief.persistence.session_dirs import sweep_orphans
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
@@ -112,6 +113,7 @@ from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
+from chief.subagents.passable import PassableGroups
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
@@ -176,6 +178,14 @@ async def _build_agent_core(
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+    # What a spawn may be given: the same live state as the chat's own offer.
+    spawn_groups = PassableGroups(
+        tool_sets,
+        registry.specs,
+        audience,
+        lambda: manager.mcp,
+        gate.policy.rules.mcp_servers,
+    )
     primary = primary_target(config)
 
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
@@ -235,6 +245,11 @@ async def _build_agent_core(
             registry,
             offers,
             admits=partial(tool_sets.admits, thread_key, other_people=other_people),
+            notes=(
+                {}
+                if subagent
+                else {"spawn_agent": partial(spawn_groups.describe, context)}
+            ),
         )
         gated = GatedTools(
             registry=SubagentScope(offered) if subagent else offered,
@@ -380,6 +395,7 @@ async def _build_agent_core(
         cards,
         screen.outage,
         tool_sets,
+        spawn_groups,
         post_tool,
         ask,
         tools_factory,
@@ -467,16 +483,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         on_made=made,
         monitor_service=core.monitors,
         cron_service=core.cron,
-        restart_request=core.restart.request,
-        outside_turn=core.restart.outside_turn,
+        restart=core.restart,
         audit=gate.audit,
         skills=skills,
         shell_service=shell_service,
         agents_dir=config.agents_dir,
         root=root,
         tool_sets=core.tool_sets,
-        tool_profiles=config.tool_profiles,
-        mcp_servers=mcp_servers,
+        spawn_groups=core.spawn_groups,
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
         sealed=sealed,
@@ -541,6 +555,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     mcp_manager, mcp_configs, broker = build_mcp(
         config, core, commands, gate.audit, mcp_servers
     )
+    # The shells last: a turn cut short sees its command die, and must not get far.
+    core.restart.add_closer(mcp_manager.stop)
+    core.restart.add_closer(shell_service.aclose)
     adapters = build_adapters(
         config,
         core,
@@ -551,6 +568,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         squads.routes,
         squads.statuses,
         mcp_servers,
+        peers.pool,
         sandbox.problem,
     )
 
@@ -600,6 +618,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
             if desktop_closed() and core.inflight
             else None
         ),
+        restart=core.restart,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),

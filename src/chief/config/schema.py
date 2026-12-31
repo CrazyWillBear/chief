@@ -60,6 +60,7 @@ class BackendSpec:
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
 #: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_PACKAGES_REPO = "https://github.com/CrazyWillBear/chief-packages"
 DEFAULT_UPDATE_SOURCE = "https://github.com/CrazyWillBear/chief.git"
 
 
@@ -90,19 +91,19 @@ class AlwaysScope:
     hook: str = ""
 
 
-# The built-in tool list a chat with other people takes when it names none; config's
-# tool_profiles may redefine it, but then it needs an allow.
+# The built-in permission group a chat with other people takes when it names none;
+# config's tool_profiles may redefine it, but then it needs an allow.
 TEXTING = "texting"
-# The built-in list of every tool, which an owner's chat takes when it names none.
+# The built-in group of every tool, which an owner's chat takes when it names none.
 FULL = "full"
 
 
 @dataclass(frozen=True)
 class ToolProfile:
-    """A named subagent tool profile (``tool_profiles``): allow and deny globs.
+    """A permission group (``tool_profiles``): allow and deny globs.
 
-    An empty ``allow`` admits every tool; ``deny`` then subtracts. ``permissions``
-    counts only for a chat that names the profile as its tool list.
+    For a subagent an empty ``allow`` admits every tool; ``deny`` then subtracts.
+    ``permissions`` counts only for a chat that names the group.
     """
 
     allow: tuple[str, ...] = ()
@@ -167,7 +168,7 @@ class Config:
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     packages_dir: Path = code_dir() / "packages"
-    packages_repo: str = "https://github.com/CrazyWillBear/chief-packages"
+    packages_repo: str = DEFAULT_PACKAGES_REPO
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True
@@ -247,6 +248,8 @@ class Config:
     # slot is held only while a subagent turn runs, never while it sits idle.
     subagents_max_concurrent: PositiveInt = 6
     subagents_idle_timeout_s: PositiveInt = 1800
+    # A restart waits this long for running subagents (0: no wait).
+    subagents_restart_wait_s: NonNegativeInt = 600
     # Squads: members per squad (going past it asks the owner); their turns'
     # own cap, apart from max_concurrent_sessions; and the subagents a member
     # may run through the shared pool (one member holds at most 3 of it).
@@ -255,8 +258,9 @@ class Config:
     squads_max_subagents: PositiveInt = 6
     # Minutes a member may go without output before its leader is told; 0 is off.
     squads_quiet_minutes: NonNegativeInt = 10
-    # Named subagent tool profiles (``tool_profile`` in an agent file or a
-    # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
+    # The owner's permission groups, for chats and subagents (``permission_groups``
+    # in an agent file or a spawn); ``readonly`` is built in
+    # (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
     # Peer messaging loop guard: past this many messages between one pair of
     # sessions inside the rolling window, both sides get a warning (never refused).

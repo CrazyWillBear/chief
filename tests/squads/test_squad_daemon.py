@@ -35,6 +35,7 @@ from tests.peers.test_peers import (
     rebooted,
     running,
 )
+from tests.peers.test_peers import settled as mail_settled
 from tests.subagents.test_subagents_async import (
     AGENT_MD,
     SPAWN_PASSES,
@@ -105,13 +106,7 @@ async def heard(app: App, thread: str, text: str) -> None:
 
 async def wakes_done(app: App) -> None:
     """Wait out the woken turns: shutdown cancelling one mid-query locks SQLite."""
-
-    async def until() -> None:
-        assert app.peers is not None
-        while app.peers.router._tasks:
-            await asyncio.sleep(0.01)
-
-    await asyncio.wait_for(until(), timeout=5)
+    await mail_settled(app)
 
 
 def from_chief(thread: str, text: str) -> Message:
@@ -762,13 +757,8 @@ async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_res
             return [c for c in provider.calls if "ping" in json.dumps(c)]
 
         await app.dispatcher.handle(owner("web", lead, "go"))
-
-        async def paused() -> None:
-            while len(router.paused_pairs()) != 1:
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(paused(), timeout=10)
-        await wakes_done(app)  # one was already on its way when the pair paused
+        await wakes_done(app)  # ends once nothing wakes either of the pair
+        assert len(router.paused_pairs()) == 1
         assert len(loop_calls()) < 60  # what the 15 scripted turns a side would make
 
         await app.dispatcher.handle(owner("web", lead, "post now"))

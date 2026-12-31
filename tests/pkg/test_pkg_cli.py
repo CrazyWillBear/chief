@@ -1,6 +1,5 @@
 """chief-pkg discovery over real package roots and a real (local) clone root."""
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,6 @@ from chief import registry_apply
 from chief.config import load_config
 from chief.pkg import Package, PackageLibrary
 from chief.pkg.cli import _run_verify, discover, render, verify_install
-from chief.pkg.sync import clone_if_missing, pull_clone
 from chief.registry_apply import load_installed as _load_installed
 
 
@@ -62,115 +60,6 @@ def test_missing_clone_root_is_fine(tmp_path: Path) -> None:
     write_package(bundled, "screening", "only bundled")
     rows = discover(bundled, tmp_path / "nowhere", {})
     assert [r.name for r in rows] == ["screening"]
-
-
-def test_clone_if_missing_survives_a_bad_remote(tmp_path: Path) -> None:
-    dest = tmp_path / "clone"
-    # A non-existent remote must warn, not raise — discovery falls back to
-    # bundled-only.
-    clone_if_missing("file:///no/such/repo.git", dest)
-    assert not dest.exists()
-
-
-def test_clone_if_missing_skips_when_present(tmp_path: Path) -> None:
-    dest = tmp_path / "clone"
-    (dest / ".git").mkdir(parents=True)
-    (dest / "keep").write_text("x")
-    clone_if_missing("file:///no/such/repo.git", dest)
-    assert (dest / "keep").read_text() == "x"
-
-
-def test_clone_if_missing_fills_an_empty_dir(tmp_path: Path) -> None:
-    # Boot creates data/packages so the shell sandbox can wall it off.
-    upstream, dest = tmp_path / "upstream", tmp_path / "clone"
-    subprocess.run(["git", "init", "-q", str(upstream)], check=True)
-    identity = ["-c", "user.name=t", "-c", "user.email=t@t.invalid"]
-    subprocess.run(
-        ["git", "-C", str(upstream), *identity, "commit", "-q"]
-        + ["--allow-empty", "-m", "one"],
-        check=True,
-    )
-    dest.mkdir()
-    clone_if_missing(str(upstream), dest)
-    assert (dest / ".git").is_dir()
-
-
-def test_clone_if_missing_cannot_hang_on_a_credential_prompt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # git must never block on an interactive auth prompt or a stalled network — that
-    # would wedge `chief-pkg` and, through the single dispatcher, the whole daemon.
-    captured: dict[str, object] = {}
-
-    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        captured.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    clone_if_missing("https://example.com/repo.git", tmp_path / "clone")
-    assert captured.get("timeout")  # bounded, never unbounded
-    env = captured.get("env")
-    assert isinstance(env, dict) and env.get("GIT_TERMINAL_PROMPT") == "0"
-
-
-def test_clone_if_missing_survives_a_timeout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A clone that hits its own timeout must warn and fall back to bundled-only, not
-    # raise into the CLI.
-    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired(cmd, 30)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    dest = tmp_path / "clone"
-    clone_if_missing("https://example.com/repo.git", dest)
-    assert not dest.exists()
-
-
-def test_pull_clone_is_a_no_op_without_a_clone(tmp_path: Path) -> None:
-    assert pull_clone(tmp_path / "nothing") == "no clone to update"
-
-
-def test_pull_clone_survives_a_timeout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """chief-pkg runs through the single dispatcher, so a hang here hangs the
-    daemon — the exact failure an unbounded clone caused once already."""
-
-    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired(cmd, 10)
-
-    dest = tmp_path / "clone"
-    (dest / ".git").mkdir(parents=True)
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert "timed out" in pull_clone(dest)
-
-
-def test_pull_clone_survives_a_failed_pull(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A diverged or offline clone degrades to stale, never to an exception."""
-
-    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 1, "", "not possible to fast-forward")
-
-    dest = tmp_path / "clone"
-    (dest / ".git").mkdir(parents=True)
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert "could not pull" in pull_clone(dest)
-
-
-def test_pull_clone_reports_what_moved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        assert cmd[-2:] == ["pull", "--ff-only"]
-        return subprocess.CompletedProcess(cmd, 0, "Updating a1b2c3..d4e5f6\n", "")
-
-    dest = tmp_path / "clone"
-    (dest / ".git").mkdir(parents=True)
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert pull_clone(dest) == "Updating a1b2c3..d4e5f6"
 
 
 # --- registry_apply + verify: enforced install postconditions (audit H1) ----

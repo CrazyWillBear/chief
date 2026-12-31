@@ -27,7 +27,8 @@ from chief.hooks import (
 from chief.hooks.context import NO_SQUADS, SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.pretool import Turn, run_pre_tool
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary
 from chief.provider.base import ToolCall

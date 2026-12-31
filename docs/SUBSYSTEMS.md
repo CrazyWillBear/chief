@@ -66,6 +66,7 @@ file-length cap):
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
+| `GET /history/older` | `?thread=&before=&since=`: one step of the rows a shortening folded, below the id `before`, and the `before` of the next step (null when none is left); 400 when an id is not a whole number |
 | `GET /history/tool` | one tool call's args + result, fetched lazily |
 | `GET /commands` | `/command` palette |
 | `POST /approve` | answer a pending approval card — `{thread, answer}`, 200/409 |
@@ -375,7 +376,7 @@ up one call's args + result on demand for `GET /history/tool`; a result that
 hasn't landed yet (call committed, its tool-role message not — mid-turn, or a
 crash `SessionManager` hasn't repaired yet) reports `pending`, and a call id
 absent from the transcript altogether reports `pending` while the thread is
-mid-turn or `compacted` once it isn't (folded away by compaction).
+mid-turn or `compacted` once it isn't. A call that a shortening folded is still found.
 
 ## MCP client — `src/chief/mcpclient/`
 
@@ -391,7 +392,7 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 | `oauth.py` | `OAuthBroker`: per-server state (`connecting`, `connected`, `needs_auth`, `disabled`), provider construction, the owner's start / complete / logout, and the supervisor's pickup and ending of a `/login` attempt |
 | `oauth_flow.py`, `oauth_notice.py`, `oauth_types.py` | the SDK provider and its redirect/callback pair; the once-only "needs login" notice; shared types |
 | `token_store.py` | `secrets/mcp-oauth/<server>.json`, the SDK's `TokenStorage` |
-| `auth_tools.py` | `server_login`, `server_login_complete`, `/login`, `/logout`, the pre-turn hint, and `build_broker` |
+| `auth_tools.py` | `server_login`, `server_login_complete`, `/login`, `/logout` and the pre-turn hint |
 | `../boot/mcp.py` | boot phase: the parsed configs, the broker, and the manager (`build_mcp`) |
 
 `McpManager._register_tools` registers only the tools that pass the server's
@@ -421,10 +422,14 @@ agent can show them in its own session; in another, showing needs the same owner
 approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-A session is offered what any of its tool lists allows, less what is off
-(`agent/tool_sets.py`; the lists and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
+A session is offered what any of its permission groups allows, less what is off
+(`agent/tool_sets.py`; the groups and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
-`HookRegistry.tool_lists` holds the lists packages register.
+`HookRegistry.tool_lists` holds the groups packages register. The owner changes groups on
+the web UI's Settings page: `web/permission_groups.py` has every rule (the order shown is
+in `web/group_order.py`), saves with
+`config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
+subagent spawns read too.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that
@@ -436,14 +441,14 @@ A session made by `session create` or by a squad copies its maker's `ask` rules,
 block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
 whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
-people, and its tool lists, even the default, are written into the new chat's `set`.
+people, and its permission groups, even the default, are written into the new chat's `set`.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
 (`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
-A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
+A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
-chats' offers are compared through the configured lists. A clear is not. Any delete
+chats' offers are compared through the configured groups. A clear is not. Any delete
 withdraws the chat's open approval cards without a message and saves nothing from them
 (`approvals.drop`); an answer already in flight can still save its rule.
 `OfferScope` (`tools/registry.py`)
@@ -706,12 +711,12 @@ No shipped file names a `model:`.
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
-`SUBAGENT_NEVER`, below), `model | None`, `effort | None`, `tool_profile | None`,
-`deny_tools`, and `invalid | None` (why a bad tool list makes the file unrunnable).
+`SUBAGENT_NEVER`, below), `permission_groups` (a legacy `tool_profile` is one group),
+`model | None`, `effort | None`, `deny_tools`, and `invalid | None` (why a bad permission group or tool makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
-- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `tool_profile`,
+- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `permission_groups`,
   `tools`, `deny_tools`) starts a `SubagentRun` in
   the `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
   messages are `PREAMBLE`, the owner's global `<instructions>` section
@@ -733,8 +738,11 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   model that refuses it is handled by the provider's refusal path (see
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
   downgrade wins over every override once the budget is spent.
-  **Tools**: the spawn's `tool_profile`/`tools`/`deny_tools` are a second
-  filter layer on the file's (below), so they only narrow. An invalid file
+  **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
+  filter layer on the file's (below), so they only narrow what the file allows. A file
+  that names no groups leaves them to the spawn, which may name only groups its chat is
+  offered (`spawn_agent`'s description lists them). `tools` without `permission_groups`
+  is refused, as it only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
@@ -769,7 +777,10 @@ delete of the parent (session tool, `/clear`, `/prune`, cockpit) silently
 cancels its runs (audited `subagent_cancelled`). Restart: the pool's
 pre-restart hook writes `data/subagent_notices.json`; the fresh boot
 (`entrypoint.deliver_subagent_notices`) tells each parent `killed by restart`
-with the task and progress. Runs are never resumed.
+with the task and progress. Runs are never resumed. A restart first waits for
+running subagents, up to `subagents.restart_wait_s` (600 seconds); a spawn meanwhile
+returns an error. `restart` with `now=true` ends that wait, and a shutdown drops it.
+The `update` tool waits the same way, before it moves the code.
 
 ### Tools, filtering, the recursion guard
 
@@ -779,16 +790,29 @@ parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
 `admits` (`subagents/tool_filter.py`) is the agent file's filter, then the
-spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
-allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
-`ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
-globs and `server:<name>` entries, empty = all), `allow` admits it (empty = all), and neither the
-profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
+spawn's; a tool must pass both. Each layer is `resolve_tool_filter(groups,
+allow, deny, lists, servers)`. A `deny` glob that matches the tool refuses it
+(`tools.registry.matches`, fnmatchcase). With groups, the tool is admitted when
+one group admits it or an `allow` glob matches it: a group admits its own
+`allow` globs and `server:<name>` entries (empty means all) less its own `deny`,
+and `readonly` admits the specs flagged `ToolSpec.read_only`, so MCP tools are
+out. Without groups, `allow` narrows to the tools it matches (empty means all).
 It reads the spec when the filter runs, so late MCP tools are classified too;
-a name with no spec passes, for the registry's own unknown-tool refusal. A
-pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
-`ToolFilterError` (the same check, `config.coerce.list_problem`,
+a name with no spec passes, for the registry's own unknown-tool refusal. An
+allow/deny pattern shared by both lists, an unknown group, or a deny matching
+`send_msg` is a `ToolFilterError` (the same check, `config.coerce.list_problem`,
 refuses a bad `tool_profiles` at boot).
+
+`PassableGroups` (`subagents/passable.py`) decides which permission groups a chat
+can pass on, writes the `spawn_agent` description's group lines (through
+`OfferScope`'s `notes`, re-read on each `specs()`) and words the refusals. A chat with
+other people hears only of its own groups, `readonly` and `full`, and a group's line
+leaves out what the chat is not offered.
+`FilteredTools` holds a run to the tools it had when it was made, `send_msg` included,
+so the chat's groups and Off switches and the run's own groups, all read at each of its
+calls, only take tools away. A deleted group admits nothing. The run keeps the names its
+layers read (`SubagentRun.groups`): the Settings page lists it under those groups, and a
+rename there changes them (`SubagentPool.using`, `rename_group`).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
 `group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the

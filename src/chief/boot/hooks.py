@@ -20,6 +20,7 @@ from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
 from chief.install.updatecheck import STATUS_PATH, session_start_notice
 from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary
+from chief.pkg.sync import recover_clone
 from chief.provider.base import Provider
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.screen import (
@@ -98,8 +99,10 @@ def build_hooks(
         threshold=config.typesafe_screen_threshold,
         audit=audit,
     )
+    whole = recover_clone(CLONED_PACKAGES_DIR)  # before anything in it is loaded
+    cloned = (CLONED_PACKAGES_DIR,) if whole else ()
     load_hooks(
-        library=PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR)),
+        library=PackageLibrary((config.packages_dir, *cloned)),
         installed=load_installed(INSTALLED_REGISTRY),
         registry=hooks,
         provider=provider,

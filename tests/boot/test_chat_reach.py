@@ -12,7 +12,8 @@ from typing import Any
 
 from chief.boot.app import App
 from chief.home import enter_home
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import ToolCall
 from tests.boot.test_owner_audience import (
     STRANGER,

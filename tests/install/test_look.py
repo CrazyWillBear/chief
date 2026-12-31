@@ -14,9 +14,9 @@ import pytest
 
 from chief.home import code_dir
 from chief.install import look
+from chief.install.account import Step
 from chief.install.account_setup import StepFailed, run_steps
-from chief.install.account_steps import Step
-from chief.install.wizard_io import WizardIO
+from chief.install.wizard import WizardIO
 from tests.install.fakes import RecordingRunner
 
 _PROSE = "chief runs as its own account on this computer, never as you — " * 3

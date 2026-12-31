@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence.db import make_session_factory
-from chief.persistence.models import ScheduleRow, SessionRow
+from chief.persistence.models import MessageRow, ScheduleRow, SessionRow
 from chief.persistence.store import MessageStore
 
 OLD = datetime(2026, 1, 1, tzinfo=UTC)
@@ -155,3 +155,23 @@ async def test_left_behind_lists_the_schedules_whose_chat_is_gone(
         older,
     ]
     assert await remaining(engine) == [1, 2, ghost, ghost_command, older]
+
+
+async def test_a_delete_of_a_shortened_chat_leaves_no_older_messages(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    old = [{"role": "user", "content": str(n)} for n in range(4)]
+    await store.append("web:a", old)
+    summary = {"role": "user", "content": "summary"}
+    await store.shorten("web:a", [summary, *old[2:]], tail=2)
+    assert (await store.shown("web:a")).older
+    wake = await schedule(engine, wake="web:a", created=NEW)
+    command = await schedule(engine, wake="web:a", created=NEW, command="ls")
+
+    ended = await store.delete_session("web:a")
+
+    assert [row.id for row in ended] == [wake, command]
+    assert await remaining(engine) == []
+    async with make_session_factory(engine)() as db:
+        assert list(await db.scalars(select(MessageRow.id))) == []

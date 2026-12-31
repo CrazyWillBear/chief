@@ -446,3 +446,10 @@ def test_reset_to_never_reads_its_target_as_an_option(switched: Switched) -> Non
 
 def test_health_timeout_is_below_the_restart_notice_ttl() -> None:
     assert update_guard.HEALTH_TIMEOUT_SECONDS < NOTICE_TTL_SECONDS
+
+
+def test_no_test_shares_the_checkouts_update_lock_with_another_run() -> None:
+    """A boot that finds the lock held takes it for an update, and restarts."""
+    git_dir = Path(checkout.git(code_dir(), "rev-parse", "--absolute-git-dir").strip())
+    lock = update_guard.update_lock_file(code_dir())
+    assert lock is not None and not lock.is_relative_to(git_dir)

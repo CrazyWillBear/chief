@@ -40,6 +40,14 @@ from chief.web.view import has_news, render_transcript, tool_call_response
 _WRONG_PASSWORD = '<p class="err" role="alert">Wrong password. Try again.</p>'
 
 
+def _whole(raw: str | None) -> int | None:
+    """Read a query value as a whole number, or None when it is missing or not one."""
+    # 18 digits always fit SQLite's 64-bit integer; a longer value is refused
+    if raw is None or len(raw) > 18 or not raw.isdecimal():
+        return None
+    return int(raw)
+
+
 def build_web_app(
     auth: Auth,
     adapter: WebAdapter,
@@ -91,7 +99,8 @@ def build_web_app(
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
             in the sidebar's boot check.
         squad_routes: The sidebar's squad routes, behind the owner login.
-        settings_routes: The chat's tools-and-rules panel routes, behind the login.
+        settings_routes: The tools-and-rules panel's and the settings page's routes,
+            behind the login.
         chat_names: Names the iMessage rows of ``/sessions`` (a ``name`` field
             where it has one); omitted, the rows keep their ids.
 
@@ -145,7 +154,26 @@ def build_web_app(
         thread = request.query_params.get("thread", "")
         if not thread:
             return JSONResponse([])
-        return JSONResponse(render_transcript(await store.load(thread)))
+        shown = await store.shown(thread)
+        return JSONResponse(render_transcript(shown.messages, shown.cursor))
+
+    async def history_older(request: Request) -> Response:
+        """One step of the folded rows above the page, and where the next starts."""
+        thread = request.query_params.get("thread", "")
+        before = _whole(request.query_params.get("before"))
+        since_raw = request.query_params.get("since")
+        since = _whole(since_raw)
+        if before is None or (since_raw is not None and since is None):
+            return PlainTextResponse(
+                "before and since must be whole numbers", status_code=400
+            )
+        step = await store.shown_before(thread, before, since)
+        return JSONResponse(
+            {
+                "rows": render_transcript(step.messages, step.cursor),
+                "before": step.cursor,
+            }
+        )
 
     async def typing_refusal(thread: str) -> str | None:
         return await manager.squads.typing_refusal(thread)
@@ -161,7 +189,7 @@ def build_web_app(
         if not thread or not call_id:
             return JSONResponse({"status": "compacted"})
         running = busy(thread)
-        messages = await store.load(thread)
+        messages = await store.call_messages(thread, call_id)
         return JSONResponse(tool_call_response(messages, call_id, running))
 
     async def delete(request: Request) -> Response:
@@ -267,6 +295,7 @@ def build_web_app(
                         methods=["POST"],
                     ),
                     Route("/history", history),
+                    Route("/history/older", history_older),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),
                     *build_live_routes(hub, approvals, busy, store),

@@ -19,7 +19,8 @@ from chief.agent.text_owner import REMINDER, TEXT_OWNER, TEXT_OWNER_RULE, TEXTED
 from chief.boot.app import App
 from chief.bus import Event
 from chief.home import code_dir
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.state_dir import state_dir
 from chief.provider.base import (
     Completion,

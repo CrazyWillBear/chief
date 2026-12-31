@@ -54,7 +54,8 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
-from chief.persistence.session_files import RuleList, SessionFiles
+from chief.persistence.session_files import SessionFiles
+from chief.persistence.session_settings import RuleList
 from chief.provider.base import ToolCall, ToolSpec
 from chief.recipients import REPLY
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher

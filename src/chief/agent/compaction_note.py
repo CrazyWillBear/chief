@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from chief.agent.compaction_keep import CHARS_PER_TOKEN, Split, is_note, trim_messages
+from chief.agent.compaction_keep import CHARS_PER_TOKEN, Split, trim_messages
 from chief.agent.loop import OnUsage
 from chief.provider.base import (
     Completion,
@@ -22,6 +22,7 @@ from chief.provider.base import (
     ToolSpec,
     for_model,
     is_context_overflow,
+    is_note,
 )
 
 logger = logging.getLogger(__name__)

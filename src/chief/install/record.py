@@ -10,7 +10,7 @@ import pwd
 import stat
 from pathlib import Path
 
-from chief.install.account_steps import Step
+from chief.install.account import Step
 from chief.install.grant_check import trusted_inode
 
 # Chief must not be able to touch it, or any directory on its path.

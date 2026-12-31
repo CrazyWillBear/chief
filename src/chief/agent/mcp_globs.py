@@ -1,6 +1,40 @@
 """Per-thread MCP tool visibility globs: opt-in tools shown, any MCP tool hidden."""
 
 from chief.persistence.session_files import SessionFiles
+from chief.tools import matches
+
+
+def mcp_hidden(name: str, registered: set[str], hidden: tuple[str, ...]) -> bool:
+    """Whether a session's hide globs drop this tool; a native tool never is.
+
+    Args:
+        name: The tool's name.
+        registered: Registered names of every MCP tool.
+        hidden: The session's hide globs, which win over opt-in ones.
+    """
+    return name in registered and matches(name, hidden)
+
+
+def mcp_offered(
+    name: str,
+    *,
+    opt_in: set[str],
+    registered: set[str],
+    shown: tuple[str, ...],
+    hidden: tuple[str, ...],
+) -> bool:
+    """Whether a session with these MCP globs is offered a tool.
+
+    Args:
+        name: The tool's name.
+        opt_in: Registered names of ``opt_in`` servers' tools.
+        registered: Registered names of every MCP tool.
+        shown: The session's opt-in globs.
+        hidden: The session's hide globs.
+    """
+    if mcp_hidden(name, registered, hidden):
+        return False
+    return name not in opt_in or matches(name, shown)
 
 
 class McpGlobs:

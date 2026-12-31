@@ -66,12 +66,14 @@ def test_a_card_shows_the_call_as_it_is_and_what_always_saves() -> None:
     ("chat", "shown"),
     [
         ("+15550100", "+15550100"),
-        ("0a1b" * 8, f"Group 0a1b ({'0a1b' * 8})"),
+        ("0a1b" * 8, f"{'0a1b' * 8} (Group 0a1b)"),
         ("a\u202eb@example.com", "a\\u{202e}b@example.com"),
     ],
     ids=["named-by-handle", "named-otherwise", "hidden-character"],
 )
-def test_a_reply_card_names_its_chat_as_the_sidebar_does(chat: str, shown: str) -> None:
+def test_a_reply_card_names_its_chat_by_key_then_sidebar_name(
+    chat: str, shown: str
+) -> None:
     parts = gate("reply", {"text": "hi"}, to=chat)
     assert parts["detail"] == [["to chat", shown], ["text", "hi"]]
 

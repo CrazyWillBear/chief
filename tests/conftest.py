@@ -9,6 +9,7 @@ real install state; see its docstring — without it the suite's result depends
 on which packages happen to be installed on the box running it.
 """
 
+import os
 import shutil
 import tempfile
 from collections.abc import AsyncIterator, Iterator
@@ -22,6 +23,8 @@ from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
 from chief.cron.service import CronService
 from chief.handover import JOB_ENVS
+from chief.home import code_dir
+from chief.install import checkout
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
 
@@ -87,19 +90,40 @@ def _isolate_session_files(_isolated: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """Keep per-thread ``Settings.yaml`` writes out of the repo's own ``data/``."""
     sessions = _isolated / "sessions"
     sessions.mkdir()
-    monkeypatch.setattr("chief.persistence.session_files.SESSIONS_DIR", sessions)
+    monkeypatch.setattr("chief.persistence.session_dirs.SESSIONS_DIR", sessions)
 
 
 @pytest.fixture(autouse=True)
-def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep every test off a real pending update.
+def _isolate_update_marker(_isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test its own update marker and lock for the checkout.
 
-    The marker lives in the checkout's git dir, so a test booting ``amain``
-    would otherwise settle, or revert, one the developer's own checkout holds.
+    They live in the checkout's git dir, so a test booting ``amain`` would
+    otherwise settle, or revert, an update the developer's own checkout holds. It
+    would also take the lock of a test in another process for an update under way,
+    and restart once that ends.
     """
-    monkeypatch.setattr(
-        "chief.install.update_guard.MARKER_NAME", "chief-update-pending.test.json"
-    )
+    mine = _isolated / "git-dir"
+    mine.mkdir()
+    real = checkout.git_path
+
+    def git_path(repo_dir: Path, name: str) -> Path:
+        return mine / name if repo_dir == code_dir() else real(repo_dir, name)
+
+    monkeypatch.setattr(checkout, "git_path", git_path)
+
+
+@pytest.fixture(autouse=True)
+def _no_exec(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail a test that would really restart, which replaces the whole test run.
+
+    The daemon that takes its place has pytest-timeout's timer but not its handler,
+    so the run dies half a minute later without a word.
+    """
+
+    def execv(path: str, argv: list[str]) -> None:
+        pytest.fail(f"a test tried to exec {argv}")
+
+    monkeypatch.setattr(os, "execv", execv)
 
 
 @pytest.fixture(autouse=True)

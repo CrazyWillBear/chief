@@ -1,9 +1,22 @@
 """Message store: per-thread transcripts, over the mail that enters them."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, delete, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    String,
+    and_,
+    delete,
+    func,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.mail import MailStore, forget_read, mark_read
 from chief.persistence.membership import leave
@@ -15,7 +28,7 @@ from chief.persistence.models import (
     ScheduleRow,
     SessionRow,
 )
-from chief.provider.base import SENDER_KEY
+from chief.provider.base import SENDER_KEY, is_note
 from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
 
 # A command schedule is its chat's only if the chat is at least as old as it: a
@@ -42,6 +55,96 @@ def _schedules_of(thread_key: str) -> Select[tuple[ScheduleRow]]:
         .where(ScheduleRow.wake_thread == thread_key)
         .order_by(ScheduleRow.id)
     )
+
+
+# A row's only_for. "page": folded away, above the line, or the original of a kept
+# message the model reads trimmed; then its trimmed copy is the next row. "model":
+# a copy only the model reads, as the page shows the original.
+_PAGE_ONLY = "page"
+_MODEL_ONLY = "model"
+# A row still to write: its message, time and only_for.
+_NewRow = tuple[dict[str, Any], datetime, str | None]
+# How many older rows one page step loads.
+_OLDER_STEP = 100
+#: The rows the model reads.
+MODEL_VIEW = MessageRow.only_for.is_distinct_from(_PAGE_ONLY)
+# The rows the page reads, those above the line included.
+_PAGE_VIEW = MessageRow.only_for.is_distinct_from(_MODEL_ONLY)
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """A run of a thread's rows for the page, oldest first."""
+
+    messages: list[dict[str, Any]]
+    # The id of the run's oldest row; None when the run is empty.
+    first_id: int | None
+    # Whether folded rows older than this run exist, so the page can load another.
+    older: bool
+
+    @property
+    def cursor(self) -> int | None:
+        """The id a line above this run carries, and the next older step loads below."""
+        return self.first_id if self.older else None
+
+
+def _rows(thread_key: str, *where: ColumnElement[bool]) -> Select[tuple[MessageRow]]:
+    return (
+        select(MessageRow)
+        .where(MessageRow.thread_key == thread_key, *where)
+        .order_by(MessageRow.id)
+    )
+
+
+def _since_line(thread_key: str) -> ColumnElement[bool]:
+    """The rows from the newest note on: the model's view always opens with it."""
+    first = select(func.min(MessageRow.id)).where(
+        MessageRow.thread_key == thread_key, MODEL_VIEW
+    )
+    return MessageRow.id >= first.scalar_subquery()
+
+
+def _with_originals(
+    rows: Sequence[MessageRow],
+) -> list[tuple[MessageRow, MessageRow | None]]:
+    """Pair each row the model reads with the original the page shows for it, if any."""
+    pairs = []
+    original = None
+    for row in rows:
+        if row.only_for == _PAGE_ONLY:
+            original = row
+        else:
+            pairs.append((row, original))
+            original = None
+    return pairs
+
+
+def _kept(
+    message: dict[str, Any], row: MessageRow, original: MessageRow | None
+) -> list[_NewRow]:
+    """Write a kept row again as ``message``, after its original once it is trimmed."""
+    only_for = row.only_for
+    if only_for is None and message != row.message:
+        original, only_for = row, _MODEL_ONLY
+    copy = (message, row.created_at, only_for)
+    if original is None:
+        return [copy]
+    return [(original.message, row.created_at, _PAGE_ONLY), copy]
+
+
+async def _folded_before(db: AsyncSession, thread_key: str, before: int | None) -> bool:
+    if before is None:
+        return False
+    found = await db.scalar(
+        select(MessageRow.id)
+        .where(
+            MessageRow.thread_key == thread_key,
+            MessageRow.only_for == _PAGE_ONLY,
+            MessageRow.id < before,
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 class MessageStore(MailStore):
@@ -108,7 +211,10 @@ class MessageStore(MailStore):
                     func.count(MessageRow.id),
                     func.max(MessageRow.created_at),
                 )
-                .outerjoin(MessageRow, MessageRow.thread_key == SessionRow.thread_key)
+                .outerjoin(
+                    MessageRow,
+                    and_(MessageRow.thread_key == SessionRow.thread_key, MODEL_VIEW),
+                )
                 .group_by(SessionRow.thread_key)
             )
             sessions = [
@@ -189,42 +295,61 @@ class MessageStore(MailStore):
                 await db.execute(delete(OpenCardRow).where(OpenCardRow.id.in_(closed)))
             await db.commit()
 
-    async def replace(self, thread_key: str, messages: list[dict[str, Any]]) -> None:
-        """Swap a thread's whole persisted transcript in one commit.
+    async def shorten(
+        self, thread_key: str, messages: list[dict[str, Any]], tail: int
+    ) -> None:
+        """Shorten a thread's model view to ``messages``, folding the rest for the page.
 
-        The messages that end the new transcript and already end the stored one
-        keep their times. Each other new message (a compaction's note) takes the
-        time of the last stored message it replaced, or now if it replaced none.
+        The folded rows stay for the page. A model-only copy is dropped, since the
+        page has its original, and so is a leading note from an earlier version, so
+        the chat gets no line for it. A kept message that comes back trimmed stays
+        in full for the page, beside its copy. The new note and copies take the time
+        of the last folded row, or now; the kept tail keeps its times.
 
         Args:
             thread_key: The thread's key.
-            messages: The wire messages that become the whole transcript.
+            messages: The new model view: the note, then model-only copies, then the
+                last ``tail`` messages, which are the kept tail.
+            tail: How many of the stored model view's last rows are kept.
         """
         async with self._factory() as db:
-            stored = list(
-                await db.scalars(
-                    select(MessageRow)
-                    .where(MessageRow.thread_key == thread_key)
-                    .order_by(MessageRow.id)
+            stored = _with_originals(
+                list(await db.scalars(_rows(thread_key, _since_line(thread_key))))
+            )
+            floor = await db.scalar(
+                select(func.min(MessageRow.id)).where(
+                    MessageRow.thread_key == thread_key
                 )
             )
-            kept = 0
-            while (
-                kept < min(len(stored), len(messages))
-                and stored[-1 - kept].message == messages[-1 - kept]
-            ):
-                kept += 1
-            replaced = len(stored) - kept
-            fresh = stored[replaced - 1].created_at if replaced else datetime.now(UTC)
-            times = [fresh] * (len(messages) - kept) + [
-                row.created_at for row in stored[replaced:]
+            cut = len(stored) - tail
+            for row, _ in stored[:cut]:
+                if row.only_for == _MODEL_ONLY or (
+                    row.id == floor and is_note(row.message)
+                ):
+                    await db.delete(row)
+                else:
+                    row.only_for = _PAGE_ONLY
+            fresh = stored[cut - 1][0].created_at if cut else datetime.now(UTC)
+            head = len(messages) - tail
+            new: list[_NewRow] = [
+                (message, fresh, None if index == 0 else _MODEL_ONLY)
+                for index, message in enumerate(messages[:head])
             ]
-            await db.execute(
-                delete(MessageRow).where(MessageRow.thread_key == thread_key)
-            )
-            for message, at in zip(messages, times, strict=True):
+            for message, (row, original) in zip(
+                messages[head:], stored[cut:], strict=True
+            ):
+                new += _kept(message, row, original)
+                await db.delete(row)
+                if original is not None:
+                    await db.delete(original)
+            for message, at, only_for in new:
                 db.add(
-                    MessageRow(thread_key=thread_key, message=message, created_at=at)
+                    MessageRow(
+                        thread_key=thread_key,
+                        message=message,
+                        created_at=at,
+                        only_for=only_for,
+                    )
                 )
             await db.commit()
 
@@ -359,7 +484,7 @@ class MessageStore(MailStore):
         async with self._factory() as db:
             last = await db.scalar(
                 select(func.max(MessageRow.created_at)).where(
-                    MessageRow.thread_key == thread_key
+                    MessageRow.thread_key == thread_key, MODEL_VIEW
                 )
             )
         # SQLite drops the zone; the column holds UTC.
@@ -377,11 +502,7 @@ class MessageStore(MailStore):
             Epoch seconds and the wire message, oldest first.
         """
         async with self._factory() as db:
-            rows = await db.scalars(
-                select(MessageRow)
-                .where(MessageRow.thread_key == thread_key)
-                .order_by(MessageRow.id)
-            )
+            rows = await db.scalars(_rows(thread_key, MODEL_VIEW))
             # SQLite drops the zone; the column holds UTC.
             return [
                 (row.created_at.replace(tzinfo=UTC).timestamp(), dict(row.message))
@@ -398,11 +519,7 @@ class MessageStore(MailStore):
             The wire messages, oldest first.
         """
         async with self._factory() as db:
-            rows = await db.scalars(
-                select(MessageRow)
-                .where(MessageRow.thread_key == thread_key)
-                .order_by(MessageRow.id)
-            )
+            rows = await db.scalars(_rows(thread_key, MODEL_VIEW))
             return [dict(row.message) for row in rows]
 
     async def unseen(self) -> dict[str, list[dict[str, Any]]]:
@@ -418,7 +535,7 @@ class MessageStore(MailStore):
             rows = await db.execute(
                 select(MessageRow.thread_key, MessageRow.message, SessionRow.read_to)
                 .join(SessionRow, SessionRow.thread_key == MessageRow.thread_key)
-                .where(MessageRow.created_at > SessionRow.read_to)
+                .where(MessageRow.created_at > SessionRow.read_to, MODEL_VIEW)
                 .order_by(MessageRow.id)
             )
             unseen: dict[str, list[dict[str, Any]]] = {}
@@ -431,3 +548,97 @@ class MessageStore(MailStore):
                     continue
                 unseen.setdefault(thread_key, []).append(dict(message))
             return unseen
+
+    async def shown(self, thread_key: str) -> Stretch:
+        """The short version the page shows: what the model reads, each message in full.
+
+        Args:
+            thread_key: The thread's key.
+
+        Returns:
+            The rows oldest first, and whether folded rows sit above them.
+        """
+        async with self._factory() as db:
+            rows = list(
+                await db.scalars(_rows(thread_key, _since_line(thread_key), _PAGE_VIEW))
+            )
+            first = rows[0].id if rows else None
+            return Stretch(
+                messages=[dict(row.message) for row in rows],
+                first_id=first,
+                older=await _folded_before(db, thread_key, first),
+            )
+
+    async def shown_before(
+        self,
+        thread_key: str,
+        before: int,
+        since: int | None = None,
+        size: int = _OLDER_STEP,
+    ) -> Stretch:
+        """Load one step of the folded rows above a point, oldest first.
+
+        A step whose oldest row is a tool result also takes the rows above it, so a
+        call and its result never part.
+
+        Args:
+            thread_key: The thread's key.
+            before: Only rows with ids below this.
+            since: When given, only rows with ids from this up.
+            size: The rows to load per batch.
+
+        Returns:
+            The step, and whether folded rows older than it exist.
+        """
+        async with self._factory() as db:
+            rows: list[MessageRow] = []
+            cursor = before
+            while True:
+                query = (
+                    select(MessageRow)
+                    .where(
+                        MessageRow.thread_key == thread_key,
+                        MessageRow.only_for == _PAGE_ONLY,
+                        MessageRow.id < cursor,
+                    )
+                    .order_by(MessageRow.id.desc())
+                    .limit(size)
+                )
+                if since is not None:
+                    query = query.where(MessageRow.id >= since)
+                batch = list(await db.scalars(query))
+                rows += batch
+                if not batch or rows[-1].message.get("role") != "tool":
+                    break
+                cursor = rows[-1].id
+            rows.reverse()
+            first = rows[0].id if rows else None
+            return Stretch(
+                messages=[dict(row.message) for row in rows],
+                first_id=first,
+                older=await _folded_before(db, thread_key, first),
+            )
+
+    async def call_messages(
+        self, thread_key: str, call_id: str
+    ) -> list[dict[str, Any]]:
+        """Every message in full, folded or not, whose text mentions a tool call's id.
+
+        Args:
+            thread_key: The thread's key.
+            call_id: The tool call's id.
+
+        Returns:
+            The matching wire messages, oldest first.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(MessageRow.message)
+                .where(
+                    MessageRow.thread_key == thread_key,
+                    _PAGE_VIEW,
+                    MessageRow.message.cast(String).contains(call_id, autoescape=True),
+                )
+                .order_by(MessageRow.id)
+            )
+            return [dict(message) for message in rows]

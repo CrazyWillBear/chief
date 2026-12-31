@@ -15,7 +15,8 @@ from chief.approvals import Approval
 from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
 from chief.policy import (
     DEFAULT_CHANNEL_DEFAULTS,

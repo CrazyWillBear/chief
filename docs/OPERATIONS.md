@@ -88,7 +88,7 @@ Everything it would run is printed first, with what it makes less safe in plain
 words, then run step by step, stopping at the first failure. Saying no ends the
 install with nothing changed. `sudo` prompts on the **terminal**, not on stdin, which
 is what lets this work through `curl … | bash`. Passwords never appear in an argv;
-they go in on stdin. The plan is pure data in `install/account.py` + `install/account_steps.py`, pinned in
+they go in on stdin. The plan is pure data in `install/account.py`, pinned in
 `tests/install/test_account.py`.
 
 What the plan covers: the account; a group with both of you in it, for the
@@ -366,7 +366,14 @@ minute once that wait should have ended.
   job running, and waits, so the lock is free for that one. The move comes after what a
   restart would cut for good: an update, or an approved call or scheduled command. One
   of those that starts while turns are ending puts the move off, and chief takes new
-  messages meanwhile. After 10 minutes chief moves anyway.
+  messages meanwhile. Calls and commands put the move off for 10 minutes at most.
+  Running subagents are waited for too, up to `subagents.restart_wait_s` (600
+  seconds by default), and no new one starts during that wait. A wait that ends while
+  a call or command runs is dropped and starts over, so the move can take 10 minutes
+  plus twice `restart_wait_s` (30 minutes by default). An update still running, or a
+  config chief could not start from, holds the move for as long as it lasts; the 10
+  minutes start again after an update, and the owner is told of the config once.
+  Closing the desktop during that wait drops it, unless a restart or update has joined it.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
@@ -446,8 +453,12 @@ this also drops the system `osxkeychain` credential helper, so a private https
 [SECURITY.md](SECURITY.md) for why.
 
 Chief does this with the `update` tool (no approval card), which then restarts;
-the **`self-update` skill** drives it. The owner's `chief update` restarts
-nothing: run `chief stop && chief start`.
+the **`self-update` skill** drives it. With subagents running, the tool stops after step
+3 and answers what it waits for: up to `subagents.restart_wait_s`, with no new subagent
+started. It then reads the config again, does the steps from the start, restarts at once
+and reports to the chat that asked. "Update now" ends the wait; stopping chief drops the
+update. The owner's `chief update` waits for nothing and restarts nothing: run
+`chief stop && chief start`.
 
 **The boot guard.** The entrypoint reads the marker before it imports the app
 and clears it once the app is up. A release that is not up within 180 seconds,
@@ -500,7 +511,7 @@ tracking them made every release collide with that. Tracked *sources* live in
 core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
-A core skill listed in `_RETIRED` (`src/chief/home.py`) is removed if unedited, else
+A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if unedited, else
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
@@ -517,7 +528,31 @@ a matching **prompt** schedule — chief woken as a normal turn, so quiet hours 
 safe-boundary restarts come for free. Config is the source of truth: chief can
 retune or delete the schedule, but clearing the key is what stops it coming back.
 
-Cloned packages update separately via `chief-pkg update`, which restarts nothing.
+### The packages clone
+
+After core, the `update` tool and `chief update` fetch the newest commit of
+`packages_repo` into `data/packages/`. `packages_only` (`--packages-only` in the
+terminal) does only that. Packages alone never restart chief: the answer lists each
+installed package whose files changed and what it needs, and new hooks load at the next
+start. An MCP server that starts again before that already runs the new files.
+
+- The address comes from `config.yaml` alone, not from the clone's origin. The clone is
+  made if it is missing.
+- It only moves forward. A clone with changed tracked files, commits of its own, or a
+  setting in its `.git/config` that a plain clone doesn't have is left alone, and the
+  answer names the reason. So is one whose newest commit would leave an installed
+  package with a manifest.yaml that doesn't load. To start over, move `data/packages`
+  away, make an empty folder there while chief is stopped, and update again.
+- With no network the old clone stays, and core's update doesn't fail because of it.
+- Packages are fetched whatever became of core, but not while another update is running
+  or a release has yet to come up. A core release that is reverted later does not take
+  the packages back with it.
+- A move that is cut off is undone at once, or by the next start before any hook loads.
+  If that fails, chief starts without the hooks of cloned packages and logs why; the
+  next update or start tries again.
+
+Like core's, this git ignores `~/.gitconfig` and the system config, and the clone may
+not name a credential helper: a private `packages_repo` needs `ssh://` or `git@`.
 
 ### There are no migrations — boot adds new nullable columns
 
@@ -553,10 +588,11 @@ present, each `python_deps` entry importable from the package's own environment
 when it has one, else core's, each declared `mcp_servers` entry
 present under `mcp_servers` in `config.yaml`. Exits 1 with a problem list.
 
-**Every invocation refreshes the clone** (clone-if-missing, then pull), and both
-are bounded and fail-soft — 30s clone, 10s pull, `GIT_TERMINAL_PROMPT=0`. The
-reason: `chief-pkg` runs through the single dispatcher, so a hanging git command
-hangs the whole daemon. A stale clone is always the better failure.
+Outside the sandbox **every invocation refreshes the clone** first, bounded and
+fail-soft: 30s for a first clone, 10s for a fetch, `GIT_TERMINAL_PROMPT=0`. A stale
+clone is always the better failure. In the sandboxed shell, which has no network and
+can't write there, it fetches nothing, and `chief-pkg update` points to the `update`
+tool.
 
 ## Letting chief read your own messages
 

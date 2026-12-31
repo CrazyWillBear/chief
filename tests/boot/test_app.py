@@ -27,7 +27,8 @@ from chief.gate_text import pending_text
 from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
 from chief.persistence.db import init_schema, make_engine, make_session_factory
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
 from chief.policy import RICH, StreamPolicy
 from chief.provider.anthropic import AnthropicProvider

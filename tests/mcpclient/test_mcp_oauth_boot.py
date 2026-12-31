@@ -14,7 +14,8 @@ import pytest
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.config import Config
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from tests.boot.test_app import (
     Streams,
     boot,
@@ -78,7 +79,7 @@ def link_in(text: str) -> str:
 
 @pytest.fixture(autouse=True)
 def private_token_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("chief.mcpclient.auth_tools.TOKEN_DIR", tmp_path / "tokens")
+    monkeypatch.setattr("chief.boot.mcp.TOKEN_DIR", tmp_path / "tokens")
 
 
 async def test_an_install_with_no_oauth_server_gains_no_tools_or_commands(

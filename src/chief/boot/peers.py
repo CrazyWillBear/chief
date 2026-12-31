@@ -13,6 +13,9 @@ from chief.audit import AuditLog
 from chief.boot.wiring import Core
 from chief.config import Config
 from chief.daemon import Peers
+from chief.gate_surface import owner_notifier
+from chief.home import code_dir
+from chief.install.update_guard import switching
 from chief.owner import primary_target
 from chief.peers.loopguard import PairCounter
 from chief.peers.pauses import Pauses
@@ -20,10 +23,13 @@ from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
+from chief.restart.tool import config_error
 from chief.squads.text import as_argument, short_name
+from chief.startcheck import check_startable
 from chief.subagents.drive import RunDeps
 from chief.subagents.notices import write_notices
 from chief.subagents.pool import SubagentPool
+from chief.subagents.run import describe_all
 from chief.subagents.slots import MEMBER_SUBAGENTS, MemberSlots
 
 
@@ -103,6 +109,7 @@ def build_peers(
         audit,
         float(config.subagents_idle_timeout_s),
         partial(read_owner_file, INSTRUCTIONS_PATH),
+        restarting=core.restart.holds_spawns,
     )
     router.pool = pool
     core.manager.set_on_wipe(pool.cancel_children)
@@ -111,5 +118,37 @@ def build_peers(
     def pre_restart() -> None:
         write_notices(data_dir, pool.snapshot_for_restart())
 
+    def running() -> str:
+        runs = pool.live(ending=True)
+        return describe_all(runs) if runs else ""
+
+    notify_owner = owner_notifier(core.dispatcher, primary_target(config))
+
+    told: str | None = None  # the config error the owner was last told of
+
+    async def ready(asked: bool) -> bool:
+        # A restart may wait a long while, so the config is checked again first.
+        nonlocal told
+        error = await config_error(check_startable)
+        if error is None:
+            told = None
+            return True
+        # A restart the owner asked for is always reported; a handover that asks
+        # again on every tick is reported once per error.
+        if asked or error != told:
+            await notify_owner(
+                f"Not restarted: chief couldn't start from config.yaml ({error}). "
+                "Fix it, then restart."
+            )
+        told = error
+        return False
+
+    core.restart.set_subagent_wait(
+        running,
+        float(config.subagents_restart_wait_s),
+        answering=lambda: core.inflight is not None and core.inflight.answering(),
+        updating=partial(switching, code_dir()),
+        ready=ready,
+    )
     core.restart.add_pre_restart(pre_restart)
     return Peers(router, pool, pre_restart)
