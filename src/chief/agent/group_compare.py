@@ -5,7 +5,7 @@ two groups are compared entry by entry, not only by the tools there are now.
 """
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 
 from chief.config.schema import ToolProfile
 from chief.tools.registry import matches
@@ -17,8 +17,33 @@ def patterns(lists: Iterable[ToolProfile]) -> list[str]:
     return ["*", *(pattern for entry in entries for pattern in entry)]
 
 
+def servers_named(lists: Iterable[ToolProfile], opt_in: Iterable[str]) -> set[str]:
+    """Name the servers that matter for a tool not registered now (``servers_of``).
+
+    Args:
+        lists: The groups compared, whose ``server:`` entries name some.
+        opt_in: The ``opt_in`` servers, whose tools a group must name.
+    """
+    entries = (entry for entry in patterns(lists) if entry.startswith("server:"))
+    return {*opt_in, *(entry.removeprefix("server:") for entry in entries)}
+
+
+def names_tool(profile: ToolProfile, name: str, servers: Mapping[str, str]) -> bool:
+    """Tell whether a group's ``allow`` has a tool by its name, server or prefix.
+
+    Args:
+        profile: The group.
+        name: The tool's name.
+        servers: The server of each MCP tool.
+    """
+    return name in profile.allow or any(
+        matches(name, (entry,), servers)
+        for entry in _of_server(profile.allow, servers.get(name))
+    )
+
+
 def servers_of(
-    name: str, servers: Mapping[str, str], entries: Iterable[str]
+    name: str, servers: Mapping[str, str], named: Iterable[str]
 ) -> list[Mapping[str, str]]:
     """Say which server a tool is from, once for each it may turn out to be from.
 
@@ -28,14 +53,13 @@ def servers_of(
     Args:
         name: The tool's name.
         servers: Each registered MCP tool's server name.
-        entries: The groups' entries, which name the servers that matter.
+        named: The servers that matter (:func:`servers_named`).
 
     Returns:
         Lookups like ``servers``, to match this one tool with.
     """
     if name in servers:
         return [servers]
-    named = {e.removeprefix("server:") for e in entries if e.startswith("server:")}
     may_be = sorted(s for s in named if name.startswith(f"mcp_{s}_"))
     return [{}, *({name: server} for server in may_be)]
 
@@ -45,6 +69,7 @@ def open_gains(
     held: list[ToolProfile],
     known: set[str],
     say: Callable[[str], str | None],
+    opt_in: Collection[str],
 ) -> list[str]:
     """What a list's globs and ``server:`` entries offer beyond the lists held.
 
@@ -57,11 +82,13 @@ def open_gains(
         held: The lists the chat has now.
         known: Tools that are registered or switched off, which are compared by name.
         say: Puts an entry in words; None for one that does not matter.
+        opt_in: The servers whose tools only an entry of their own gives.
     """
     words: list[str] = []
     for entry in offered.allow:
         if not _is_open(entry) or say(entry) is None:
             continue
+        only = [server for server in opt_in if _of_server((entry,), server)]
         gains: list[list[str]] = [
             [
                 word
@@ -71,12 +98,34 @@ def open_gains(
                 and (word := say(deny))
             ]
             for profile in held
-            if _within(entry, profile.allow)
+            if _within(entry, _of_all(profile.allow, only))
         ]
         uncovered = [say(entry) or ""]
         least = min(gains, key=len, default=uncovered)
         words += least
     return words
+
+
+def _of_server(entries: tuple[str, ...], server: str | None) -> tuple[str, ...]:
+    """The entries that stand for tools of one MCP server alone."""
+    start = f"mcp_{server}_"
+    return tuple(
+        entry
+        for entry in entries
+        if entry == f"server:{server}" or _literal(entry).startswith(start)
+    )
+
+
+def _of_all(entries: tuple[str, ...], servers: Iterable[str]) -> tuple[str, ...]:
+    """The entries that stand for tools of each of these servers alone."""
+    for server in servers:
+        entries = _of_server(entries, server)
+    return entries
+
+
+def _literal(entry: str) -> str:
+    """An entry's text up to its first wildcard."""
+    return re.split(r"[*?[]", entry)[0]
 
 
 def _leaves_out(deny: str, entry: str, offered: ToolProfile) -> bool:
@@ -88,7 +137,7 @@ def _leaves_out(deny: str, entry: str, offered: ToolProfile) -> bool:
     if deny.startswith("server:"):
         # A server's tools are named after it, up to the first wildcard here.
         start = f"mcp_{deny.removeprefix('server:')}_"
-        text = re.split(r"[*?[]", entry)[0]
+        text = _literal(entry)
         return text.startswith(start) or start.startswith(text)
     # Beside a glob, a denied tool's own name is compared already.
     return _is_open(deny)

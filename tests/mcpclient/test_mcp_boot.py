@@ -351,6 +351,9 @@ async def test_an_opt_in_servers_tools_reach_only_a_session_that_enables_them(
     app, streams = await boot(config, provider)
     try:
         send_frame(streams, "hi")
+        card = (await read_finals(streams, 1))[0]
+        assert "approve showing MCP tools" in card["text"]
+        send_frame(streams, "yes 1")
         await read_finals(streams, 1)
         send_frame(streams, "hi", thread="t2")
         await read_finals(streams, 1)
