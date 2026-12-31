@@ -123,7 +123,7 @@ class PassableGroups:
             context: The chat the spawn is made in.
             asked: The groups the spawn names.
             tools: The single tools it adds to them.
-            file_sets: Whether the agent file names groups of its own.
+            file_sets: Whether the agent file names groups or tools of its own.
         """
         names = self.names(context)
         pick = f"(pick from: {', '.join(names)})"
