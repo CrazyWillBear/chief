@@ -1275,3 +1275,22 @@ def test_a_block_changed_in_place_keeps_what_stands_around_it(tmp_path: Path) ->
     )
     edit_tool_profiles({"q": {"permissions": dict.fromkeys(given)}}, path=path)
     assert path.read_text().endswith("  q:\n    allow: [reply]\n# end\n")
+
+
+def test_a_changed_last_block_keeps_the_comments_in_and_below_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    text = (
+        "tool_profiles:\n  p:\n    allow: [reply]\n"
+        "    permissions:  # mine\n      # why\n      chats: own  # note\n# below\n"
+    )
+    path.write_text(text)
+    given = {"chats": "own", "internet": None, "files": "any"}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    changed = text.replace("# note\n", "# note\n      files: any\n")
+    assert path.read_text() == changed
+    edit_tool_profiles({"p": {"permissions": {**given, "files": None}}}, path=path)
+    assert path.read_text() == text
+    edit_tool_profiles({"p": {"permissions": dict.fromkeys(given)}}, path=path)
+    assert path.read_text() == "tool_profiles:\n  p:\n    allow: [reply]\n# below\n"

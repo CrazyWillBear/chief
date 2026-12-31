@@ -33,16 +33,11 @@ from chief.web.group_moves import (
     moves_from,
 )
 from chief.web.group_order import Weight, ordered, starting_place
+from chief.web.group_questions import ONLINE, GroupQuestions, gives_net
 
 logger = logging.getLogger(__name__)
 
 _NAME_MAX = 40
-#: What is asked before a group gives the internet, whoever is in its chats.
-ONLINE = (
-    "Every chat with this group could use the internet from the terminal without "
-    "asking you. That also reaches other programs on this computer and your home "
-    "network."
-)
 
 
 class GroupError(ValueError):
@@ -97,6 +92,7 @@ class PermissionGroups:
         self._tool_names = tool_names
         self._servers = tool_servers
         self._path = config_path
+        self._questions = GroupQuestions(tool_sets, files, tool_names)
 
     def read(
         self, chats: Mapping[str, bool], squads: Squads = NO_SQUADS
@@ -219,7 +215,9 @@ class PermissionGroups:
                     "their own. Pick a tool to make it a group for chats."
                 )
         elif not allow:
-            if not given.entries() or was in (TEXTING, FULL):
+            if name in (TEXTING, FULL):
+                raise GroupError(f"{name} needs at least one tool.")
+            if not given.entries():
                 raise GroupError("Pick at least one tool or permission.")
             deny = []  # with one, it would be a group for subagents
         spec: dict[str, Any] = {"allow": allow, "deny": deny}
@@ -240,8 +238,8 @@ class PermissionGroups:
             lists.pop(was, None)
         moves = moves_from(self._files.naming(was), was, name, None) if renamed else {}
         self._check_files(None if renamed else lists)
-        online = given.internet == "yes" != held.internet
-        if question := self._question(moves, lists, others, agreed, online=online):
+        online = [ONLINE] if gives_net(profile) and not gives_net(current) else []
+        if question := self._questions.ask(moves, lists, others, agreed, online):
             return question
         spec["color"] = None if color == COLORS[0] else color
         # Also in the first entry over a shipped group, whose permissions it keeps.
@@ -295,7 +293,11 @@ class PermissionGroups:
             left = {n: p for n, p in disk.profiles.items() if n != name}
             back = self._sets.with_profiles(left)  # with the shipped group
             self._check_files(back)
-            if question := self._question({}, back, others, agreed):
+            now = self._lists(disk).get(name)
+            online = (
+                [ONLINE] if gives_net(back.get(name)) and not gives_net(now) else []
+            )
+            if question := self._questions.ask({}, back, others, agreed, online):
                 return question
             self._write({name: None}, order, disk)
             self._sets.set_profiles(read_groups(self._path).profiles)
@@ -311,9 +313,11 @@ class PermissionGroups:
             )
         self._check_files()
         moves = moves_from(self._files.naming(name), name, replacement, lists)
-        if question := self._question(moves, lists, others, agreed):
+        first = moves_from(squads, name, replacement, lists)
+        online = self._questions.newly_online(moves, first, squads, lists, others)
+        if question := self._questions.ask(moves, lists, others, agreed, online):
             return question
-        if first := moves_from(squads, name, replacement, lists):
+        if first:
             raise SquadsFirstError(first)
         order.remove(name)
         self._replace(name, {}, moves, replacement or "", order, disk)
@@ -472,40 +476,6 @@ class PermissionGroups:
                 "A chat's Settings.yaml can't be used, so chief can't tell what this "
                 "would change there. Fix it first, for:\n" + "\n".join(unread)
             )
-
-    def _question(
-        self,
-        moves: Mapping[str, list[str]],
-        lists: Mapping[str, ToolProfile],
-        others: Sequence[str],
-        agreed: str,
-        *,
-        online: bool = False,
-    ) -> str | None:
-        """Ask about each chat whose other people could newly steer or read more.
-
-        A chat made later starts on the default group, so it is asked about too. A
-        group that newly gives the internet (``online``) is always asked about. None
-        when there is nothing to ask, or ``agreed`` is this very question.
-        """
-        lines = []
-        for thread in (*others, None):
-            if thread is None:
-                names = [TEXTING]
-            else:
-                names = moves.get(thread) or self._sets.chosen(
-                    thread, other_people=True
-                )
-            words = self._sets.newly_steerable(thread, names, lists, self._tool_names())
-            if words:
-                who = thread or "New chats with other people"
-                lines.append(f"{who}: {', '.join(words)}")
-        if lines:
-            lines.insert(0, "Other people in these chats could newly steer:")
-        if online:
-            lines.insert(0, ONLINE)
-        question = "\n".join(lines)
-        return question if lines and question != agreed else None
 
     def _write(
         self,

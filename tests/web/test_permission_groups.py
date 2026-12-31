@@ -982,3 +982,82 @@ def test_a_permission_other_people_would_get_is_asked_about(
     assert PERMISSION_WORDS[name][1] in asked
     done = page.save("notes", was="notes", others=["+1555"], agreed=asked, **change)
     assert done is None
+
+
+def test_a_subagents_groups_internet_is_asked_about_once_chats_can_have_it(
+    tmp_path: Path,
+) -> None:
+    entry = "{deny: [shell], permissions: {internet: 'yes'}}"
+    page = Page(tmp_path, f"tool_profiles: {{most: {entry}}}\n")
+    page.files.set_tools_list("web:a", ["most"])
+    asked = page.save("most", was="most", allow=["reply"])
+    assert asked is not None and "Every chat with this group" in asked
+    assert page.save("most", was="most", allow=["reply"], agreed=asked) is None
+
+
+ONLINE = """\
+tool_profiles:
+  notes: {allow: [read_file]}
+  net: {allow: [reply], permissions: {internet: 'yes'}}
+"""
+
+
+def test_a_replacement_that_gives_the_internet_asks_for_who_newly_gets_it(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    page.files.set_tools_list("web:a", ["notes"])
+    page.files.set_tools_list("web:set", ["notes"])
+    page.files.set_permission("web:set", "internet", "ask")  # its own word stays
+    page.files.set_tools_list("web:has", ["notes", "net"])
+    page.files.set_tools_list("+1555", ["notes"])
+    squads = {"crew": ["notes"], "site": ["notes", "net"], "shop": ["basic"]}
+    others = ["+1555"]
+
+    asked = page.groups.delete("notes", "net", others=others, agreed="", squads=squads)
+    assert asked is not None
+    first, *lines = asked.split("\n")
+    assert "internet" in first and "programs on this computer" in first
+    assert lines[:3] == [
+        "web:a",
+        "New members of squad crew",
+        "Other people in these chats could newly steer:",
+    ]
+    assert lines[3].startswith("+1555: ") and len(lines) == 4
+
+    # The squads move first; what is left to ask was agreed to with them.
+    with pytest.raises(SquadsFirstError):
+        page.groups.delete("notes", "net", others=others, agreed=asked, squads=squads)
+    moved = {**squads, "crew": ["net"], "site": ["net"]}
+    done = page.groups.delete("notes", "net", others=others, agreed=asked, squads=moved)
+    assert done is None and "notes" not in page.profiles()
+
+
+def test_an_agreement_to_less_does_not_cover_more(tmp_path: Path) -> None:
+    page = Page(tmp_path, ONLINE)
+    page.files.set_tools_list("web:a", ["notes"])
+    first = page.groups.delete("notes", "net", others=[], agreed="")
+    page.files.set_tools_list("web:b", ["notes"])
+    assert first is not None
+    second = page.groups.delete("notes", "net", others=[], agreed=first)
+    assert second is not None and "\nweb:b" in second
+
+
+def test_putting_back_a_shipped_group_that_gives_the_internet_asks(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, "tool_profiles: {memory: {allow: [reply]}}\n")
+    net = ToolProfile(("read_file",), permissions=Permissions(internet="yes"))
+    page.sets._shipped["memory"] = net
+    asked = page.groups.delete("memory", None, others=[], agreed="")
+    assert asked is not None and "Every chat with this group" in asked
+    assert page.groups.delete("memory", None, others=[], agreed=asked) is None
+
+
+@pytest.mark.parametrize("name", ["texting", "full"])
+def test_a_group_chats_start_on_needs_a_tool_beside_its_permissions(
+    page: Page, name: str
+) -> None:
+    given = {**NOTHING, "files": "any"}
+    with pytest.raises(GroupError, match=f"{name} needs at least one tool"):
+        page.save(name, was=name, allow=[], deny=[], permissions=given)

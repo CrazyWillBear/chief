@@ -302,8 +302,20 @@ def _next_key(node: CommentedMap | CommentedSeq, key: Any) -> Any:
 
 def _cut_below(node: CommentedMap | CommentedSeq, key: Any) -> str:
     """Take away and return the comment lines between an item and what follows it."""
-    # They ride on the last thing inside the item, after its own line's comment.
+    # They ride on the last thing inside the item, after its own line's comment. What
+    # rides on the line that opens a block is above the first thing in it instead.
     while True:
+        child = node[key]
+        if (
+            isinstance(child, CommentedMap | CommentedSeq)
+            and child
+            and not child.fa.flow_style()
+        ):
+            node, key = (
+                child,
+                len(child) - 1 if isinstance(child, list) else [*child][-1],
+            )
+            continue
         item = node.ca.items.get(key)
         token = item[0 if isinstance(node, CommentedSeq) else 2] if item else None
         if token is not None:
@@ -313,10 +325,7 @@ def _cut_below(node: CommentedMap | CommentedSeq, key: Any) -> str:
             else:
                 del node.ca.items[key]
             return str(below)
-        child = node[key]
-        if not isinstance(child, CommentedMap | CommentedSeq) or not child:
-            return ""
-        node, key = child, len(child) - 1 if isinstance(child, list) else [*child][-1]
+        return ""
 
 
 def _put_above(node: CommentedMap | CommentedSeq, key: Any, lines: str) -> None:
