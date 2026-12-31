@@ -11,7 +11,11 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from chief.home import chief_home
-from chief.persistence.session_files import INSTRUCTIONS_FILE, sweep_dirs
+from chief.persistence.session_files import (
+    INSTRUCTIONS_FILE,
+    read_instructions,
+    sweep_dirs,
+)
 from chief.private_file import write_private
 from chief.squads.shared import folder_name
 
@@ -25,6 +29,16 @@ def squad_instructions_file(squad_key: str) -> Path:
         squad_key: The squad's ``Squad.key``.
     """
     return chief_home() / SQUADS_DIR / folder_name(squad_key) / INSTRUCTIONS_FILE
+
+
+def has_instructions(squad_key: str) -> bool:
+    """Tell whether a squad's Instructions.md holds any text its sessions get.
+
+    Args:
+        squad_key: The squad's ``Squad.key``.
+    """
+    text, _ = read_instructions(squad_instructions_file(squad_key))
+    return bool(text)
 
 
 def save_instructions(squad_key: str, text: str) -> None:

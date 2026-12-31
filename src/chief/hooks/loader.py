@@ -63,7 +63,14 @@ def load_hooks(
         squads: Squad facts handed to each package's context.
         sessions: Per-chat setting facts handed to each package's context.
     """
-    for pkg in library.scan():
+    packages = library.scan()
+    for name in sorted(set(installed) - {pkg.name for pkg in packages}):
+        logger.error(
+            "installed package %s is missing or its manifest.yaml is not valid — "
+            "any hooks of it are NOT loaded",
+            name,
+        )
+    for pkg in packages:
         if pkg.name not in installed or pkg.name in disabled or pkg.hooks is None:
             if (
                 pkg.hooks is not None

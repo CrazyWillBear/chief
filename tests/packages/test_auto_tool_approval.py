@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -496,11 +497,13 @@ class Site:
     def __init__(self) -> None:
         self.seat = SquadSeat("1@then", "site", "web:lead")
         self.threads = {"web:lead", "web:a"}
+        self.outside: set[str] = set()
         self.told: list[dict[str, Any]] = []
         self.facts = SquadFacts(self._seat, self._instructions)
 
     async def _seat(self, thread: str) -> SquadSeat | None:
-        return self.seat if thread in self.threads else None
+        seat = replace(self.seat, outside=thread in self.outside)
+        return seat if thread in self.threads else None
 
     async def _instructions(self, thread: str, limit: int) -> list[dict[str, Any]]:
         return self.told[-limit:]
@@ -566,6 +569,32 @@ async def test_a_member_cannot_set_the_mode_and_gets_its_own_back_on_leaving(
     assert reply == "auto mode is auto for squad site (squad default)"
     site.threads.remove("web:a")
     assert not await covers(registry, "web:a")
+
+
+async def test_the_squads_setting_never_reaches_a_member_whose_chat_has_others_in_it(
+    tmp_path: Path,
+) -> None:
+    site = Site()
+    site.outside = {"web:a"}
+    registry, provider = wire(tmp_path, ["NONE"], squads=site.facts)
+    ((_, judge),) = registry.pre_tool()
+    # The squad is on by default and the owner has auto mode off everywhere else.
+    assert await covers(registry, "web:lead")
+    for subagent in (None, "sub:1"):
+        context = ToolContext("web:a", "imessage", subagent)
+        assert await judge(CALL, context, Turn([], 0)) is None
+    assert provider.calls == []
+    # Its own setting, else the global one, decides, as in no squad.
+    reply = await command(registry, "auto-mode-this-session", "", "web:a")
+    assert reply == "auto mode is manual here (following global)"
+    reply = await command(registry, "auto-mode-this-session", "on", "web:a")
+    assert reply == "auto mode is auto here (pinned for this session)"
+    await command(registry, "auto-mode-this-session", "off", "web:lead")
+    assert await decide(registry, "web:a", []) is Verdict.ALLOW
+    assert not await covers(registry, "web:lead")
+    # Leaving changes nothing for it.
+    site.threads.remove("web:a")
+    assert await covers(registry, "web:a")
 
 
 async def test_a_leader_already_pinned_off_starts_its_squad_off(

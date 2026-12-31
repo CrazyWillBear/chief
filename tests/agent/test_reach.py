@@ -51,6 +51,12 @@ def test_a_member_is_told_the_owner_may_write_to_it() -> None:
     assert TALKING not in text and PHONE not in text
 
 
+def test_a_member_in_a_chat_with_others_is_not_told_the_owner_may_write() -> None:
+    text = _reach("imessage", owner_only=False, member=True)
+    assert text.startswith("Someone other than the owner is in this 'imessage' thread")
+    assert "The owner may write to you" not in text
+
+
 @pytest.mark.parametrize("channel", ["imessage", "signal"])
 def test_a_thread_with_someone_else_is_never_told_it_talks_with_the_owner(
     channel: str,

@@ -25,6 +25,7 @@ from chief.persistence.store import MessageStore
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
+from chief.screen_outage import ScreenOutage
 from chief.session_command import SessionCommand
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
@@ -87,6 +88,7 @@ class App:
     statuses: SessionStatuses
     cards: CardSurface
     open_cards: OpenCardStore
+    outage: ScreenOutage
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
@@ -170,5 +172,8 @@ class App:
         await self.web_adapter.stop()
         await self.socket_adapter.stop()
         await self.shell_service.aclose()
-        await self.cards.approvals.aclose()  # its ledger closes write the database
+        # Last, once nothing can start more of them: they use the database.
+        await self.dispatcher.finish()
+        await self.cards.approvals.aclose()
+        await self.outage.drain()
         await self.engine.dispose()

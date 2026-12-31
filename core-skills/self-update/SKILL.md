@@ -1,6 +1,6 @@
 ---
 name: self-update
-description: Update yourself onto the newest core release.
+description: Update yourself onto the newest core release and packages.
 ---
 
 # Updating yourself
@@ -10,7 +10,8 @@ shaped about yourself lives in your instance, which an update never touches.
 
 The `update` tool switches the code checkout to the newest release tag of
 `update.source`, syncs its dependencies and restarts you into it. A release that
-fails to boot is reverted to the one you were on.
+fails to boot is reverted to the one you were on. It then fetches the newest packages
+into `data/packages/`; with `packages_only` it does just that and restarts nothing.
 
 ## Doing it
 
@@ -30,6 +31,10 @@ fails to boot is reverted to the one you were on.
      already told them about that release.
    - **`reverted`**, **`local commits`**, or any other error — stop and tell the
      owner what it said. Do not try to force the checkout; do not restart.
+   - **`packages: …`** — comes after core's result. If installed packages changed, load
+     the `package-manager` skill and do what the answer lists for each, after the
+     restart if there is one. **`left as it is`** means the old packages stay: tell the
+     owner the reason. That is no reason to repeat a core update that worked.
 
 3. After the reboot, the restart notice on the thread reads either success or
    `failed its health check (…); reverted to …`. Tell the owner when it reverted

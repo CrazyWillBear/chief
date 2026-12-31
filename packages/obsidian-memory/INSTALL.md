@@ -223,5 +223,5 @@ lands (run from the instance dir, `~/.chief`). The update re-syncs dependencies 
      -name '????????-????-????-????-????????????' -exec rm -r {} +
    ```
 
-5. `restart`, so the skill list carries the new description. (The gate prompt
-   is read on every call and needs nothing.)
+No restart: the skill list carries the new description within about five seconds,
+and the gate prompt is read on every call.

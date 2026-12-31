@@ -16,6 +16,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from chief.home import code_dir
+from chief.permissions import Permissions
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 # Load-time constraints; a ``Config(...)`` built in code is not checked.
@@ -59,6 +60,7 @@ class BackendSpec:
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
 #: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_PACKAGES_REPO = "https://github.com/CrazyWillBear/chief-packages"
 DEFAULT_UPDATE_SOURCE = "https://github.com/CrazyWillBear/chief.git"
 
 
@@ -100,11 +102,13 @@ FULL = "full"
 class ToolProfile:
     """A named subagent tool profile (``tool_profiles``): allow and deny globs.
 
-    An empty ``allow`` admits every tool; ``deny`` then subtracts.
+    An empty ``allow`` admits every tool; ``deny`` then subtracts. ``permissions``
+    counts only for a chat that names the profile as its tool list.
     """
 
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+    permissions: Permissions = Permissions()
 
 
 @dataclass(frozen=True)
@@ -164,7 +168,7 @@ class Config:
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     packages_dir: Path = code_dir() / "packages"
-    packages_repo: str = "https://github.com/CrazyWillBear/chief-packages"
+    packages_repo: str = DEFAULT_PACKAGES_REPO
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True

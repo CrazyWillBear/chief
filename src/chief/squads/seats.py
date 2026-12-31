@@ -259,6 +259,17 @@ class Seats:
             seat.channel, seat.thread_key
         )
 
+    async def outside(self, thread_key: str) -> bool:
+        """Tell whether someone other than the owner is in a session's chat.
+
+        Chief, the owner and a deleted session have no channel, so it is not so.
+
+        Args:
+            thread_key: The session.
+        """
+        channel = await self._manager.channel(thread_key)
+        return channel is not None and not self._audience(channel, thread_key)
+
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.
 
@@ -284,6 +295,7 @@ class Seats:
         model: str | None = None,
         effort: str | None = None,
         *,
+        talks: bool,
         leader: str | None = None,
     ) -> Seat:
         """Find a session that is to join a squad, or refuse it.
@@ -293,6 +305,7 @@ class Seats:
             who: The session's name or thread key.
             model: The model asked for, which only a new session may be given.
             effort: The effort asked for, likewise.
+            talks: Whether the squad's members may talk to each other.
             leader: The squad's leader, which may not also join it.
 
         Returns:
@@ -303,19 +316,25 @@ class Seats:
         """
         seat = await self.find(who, model, effort)
         check_free(squads, seat.thread_key)
-        problem = await self.member_problem(seat.thread_key, seat.channel)
+        problem = await self.member_problem(seat.thread_key, seat.channel, talks=talks)
         if problem is not None:
             raise SquadError(problem)
         if seat.thread_key == leader:
             raise SquadError(f"{short_name(leader)} can't join the squad it leads")
         return seat
 
-    async def member_problem(self, thread_key: str, channel: str) -> str | None:
+    async def member_problem(
+        self, thread_key: str, channel: str, *, talks: bool
+    ) -> str | None:
         """Say why a thread can't be a member; None when it can.
+
+        A web chat can always be one. An iMessage chat with someone else can be one
+        only while the squad's members can't talk to each other.
 
         Args:
             thread_key: The thread.
             channel: Its channel.
+            talks: Whether the squad's members may talk to each other.
         """
         if problem := reserved_problem(thread_key):
             return problem
@@ -325,7 +344,20 @@ class Seats:
                 "but can't be a member"
             )
         if channel != WEB_CHANNEL:
-            return f"{thread_key} can't be a member: only web chats can"
+            if channel != IMESSAGE_CHANNEL:
+                return (
+                    f"{thread_key} can't be a member: only web and iMessage chats can"
+                )
+            if self._audience(channel, thread_key):
+                return (
+                    f"{thread_key} can't be a member: your own iMessage thread can "
+                    "lead a squad or be a proxy, but not join one"
+                )
+            if talks:
+                return (
+                    f"{thread_key} can't be a member while \"Members can talk to each "
+                    'other" is on: turn it off on the squad page first'
+                )
         proxies = await self._proxies()
         if served := [key for key, proxy in proxies.items() if proxy == thread_key]:
             return (

@@ -31,6 +31,7 @@ from chief.approval_answers import (
     parse_answer,
     parse_numbered,
 )
+from chief.persistence.stopping import end_tasks
 
 __all__ = [
     "Answer",
@@ -172,6 +173,7 @@ class ApprovalBroker:
         self._expiry = expiry
         self._ledger: CardLedger = ledger if ledger is not None else MemoryLedger()
         self._closing: set[asyncio.Task[None]] = set()
+        self._following: set[asyncio.Task[None]] = set()
         self._cards: dict[int, Card] = {}
         self._stopping = False
         self._refused: list[int] = []
@@ -193,8 +195,18 @@ class ApprovalBroker:
         """
         self._stopping = True
 
+    def follow(self, task: asyncio.Task[None]) -> None:
+        """Keep a task that waits on a card, until it ends or the daemon stops.
+
+        Args:
+            task: The task.
+        """
+        self._following.add(task)
+        task.add_done_callback(self._following.discard)
+
     async def aclose(self) -> None:
-        """Wait for the ledger closes still running, before the database goes."""
+        """End what follows a card and finish the ledger closes, before the database."""
+        await end_tasks(self._following)
         while self._closing:
             outcomes = await asyncio.gather(*self._closing, return_exceptions=True)
             for outcome in outcomes:

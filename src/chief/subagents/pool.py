@@ -17,6 +17,7 @@ from chief.agent.prompt import INSTRUCTIONS_INTRO, render_section
 from chief.agent.timestamps import user_message
 from chief.audit import AuditLog
 from chief.peers.envelope import PeerMessage, new_id, render, subagent_label
+from chief.persistence.stopping import end_tasks
 from chief.subagents import PREAMBLE, AgentDef
 from chief.subagents.drive import RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun, describe_all
@@ -292,10 +293,7 @@ class SubagentPool:
 
     async def aclose(self) -> None:
         """Silently cancel every run (daemon shutdown)."""
-        jobs = list(self._tasks.values())
-        for job in jobs:
-            job.cancel()
-        await asyncio.gather(*jobs, return_exceptions=True)
+        await end_tasks(list(self._tasks.values()))
 
     async def _result(self, run: SubagentRun, text: str) -> None:
         """A run's ending (result, kill, timeout, failure) to its parent."""

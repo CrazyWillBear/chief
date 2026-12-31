@@ -35,12 +35,14 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   to the instance (you *can* `write_file` into `secrets/`, `data/`, the code
   checkout, and elsewhere), so the approval gate is the only guard; be
   deliberate.
-- `restart`: reboots the daemon so config, MCP, package and prompt changes
-  load. It commits nothing and runs no checks. It is refused when chief could
-  not start from `config.yaml` (it will not load, an alias names an unknown
-  backend, or quiet hours or shell folders do not parse) — fix the file and call
-  it again. It fires after your turn ends; pass a `reason`, which is posted when
-  you're back. While subagents run it waits for them, up to
+- `restart`: reboots the daemon so changes to config, MCP servers and package
+  hooks load. Skills, agents, classifiers and your prompts need none, nor does a
+  package that brings only skills (the `package-manager` skill says which do). It
+  cuts off open approval cards. It commits nothing and runs no checks. It is
+  refused when chief could not start from `config.yaml` (it will not load, an
+  alias names an unknown backend, or quiet hours or shell folders do not parse) —
+  fix the file and call it again. It fires after your turn ends; pass a `reason`,
+  which is posted when you're back. While subagents run it waits for them, up to
   `subagents.restart_wait_s` (600 seconds by default), and starts no new subagent
   meanwhile; its reply says what it waits for, so tell the owner. Pass `now=true`
   only when the owner asks for an immediate restart: it ends the wait.

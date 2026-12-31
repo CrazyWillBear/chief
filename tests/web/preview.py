@@ -19,10 +19,13 @@ import uvicorn
 from chief.adapters.base import Message, Requeue
 from chief.approvals import Card
 from chief.card_frame import card_frame
+from chief.contacts import Roster
 from chief.gate_text import card_question
 from chief.persistence.db import init_schema, make_engine
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
+from chief.web.chat_names import ChatNames
+from tests.adapters.test_imessage import FakeStore
 from tests.web.test_web import build_app
 
 PORT = 8131
@@ -90,6 +93,10 @@ async def seed(store: MessageStore) -> None:
         ("0123456789abcdef0123456789abcdef", "imessage"): [
             {"role": "user", "content": "who is bringing the projector"}
         ],
+        ("fedcba9876543210fedcba9876543210", "imessage"): [
+            {"role": "user", "content": "I booked the cabin for the 14th"}
+        ],
+        ("+15555550199", "imessage"): [{"role": "user", "content": "running late"}],
         ("web:Lisbon trip", "web"): [
             {"role": "user", "content": "find me flights under $700"},
             *step("mcp_travel_search_flights", {"to": "LIS"}, "3 flights"),
@@ -111,6 +118,22 @@ async def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
         engine = make_engine(Path(folder) / "preview.db")
         await init_schema(engine)
+        imessage = FakeStore(Path(folder) / "chat.db")
+        imessage.add_group(
+            "fedcba9876543210fedcba9876543210",
+            "Ski weekend",
+            ["+15555550123", "+15555550124"],
+        )
+        imessage.add_group(
+            "0123456789abcdef0123456789abcdef",
+            None,
+            ["+15555550124", "+15555550125", "+15555550126", "+15555550127"],
+        )
+        contacts = Path(folder) / "contacts.yaml"
+        contacts.write_text(
+            '"+15555550123": Dana\n"+15555550124": Ben\n"+15555550125": Ana\n',
+            encoding="utf-8",
+        )
 
         queued: list[Message] = []
         moved: list[Message] = []  # sent now, not yet taken by the reply
@@ -187,7 +210,10 @@ async def main() -> None:
         async def inject(message: Message, requeue: Requeue) -> bool:
             return False
 
-        app, parts = build_app(engine, handle=handle, inject=inject, send_now=send_now)
+        names = ChatNames([imessage.path], Roster(contacts))
+        app, parts = build_app(
+            engine, handle=handle, inject=inject, send_now=send_now, chat_names=names
+        )
         _, _, _, store, manager, hub, approvals = parts
         await seed(store)
         print(f"web UI preview: http://127.0.0.1:{PORT}")

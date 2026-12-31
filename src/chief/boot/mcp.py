@@ -1,14 +1,22 @@
 """Boot phase for MCP: the server configs, the OAuth broker, and the manager."""
 
+from pathlib import Path
+
 from chief.audit import AuditLog
 from chief.boot.wiring import Core
 from chief.commands import CommandSet
 from chief.config import Config
+from chief.dispatch import Dispatcher
 from chief.handover import DESKTOP_CLOSED, desktop_closed
-from chief.mcpclient.auth_tools import build_broker, register_auth_surface
+from chief.mcpclient.auth_tools import register_auth_surface
 from chief.mcpclient.config import ServerConfig, server_config_from_entry
 from chief.mcpclient.manager import McpManager
 from chief.mcpclient.oauth import OAuthBroker
+from chief.mcpclient.oauth_types import CALLBACK_PATH, REDIRECT_HOST, Surface
+from chief.owner import primary_target
+from chief.policy import owner_audience
+
+TOKEN_DIR = Path("secrets/mcp-oauth")
 
 
 def build_mcp_configs(config: Config) -> tuple[ServerConfig, ...]:
@@ -27,6 +35,45 @@ def build_mcp_configs(config: Config) -> tuple[ServerConfig, ...]:
         sc
         for name, entry in config.mcp_servers.items()
         if (sc := server_config_from_entry(name, entry)) is not None
+    )
+
+
+def build_broker(
+    config: Config, dispatcher: Dispatcher, audit: AuditLog
+) -> OAuthBroker:
+    """Build the OAuth broker for ``config``.
+
+    Links and notices go out through the dispatcher's adapters; the redirect
+    points back at the web UI's callback.
+
+    Args:
+        config: Daemon config (owner handles, web port, database path).
+        dispatcher: Source of the adapter for each channel.
+        audit: Log that records each login step.
+
+    Returns:
+        A broker wired to send through ``dispatcher``.
+    """
+    primary = primary_target(config)
+
+    async def send(surface: Surface, text: str) -> None:
+        # Nothing is auto-sent to a non-owner audience, whoever triggered the
+        # turn (PRD #308), and a login link is no exception: asked for where the
+        # surface reaches a non-owner, it goes to the owner's primary surface,
+        # naming the thread.
+        channel, thread = surface
+        if not owner_audience(channel, thread, config.imessage_owner_handles):
+            text = f"{text}\n\n[asked in thread {thread}]"
+            channel, thread = primary
+        await dispatcher.adapter(channel).send(thread, text)
+
+    return OAuthBroker(
+        send=send,
+        audit=audit,
+        notice_to=primary,
+        redirect_uri=f"http://{REDIRECT_HOST}:{config.web_port}{CALLBACK_PATH}",
+        token_dir=TOKEN_DIR,
+        notified_path=config.db_path.parent / "mcp-oauth-notified.json",
     )
 
 

@@ -1,10 +1,11 @@
 """The tool gate: thin, code-enforced safety.
 
-``gate.never`` denies, ahead of everything. An owner-only call (``gate_rules``)
-raises a card no hook can skip, where "always" counts as once. What core allows
-outright, approved tools, read-only tools and calls a saved scoped rule matches
-run with no hook. Only the rest reaches the packages' ``pre_tool`` hooks, and
-raises a card (``gate_surface``) if none decides it. A parked card (web and
+``gate.never`` denies, ahead of everything, and a call that could never succeed
+(a ``send_msg`` the router would refuse) is refused with no card. An owner-only
+call (``gate_rules``) raises a card no hook can skip, where "always" counts as once.
+What core allows outright, approved tools, read-only tools and calls a saved scoped
+rule matches run with no hook. Only the rest reaches the packages' ``pre_tool``
+hooks, and raises a card (``gate_surface``) if none decides it. A parked card (web and
 iMessage threads) returns at once and its outcome arrives later; without a parker
 the call blocks for the answer.
 
@@ -53,7 +54,8 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
-from chief.persistence.session_files import RuleList, SessionFiles
+from chief.persistence.session_files import SessionFiles
+from chief.persistence.session_settings import RuleList
 from chief.provider.base import ToolCall, ToolSpec
 from chief.recipients import REPLY
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
@@ -66,6 +68,8 @@ _SENDS = ("send_msg", REPLY)
 Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
 Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
+# Says why a call can't succeed, whoever approves it; None when it may.
+Refusal = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,7 @@ class GatedTools:
         post_tool: PostTool | None = None,
         scope: ScopeReader | None = None,
         outright: Outright | None = None,
+        refusal: Refusal | None = None,
         wipe_rule: WipeRule | None = None,
         lead_rule: LeadRule | None = None,
         here: SessionFiles | None = None,
@@ -138,6 +143,8 @@ class GatedTools:
             scope: Reads a package's scope hook; None reads no value.
             outright: Allows more calls outright than the core rules, which see
                 only the call; None allows no more.
+            refusal: Says why a call is refused before any card or hook; None
+                refuses none.
             wipe_rule: Names a call that always needs the owner's card, as an
                 owner-only call does; None names none.
             lead_rule: Names a call whose hook-asked card counts "always" as
@@ -155,6 +162,7 @@ class GatedTools:
         self._pre_tool = pre_tool
         self._scope = scope
         self._outright = outright
+        self._refusal = refusal
         self._wipe_rule = wipe_rule
         self._lead_rule = lead_rule
         self._here = here
@@ -204,6 +212,11 @@ class GatedTools:
             self._record(call, "list:never")
             await self._announce_call(call, denied=True)
             return never_denied(call.name)
+        if self._refusal is not None and (
+            problem := await self._refusal(call, self._context)
+        ):
+            self._record(call, "core:refused")
+            return f"error: {problem}"
         rules = self._policy.rules
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if rule := rules.owner_only(call):
@@ -252,8 +265,12 @@ class GatedTools:
                 return await self._clear(call, "core:allow")
             if self._here_allows(rule):
                 return await self._clear(call, f"here:{rule}")
+            # "Always" for a lead's call with no scope would cover every later one,
+            # whoever it reaches, so it counts as once.
+            unscoped = self._policy.scope_for(call.name) is None
+            carded = Carded(call, scope=scope, rule=lead if unscoped else None)
             # The card already shows the call; a second line would double it.
-            return await self._cards.raise_card(Carded(call, scope=scope))
+            return await self._cards.raise_card(carded)
         package, ruling = hooked
         verdict = ruling.verdict
         if verdict is Verdict.ASK:

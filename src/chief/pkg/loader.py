@@ -205,25 +205,55 @@ def _validate_hooks(manifest: Path, hooks: object) -> list[str]:
     return []
 
 
+def parse_manifest(text: str, manifest: Path) -> Package | None:
+    """Parse a manifest that may come from anywhere; never raises.
+
+    Args:
+        text: The manifest's contents.
+        manifest: The file it is, or will be.
+
+    Returns:
+        The package, or ``None``, logged, when it is not a valid manifest.
+    """
+    try:
+        return _build(yaml.safe_load(text) or {}, manifest)
+    except Exception as exc:
+        # PyYAML raises nearly anything on a bad value (a date like 2026-13-45), and
+        # the clone updates unattended: one manifest must never stop a boot.
+        logger.warning("package manifest %s is not valid; skipping: %s", manifest, exc)
+        return None
+
+
 def _parse(manifest: Path) -> Package | None:
     try:
-        meta = yaml.safe_load(manifest.read_text()) or {}
-    except yaml.YAMLError:
-        meta = None
-    if not isinstance(meta, dict):
-        logger.warning("package manifest %s is not a yaml mapping; skipping", manifest)
+        text = manifest.read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("package manifest %s can't be read; skipping: %s", manifest, exc)
         return None
+    return parse_manifest(text, manifest)
+
+
+def _build(meta: object, manifest: Path) -> Package:
+    if not isinstance(meta, dict):
+        raise TypeError("it is not a yaml mapping")
     return Package(
         name=str(meta.get("name") or manifest.parent.name),
         description=str(meta.get("description") or "").strip(),
         path=manifest.parent,
-        skills=tuple(meta.get("skills") or ()),
-        config_keys=tuple(meta.get("config_keys") or ()),
-        secrets=tuple(meta.get("secrets") or ()),
-        python_deps=tuple(meta.get("python_deps") or ()),
+        skills=_names(meta, "skills"),
+        config_keys=_names(meta, "config_keys"),
+        secrets=_names(meta, "secrets"),
+        python_deps=_names(meta, "python_deps"),
         hooks=_parse_hooks(meta.get("hooks")),
         mcp_servers=parse_mcp_servers(meta.get("mcp_servers")),
     )
+
+
+def _names(meta: dict[object, object], key: str) -> tuple[str, ...]:
+    listed = meta.get(key) or []
+    if not isinstance(listed, list) or not all(isinstance(n, str) for n in listed):
+        raise TypeError(f"{key} is not a list of names")
+    return tuple(listed)
 
 
 def _parse_hooks(hooks: object) -> HookSpec | None:

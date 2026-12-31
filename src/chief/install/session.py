@@ -352,7 +352,7 @@ def _auto_login_steps(
         Step(
             # Not `sysadminctl -autologin set`: on macOS 26 it names the account,
             # fails to store the password (error 22), and exits 0.
-            "store it where macOS looks at boot, for root's eyes only",
+            f"store {user}'s password where macOS looks at boot, for root's eyes only",
             ("sh", "-c", f"umask 077; rm -f {_KCPASSWORD}; base64 -d > {_KCPASSWORD}"),
             run_as="root",
             stdin=_kcpassword(password),

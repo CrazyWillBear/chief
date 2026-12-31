@@ -4,6 +4,7 @@ Only the instance, never the code checkout — see :class:`InstanceHistory`.
 """
 
 import asyncio
+import json
 import logging
 import subprocess
 from collections.abc import Awaitable, Callable, Sequence
@@ -32,16 +33,26 @@ logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT = 30.0
 _SUMMARY_CHARS = 72
+#: How many commits are searched for one thread's.
+_LOOK_BACK = 500
 #: The daemon's own index under .git: never one the shell could have written.
 _INDEX = "chief-index"
 _NOTICE_TIMEOUT_SECONDS = 10.0
+
+
+def _thread_line(thread: str) -> str:
+    return f"Thread: {json.dumps(thread)}"
 
 
 class InstanceHistory:
     """The git history of the instance directory. No method ever raises."""
 
     def __init__(
-        self, root: Path, walls: Sequence[Path] = (), box: GitBox | None = None
+        self,
+        root: Path,
+        walls: Sequence[Path] = (),
+        box: GitBox | None = None,
+        hidden: Sequence[Path] = (),
     ) -> None:
         """Bind to an instance directory.
 
@@ -50,6 +61,8 @@ class InstanceHistory:
                 method does nothing: the daemon must never commit into code.
             walls: What the shell may not change; rollback never restores it.
             box: The sandbox git runs in; the default runs it bare.
+            hidden: What that sandbox hides. Git can't save it, so it is never
+                tracked: one tracked file it can't read would stop every rollback.
         """
         self._root = root
         self._lock = asyncio.Lock()
@@ -58,6 +71,9 @@ class InstanceHistory:
         self.problem: str | None = None
         self._walls = wall_paths(root, walls)
         self._box = box or GitBox()
+        top = root.absolute()
+        inside = [p for p in map(Path.absolute, hidden) if p.is_relative_to(top)]
+        self._never = tuple(f"/{path.relative_to(top)}" for path in inside)
 
     async def ensure(self) -> None:
         """Create the repo and exclude list, and commit anything outstanding."""
@@ -94,28 +110,30 @@ class InstanceHistory:
         except Exception:
             logger.exception("could not tell the owner instance history is off")
 
-    async def commit_turn(self, thread_key: str, text: str) -> str | None:
-        """Commit every instance change under the turn that made it.
+    async def commit_turn(self, thread_key: str) -> str | None:
+        """Commit every instance change under the thread and files it is about.
+
+        Nothing the turn said goes in: a chat that may not read others can still be
+        shown this list.
 
         Args:
             thread_key: The turn's thread.
-            text: The turn's user text; its first line names the commit.
 
         Returns:
             The short sha, or None when nothing changed (or git failed).
         """
         if not self._enabled:
             return None
-        first = next((line for line in text.splitlines() if line.strip()), "")
-        summary = " ".join(first.split())[:_SUMMARY_CHARS]
         async with self._lock:
-            return await asyncio.to_thread(self._commit_all, f"{thread_key}: {summary}")
+            return await asyncio.to_thread(self._commit_turn, thread_key)
 
-    async def recent(self, limit: int = 10) -> list[str]:
+    async def recent(self, limit: int = 10, thread: str | None = None) -> list[str]:
         """List the latest commits, newest first.
 
         Args:
             limit: How many to list.
+            thread: List only this thread's turns, among the latest ones: commits an
+                older release made carry a line of what was said.
 
         Returns:
             ``"<sha> <subject>"`` lines.
@@ -123,7 +141,18 @@ class InstanceHistory:
         if not self._enabled:
             return []
         async with self._lock:
-            return await asyncio.to_thread(self._log, limit)
+            if thread is None:
+                return await asyncio.to_thread(self._log, limit)
+            return await asyncio.to_thread(self._own_log, limit, thread)
+
+    def _own_log(self, limit: int, thread: str) -> list[str]:
+        # By the commit's own line, not its subject: a thread can be named like the
+        # start of another's.
+        log = self._git("log", f"-{_LOOK_BACK}", "--format=%h %s%n%b%x00", quiet=(128,))
+        if log is None or log.returncode != 0:
+            return []
+        entries = (entry.strip().splitlines() for entry in log.stdout.split("\0"))
+        return [e[0] for e in entries if e[1:] == [_thread_line(thread)]][:limit]
 
     def _log(self, limit: int) -> list[str]:
         log = self._git("log", f"-{limit}", "--format=%h %s", quiet=(128,))
@@ -171,7 +200,7 @@ class InstanceHistory:
         staged = self._git("reset", "--quiet", source, "--", *paths)
         if staged is None or staged.returncode != 0:
             return "error: restored the files but could not commit them"
-        unstage_unsafe(self._git)
+        unstage_unsafe(self._git, self._never)
         if not self._staged():
             return "nothing to restore"
         if self._commit(f"rollback: {path or 'instance'} to before {commit}") is None:
@@ -211,7 +240,7 @@ class InstanceHistory:
             # The walls pre-create an empty .git, so check HEAD.
             if not (self._root / ".git" / "HEAD").exists():
                 self._git("init", "--quiet")
-            write_excludes(self._root / ".git")
+            write_excludes(self._root / ".git", self._never)
         except OSError:
             # Without the ignore list a commit could take secrets.
             logger.exception("could not set up instance history in %s", self._root)
@@ -233,10 +262,24 @@ class InstanceHistory:
             self._commit("boot: instance baseline", "--allow-empty")
 
     def _commit_all(self, message: str) -> str | None:
+        self._stage()
+        return self._commit(message) if self._staged() else None
+
+    def _commit_turn(self, thread_key: str) -> str | None:
+        self._stage()
+        found = self._git("diff", "--cached", "--name-only", "-z")
+        names = [n for n in found.stdout.split("\0") if n] if found else []
+        if not names:
+            return None
+        more = f" and {len(names) - 1} more" if len(names) > 1 else ""
+        name = " ".join(names[0].split())[:_SUMMARY_CHARS]
+        about = f"{thread_key}: {name}{more}"
+        return self._commit(f"{about}\n\n{_thread_line(thread_key)}")
+
+    def _stage(self) -> None:
         # One unaddable entry (a nested repo with no commit) must not stop the rest.
         self._git("add", "-A", "--ignore-errors")
-        unstage_unsafe(self._git)
-        return self._commit(message) if self._staged() else None
+        unstage_unsafe(self._git, self._never)
 
     def _off(self, problem: str) -> None:
         logger.error("instance history is off in %s: %s", self._root, problem)

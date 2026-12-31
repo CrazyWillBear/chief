@@ -9,7 +9,7 @@ import platform as machine
 import shutil
 from pathlib import Path
 
-from chief.install.account_steps import Step
+from chief.install.account import Step
 
 _MAC_APP = Path("/Applications/Google Chrome.app")
 _DEB_URL = "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"

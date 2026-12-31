@@ -714,4 +714,4 @@ async def test_a_note_read_in_a_turn_is_not_among_who_woke_it() -> None:
     inbox = Inbox(box.load)
     inbox.open()
     await inbox.take_mail()
-    assert inbox.mail_from() == frozenset({"web:b"})
+    assert inbox.mail_from() == frozenset({("web:b", None)})

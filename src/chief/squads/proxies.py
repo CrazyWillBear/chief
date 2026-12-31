@@ -48,9 +48,8 @@ class SquadProxies(SquadView):
             primary: The owner's primary thread, the default proxy.
             tell_owner: Tells the owner that sessions lost their proxy.
         """
-        super().__init__(store, lock)
+        super().__init__(store, lock, seats)
         self._manager = manager
-        self._seats = seats
         self._primary = primary
         self._tell_owner = tell_owner
 

@@ -185,6 +185,14 @@ def test_the_box_says_who_a_message_will_wake() -> None:
     )
 
 
+def test_the_box_names_a_member_by_the_label_it_is_given() -> None:
+    shown = '(m) => (m.thread === "web:alpha" ? "Ana" : m.name)'
+    assert (
+        call(f'wakeHint("@alpha @beta", {SQUAD}, {shown})')
+        == "This will wake beta (the leader) and Ana."
+    )
+
+
 def test_the_names_in_a_post_are_told_apart_from_its_text() -> None:
     pieces = call(f'mentionRefs("hi @alpha, not me@beta or @bob", {SQUAD})')
     marked = [p["text"] for p in pieces if isinstance(p, dict) and "threads" in p]
@@ -192,3 +200,12 @@ def test_the_names_in_a_post_are_told_apart_from_its_text() -> None:
     assert "".join(p if isinstance(p, str) else p["text"] for p in pieces) == (
         "hi @alpha, not me@beta or @bob"
     )
+
+
+def test_the_page_shows_members_posts_and_answers_by_their_labels() -> None:
+    # The page's wiring runs in a browser, so these are pinned as text.
+    assert "chatNames.get(thread) ?? name" in read("squad_page.js")
+    assert "chatNames.has(m.thread)" in read("squad_page.js")
+    assert "shownAs(p.author)" in read("squad_page_board.js")
+    assert "names.map(shownAs)" in read("squad_page_board.js")
+    assert "chatNames.get(m.thread) ?? m.name" in read("squad_mentions.js")

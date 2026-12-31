@@ -17,6 +17,7 @@ from chief.session_status import (
     WORKING,
     Board,
     SessionStatuses,
+    cut_line,
     status_of,
 )
 
@@ -102,6 +103,12 @@ async def test_a_held_card_waits_for_the_leader_to_decide() -> None:
 async def test_a_chat_with_subagents_running_waits_for_them() -> None:
     board = _board(subagents=frozenset({LEAD}))
     assert status_of(LEAD, board, None) == (WAITING, "its subagents are running")
+
+
+def test_cut_line_makes_one_line_and_cuts_to_the_given_limit() -> None:
+    assert cut_line("a\n  b") == "a b"
+    assert cut_line("x" * (REASON_MAX + 1)) == "x" * (REASON_MAX - 1) + "…"
+    assert cut_line("x" * 10, 5) == "xxxx…"
 
 
 async def test_a_reason_is_one_line_and_cut_to_the_cap() -> None:

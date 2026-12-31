@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from chief.audit import AuditLog
+from chief.persistence.stopping import finish_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +66,8 @@ class ScreenOutage:
             self._notify("injection screen is back; tool results are screened again.")
 
     async def drain(self) -> None:
-        """Wait for the notices still being sent."""
-        await asyncio.gather(*self._sends)
+        """Wait for the notices still being sent (see ``finish_tasks``)."""
+        await finish_tasks(self._sends)
 
     def _notify(self, text: str) -> None:
         send = self._send
