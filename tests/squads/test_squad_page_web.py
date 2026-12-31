@@ -20,7 +20,7 @@ from chief.persistence.tasks import TaskNote
 from chief.recipients import Recipients
 from chief.squads.text import SHARES_INSTRUCTIONS
 from tests.boot.test_app import web_cockpit
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER
 from tests.squads.test_board_daemon import at_call, let_through
 from tests.squads.test_repo_git import make_repo
@@ -503,6 +503,106 @@ async def test_a_chat_with_others_joins_from_the_page_only_with_members_talk_off
         assert blocked.status_code == 409
         assert f"take {STRANGER} out of squad squad-1 first" in blocked.text
         assert (await page_of(client))["members_talk"] is False
+
+
+def chosen_groups(page: dict[str, Any]) -> list[str]:
+    """The permission groups the page shows as ticked, in its order."""
+    return [group["name"] for group in page["permission_groups"] if group["chosen"]]
+
+
+async def test_the_page_lists_the_permission_groups_and_ticks_the_squads(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        page = await page_of(client)
+        names = [group["name"] for group in page["permission_groups"]]
+        assert {"basic", "file-ops", "developer", "texting", "full"} <= set(names)
+        assert chosen_groups(page) == []
+
+        saved = {"squad": "squad-1", "groups": ["file-ops", "basic"]}
+        resp = await client.post("/squads/permission-groups", json=saved)
+        assert resp.status_code == 200
+        assert chosen_groups(await page_of(client)) == ["basic", "file-ops"]
+
+
+async def test_the_owner_saves_permission_groups_and_clears_them(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        basic = {"squad": "squad-1", "groups": ["basic"]}
+        assert (
+            await client.post("/squads/permission-groups", json=basic)
+        ).status_code == 200
+        assert chosen_groups(await page_of(client)) == ["basic"]
+
+        cleared = {"squad": "squad-1", "groups": []}
+        assert (
+            await client.post("/squads/permission-groups", json=cleared)
+        ).status_code == 200
+        assert chosen_groups(await page_of(client)) == []
+
+
+async def test_permission_groups_must_be_a_list_of_usable_names_and_change_nothing(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        basic = {"squad": "squad-1", "groups": ["basic"]}
+        await client.post("/squads/permission-groups", json=basic)
+        bad_bodies = [
+            {"squad": "squad-1"},
+            {"squad": "squad-1", "groups": "basic"},
+            {"squad": "squad-1", "groups": [5]},
+            {"squad": "squad-1", "groups": [""]},
+            {"squad": "squad-1", "groups": ["nosuch"]},
+        ]
+        for body in bad_bodies:
+            resp = await client.post("/squads/permission-groups", json=body)
+            assert resp.status_code == 409, body
+        assert chosen_groups(await page_of(client)) == ["basic"]
+
+
+async def test_after_a_save_a_new_member_gets_the_groups_and_the_old_ones_keep_theirs(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        basic = {"squad": "squad-1", "groups": ["basic"]}
+        await client.post("/squads/permission-groups", json=basic)
+        added = await client.post(
+            "/squads/add", json={"squad": "squad-1", "session": "b"}
+        )
+        assert added.status_code == 200
+        assert disk_settings("web:b") == {"tools": {"set": ["basic"]}}
+        assert disk_settings("web:a") == {}
+
+
+async def test_a_stored_group_that_is_gone_is_marked_missing_and_refuses_a_new_member(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        store = SquadStore(make_session_factory(app.engine))
+        [squad] = await store.all()
+        await store.set_permission_groups(squad.id, ["basic", "gone"])
+
+        page = await page_of(client)
+        assert {"name": "gone", "chosen": True, "missing": True} in page[
+            "permission_groups"
+        ]
+        added = {"squad": "squad-1", "session": "b"}
+        refused = await client.post("/squads/add", json=added)
+        assert refused.status_code == 409 and "gone" in refused.text
+
+        fixed = {"squad": "squad-1", "groups": ["basic"]}
+        await client.post("/squads/permission-groups", json=fixed)
+        names = [
+            group["name"] for group in (await page_of(client))["permission_groups"]
+        ]
+        assert "gone" not in names
+        assert (await client.post("/squads/add", json=added)).status_code == 200
 
 
 async def test_the_owner_stops_and_resumes_a_squad_from_the_page(
