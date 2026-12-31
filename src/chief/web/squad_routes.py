@@ -59,7 +59,12 @@ def build_squad_routes(
             for done in await squads.finished_sessions()
         ]
         return JSONResponse(
-            {"models": sorted(models), "squads": views, "finished": finished}
+            {
+                "models": sorted(models),
+                "squads": views,
+                "finished": finished,
+                "problems": await squads.drop_problems(),
+            }
         )
 
     async def shown_proxy(request: Request) -> Response:
@@ -97,7 +102,7 @@ def build_squad_routes(
 
     async def add(body: Body) -> str:
         model, effort = _seat(body)
-        _, note = await add_for_owner(
+        seat, note = await add_for_owner(
             squads,
             text_of(body, "squad"),
             text_of(body, "session"),
@@ -106,7 +111,16 @@ def build_squad_routes(
             temporary=body.get("temporary") is True,
             message=text_of(body, "message"),
         )
+        if before := text_of(body, "before"):
+            await squads.place(text_of(body, "squad"), seat.thread_key, before)
         return _sentence(note)
+
+    async def place(body: Body) -> None:
+        await squads.place(
+            text_of(body, "squad"),
+            text_of(body, "session"),
+            text_of(body, "before") or None,
+        )
 
     async def remove(body: Body) -> None:
         await squads.remove(text_of(body, "squad"), text_of(body, "session"))
@@ -138,6 +152,7 @@ def build_squad_routes(
         Route("/proxy", answering(proxy), methods=["POST"]),
         Route("/squads/create", answering(create), methods=["POST"]),
         Route("/squads/add", answering(add), methods=["POST"]),
+        Route("/squads/place", answering(place), methods=["POST"]),
         Route("/squads/remove", answering(remove), methods=["POST"]),
         Route("/squads/leader", answering(leader), methods=["POST"]),
         Route("/squads/delete", answering(delete), methods=["POST"]),
@@ -201,5 +216,6 @@ def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
         "members": list(squad.members),
         "made": made,
         "stopped": squad.stopped,
+        "members_talk": squad.members_talk,
         "waiting": waiting,
     }

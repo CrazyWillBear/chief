@@ -65,6 +65,15 @@ def new_key_problem(thread_key: str, channel: str) -> str | None:
     return None
 
 
+def _refusal[**P](check: Callable[P, None], *args: P.args, **kw: P.kwargs) -> str:
+    """The words a check refuses with; empty when it passes."""
+    try:
+        check(*args, **kw)
+    except SquadError as problem:
+        return str(problem)
+    return ""
+
+
 class Seats:
     """Resolves and deletes the sessions squad changes name; holds no state."""
 
@@ -369,6 +378,44 @@ class Seats:
             channel: Its channel.
             talks: Whether the squad's members may talk to each other.
         """
+        proxies = await self._proxies()
+        return self._member_problem(thread_key, channel, proxies, talks=talks)
+
+    async def problems(self, squads: Sequence[Squad]) -> dict[str, dict[str, str]]:
+        """Say why sessions can't lead a new squad or join one, before anyone asks.
+
+        Args:
+            squads: Every squad.
+
+        Returns:
+            For each session refused something, the refusal of each: ``lead`` a new
+            squad, ``join`` one, and ``join_closed`` one whose members can't talk to
+            each other. They are the words :meth:`joining` and :meth:`check_leader`
+            refuse with.
+        """
+        proxies = await self._proxies()
+        web = self._primary.startswith(WEB_PREFIX)
+        # The primary thread shows in the sidebar before it has a row.
+        primary = {self._primary: WEB_CHANNEL if web else IMESSAGE_CHANNEL}
+        found = {}
+        for key, channel in (primary | await self._manager.channels()).items():
+            taken = _refusal(check_free, squads, key)
+            problems = {
+                "lead": taken
+                or _refusal(self.check_leader, Seat(key, channel, created=False)),
+                "join": taken
+                or self._member_problem(key, channel, proxies, talks=True),
+                "join_closed": taken
+                or self._member_problem(key, channel, proxies, talks=False),
+            }
+            if told := {role: text for role, text in problems.items() if text}:
+                found[key] = told
+        return found
+
+    def _member_problem(
+        self, thread_key: str, channel: str, proxies: Mapping[str, str], *, talks: bool
+    ) -> str | None:
+        """As :meth:`member_problem`, with the proxies already read."""
         if problem := reserved_problem(thread_key):
             return problem
         if thread_key == self._primary:
@@ -391,7 +438,6 @@ class Seats:
                     f"{thread_key} can't be a member while \"Members can talk to each "
                     'other" is on: turn it off on the squad page first'
                 )
-        proxies = await self._proxies()
         if served := [key for key, proxy in proxies.items() if proxy == thread_key]:
             return (
                 f"{short_name(thread_key)} can't be a member: it is the proxy for "
