@@ -126,7 +126,7 @@ in that thread's `Settings.yaml` under `mcp: {hidden: [...]}` (same
 full-name globs, same `thread_key` default, `[]` clears, leaving `mcp` out
 reports). Hide wins over opt-in: a tool a thread both
 opted into and hides stays hidden. A hidden tool is invisible: it is missing
-from the thread's permission group and a call by name is refused as unavailable,
+from the tools the thread is offered and a call by name is refused as unavailable,
 without saying how to get it back. Hide globs only ever match registered MCP
 tools, so a native tool (`session` itself) can't be hidden. Changing a hide
 list, for any thread including the caller's own, raises an owner approval card
