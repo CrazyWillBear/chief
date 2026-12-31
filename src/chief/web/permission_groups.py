@@ -309,9 +309,10 @@ class PermissionGroups:
         if replacement and replacement not in lists:
             raise GroupError(f"Pick another group to take the place of {name}.")
         if not replacement and (stranded := self._stranded(name, lists)):
+            # One a line, where the page puts each chat's name beside its key.
             raise GroupError(
-                f"{name} is the only group of {', '.join(stranded)}. "
-                "Pick a group to take its place."
+                f"{name} is the only group of these. Pick a group to take its place:\n"
+                + "\n".join(stranded)
             )
         moves = self._moves(name, replacement, lists)
         if not agreed and (question := self._question(moves, lists, others)):

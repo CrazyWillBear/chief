@@ -121,10 +121,14 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
         {"name": "Idle", "leader": "web:z", "members": []},
     ]
     used = {"chats": ["web:b", "web:main", "web:lead"], "agents": ["helper"]}
+    main, b, lead = (
+        {"name": name, "key": key}
+        for name, key in (("Main", "web:main"), ("b", "web:b"), ("lead", "web:lead"))
+    )
     assert call("usersOf", used, page=squads) == [
-        "Main",
-        "squad Crew (b, lead)",
-        "subagent helper",
+        [main],
+        ["squad Crew (", b, ", ", lead, ")"],
+        ["subagent helper"],
     ]
 
 
@@ -172,19 +176,25 @@ def test_a_group_says_when_its_chats_read_every_chat(
     assert said.endswith(" Can read all chats\u2019 messages.") is says
 
 
-def test_a_question_and_the_users_name_chats_as_the_sidebar_does() -> None:
+def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
+    """Two chats can share a name, so one alone never says who gets access."""
     source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
-    used = {"chats": ["+1555", "web:a"], "agents": []}
-    asked = "Could steer:\n+1555: x, y\nweb:a: b: x\nweb:main: x\n+1999: x"
+    texts = [
+        "Could steer:\n+1555: x, y\n+1666: x\nweb:main: x\n+1999: x",
+        "Pick a group for web:x:\n+1555\n+1999\nsubagent helper",
+        "Pick at least one tool.",
+    ]
     said = run_js(
         f"""{source}
-        learnNames([{{thread: "+1555", name: "Ana: work"}}]);
-        process.stdout.write(JSON.stringify(
-          [usersOf([], {json.dumps(used)}), withNames({json.dumps(asked)})]));"""
+        learnNames([{{thread: "+1555", name: "Ana: work"}},
+          {{thread: "+1666", name: "Ana: work"}}]);
+        process.stdout.write(JSON.stringify({json.dumps(texts)}.map(withNames)));"""
     )
     assert said == [
-        ["Ana: work", "a"],
-        "Could steer:\nAna: work: x, y\na: b: x\nMain: x\n+1999: x",
+        "Could steer:\nAna: work (+1555): x, y\nAna: work (+1666): x\n"
+        "Main (web:main): x\n+1999: x",
+        "Pick a group for web:x:\nAna: work (+1555)\n+1999\nsubagent helper",
+        "Pick at least one tool.",
     ]
 
 

@@ -81,12 +81,16 @@ function groupRow(group, at){
 const USERS_SHOWN = 6;  /* more than this fold away under their count */
 function groupUsers(group){
   const users = usersOf(state.squads, group);
-  if (users.length <= USERS_SHOWN)
-    return make("p", "meta", users.length ? `Used by ${users.join(", ")}` : "Not used");
+  const words = withCommas(users).map((piece) => typeof piece === "string" ? piece
+    : Object.assign(span(null, piece.name), {title: piece.key}));
+  if (users.length <= USERS_SHOWN){
+    const line = make("p", "meta", users.length ? "Used by " : "Not used");
+    line.append(...words); return line;
+  }
   const box = make("details", "meta");
   box.append(make("summary", "link", `Used by ${group.chats.length + group.agents.length}`
-    + " chats and subagents"), make("p", null, users.join(", ")));
-  return box;
+    + " chats and subagents"), make("p"));
+  box.lastChild.append(...words); return box;
 }
 
 async function moveGroup(at, by){
@@ -105,7 +109,7 @@ async function moveGroup(at, by){
 async function sendGroup(action, body){
   let question = "";
   const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
-  if (reason || !question) return reason;
+  if (reason || !question) return reason && withNames(reason);
   if (!await ask("Give other people more?", withNames(question), "Allow it"))
     return "Nothing was changed.";
   return sendGroup(action, {...body, agreed: true});
@@ -253,7 +257,7 @@ function askDelete(group){
   el("pg-delete-title").textContent = `Delete ${group.name}?`;
   el("pg-delete-body").textContent = group.shipped
     ? `The broken entry goes, and the ${group.name} that comes with chief is back.`
-    : stranded.length ? `It is the only group of ${stranded.map(threadTitle).join(", ")}.`
+    : stranded.length ? `It is the only group of ${stranded.map(chatNamed).join(", ")}.`
     : "Chats that have it keep their other groups.";
   el("pg-instead-row").hidden = pgInstead.disabled = !stranded.length;
   const others = pgPage.groups.filter((g) => g !== group && g.allow.length);

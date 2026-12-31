@@ -370,7 +370,7 @@ def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
 
     page.files.set_tools_list("web:one", ["terminal"])
     page.files.set_tools_list("web:two", ["basic", "terminal"])
-    with pytest.raises(GroupError, match="web:one"):
+    with pytest.raises(GroupError, match=r"take its place:\nweb:one$"):
         page.groups.delete("terminal", None, others=[], agreed=False)
     for bad in ("terminal", "nosuch"):
         with pytest.raises(GroupError, match="another group"):

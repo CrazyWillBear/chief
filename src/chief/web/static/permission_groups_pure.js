@@ -58,20 +58,29 @@ const handWritten = (page, group) => [["allow", "Lets in"], ["deny", "Leaves out
     .filter((e) => !e.startsWith("server:") && !page.tools.some((t) => t.name === e))
     .map((entry) => ({entry, words})));
 
-/* who uses a group: loose chats, then each squad with its chats, then subagents */
+/* who uses a group: loose chats, then each squad with its chats, then subagents. Each
+   is its pieces in a row: words, or a chat as {name, key} */
 function usersOf(squads, group){
-  const loose = group.chats.filter((tk) => !squadOf(squads, tk)).map(threadTitle);
+  const chat = (key) => ({name: threadTitle(key), key});
+  const loose = group.chats.filter((tk) => !squadOf(squads, tk)).map((tk) => [chat(tk)]);
   const teams = squads.map((squad) => {
     const chats = group.chats.filter((tk) => squadOf(squads, tk) === squad);
-    return chats.length ? `squad ${squad.name} (${chats.map(threadTitle).join(", ")})` : "";
+    return chats.length
+      ? [`squad ${squad.name} (`, ...withCommas(chats.map((tk) => [chat(tk)])), ")"] : [];
   });
-  return [...loose, ...teams.filter(Boolean), ...group.agents.map((a) => `subagent ${a}`)];
+  return [...loose, ...teams.filter((t) => t.length),
+    ...group.agents.map((a) => [`subagent ${a}`])];
 }
+const withCommas = (users) => users.flatMap((pieces, at) => at ? [", ", ...pieces] : pieces);
 
-/* a question from the server, each chat's line starting with the name it has in the
-   sidebar in place of its key. What follows the key holds no ": " */
-const withNames = (question) =>
-  question.replace(/^(.+): /gm, (_, tk) => threadTitle(tk) + ": ");
+/* a question or refusal from the server. The lines after its first may each name a chat:
+   its key, or its key and ": words". Its name goes before the key, which stays: two chats
+   can share a name, and this is about who gets access */
+const withNames = (text) => text.split("\n").map((line, at) => {
+  const end = line.lastIndexOf(": ");
+  if (!at) return line;
+  return end < 0 ? chatNamed(line) : chatNamed(line.slice(0, end)) + line.slice(end);
+}).join("\n");
 
 const listed = (parts) => parts.length < 2 ? parts.join("")
   : `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;

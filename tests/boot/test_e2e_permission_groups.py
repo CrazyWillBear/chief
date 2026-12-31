@@ -85,6 +85,8 @@ async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(
         assert names[-2:] == ["basic", "texting"]
         texting = page.locator(_row(page, "texting"))
         await expect(texting).to_contain_text("Used by Ana Silva")
+        user = texting.get_by_text("Ana Silva", exact=True)
+        await expect(user).to_have_attribute("title", "+15550001111")
         await expect(texting).not_to_contain_text("read all chats")
         full = page.locator(_row(page, "full"))
         await expect(full).to_contain_text(
@@ -168,8 +170,9 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         await shell.check()
         await page.click("#pg-save")
         body = page.locator("#ask-body")
-        await expect(body).to_contain_text("\nAna Silva: terminal commands")
-        await expect(body).not_to_contain_text("+15550001111")
+        await expect(body).to_contain_text(
+            "\nAna Silva (+15550001111): terminal commands"
+        )
         await page.locator("#ask").get_by_role("button", name="Cancel").click()
         await expect(page.locator("#pg-problem")).to_have_text("Nothing was changed.")
         await expect(shell).to_be_checked()
@@ -188,6 +191,26 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         problem = page.locator("#pg-problem")
         await expect(problem).to_have_text("There is already a group named texting.")
         await expect(page.locator('[data-key="tool reply"]')).to_be_checked()
+
+
+async def test_a_chat_left_without_a_group_is_named_with_its_key(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        await _make(page, "mine", "Reply")
+        delete = page.get_by_role("button", name="Delete mine")
+        await delete.click()
+        SessionFiles().set_tools_list("+15550001111", ["mine"])  # since the page loaded
+        await page.click("#pg-delete-ok")
+        problem = page.locator("#pg-delete-problem")
+        await expect(problem).to_contain_text("Ana Silva (+15550001111)")
+
+        await page.click("#pg-delete-cancel")
+        await _open(page)
+        await expect(page.locator(_row(page, "mine"))).to_contain_text("Ana Silva")
+        await delete.click()
+        body = page.locator("#pg-delete-body")
+        await expect(body).to_contain_text("Ana Silva (+15550001111)")
 
 
 async def test_a_broken_entry_shows_and_a_pattern_survives_a_save(
