@@ -39,6 +39,7 @@ def update_box(
         Core's exit code, whatever became of the packages; with ``packages_only``
         ``1`` when they could not be fetched.
     """
+    switched: list[str] = []
     code = 0
     if not packages_only:
         code = update(
@@ -46,13 +47,20 @@ def update_box(
             source=config.update_source,
             say=say,
             sync=sync,
-            on_switched=on_switched,
+            on_switched=switched.append,
             retry_reverted=retry_reverted,
         )
-        if code != 0 and not _at_rest(repo_dir):
-            say("packages: not fetched, since core is not settled on a release.")
-            return code
-    fetched = update_packages(config.packages_repo, config.packages_dir, say)
+        if switched and on_switched is not None:
+            on_switched(switched[0])
+    # Right after a switch chief still runs the old release, and starts on both.
+    fetched = bool(switched) or _at_rest(repo_dir)
+    if fetched:
+        fetched = update_packages(config.packages_repo, config.packages_dir, say)
+    else:
+        say(
+            "packages: not fetched: a core update is running, or its release has not "
+            "come up yet. Try again once chief has been up for a few minutes."
+        )
     return code if not packages_only else int(not fetched)
 
 

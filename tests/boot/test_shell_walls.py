@@ -265,9 +265,12 @@ def test_prepare_hidden_makes_the_decision_records_folder_private(
     monkeypatch.setattr("chief.boot.walls.code_dir", lambda: tmp_path)  # no git here
     records = tmp_path / DECISIONS_DIR
     records.mkdir(parents=True, mode=0o755)
-    assert prepare_hidden(tmp_path) == (records,)
+    lock = tmp_path / "data/packages.lock"
+    assert prepare_hidden(tmp_path) == (records, lock)
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
     assert stat.S_IMODE(records.stat().st_mode) == 0o700
-    assert prepare_hidden(tmp_path / "new") == (tmp_path / "new" / DECISIONS_DIR,)
+    new = tmp_path / "new"
+    assert prepare_hidden(new) == (new / DECISIONS_DIR, new / "data/packages.lock")
     assert (tmp_path / "new" / DECISIONS_DIR).is_dir()
 
 

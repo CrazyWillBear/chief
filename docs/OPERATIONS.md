@@ -526,12 +526,14 @@ start. An MCP server that starts again before that already runs the new files.
   made if it is missing.
 - It only moves forward. A clone with changed tracked files, commits of its own, or a
   setting in its `.git/config` that a plain clone doesn't have is left alone, and the
-  answer names the reason. To start over, move `data/packages` away, make an empty
+  answer names the reason. So is one whose newest commit would leave an installed
+  package with a manifest.yaml that doesn't load. To start over, move `data/packages` away, make an empty
   folder there while chief is stopped, and update again.
 - With no network the old clone stays, and core's update doesn't fail because of it.
-- When core was refused or failed, packages are still fetched, unless another update is
-  running or a release is on trial or waiting to be reverted. A core release that is
-  reverted later does not take the packages back with it.
+- Packages are fetched whatever became of core, but not while another update is running
+  or a release has yet to come up. A core release that is reverted later does not take
+  the packages back with it.
+- A move that is cut off is undone at once, or by the next start before any hook loads.
 
 Like core's, this git ignores `~/.gitconfig` and the system config, and the clone may
 not name a credential helper: a private `packages_repo` needs `ssh://` or `git@`.

@@ -8,6 +8,7 @@ gate's floor (:func:`core_rules`). What holds private text is hidden from the
 shell and the file tools altogether (:func:`prepare_hidden`).
 """
 
+import contextlib
 import logging
 import os
 from collections.abc import Mapping, Sequence
@@ -24,9 +25,11 @@ from chief.gate_store import APPROVED_NAME, save_approved
 from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
+from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
+from chief.pkg.sync import lock_of
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.squads.instructions import SQUADS_DIR
@@ -115,15 +118,18 @@ def prepare_hidden(root: Path) -> tuple[Path, ...]:
         root: The instance dir.
 
     Returns:
-        auto mode's decision records folder, closed to other users, and chief's and
-        the update's lock: whoever can open one can take it, and keep chief from
-        starting.
+        auto mode's decision records folder, closed to other users, and the locks of
+        chief, the update and the packages clone: whoever can open one can take it,
+        and keep chief from starting or updating.
     """
     # Made now: only an existing folder can be masked.
     records = root / DECISIONS_DIR
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     records.chmod(0o700)
-    locks = (root / LOCK, update_lock_file(code_dir()))
+    clone_lock = lock_of(root / CLONED_PACKAGES_DIR)
+    with contextlib.suppress(AlreadyRunning):  # then it is there
+        acquire_instance_lock(clone_lock).close()
+    locks = (root / LOCK, update_lock_file(code_dir()), clone_lock)
     return (records, *(lock for lock in locks if lock and lock.exists()))
 
 

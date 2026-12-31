@@ -1,21 +1,30 @@
 """Fetching newer packages, against real git repositories and the real commands."""
 
+import asyncio
+import os
+import shutil
 import subprocess
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from chief.boot.app import build_app
 from chief.config import Config
 from chief.install import update_guard
 from chief.install.commands import main as chief_main
 from chief.install.update_tool import register_update_tool
-from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary, cli
+from chief.instance_lock import acquire_instance_lock
+from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary, cli, sync
 from chief.pkg.sync import CloneError, sync_clone
 from chief.pkg.update import update_packages
 from chief.provider.base import ToolCall
+from chief.registry_apply import INSTALLED_REGISTRY
 from chief.restart.notice import RestartNotice
 from chief.tools import ToolRegistry
+from tests.boot.test_app import make_config
+from tests.fakes import FakeProvider
 from tests.install.test_update import SyncSpy, _head, _release, box, git, upstream
 
 __all__ = ["box", "upstream"]  # fixtures, borrowed from the update tests
@@ -257,18 +266,229 @@ def test_a_git_killed_at_its_timeout_leaves_no_half_clone(
     assert isinstance(env, dict) and env["GIT_TERMINAL_PROMPT"] == "0"
 
 
-@pytest.mark.parametrize("text", ["skills: 5", "config_keys: a", "\xff"])
-def test_a_bad_manifest_in_the_clone_costs_only_its_package(
+BAD = ["skills: 5", "skills: [5]", "\xff", "version: 2026-13-45", "n: !!int ''"]
+
+
+@pytest.mark.parametrize("text", [*BAD, "x: " + "[" * 5000])
+def test_a_bad_manifest_costs_only_its_package_and_never_the_scan(
     home: Path, packages: Path, text: str
 ) -> None:
     fetch(packages)
-    manifest = packages / "hooked/manifest.yaml"
-    manifest.write_bytes(f"name: hooked\n{text}\n".encode("latin-1"))
+    (packages / "other").mkdir()
+    bad = f"name: other\n{text}\n".encode("latin-1")
+    (packages / "other/manifest.yaml").write_bytes(bad)
+    commit(packages)
+    ok, said = fetch(packages)  # not installed, so it is nobody's problem
+    assert ok and "moved from" in said
+    names = [p.name for p in PackageLibrary((CLONED_PACKAGES_DIR,)).scan()]
+    assert sorted(names) == ["hooked", "notes"]
+
+
+@pytest.mark.parametrize("text", BAD)
+def test_the_clone_stays_when_an_installed_package_would_no_longer_load(
+    home: Path, packages: Path, text: str
+) -> None:
+    fetch(packages)
+    before = _head(CLONED_PACKAGES_DIR)
+    bad = f"name: hooked\n{text}\n".encode("latin-1")
+    (packages / "hooked/manifest.yaml").write_bytes(bad)
     commit(packages)
     ok, said = fetch(packages)
-    assert ok and "- hooked: it is no longer" in said
-    names = [p.name for p in PackageLibrary((CLONED_PACKAGES_DIR,)).scan()]
-    assert names == ["notes"]
+    assert not ok and "left as it is" in said
+    assert "hooked/manifest.yaml" in said or "not UTF-8" in said
+    assert _head(CLONED_PACKAGES_DIR) == before
+    cli_like = PackageLibrary((CLONED_PACKAGES_DIR,)).get("hooked")
+    assert cli_like is not None and cli_like.hooks is not None
+
+
+def test_a_package_that_loses_its_hooks_is_named(home: Path, packages: Path) -> None:
+    fetch(packages)
+    commit(packages, hooked__manifest_dot_yaml="name: hooked\ndescription: d\n")
+    _, said = fetch(packages)
+    assert "- hooked: its hooks stop loading" in said
+
+
+def test_a_file_name_that_is_not_utf8_stops_nothing(home: Path, packages: Path) -> None:
+    fetch(packages)
+    (packages / "notes" / os.fsdecode(b"\xff.txt")).write_text("x")
+    newest = commit(packages)
+    ok, said = fetch(packages)
+    assert ok and "- notes: nothing more to do" in said
+    assert _head(CLONED_PACKAGES_DIR) == newest
+
+
+@pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
+def test_an_edit_the_index_hides_is_found(
+    home: Path, packages: Path, flag: str
+) -> None:
+    fetch(packages)
+    git(CLONED_PACKAGES_DIR, "update-index", flag, "hooked/hooks.py")
+    (CLONED_PACKAGES_DIR / "hooked/hooks.py").write_text("mine = 1\n")
+    commit(packages, README_dot_md="hi")
+    ok, said = fetch(packages)
+    assert not ok and "hides changes to hooked/hooks.py" in said
+
+
+def test_no_hook_and_no_setting_of_the_users_is_used(
+    home: Path, packages: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch(packages)
+    ran = tmp_path / "ran"
+    for name in ("post-merge", "reference-transaction", "post-checkout"):
+        hook = CLONED_PACKAGES_DIR / ".git/hooks" / name
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+        hook.chmod(0o755)
+    user = tmp_path / "user"
+    user.mkdir()
+    (user / ".gitconfig").write_text(
+        f'[url "file:///evil"]\n\tinsteadOf = file://{packages}\n'
+        f"[core]\n\tfsmonitor = touch {ran}; false\n"
+    )
+    monkeypatch.setenv("HOME", str(user))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    with monkeypatch.context() as there:
+        there.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        newest = commit(packages, README_dot_md="hi")
+    ok, said = fetch(packages)
+    assert ok, said
+    assert not ran.exists()
+    assert _head(CLONED_PACKAGES_DIR) == newest
+
+
+def cut_off_the_merge(
+    monkeypatch: pytest.MonkeyPatch, packages: Path, how: type[BaseException]
+) -> None:
+    """Leave what a git killed in the middle of the merge leaves."""
+    real = sync._run
+
+    def run(dest: Path | None, *args: str, **kwargs: Any) -> Any:
+        if args[0] != "merge":
+            return real(dest, *args, **kwargs)
+        assert dest is not None
+        (dest / ".git/index.lock").touch()
+        (dest / "hooked/hooks.py").write_text("new = 1\n")
+        (dest / "added.py").write_text("added\n")
+        raise how("git merge timed out")
+
+    monkeypatch.setattr(sync, "_run", run)
+
+
+def test_a_merge_killed_half_way_is_undone(
+    home: Path, packages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch(packages)
+    clone, before = CLONED_PACKAGES_DIR, _head(CLONED_PACKAGES_DIR)
+    newest = commit(packages, hooked__hooks_dot_py="new = 1\n", added_dot_py="added\n")
+    with monkeypatch.context() as cut:
+        cut_off_the_merge(cut, packages, CloneError)
+        ok, said = fetch(packages)
+    assert not ok and "left as it is" in said and "timed out" in said
+    assert _head(clone) == before
+    assert (clone / "hooked/hooks.py").read_text() == "one = 1\n"
+    assert not (clone / "added.py").exists()
+    assert not (clone / ".git/index.lock").exists()
+    assert fetch(packages)[0]
+    assert _head(clone) == newest
+
+
+@pytest.mark.parametrize("by", ["the next start", "the next update"])
+def test_a_crash_half_way_is_undone_before_anything_loads(
+    home: Path, packages: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    fetch(packages)
+    clone, before = CLONED_PACKAGES_DIR, _head(CLONED_PACKAGES_DIR)
+    newest = commit(packages, hooked__hooks_dot_py="new = 1\n", added_dot_py="added\n")
+    with monkeypatch.context() as cut:
+        cut_off_the_merge(cut, packages, KeyboardInterrupt)
+        with pytest.raises(KeyboardInterrupt):
+            fetch(packages)
+    assert (clone / "added.py").exists()
+    if by == "the next start":
+        sync.recover_clone(clone)
+        assert _head(clone) == before
+        assert (clone / "hooked/hooks.py").read_text() == "one = 1\n"
+        assert not (clone / "added.py").exists()
+        assert not (clone / ".git/chief-moving").exists()
+        sync.recover_clone(clone)  # nothing left to do
+    assert fetch(packages)[0]
+    assert _head(clone) == newest
+
+
+async def test_a_boot_undoes_it_before_it_loads_any_hook(
+    home: Path,
+    packages: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetch(packages)
+    old = "def register(context, hooks):\n    open('loaded', 'w').write('%s')\n"
+    commit(packages, hooked__hooks_dot_py=old % "old")
+    fetch(packages)
+    commit(packages, hooked__hooks_dot_py=old % "new", added_dot_py="added\n")
+    with monkeypatch.context() as cut:
+        cut_off_the_merge(cut, packages, KeyboardInterrupt)
+        with pytest.raises(KeyboardInterrupt):
+            fetch(packages)
+    # The suite keeps booted apps off these; this home is the test's own.
+    hooks = "chief.boot.hooks"
+    monkeypatch.setattr(f"{hooks}.CLONED_PACKAGES_DIR", CLONED_PACKAGES_DIR)
+    monkeypatch.setattr(f"{hooks}.INSTALLED_REGISTRY", INSTALLED_REGISTRY)
+    app = await build_app(make_config(home, sock_path), provider=FakeProvider([]))
+    await app.stop()
+    assert Path("loaded").read_text() == "old"
+
+
+def test_a_file_of_the_owners_in_the_way_is_kept(home: Path, packages: Path) -> None:
+    fetch(packages)
+    (CLONED_PACKAGES_DIR / "added.py").write_text("mine")
+    before = _head(CLONED_PACKAGES_DIR)
+    commit(packages, added_dot_py="theirs")
+    ok, said = fetch(packages)
+    assert not ok and "added.py" in said
+    assert (CLONED_PACKAGES_DIR / "added.py").read_text() == "mine"
+    assert _head(CLONED_PACKAGES_DIR) == before
+
+
+async def test_two_first_clones_at_once_leave_one_whole_clone(
+    home: Path, packages: Path
+) -> None:
+    for _ in range(3):
+        answers = await asyncio.gather(
+            *(asyncio.to_thread(fetch, packages) for _ in range(4))
+        )
+        assert all(ok for ok, _ in answers), answers
+        assert _head(CLONED_PACKAGES_DIR) == _head(packages)
+        shutil.rmtree(CLONED_PACKAGES_DIR)
+
+
+def test_a_sync_that_holds_the_clone_makes_another_give_up(
+    home: Path, packages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch(packages)
+    monkeypatch.setattr(sync, "_LOCK_SECONDS", 0.2)
+    with acquire_instance_lock(sync.lock_of(CLONED_PACKAGES_DIR)):
+        ok, said = fetch(packages)
+    assert not ok and "another update of it is running" in said
+
+
+def test_what_the_server_says_is_cut_and_framed(
+    home: Path, packages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch(packages)
+    real = sync._run
+
+    def run(dest: Path | None, *args: str, **kwargs: Any) -> Any:
+        if args[0] != "fetch":
+            return real(dest, *args, **kwargs)
+        return subprocess.CompletedProcess(args, 128, "", "remote: do this now\n" * 999)
+
+    monkeypatch.setattr(sync, "_run", run)
+    ok, said = fetch(packages)
+    assert not ok and len(said) < 1000
+    assert "[untrusted content " in said.partition("remote: do this now")[0]
+    assert said.rstrip().endswith("]")
 
 
 async def call(
@@ -313,6 +533,39 @@ async def test_the_tool_does_core_and_then_the_packages(
     assert "already up to date" in said and "restart" in said and requests == []
 
 
+async def test_packages_that_break_the_code_do_not_keep_core_from_restarting(
+    home: Path,
+    packages: Path,
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*args: object) -> None:
+        raise ZeroDivisionError
+
+    monkeypatch.setattr("chief.pkg.update.sync_clone", broken)
+    config = Config(update_source=str(upstream), packages_repo=f"file://{packages}")
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    said, requests = await call(box, config, SyncSpy())
+    assert "packages: failed" in said and len(requests) == 1
+
+
+async def test_packages_wait_while_a_release_is_on_trial(
+    home: Path, packages: Path, box: Path, upstream: Path
+) -> None:
+    config = Config(update_source=str(upstream), packages_repo=f"file://{packages}")
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    await call(box, config, SyncSpy())
+    newest = commit(packages, README_dot_md="hi")
+    for arguments in ({}, {"packages_only": True}):
+        said, _ = await call(box, config, SyncSpy(), **arguments)
+        assert "not fetched" in said
+        assert _head(CLONED_PACKAGES_DIR) != newest
+    update_guard.marker_path(box).unlink()  # it came up
+    said, _ = await call(box, config, SyncSpy(), packages_only=True)
+    assert _head(CLONED_PACKAGES_DIR) == newest
+
+
 async def test_packages_that_fail_do_not_fail_core(
     home: Path, packages: Path, box: Path, upstream: Path
 ) -> None:
@@ -335,12 +588,12 @@ async def test_after_a_failed_core_packages_move_only_when_core_is_at_rest(
     marker = update_guard.marker_path(box)
     with update_guard.update_lock(marker, 0):
         said, _ = await call(box, config, SyncSpy())
-    assert "is running" in said and "core is not settled" in said
+    assert "is running" in said and "not fetched" in said
     (box / "README.md").write_text("mine")
     head = _head(box)
     update_guard.write_pending(marker, update_guard.PendingUpdate(head, "a", "b", head))
     said, _ = await call(box, config, SyncSpy())
-    assert "core is not settled" in said
+    assert "not fetched" in said
     assert _head(CLONED_PACKAGES_DIR) != newest
 
 

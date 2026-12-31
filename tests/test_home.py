@@ -409,7 +409,7 @@ def test_chief_pkg_clones_into_the_instance(
 ) -> None:
     cloned: list[Path] = []
 
-    def sync(repo_url: str, at: Path) -> Synced:
+    def sync(repo_url: str, at: Path, *args: object) -> Synced:
         cloned.append(at.resolve())
         return Synced("cloned")
 

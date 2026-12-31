@@ -1145,7 +1145,8 @@ does not keep the model out, so two mechanisms do:
   the code checkout with the same isolation, and so does every git `update`
   and the update check run (`ls-remote`, `fetch`, the fast-forward), since a
   `~/.gitconfig` the shell wrote could otherwise allow an `ext::` source or
-  set `core.sshCommand`. The flip side: an update source that needs a
+  set `core.sshCommand`. The `ssh` such a git starts is one the daemon would run itself
+  (below), whatever the environment names. The flip side: an update source that needs a
   credential helper from `~/.gitconfig` no longer authenticates; put the
   helper in the code checkout's own `.git/config`. The update's `uv sync`
   runs with `--no-config`, so no shell-written `uv.toml` can point it at
@@ -1155,7 +1156,10 @@ does not keep the model out, so two mechanisms do:
   addresses as `update.source`. The folder is walled off, but something may have been
   planted while there was no wall. So before any other command it reads the clone's
   own config and refuses one with any key a plain `git clone` doesn't write: a filter
-  or `core.sshCommand` names a program, `url.*.insteadOf` another address. No package
+  or `core.sshCommand` names a program, `url.*.insteadOf` another address. A file the
+  index is told not to look at counts as changed. Its lock is hidden like the update's.
+  What git and the server print reaches the agent cut to 500 characters and framed as
+  untrusted. No package
   code runs during the fetch. An installed package's new hooks load at the next start,
   outside the sandbox, with no card: **whoever controls `packages_repo` controls
   chief**, as with `update.source`.

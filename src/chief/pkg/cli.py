@@ -24,8 +24,8 @@ from chief.config import Config, load_config, load_raw
 from chief.home import code_dir, enter_home
 from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary, dep_importable
 from chief.pkg.env import PACKAGE_ENVS_DIR, env_missing
-from chief.pkg.sync import PULL_TIMEOUT_SECONDS, CloneError, sync_clone
-from chief.pkg.update import update_packages
+from chief.pkg.sync import PULL_TIMEOUT_SECONDS, CloneError
+from chief.pkg.update import refresh, update_packages
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.tools.shell.sandbox import SANDBOXED_ENV
 
@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> None:
         # The agent reads packages straight off disk, so a stale clone silently
         # serves yesterday's: refresh it, and say so when that fails.
         try:
-            sync_clone(config.packages_repo, CLONED_PACKAGES_DIR, PULL_TIMEOUT_SECONDS)
+            refresh(config.packages_repo, config.packages_dir, PULL_TIMEOUT_SECONDS)
         except (CloneError, OSError) as exc:
             print(f"warning: packages may be out of date: {exc}", file=sys.stderr)
     if args[:1] == ["verify"]:
