@@ -277,7 +277,9 @@ it has waited `subagents.restart_wait_s` for them.
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`
 where the reply is still unsent. New turns are held while in-flight ones drain,
-bounded by a timeout, then `os.execv`.
+bounded by a timeout, then the MCP servers and shells are ended (with what runs in
+them), then `os.execv`. The exec keeps the process and so any child still running;
+the new chief collects each of those as it ends (`collect_leftovers`).
 
 Nothing is rolled back. A boot that fails stays failed under the service manager
 until someone fixes it; `data/config-history/` holds healthy-boot copies of

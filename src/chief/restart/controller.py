@@ -3,7 +3,9 @@
 import asyncio
 import logging
 import os
+import subprocess
 import sys
+import threading
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -16,6 +18,8 @@ logger = logging.getLogger(__name__)
 # How long to let in-flight turns commit before restarting anyway. A stuck
 # turn must not wedge the restart forever.
 DRAIN_TIMEOUT_SECONDS = 30.0
+# How long the shells and MCP servers get to end before the exec.
+CLOSE_TIMEOUT_SECONDS = 10.0
 # How often to look whether an update still moves the code. Each look spawns git.
 UPDATE_POLL_SECONDS = 1.0
 
@@ -77,6 +81,8 @@ class RestartController:
         self._idle = asyncio.Event()
         self._idle.set()  # set whenever no turn is active
         self._pre_restart: list[Callable[[], None]] = []
+        self._closers: list[Callable[[], Awaitable[None]]] = []
+        self._firing = asyncio.Lock()
         self._listing: Callable[[], str] = lambda: ""
         self._limit = 0.0
         self._answering: Callable[[], bool] = lambda: False
@@ -127,6 +133,17 @@ class RestartController:
             callback: Called with no arguments.
         """
         self._pre_restart.append(callback)
+
+    def add_closer(self, close: Callable[[], Awaitable[None]]) -> None:
+        """Register what ends and collects child processes, once the turns drained.
+
+        The exec keeps the process, and so its children, but the new program knows
+        none of them. A closer that raises or hangs is logged and left behind.
+
+        Args:
+            close: Ends the children; called with no arguments.
+        """
+        self._closers.append(close)
 
     def request(
         self,
@@ -421,18 +438,41 @@ class RestartController:
             # Logged before the drain: another turn's exec, or a cancel, can end
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
+        await self._settle_work(drain)
+        async with self._firing:
+            if not self._requested:
+                return  # another turn fired it while this one waited
+            # Nothing takes the restart back from here on: its children are ending.
+            self._can_wait = False
+            was_idle = not self.busy()
+            await self._close_children()
+            # Work outside a turn, so an update too, may have started meanwhile. What
+            # outlasted its wait above gets no second one.
+            await self._settle_work(self._drain_timeout if was_idle else 0)
+            if not self._requested:
+                return  # a shutdown cancelled it
+            self._requested = False
+            try:
+                self._exec()
+            finally:
+                self._admitting.set()  # only reached when the exec did not happen
+
+    async def _settle_work(self, drain: float) -> None:
+        """Wait for the active turns, up to ``drain`` seconds, and for any update."""
         await self._drain(drain)
         # A turn that ran the update is still committing when the update ends, and
         # another update can start while it does: hold again until none runs.
         while await self._wait_out_update():
             await self._drain(self._drain_timeout)
-        if not self._requested:
-            return  # another turn fired it while this one waited
-        self._requested = False
-        try:
-            self._exec()
-        finally:
-            self._admitting.set()  # only reached when the exec did not happen
+
+    async def _close_children(self) -> None:
+        """End and collect the child processes chief started."""
+        for close in self._closers:
+            try:
+                async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
+                    await close()
+            except Exception:
+                logger.exception("could not end every child before the restart")
 
     async def _drain(self, drain: float) -> None:
         """Wait up to ``drain`` seconds for the active turns to end."""
@@ -463,3 +503,36 @@ def restart_daemon() -> None:
     # -P: the working directory is the instance, which the sandboxed shell can
     # write, and ``-m`` would otherwise import from it first.
     os.execv(sys.executable, [sys.executable, "-P", "-m", "chief.entrypoint"])
+
+
+def collect_leftovers() -> None:
+    """Collect the children a restart in place left running, each as it ends.
+
+    Call it before this process starts a child: what it lists is then the last
+    program's, so the exit status of its own children is never taken from it.
+    """
+    try:
+        listed = subprocess.run(
+            ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        logger.exception("could not look for children the last chief left")
+        return
+    for row in listed.splitlines():
+        pid, parent = map(int, row.split())
+        if parent == os.getpid() and _runs_still(pid):
+            # Its own thread, which waits for this one alone. A daemon thread, so it
+            # never holds up a stop.
+            threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()
+
+
+def _runs_still(pid: int) -> bool:
+    """Say whether a child runs, collecting it if it has ended."""
+    try:
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    except ChildProcessError:
+        return False  # the ps that listed itself
