@@ -109,14 +109,21 @@ def in_range(value: float) -> None:
 
 
 def effective(
-    name: str, loaded: Loaded, settings: ClassifierSettings, cfg: Config
+    name: str,
+    answering: ClassifierDef | None,
+    settings: ClassifierSettings,
+    cfg: Config,
 ) -> dict[str, float]:
-    """The score each check, and the injection screen, flags at under these settings."""
+    """The score each check, and the injection screen, flags at under these settings.
+
+    ``answering`` is the definition that answers for the name, which is not the one
+    of a second file that has it too.
+    """
     values: dict[str, float] = {}
-    if loaded.usable is not None:
+    if answering is not None:
         values = {
             c.name: settings.thresholds.get(c.name, c.threshold)
-            for c in loaded.usable.checks
+            for c in answering.checks
         }
     if name == SCREEN_CLASSIFIER:
         default = cfg.typesafe_screen_threshold

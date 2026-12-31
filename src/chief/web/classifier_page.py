@@ -310,6 +310,13 @@ class ClassifierPage:
         allowed = set(state["models"])
         rows = {row["file"]: row for row in state["classifiers"]}
         loaded = {file: self._view.load(snap, file) for file in rows}
+        # Settings are saved by name, so a copy of a shipped one is guarded as it is.
+        shipped = {Path(file).stem for file in snap.available} | {
+            row["name"] for row in rows.values() if row["origin"] != "yours"
+        }
+        guarded = {
+            file: self._guards(row, shipped, watches) for file, row in rows.items()
+        }
         plan = _Plan()
         keyed = self._classifier.typesafe is not None
         unset = state["unset"]
@@ -336,7 +343,7 @@ class ClassifierPage:
             if change.version != row["version"]:
                 raise Refusal(_STALE.format(file))
             settled[row["name"]] = self._settle(
-                plan, cfg, row, now_loaded, change, allowed, watches
+                plan, cfg, row, now_loaded, change, allowed, watches, guarded[file]
             )
         after = ClassifierModels(
             {
@@ -354,8 +361,7 @@ class ClassifierPage:
             before = self._classifier.order(current_file.base)
             later = self._classifier.order(later_def, models=after)
             plan.rows[file] = {"first": later[0], "scored": keyed and later[0] == JEV}
-            guarded = self._guards(row, watches)
-            if guarded and len(before) == 2 and len(later) == 1:
+            if guarded[file] and len(before) == 2 and len(later) == 1:
                 # A change to the global pair takes the backup from all who inherit.
                 inherits = not (after.settings(row["name"]).model or later_def.model)
                 plan.alone.append(
@@ -363,7 +369,7 @@ class ClassifierPage:
                     if plan.roles and inherits
                     else alone(row["title"], row["unanswered"])
                 )
-            if guarded and keyed and before[0] == JEV and later[0] != JEV:
+            if guarded[file] and keyed and before[0] == JEV and later[0] != JEV:
                 scored = "screen" in row or bool(row["checks"])
                 plan.unscored.append((later[0], row["title"], scored))
         jev: list[str] = []
@@ -384,6 +390,7 @@ class ClassifierPage:
         change: RowDraft,
         allowed: set[str],
         watches: list[MonitorRow],
+        guarded: bool,
     ) -> ClassifierSettings:
         """Work out one drafted file's settings and text, adding them to the plan."""
         file, name, title = row["file"], row["name"], row["title"]
@@ -419,7 +426,6 @@ class ClassifierPage:
                 raise Refusal(f"{file} doesn't read, so its wording can't change.")
             text = reword(file, text, body, change.questions, set(checks))
         wording = text != loaded.text
-        guarded = self._guards(row, watches)
         if change.model == "" and text is not None:
             rest, model_line, body = cf.split_model(text)
             if model_line:
@@ -433,8 +439,9 @@ class ClassifierPage:
             if guarded:
                 plan.reworded.append(NEW_WORDING)
 
-        before = effective(name, loaded, now, cfg)
-        after = effective(name, loaded, settled, cfg)
+        answering = self._classifier.definition(name)
+        before = effective(name, answering, now, cfg)
+        after = effective(name, answering, settled, cfg)
         if guarded:
             plan.raised.extend(
                 raised(name, k, before[k], after[k])
@@ -456,12 +463,15 @@ class ClassifierPage:
             }
         return settled
 
-    def _guards(self, row: dict[str, Any], watches: list[MonitorRow]) -> bool:
+    def _guards(
+        self, row: dict[str, Any], shipped: set[str], watches: list[MonitorRow]
+    ) -> bool:
         relied = any(
             not self._audience(watch.wake_channel, watch.wake_thread)
             for watch in watches_on(row["name"], watches)
         )
-        return guards(row["name"], origin=row["origin"], relied=relied)
+        own = row["origin"] == "yours" and row["name"] not in shipped
+        return guards(row["name"], own=own, relied=relied)
 
     def _write_config(
         self,

@@ -634,6 +634,45 @@ def test_your_own_warns_when_a_watch_where_others_are_relies_on_it(
     assert preview["weaker"] == ([NEW_WORDING] if weaker else [])
 
 
+@pytest.mark.parametrize(
+    ("shipped", "weaker"),
+    [(SCREEN, True), ("core-classifiers/wake-judge.md", False)],
+)
+def test_your_copy_of_a_shipped_classifier_warns_as_the_original_does(
+    tmp_path: Path, shipped: str, weaker: bool
+) -> None:
+    """Settings are saved by name, so a change on the copy reaches the original."""
+    current = rig(tmp_path, copies=(shipped,), keyed=True)
+    name = Path(shipped).stem
+    text = (current.folder / f"{name}.md").read_text()
+    (current.folder / "zz-copy.md").write_text(text)
+    change = row_draft(current, "zz-copy.md", model=MY_MODEL)
+    said = page_of(current).preview(start(current, {"zz-copy.md": change}))["weaker"]
+    assert bool(said) is weaker
+    reworded = row_draft(current, "zz-copy.md", body="Answer anything.")
+    draft = start(current, {"zz-copy.md": reworded})
+    assert page_of(current).preview(draft)["weaker"] == (
+        [NEW_WORDING] if weaker else []
+    )
+
+
+def test_a_score_set_from_a_copy_is_compared_with_the_one_in_force(
+    tmp_path: Path,
+) -> None:
+    """The original answers for the name, whatever the copy's own numbers say."""
+    current = rig(tmp_path, copies=(TOOL,), keyed=True)
+    text = (current.folder / TOOL_FILE).read_text()
+    higher = text.replace("threshold: 0.6", "threshold: 0.9")
+    (current.folder / "zz-copy.md").write_text(higher)
+    change = row_draft(current, "zz-copy.md", thresholds={"spend": 0.8})
+    preview = page_of(current).preview(start(current, {"zz-copy.md": change}))
+    assert preview["changes"] == ["Money: 0.60 to 0.80."]
+    assert preview["weaker"] == [
+        "Less safe. Money: an action that scores from 0.60 to just under 0.80 would "
+        "now run without asking you."
+    ]
+
+
 CHECKED = """---
 name: my-guard
 description: Guards a thing.

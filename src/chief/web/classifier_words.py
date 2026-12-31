@@ -151,16 +151,16 @@ def score_words(name: str, check: str) -> tuple[str, str]:
     return _SCORES.get((name, check), (check, ""))
 
 
-def guards(name: str, *, origin: str, relied: bool) -> bool:
+def guards(name: str, *, own: bool, relied: bool) -> bool:
     """Whether weakening this classifier is worth a warning.
 
     Args:
         name: The classifier's name.
-        origin: ``yours``, ``chief`` or the package that ships it.
+        own: Whether it is the owner's, under a name nothing ships.
         relied: Whether a watch in a chat with other people asks it.
     """
     # The owner's own guards chief only where such a watch relies on it.
-    if origin == "yours":
+    if own:
         return relied
     return name not in _UNGUARDING
 
