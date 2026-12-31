@@ -17,7 +17,7 @@ from chief.mcpclient.config import (
     ServerConfig,
     server_config_from_entry,
 )
-from chief.mcpclient.supervisor import RegisterTools, Supervisor
+from chief.mcpclient.supervisor import Supervisor
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import (
     FilteredDispatcher,
@@ -129,24 +129,24 @@ class Connection:
     link: Supervisor
     task: asyncio.Task[None]
 
-    def __init__(self, config: ServerConfig, register: RegisterTools) -> None:
+    def __init__(
+        self,
+        config: ServerConfig,
+        build: Callable[[ServerConfig, Any], list[Tool]],
+        register: Callable[[ServerConfig, list[Tool]], int],
+    ) -> None:
         """Start with nothing listed and nothing shown.
 
         Args:
             config: The server's config.
-            register: Puts a listing's tools into the registry.
+            build: Makes the tools a listing gives; raises on a bad listing.
+            register: Puts them into the registry; returns how many.
         """
         self.config = config
+        self._build = build
         self._register = register
-        self._listing: Any = None
-        self._shown = False
-
-    @property
-    def tools(self) -> list[str]:
-        """The full names of its tools that pass its filters."""
-        listed = [] if self._listing is None else self._listing.tools
-        allowed = [tool.name for tool in listed if self.config.tool_enabled(tool.name)]
-        return [f"{_prefix(self.config.name)}{name}" for name in allowed]
+        self.tools: list[Tool] = []
+        self.shown = False
 
     def take(self, config: ServerConfig, listing: Any) -> int:
         """Keep what the server lists on a connect, and show it if it is in use.
@@ -156,16 +156,11 @@ class Connection:
             listing: Its answer to a tool listing.
 
         Returns:
-            How many of the tools pass its filters.
+            How many tools it has, or has registered if it is in use.
         """
-        self._listing = listing
-        return self._register(config, listing) if self._shown else len(self.tools)
-
-    def show(self) -> None:
-        """Register its tools, now and at each later connect."""
-        self._shown = True
-        if self._listing is not None:
-            self._register(self.config, self._listing)
+        # Built here, so that a bad listing fails the connect and never a swap.
+        self.tools = self._build(config, listing)
+        return self._register(config, self.tools) if self.shown else len(self.tools)
 
 
 class McpManager:
@@ -231,8 +226,7 @@ class McpManager:
         except Exception as error:
             self.failed[config.name] = str(error)
             raise
-        self._adopt(server)
-        return len(server.tools)
+        return self._adopt(server, last_wins=True)
 
     async def prepare(self, config: ServerConfig) -> "Connection":
         """Connect a server beside those that run, without showing its tools.
@@ -245,17 +239,18 @@ class McpManager:
 
         Raises:
             ValueError: If it needs OAuth and there is no broker, or one of that
-                name runs: its login is kept by name, so two can't be told apart.
+                name with a login runs: logins are kept by name.
             TimeoutError: If it is not ready within ``config.timeout``.
         """
         if config.auth == "oauth":
             if self._broker is None:
                 raise ValueError(f"mcp server '{config.name}' needs an OAuth broker")
-            if config.name in self._servers:
+            running = self._servers.get(config.name)
+            if running is not None and running.config.auth == "oauth":
                 raise ValueError(f"mcp server '{config.name}' is still connected")
             self._broker.register(config)
         ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
-        server = Connection(config, self._register_tools)
+        server = Connection(config, self._build_tools, self._register_tools)
         server.link = Supervisor(config, server.take, self._broker)
         server.task = asyncio.create_task(server.link.supervise(ready))
         self._tasks.add(server.task)
@@ -266,11 +261,11 @@ class McpManager:
             # Cancel and await the task, or it keeps retrying forever, leaked,
             # with nothing left holding a reference to stop it.
             server.task.cancel()
+            if config.auth == "oauth" and self._broker is not None:
+                self._broker.disabled(config.name)  # nothing is running it now
             await asyncio.gather(server.task, return_exceptions=True)
             if not isinstance(exc, TimeoutError):
                 raise
-            if config.auth == "oauth" and self._broker is not None:
-                self._broker.disabled(config.name)  # nothing is running it now
             raise TimeoutError(
                 f"mcp server {config.name} did not connect within {config.timeout:g}s"
             ) from None
@@ -283,7 +278,8 @@ class McpManager:
             server: What :meth:`prepare` returned.
         """
         server.task.cancel()
-        self._forget_login(server.config)
+        if server.config.auth == "oauth":
+            self._forget_login(server.config.name, "chief did not add the server")
         await asyncio.gather(server.task, return_exceptions=True)
 
     def swap(
@@ -292,7 +288,8 @@ class McpManager:
         """Show prepared servers and take away others, in one step.
 
         Nothing here waits, so no call sees half of it. A prepared server replaces the
-        running one of its name; any other server and its tools are left alone.
+        running one of its name; any other server and its tools are left alone, so a
+        tool name another server has stays with that one.
 
         Args:
             prepared: From :meth:`prepare`.
@@ -301,25 +298,11 @@ class McpManager:
 
         Returns:
             The old connections' tasks, which are ending; a caller may wait for them.
-
-        Raises:
-            ValueError: If two servers would have a tool of the same name. Nothing
-                has changed then.
         """
-        gone = {*removed}
-        leaving = gone | {server.config.name for server in prepared}
-        owners = {n: s for n, s in self._server_of.items() if s not in leaving}
-        for server in prepared:
-            for tool in server.tools:
-                if (other := owners.setdefault(tool, server.config.name)) != (
-                    server.config.name
-                ):
-                    raise ValueError(
-                        f"the tool {tool} of mcp server '{server.config.name}' is "
-                        f"also one of '{other}'"
-                    )
+        new = {server.config.name: server.config for server in prepared}
+        leaving = sorted({*removed, *new})
         ending = [
-            task for name in sorted(leaving) if (task := self._take_away(name, gone))
+            task for name in leaving if (task := self._take_away(name, new.get(name)))
         ]
         for server in prepared:
             self._adopt(server)
@@ -333,7 +316,7 @@ class McpManager:
         await asyncio.gather(*tasks, return_exceptions=True)
         self._servers.clear()
 
-    def _adopt(self, server: "Connection") -> None:
+    def _adopt(self, server: "Connection", *, last_wins: bool = False) -> int:
         """Show a prepared server's tools; its later reconnects do so themselves."""
         name = server.config.name
         self._servers[name] = server
@@ -343,9 +326,12 @@ class McpManager:
             self._opt_in_servers.append(name)
         if server.config.auth == "oauth":
             self._on_oauth()
-        server.show()
+        server.shown = True
+        return self._register_tools(server.config, server.tools, last_wins=last_wins)
 
-    def _take_away(self, name: str, gone: set[str]) -> asyncio.Task[None] | None:
+    def _take_away(
+        self, name: str, successor: ServerConfig | None
+    ) -> asyncio.Task[None] | None:
         """Drop a server with all that is recorded of it; its task, if it ran."""
         self.failed.pop(name, None)
         for tool in [tool for tool, owner in self._server_of.items() if owner == name]:
@@ -355,23 +341,25 @@ class McpManager:
             self._opt_in.discard(tool)
         if name in self._opt_in_servers:
             self._opt_in_servers.remove(name)
-        if name in gone:
+        if successor is None:
             why = f"mcp server '{name}' was removed from chief's config"
             self._registry.turn_off(_prefix(name), why)
+        if successor is None or successor.auth != "oauth":
+            # By name: one that failed to start has a login record too.
+            what = "removed from" if successor is None else "changed in"
+            self._forget_login(name, f"the server was {what} chief's config")
         server = self._servers.pop(name, None)
         if server is None:
             return None
         server.task.cancel()
-        if name in gone:
-            self._forget_login(server.config)
         return server.task
 
-    def _forget_login(self, config: ServerConfig) -> None:
-        if config.auth == "oauth" and self._broker is not None:
-            self._broker.forget(config.name)
+    def _forget_login(self, name: str, why: str) -> None:
+        if self._broker is not None:
+            self._broker.forget(name, why)
 
-    def _register_tools(self, config: ServerConfig, listing: Any) -> int:
-        """Register the server's tools that pass its filters; returns how many."""
+    def _build_tools(self, config: ServerConfig, listing: Any) -> list[Tool]:
+        """Make the listed tools that pass the server's filters."""
         server = config.name
         tools = [tool for tool in listing.tools if config.tool_enabled(tool.name)]
         stale = config.unmatched_globs([tool.name for tool in listing.tools])
@@ -384,11 +372,12 @@ class McpManager:
             )
         if len(tools) < len(listing.tools):
             logger.info(
-                "mcp server %s: registered %d of %d tools (include/exclude_tools)",
+                "mcp server %s: uses %d of %d tools (include/exclude_tools)",
                 server,
                 len(tools),
                 len(listing.tools),
             )
+        built = []
         for tool in tools:
             spec = ToolSpec(
                 name=f"{_prefix(server)}{tool.name}",
@@ -403,16 +392,37 @@ class McpManager:
                     server,
                     tool.name,
                 )
-            self._names.add(spec.name)
-            self._server_of[spec.name] = server
-            if config.opt_in:
-                self._opt_in.add(spec.name)
             handler = self._make_handler(server, tool.name, config.session_context)
-            self._registry.register(
-                Tool(spec, handler, wants_context=config.session_context),
-                replace=True,
+            built.append(Tool(spec, handler, wants_context=config.session_context))
+        return built
+
+    def _register_tools(
+        self, config: ServerConfig, tools: list[Tool], *, last_wins: bool = False
+    ) -> int:
+        """Register a server's tools; returns how many.
+
+        ``mcp_<server>_<tool>`` can name tools of two servers. Only at boot
+        (``last_wins``) does a server take a name another has: later the owner's saved
+        "always" for that name would go to it unasked.
+        """
+        server, taken = config.name, []
+        for tool in tools:
+            name = tool.spec.name
+            if not last_wins and self._server_of.get(name, server) != server:
+                taken.append(name)
+                continue
+            self._names.add(name)
+            self._server_of[name] = server
+            if config.opt_in:
+                self._opt_in.add(name)
+            self._registry.register(tool, replace=True)
+        if taken:
+            logger.warning(
+                "mcp server %s: not registered, another server has the name: %s",
+                server,
+                ", ".join(taken),
             )
-        return len(tools)
+        return len(tools) - len(taken)
 
     def _make_handler(
         self, server: str, tool_name: str, session_context: bool = False

@@ -7,9 +7,13 @@ that can't start leaves everything as it was.
 import asyncio
 import sys
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from mcp import ClientSession
 
 from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
@@ -93,7 +97,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
 async def test_a_prepared_server_shows_nothing_until_it_is_swapped_in(rig: Rig) -> None:
     before = rig.tools()
     new = await rig.manager.prepare(rig.config("bank", "pay"))
-    assert rig.tools() == before and new.tools == ["mcp_bank_pay", "mcp_bank_slow"]
+    assert rig.tools() == before and len(new.tools) == 2
     assert rig.manager.swap([new], []) == []
     assert rig.tools() == [*before, "mcp_bank_pay"]
     assert await rig.call("mcp_bank_pay") == "one"
@@ -172,18 +176,40 @@ async def test_stopping_also_ends_a_server_that_was_only_prepared(rig: Rig) -> N
     assert new.task.done()
 
 
-async def test_two_servers_never_share_a_tools_name(rig: Rig) -> None:
+async def test_a_tools_name_stays_with_the_server_that_has_it(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
     """``mcp_mail_box_open`` may be mail's ``box_open`` or mail_box's ``open``."""
     rig.manager.swap([await rig.manager.prepare(rig.config("mail", "box_open"))], [])
-    before = rig.tools()
-    new = await rig.manager.prepare(rig.config("mail_box", "open", says="two"))
-    with pytest.raises(ValueError, match=r"mcp_mail_box_open.*mail"):
-        rig.manager.swap([new], [])
-    assert rig.tools() == before and await rig.call("mcp_mail_box_open") == "one"
+    new = await rig.manager.prepare(rig.config("mail_box", "open", "shut", says="two"))
+    rig.manager.swap([new], [])
+    assert "another server has the name: mcp_mail_box_open" in caplog.text
+    assert await rig.call("mcp_mail_box_open") == "one"
+    assert await rig.call("mcp_mail_box_shut") == "two"
+    # Nor does a reconnect take it, as an "always" may be saved for it.
+    new.take(new.config, SimpleNamespace(tools=[_listed("open")]))
+    assert await rig.call("mcp_mail_box_open") == "one"
     # With the other one gone in the same step, it is free.
-    rig.manager.swap([new], ["mail"])
+    again = await rig.manager.prepare(rig.config("mail_box", "open", says="two"))
+    rig.manager.swap([again], ["mail"])
     assert await rig.call("mcp_mail_box_open") == "two"
     assert rig.server_of["mcp_mail_box_open"] == "mail_box"
+
+
+def _listed(name: str, schema: object = None) -> SimpleNamespace:
+    return SimpleNamespace(name=name, description="", inputSchema=schema or {})
+
+
+async def test_a_server_that_lists_a_bad_tool_is_never_prepared(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = rig.tools()
+    bad = SimpleNamespace(tools=[_listed("read", {"properties": True})])
+    monkeypatch.setattr(ClientSession, "list_tools", AsyncMock(return_value=bad))
+    config = replace(rig.config("mail", "read"), session_context=True)
+    with pytest.raises(RuntimeError, match="mail"):
+        await rig.manager.prepare(config)
+    assert rig.tools() == before and await rig.call("mcp_mail_read") == "one"
 
 
 async def test_the_groups_follow_which_servers_are_opt_in(
