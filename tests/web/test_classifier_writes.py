@@ -93,6 +93,16 @@ def test_a_model_change_applies_to_the_classifier_at_once(tmp_path: Path) -> Non
     assert current.classifier.models == ClassifierModels(live.models, live.classifiers)
 
 
+def test_a_judge_change_reports_every_rows_first_model_and_scores(
+    tmp_path: Path,
+) -> None:
+    """A row that inherits the judge changes too, so the page can grey its sliders."""
+    current = rig(tmp_path, copies=(SCREEN,), keyed=True)
+    draft = Draft(config_version=read(current)["config_version"], judge=MY_MODEL)
+    preview = page_of(current).preview(draft)
+    assert preview["rows"][SCREEN_FILE] == {"first": MY_MODEL, "scored": False}
+
+
 def test_a_threshold_equal_to_the_default_removes_the_override(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=(SCREEN,))
     page = page_of(current)

@@ -86,7 +86,7 @@ class _Plan:
         changes: One sentence per change.
         kinds: The titles each kind of weakening touches, by kind.
         weaker: One sentence per kind of weakening.
-        rows: The first model and whether it is scored, per file the draft names.
+        rows: The first model and whether it is scored, per loaded file.
         audited: What each changed classifier's save is audited with, by name.
     """
 
@@ -351,11 +351,7 @@ class ClassifierPage:
             later_def = plan.defs.get(file, current_file.base)
             before = self._classifier.order(current_file.base)
             later = self._classifier.order(later_def, models=after)
-            if file in draft.classifiers:
-                plan.rows[file] = {
-                    "first": later[0],
-                    "scored": keyed and later[0] == JEV,
-                }
+            plan.rows[file] = {"first": later[0], "scored": keyed and later[0] == JEV}
             if len(before) == 2 and len(later) == 1:
                 _note(plan, "models", row["title"])
             if keyed and before[0] == JEV and later[0] != JEV:
