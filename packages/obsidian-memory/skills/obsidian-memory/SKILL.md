@@ -39,7 +39,9 @@ consequences:
   told you in private about the person; use a note of the owner's own, elsewhere.
 - Nothing from those folders comes up by itself in the owner's chats. Search for it.
 
-To give a chat that is there already a folder: `chief-memory tie` (INSTALL.md, step 11).
+To give a chat that is there already a folder: `chat_setup` with `action=start` on it, or
+what INSTALL.md, step 11, says for other cases. A sandboxed shell can't run
+`chief-memory tie`.
 
 ## More ways to recall — the `chief-memory` command (run it in the shell)
 

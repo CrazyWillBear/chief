@@ -122,8 +122,8 @@ offer folders for the chats there already are (step 11).
    Excerpts appear on owner turns only, and only when the `memory-relevance`
    definition declares `scores:`.
    `.pinned_notes` (a list of vault-relative paths, default empty) injects
-   those notes, capped at `.pinned_cap_tokens` (default 800, split evenly across
-   the notes), on every **owner** turn, ahead of the recall block and
+   those notes, capped at `.pinned_cap_tokens` (default 800, shared so that a
+   long note cannot push out the others), on every **owner** turn, ahead of the recall block and
    regardless of `.ambient_n`; a missing file is skipped. Typical use: one "current
    activity" note kept fresh by the memory sweep (see the skill). Scores come
    from TypeSafe when `jev` runs the gate; any other model maps
@@ -159,12 +159,21 @@ offer folders for the chats there already are (step 11).
    - Call `mcp_vault_search` with something in a note.
 11. **Chats that are there already.** List them with `session action=list` and find the
    ones with another person or a group. For each, ask the owner whether it should get
-   notes, and name the folder. Then, with the thread key copied exactly:
+   notes. For each yes, call `chat_setup` with `action=start` and `who` set to that person
+   or group, and no `tools`: the chat keeps its session and permission groups, and gets a
+   new folder, which the card names. A name that is taken gets a number (`people/Mia 2`).
+   Tell the owner first that this also makes chief watch the chat, if it doesn't yet.
+
+   Not wanted, or a chat `chat_setup` can't do (it is for iMessage)? Then the owner runs
+   this in their own terminal, because a sandboxed shell can't change `config.yaml`; give
+   them the whole command, as the `package-manager` skill says, with the thread key
+   copied exactly:
    `uv run --project "$CHIEF_CODE" chief-memory tie "<thread key>" --name "<name>"`.
-   It makes a new folder and prints which; a name that is taken gets a number
-   (`people/Mia 2`), so tell the owner. To use a folder that exists, only if the owner
+   It makes a new folder and prints which. To use a folder that exists, only if the owner
    asks for it and knows the chat will see all of it, give `--folder "<vault folder>"`
-   instead of `--name`. The ties are `obsidian_memory.chat_folders` in `config.yaml`,
+   instead of `--name`. Run it yourself only if your shell can write `config.yaml`.
+
+   The ties are `obsidian_memory.chat_folders` in `config.yaml`,
    read live: no restart. A folder that is outside the vault, behind a link, or the
    same as, inside or around another chat's is refused, and that chat has no notes.
 

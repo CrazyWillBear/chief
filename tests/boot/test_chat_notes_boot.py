@@ -107,6 +107,30 @@ async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them
         await wakes_done(app)
 
 
+async def test_setting_up_a_chat_that_is_there_already_ties_it(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    _install(tmp_path, vault, monkeypatch)
+    provider = FakeProvider([])
+    start = {"action": "start", "who": "+1 555-000-3333", "name": "Mia"}
+    provider.route("SET-UP", [tool_turn("chat_setup", start), text_turn("done")])
+    async with web_cockpit(tmp_path, sock_path, provider, **imessage(store.path)) as (
+        app,
+        _client,
+        _frames,
+    ):
+        await app.store.ensure_session(MIA, "imessage")
+        going = turn(app, MAIN, "SET-UP notes for Mia")
+        card = await next_card(app, MAIN)
+        assert "people/Mia" in open_card(app, MAIN, card).question
+        answer(app, MAIN, f"yes {card}")
+        await going
+        block = yaml.safe_load(Path("config.yaml").read_text())["obsidian_memory"]
+        assert block["chat_folders"] == {MIA: "people/Mia"}
+        assert (vault / "people/Mia").is_dir()
+
+
 def _with_value(found: object, value: str) -> list[dict[str, object]]:
     """Every mapping in the panel's JSON whose ``value`` is this one."""
     if isinstance(found, list):
