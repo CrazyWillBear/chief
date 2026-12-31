@@ -370,6 +370,30 @@ async def test_a_kept_command_still_picking_its_walls_runs_as_no_chat(
     assert result["exit_code"] == 0 and "belongs to no chat" in result["stdout"]
 
 
+@pytest.mark.parametrize("running", [False, True], ids=["idle", "running"])
+async def test_a_schedules_next_run_after_its_chat_goes_opens_a_new_shell(
+    shells: ShellService, tmp_path: Path, running: bool
+) -> None:
+    key = ShellKey("web:a", schedule=3)
+    started, go = tmp_path / "started", tmp_path / "go"
+    wait = f"while [ ! -e {go} ]; do sleep 0.05; done"
+    command = f"echo $CHIEF_LINE_LOCK; echo x > {started}; {wait}"
+    first = asyncio.create_task(shells.run(key, command))
+    if running:
+        await lines_of(started)
+    else:
+        go.touch()
+        await first
+
+    shells.forget_chat("web:a")
+    go.touch()
+    old = (await first)["stdout"]
+
+    ran = await shells.run(key, "echo ok")
+    assert (ran["stdout"], ran["exit_code"]) == ("ok", 0)
+    assert (await shells.run(key, "echo $CHIEF_LINE_LOCK"))["stdout"] != old
+
+
 async def test_a_schedules_shell_goes_with_the_schedule_alone(
     shells: ShellService,
 ) -> None:
