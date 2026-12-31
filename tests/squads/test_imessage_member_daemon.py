@@ -418,6 +418,42 @@ async def test_an_owners_notice_meanwhile_is_not_held(
         assert "APPROVED-BY-OWNER" in json.dumps(turns[-1])
 
 
+async def test_a_tools_changed_note_meanwhile_is_not_held_or_counted(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = _member_chat_provider()
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        always_here(STRANGER, LEAD)
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await wakes_done(app)
+        for _ in range(6):
+            await stranger_wakes(app, STRANGER_IN)
+        assert app.peers is not None
+        router = app.peers.router
+        limit = router.wake_limit
+        # At the limit with every wake read: nothing waits yet.
+        assert len(_leader_turns(provider)) == 6
+        assert await limit.waiting() == {}
+        calls = len(provider.calls)
+        # A tools-changed note is a note: it wakes nothing and is not waiting mail,
+        # though its member is at its limit now.
+        await router.leave_note(PeerMessage(new_id(), STRANGER, LEAD, "TOOLS-CHANGED"))
+        await wakes_done(app)
+        assert len(provider.calls) == calls
+        assert await limit.waiting() == {}
+        # The leader reads it at its next turn.
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await wakes_done(app)
+        assert "TOOLS-CHANGED" in json.dumps(provider.calls[-1])
+
+
 async def test_a_restart_wakes_once_for_waiting_mail_and_resets_the_count(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
