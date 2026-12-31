@@ -315,24 +315,31 @@ Notes on specific keys:
   backend's old `send_temperature` / `reasoning_effort` keys are ignored with
   one boot warning; sampling now lives on each alias (below).
 - **`provider_aliases.<n>.effort` / `.temperature`** pick what calls to that
-  model send (`chief.provider.sampling`). `effort` is the model's default
+  model send (`chief.provider.sampling`). `effort` is the model's own
   reasoning effort, passed through unvalidated (`low` … `xhigh`, `max`, …);
   unset means `medium`, and `off` never sends one. `temperature: off` stops
-  sending `models.temperature` to it. A bare `off`/`no` counts as off. Effort,
-  first match wins: the alias's `effort: off`, then the thread's `/effort
-  <level>` (kept under `effort` in the thread's
-  `sessions/<thread>/Settings.yaml`; `/effort off` sends none, `/effort default`
-  clears it, bare `/effort` says what is sent; the agent's `session` create
-  `effort` seeds it on a new thread), then the alias's level, then
-  `medium`. Background calls (compaction, classifiers, the screen) have no
-  thread level. A subagent run has none either: its level is the spawn's
-  `effort` or its agent file's `effort`, and it does not inherit the parent
-  thread's `/effort`. Wire: the `openai` kind sends a top-level `reasoning_effort`,
-  the `anthropic` kind `output_config.effort`.
+  sending `models.temperature` to it. A bare `off`/`no` counts as off.
+- **Which effort a call sends.** An alias with `effort: off` sends none, whatever
+  else is set. Otherwise the first of these that is set:
+
+  1. the chat's own: `/effort <level>`, kept under `effort` in its
+     `sessions/<thread>/Settings.yaml`. `/effort off` sends none, `/effort default`
+     clears it, and the agent's `session` create `effort` seeds it on a new chat
+  2. `models.default_effort`, if the chat runs on the default model
+  3. the alias's `effort`
+  4. `medium`
+
+  So a default model and a default effort are one pair: a chat on another model
+  keeps what that model's alias says. Bare `/effort` says which one applies.
+  A squad member is a chat like any other. A subagent run follows the same order
+  for its model, where its own effort is the spawn's `effort`, else its agent
+  file's; it does not inherit the parent chat's `/effort`. Background calls
+  (compaction, classifiers, the screen) skip 1 and 2. Wire: the `openai` kind
+  sends a top-level `reasoning_effort`, the `anthropic` kind `output_config.effort`.
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
-  the same call retries at `medium`; the thread's `/effort` is cleared and the
-  owner told `<model> rejected <level>; using medium`. If `medium` is refused
+  the same call retries at `medium`; the thread's `/effort` is cleared (a refused
+  default effort counts as `medium` until a restart) and the owner told `<model> rejected <level>; using medium`. If `medium` is refused
   too, it retries without effort and `turn_off` writes `effort: off` on that
   model's alias (an unaliased model gets `{backend: default, model: <id>}`):
   `<model> doesn't take effort; turned it off in config.yaml` (or `… until
