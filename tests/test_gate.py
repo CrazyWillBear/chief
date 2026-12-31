@@ -1481,7 +1481,9 @@ class _Net:
         async def shell(command: str, context: ToolContext) -> str:
             self.runs.append(context.network_cwd)
             if context.network_cwd is None:
-                return NeedsNetwork("off", cwd="/w", apps=command == "osascript x")
+                # The second asks for an app before it asks for the network.
+                apps = command in ("osascript x", "python3 app.py")
+                return NeedsNetwork("off", cwd="/w", apps=apps)
             self.grants.append(context.apps)
             if wants_apps and not context.apps:
                 return NeedsNetwork("walled", cwd="/w", apps=True)
@@ -1883,9 +1885,20 @@ async def test_an_approved_shell_call_opens_no_app_it_does_not_name(
     assert len(named.questions) == 1 and named.grants == [True]
 
 
+async def test_an_approved_script_that_wants_an_app_at_once_asks_for_that(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, approved=frozenset())
+    arguments = {"command": "python3 app.py"}
+    await net.gate.dispatch(ToolCall(id="1", name="shell", arguments=arguments))
+    assert len(net.questions) == 2 and "control of other apps" in net.questions[1]
+
+
 async def test_always_on_each_card_saves_what_that_card_said(tmp_path: Path) -> None:
     net = _Net(tmp_path, Approval.EVERYWHERE, wants_apps=True)
     await net.gate.dispatch(_SCRIPT)
+    assert "shell: python3 a.py" in net.questions[0]
+    assert "apps: python3 a.py" in net.questions[1]
     assert net.promoted == ["shell: python3 a.py", "apps: python3 a.py"]
     net.questions.clear()
     assert await net.gate.dispatch(_SCRIPT) == "apps:/w"
