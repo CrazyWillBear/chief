@@ -1,5 +1,7 @@
 """The Permission groups page's routes: who may call them, and what they answer."""
 
+import asyncio
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -14,20 +16,40 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
-from tests.web.test_web import WebParts, build_app, login
+from chief.squads.changes import ChangeLock
+from tests.web.test_web import WebParts, build_app, login, no_squads_moved
 
 OWNER = "+15550009999"
 STRANGER = "+15559990000"
+LATER = "+15557770000"
 NEW = {"name": "mine", "allow": ["read_file"], "deny": [], "color": "teal"}
 
 
+class Lock(ChangeLock):
+    """The squad lock, telling when a request asks for it."""
+
+    def __init__(self) -> None:
+        super().__init__(no_squads_moved)
+        self.asked = asyncio.Event()
+
+    async def __aenter__(self) -> set[str]:
+        self.asked.set()
+        return await super().__aenter__()
+
+
 @pytest.fixture
-async def web(engine: AsyncEngine, tmp_path: Path) -> WebParts:
+def lock() -> Lock:
+    return Lock()
+
+
+@pytest.fixture
+async def web(engine: AsyncEngine, tmp_path: Path, lock: Lock) -> WebParts:
     parts = build_app(
         engine,
         files=SessionFiles(tmp_path / "sessions"),
         audience=partial(owner_audience, owner_handles=(OWNER,)),
         root=tmp_path,
+        squad_lock=lock,
     )[1]
     (tmp_path / "config.yaml").write_text("web_port: 9000\n")
     await parts[3].ensure_session("web:a", "web")
@@ -180,6 +202,72 @@ async def test_a_question_moves_no_squad(web: WebParts, squads: SquadStore) -> N
     asked = await _post(web, "delete", {"name": "mine", "replacement": "developer"})
     assert STRANGER in asked.text
     assert (await _starting(squads))["crew"] == ("mine",)
+
+
+async def _make_later(web: WebParts) -> None:
+    """Make one more chat with other people on ``mine``, as an agent could."""
+    await web[3].ensure_session(LATER, "imessage")
+    web[4].files.set_tools_list(LATER, ["mine"])
+
+
+async def _agreed_delete(web: WebParts) -> dict[str, str]:
+    """A delete that gives STRANGER more, once the owner said yes to that."""
+    web[4].files.set_tools_list(STRANGER, ["mine"])
+    body = {"name": "mine", "replacement": "developer"}
+    asked = await _post(web, "delete", body)
+    assert STRANGER in asked.text
+    return {**body, "agreed": asked.text}
+
+
+async def test_a_chat_made_while_a_change_waits_for_the_squads_is_asked_about(
+    web: WebParts, lock: Lock
+) -> None:
+    await _post(web, "save", NEW)
+    body = await _agreed_delete(web)
+    async with lock:
+        lock.asked.clear()
+        change = asyncio.create_task(_post(web, "delete", body))
+        await lock.asked.wait()
+        await _make_later(web)
+    assert LATER in (await change).text
+    assert web[4].files.naming("mine") == {STRANGER: ["mine"], LATER: ["mine"]}
+
+
+async def test_a_chat_made_while_the_squads_are_saved_is_asked_about(
+    web: WebParts, squads: SquadStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body, before = await _agreed_delete(web), await _starting(squads)
+    save = SquadStore.set_permission_groups
+
+    async def slow(store: SquadStore, groups: Mapping[int, Sequence[str]]) -> None:
+        await save(store, groups)
+        await _make_later(web)
+
+    monkeypatch.setattr(SquadStore, "set_permission_groups", slow)
+    assert LATER in (await _post(web, "delete", body)).text
+    assert await _starting(squads) == before
+    assert "mine" in await _groups(web)
+
+
+async def test_the_squads_go_back_when_the_chats_cannot_be_read_again(
+    web: WebParts, squads: SquadStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = await _starting(squads)
+    save = SquadStore.set_permission_groups
+
+    async def broken() -> None:
+        raise OperationalError("SELECT", {}, Exception("disk is gone"))
+
+    async def then_broken(
+        store: SquadStore, groups: Mapping[int, Sequence[str]]
+    ) -> None:
+        await save(store, groups)
+        monkeypatch.setattr(web[4], "list_sessions", broken)
+
+    monkeypatch.setattr(SquadStore, "set_permission_groups", then_broken)
+    with pytest.raises(OperationalError):
+        await _post(web, "delete", DELETE)
+    assert await _starting(squads) == before
 
 
 async def test_a_refusal_is_a_409_with_its_reason(web: WebParts) -> None:

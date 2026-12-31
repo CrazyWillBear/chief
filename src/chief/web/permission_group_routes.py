@@ -79,20 +79,18 @@ def build_permission_group_routes(
             allow=_strings(body, "allow"),
             deny=_strings(body, "deny"),
             color=_string(body, "color"),
-            others=await others(),
             agreed=_string(body, "agreed"),
         )
-        return PlainTextResponse(await _with_squads(squads, change) or "")
+        return PlainTextResponse(await _with_squads(squads, others, change) or "")
 
     async def delete(body: dict[str, Any]) -> Response:
         change = partial(
             groups.delete,
             _string(body, "name"),
             _string(body, "replacement") or None,
-            others=await others(),
             agreed=_string(body, "agreed"),
         )
-        return PlainTextResponse(await _with_squads(squads, change) or "")
+        return PlainTextResponse(await _with_squads(squads, others, change) or "")
 
     async def order(body: dict[str, Any]) -> Response:
         groups.reorder(_strings(body, "names"))
@@ -109,23 +107,26 @@ def build_permission_group_routes(
 
 
 class _Change(Protocol):
-    """A save or delete that waits only for the squads."""
+    """A save or delete that waits only for the squads and the chats."""
 
-    def __call__(self, *, squads: Squads) -> str | None: ...
+    def __call__(self, *, squads: Squads, others: list[str]) -> str | None: ...
 
 
-async def _with_squads(squads: HeldSquads, change: _Change) -> str | None:
+async def _with_squads(
+    squads: HeldSquads, others: Callable[[], Awaitable[list[str]]], change: _Change
+) -> str | None:
     """Run a change, moving the squads that name its group first.
 
     Written first, they go back if the rest fails. A crash in between leaves a squad
     on the group's replacement, or on a new name that is no group yet, which refuses
-    new members: never on none.
+    new members: never on none. ``others`` lists the chats with other people in them,
+    read anew for each try, as an agent can make one while this waits.
     """
     async with squads.holding() as held:
         had = {squad.name: squad.permission_groups for squad in held}
         ids = {squad.name: squad.id for squad in held}
         try:
-            return change(squads=had)
+            return change(squads=had, others=await others())
         except SquadsFirstError as first:
             moves = first.moves
         try:
@@ -138,7 +139,7 @@ async def _with_squads(squads: HeldSquads, change: _Change) -> str | None:
             ) from error
         saved = False
         try:
-            question = change(squads={**had, **moves})
+            question = change(squads={**had, **moves}, others=await others())
             saved = question is None
             return question
         finally:

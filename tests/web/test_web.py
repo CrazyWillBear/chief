@@ -83,7 +83,7 @@ async def _no_wake(message: Message) -> None:
     raise AssertionError("unexpected wake")
 
 
-async def _no_squads_moved(squad_keys: set[str]) -> None:
+async def no_squads_moved(squad_keys: set[str]) -> None:
     pass
 
 
@@ -121,6 +121,7 @@ def build_app(
     profiles: Mapping[str, ToolProfile] | None = None,
     root: Path = Path("no-instance"),
     chat_names: ChatNames | None = None,
+    squad_lock: ChangeLock | None = None,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it.
 
@@ -157,7 +158,7 @@ def build_app(
         _tool_servers(),
         root / "config.yaml",
     )
-    squads = HeldSquads(SquadStore(factory), ChangeLock(_no_squads_moved))
+    squads = HeldSquads(SquadStore(factory), squad_lock or ChangeLock(no_squads_moved))
     app = build_web_app(
         Auth("hunter2"),
         adapter,
