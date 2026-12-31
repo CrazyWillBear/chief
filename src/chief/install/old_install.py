@@ -7,7 +7,7 @@ command comes first on the owner's PATH. Its instance (``~/.chief``) stays.
 from pathlib import Path
 
 from chief.handover import LAUNCHD_LABEL
-from chief.install.account_steps import Step
+from chief.install.account import Step
 from chief.install.units import SYSTEMD_UNIT_NAME
 
 #: In every ``chief`` command those installs generated.

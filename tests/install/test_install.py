@@ -25,10 +25,9 @@ from chief.home import chief_home, code_dir, instance_id
 from chief.hooks.context import TurnContext
 from chief.install import (
     updatecheck,
-    wizard_steps,
+    wizard,
 )
-from chief.install.cli import build_parser, parse_args
-from chief.install.commands import ensure_config, main
+from chief.install.commands import build_parser, ensure_config, main, parse_args
 from chief.install.lifecycle import wait_for_health
 from chief.install.updatecheck import UpdateStatus
 from chief.install.wizard import WizardIO, WizardResult, run_wizard
@@ -209,7 +208,7 @@ def make_io(
 @pytest.mark.parametrize(
     ("before", "answers", "env", "status", "after"),
     [
-        ("", ["25", ""], None, "set", wizard_steps.DEFAULT_UPDATE_SPEC),
+        ("", ["25", ""], None, "set", wizard.DEFAULT_UPDATE_SPEC),
         ("", ["25", "n"], None, "skipped", ""),
         ("0 4 * * *", [], {}, "kept", "0 4 * * *"),
         ("", [], {"CHIEF_UPDATE_SCHEDULE": "30 2 * * 0"}, "set", "30 2 * * 0"),
@@ -600,7 +599,7 @@ def test_update_step_edits_only_the_update_blocks_schedule(tmp_path: Path) -> No
         'backups:\n  schedule: ""\nupdate:\n  autonomy: clean-only\n  schedule: ""\n'
     )
     io = WizardIO(say=lambda _: None)
-    result = wizard_steps.update_step(
+    result = wizard.update_step(
         config, io, interactive=False, env={"CHIEF_UPDATE_SCHEDULE": "0 9 * * *"}
     )
     assert result == "set"

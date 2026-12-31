@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from chief.install.account_steps import Step
+from chief.install.account import Step
 
 FAKE_CHIEF_UID = 4242
 

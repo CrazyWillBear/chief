@@ -15,7 +15,7 @@ from chief.install.grant_check import grant_reason
 from chief.install.identity import admin_reason
 from chief.install.look import bullet, entry, heading, ok, warn
 from chief.install.session import Desktop, password_conflict, password_works
-from chief.install.wizard_io import MIN_PASSWORD_LENGTH, WizardIO
+from chief.install.wizard import MIN_PASSWORD_LENGTH, WizardIO
 
 CREATE = "create"
 EXISTING = "existing"
