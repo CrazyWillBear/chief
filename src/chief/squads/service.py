@@ -332,6 +332,14 @@ class SquadService(SquadCreation):
             await self._seats.wake(found.members)
         return result
 
+    async def ending_note(self, threads: Sequence[str]) -> str:
+        """Name the schedules that deleting these sessions would end.
+
+        Args:
+            threads: The sessions a delete would take.
+        """
+        return await self._manager.ending_note(threads)
+
     async def shielded(self, thread_key: str) -> bool:
         """Tell whether a session is guarded.
 

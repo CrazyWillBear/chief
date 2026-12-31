@@ -2,8 +2,9 @@
 
 An agent may wipe a session it made itself, unless the owner has since typed into
 it. Any other unguarded session's wipe needs the owner's card. So does a delete of
-a session with limits a chat the agent makes would not get back, and a fresh
-schedule aimed at such a session, since it clears that session before every run.
+a session with limits a chat the agent makes would not get back, or with schedules
+that the delete would end, and a fresh schedule aimed at such a session, since it
+clears that session before every run.
 """
 
 from collections.abc import Awaitable, Callable
@@ -88,7 +89,8 @@ async def _wipe_card(
     No card where the tools refuse the wipe or allow it outright: no such session,
     a guarded one, a squad's refusal, or one the caller made and the owner never
     typed into. A delete passes ``loses_limits``, and also gets a card when
-    ``target`` has limits a chat the caller makes again would not get.
+    ``target`` has limits a chat the caller makes again would not get, or schedules
+    the delete would end; the card names both.
     """
     channel = await manager.channel(target)
     if channel is None:
@@ -97,8 +99,12 @@ async def _wipe_card(
         return None
     if await manager.squads.reach_problem(caller, target, wipes=True):
         return None
-    if loses_limits is not None and await loses_limits(caller, target, channel):
-        return WipeCard(WIPE_RULE, LIMITS_REASON)
+    if loses_limits is not None:
+        lacks = await loses_limits(caller, target, channel)
+        ending = await manager.ending_note([target])
+        if lacks or ending:
+            reason = "\n".join(filter(None, (LIMITS_REASON if lacks else "", ending)))
+            return WipeCard(WIPE_RULE, reason)
     if await manager.made_unasked(target, caller):
         return None
     return WipeCard(WIPE_RULE)

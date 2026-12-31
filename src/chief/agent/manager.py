@@ -6,7 +6,7 @@ per-thread overrides it owns); splitting it would scatter one lifecycle.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -31,10 +31,12 @@ from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry
 from chief.owner import deletable
+from chief.persistence.models import ScheduleRow
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import Provider
+from chief.schedule_text import schedules_block
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -139,6 +141,9 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._on_clear: list[Callable[[str], None]] = []
         self._on_delete: list[Callable[[str], None]] = []
+        self._on_schedules_ended: list[
+            Callable[[str, list[ScheduleRow]], Awaitable[None]]
+        ] = []
         self._on_new: Callable[[str], None] = lambda thread_key: None
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
@@ -555,6 +560,19 @@ class SessionManager:
         """
         self._on_delete.append(callback)
 
+    def set_on_schedules_ended(
+        self, callback: Callable[[str, list[ScheduleRow]], Awaitable[None]]
+    ) -> None:
+        """Add a callback awaited after each delete with the schedules it ended.
+
+        Async because telling a schedule's maker is a write. It runs after the
+        sync delete listeners, so a stopped command is already stopped by then.
+
+        Args:
+            callback: Called with the deleted thread key and the schedules that ended.
+        """
+        self._on_schedules_ended.append(callback)
+
     def set_on_new(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a thread's row is made, before its first turn.
 
@@ -732,15 +750,43 @@ class SessionManager:
         """
         if not deletable(thread_key):
             raise DeleteRefusedError(MAIN_STAYS)
+        ended: list[ScheduleRow] = []
+
+        async def erase(key: str) -> None:
+            ended.extend(await self._store.delete_session(key))
+
         async with self._squads.deleting(thread_key):
-            deleted = await self._wipe(thread_key, self._store.delete_session)
+            deleted = await self._wipe(thread_key, erase)
             if deleted:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
                 for callback in self._on_delete:
                     callback(thread_key)
+                for listener in self._on_schedules_ended:
+                    await listener(thread_key, ended)
             return deleted
+
+    async def ending_note(self, thread_keys: Sequence[str]) -> str:
+        """Name the schedules that deleting these chats would end.
+
+        Main and guarded chats are never deleted, so they name nothing.
+
+        Args:
+            thread_keys: The chats a delete would take.
+
+        Returns:
+            One block per chat that has schedules, or ``""`` when none.
+        """
+        blocks = []
+        for thread_key in thread_keys:
+            if not deletable(thread_key) or await self.shielded(thread_key):
+                continue
+            if rows := await self._store.schedules_of(thread_key):
+                blocks.append(
+                    schedules_block(f"{thread_key}'s schedules end with it:", rows)
+                )
+        return "\n".join(blocks)
 
     async def _wipe(
         self, thread_key: str, op: StoreWipe, *, despite_guard: bool = False

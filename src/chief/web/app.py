@@ -178,6 +178,11 @@ def build_web_app(
             return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)
 
+    async def ending(request: Request) -> Response:
+        """Name the schedules a delete of the chats in the query would end."""
+        threads = request.query_params.getlist("thread")
+        return JSONResponse({"schedules": await manager.ending_note(threads)})
+
     async def pin(request: Request) -> Response:
         body = await request.json()
         thread, pinned = str(body.get("thread", "")), body.get("pinned")
@@ -249,6 +254,7 @@ def build_web_app(
                     ),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
+                    Route("/delete", ending, methods=["GET"]),
                     Route("/pin", pin, methods=["POST"]),
                     Route(
                         "/shield",

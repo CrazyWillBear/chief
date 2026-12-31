@@ -276,6 +276,21 @@ async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
     assert questions == []
 
 
+async def test_a_wipe_cards_multi_line_reason_shows_every_line(tmp_path: Path) -> None:
+    reason = "limits lost\nBob's schedules end with it:\nevery 5m: check"
+
+    async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        return WipeCard("test_wipe", reason)
+
+    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=wipes)
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
+    question = questions[0]
+    assert isinstance(question, CallQuestion)
+    for line in reason.splitlines():
+        assert line in question
+        assert line in str(question.parts["note"])
+
+
 async def test_a_card_its_lead_rule_names_counts_always_once(tmp_path: Path) -> None:
     seen: list[str] = []
     promoted: list[str] = []

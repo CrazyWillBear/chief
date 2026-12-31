@@ -2,6 +2,8 @@
 
 import pytest
 
+from chief.cron.service import CronService
+from chief.persistence.store import MessageStore
 from chief.squads.cleanup import KEEP_SECONDS, FinishedCleanup
 from chief.squads.service import SquadService
 from tests.squads.test_service import manager, squads, told, woken
@@ -93,3 +95,21 @@ async def test_a_guarded_session_is_kept_and_stays_listed_as_guarded(
     await finished._manager.set_shielded("web:job", False)
     await service.tick(DONE_AT + 2 * KEEP_SECONDS)
     assert await left(finished) == set()
+
+
+async def test_a_session_deleted_by_the_cleanup_ends_its_schedules(
+    finished: SquadService, store: MessageStore, cron: CronService
+) -> None:
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:job",
+        prompt="p",
+    )
+    service, _ = cleanup(finished)
+
+    await service.tick(DONE_AT + KEEP_SECONDS)
+
+    assert await left(finished) == {"web:later"}
+    assert await store.schedules_of("web:job") == []

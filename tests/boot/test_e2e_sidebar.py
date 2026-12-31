@@ -130,7 +130,7 @@ async def test_deleting_an_imessage_chat_warns_that_it_can_come_back(
     await row.locator(".kill").click()
     ask = page.locator("#ask")
     await expect(ask).to_contain_text("comes back empty")
-    await expect(ask).to_contain_text("has a schedule for it")
+    await expect(ask).to_contain_text("chief still watches this chat")
     await ask.get_by_role("button", name="Cancel").click()
     await expect(ask).to_be_hidden()
     assert await app.store.channel(PEER) == "imessage"
@@ -152,9 +152,85 @@ async def test_a_terminal_chat_is_deleted_with_its_x(
     ask = page.locator("#ask")
     await expect(ask).to_be_visible()
     await expect(ask).not_to_contain_text("comes back empty")
+    await expect(ask).not_to_contain_text("end with it")
     await ask.get_by_role("button", name="Delete").click()
     await expect(row).to_have_count(0)
     assert await app.store.channel("cli:home") is None
+
+
+async def test_deleting_a_chat_names_its_schedules_and_ends_them(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    await app.cron_service.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:alpha",
+        prompt="p",
+    )
+    page = await signed_in(browser, base_url)
+    alpha = _row(page, "alpha")
+    await alpha.locator(".kill").click()
+    ask = page.locator("#ask")
+    await expect(ask).to_contain_text("web:alpha's schedules end with it:")
+    await expect(ask).to_contain_text("digest")
+    await ask.get_by_role("button", name="Delete").click()
+    await expect(alpha).to_have_count(0)
+    assert await app.cron_service.list_enabled() == []
+
+
+async def test_a_squad_delete_names_the_schedules_its_made_chats_end_when_boxed(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True)
+    await app.cron_service.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:beta",
+        prompt="p",
+    )
+    page = await signed_in(browser, base_url)
+    crew = _squad(page, "crew")
+    await crew.locator(".squad-name").hover()  # its × shows on hover
+    await crew.locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await expect(dialog.locator("#sq-title")).to_have_text("Delete squad crew?")
+    named = dialog.locator("#sq-ending")
+    await expect(named).to_be_hidden()
+    await dialog.locator("input[name=chats]").click(force=True)
+    await expect(named).to_contain_text("web:beta's schedules end with it:")
+    await dialog.locator("input[name=chats]").click(force=True)
+    await expect(named).to_be_hidden()
+
+
+async def test_deleting_a_squads_leader_names_its_schedules_in_the_dialog(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    await app.cron_service.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:beta",
+        prompt="p",
+    )
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await expect(dialog.locator("#sq-title")).to_have_text("Delete \u201cbeta\u201d?")
+    await expect(dialog.locator("#sq-body")).to_contain_text(
+        "web:beta's schedules end with it:"
+    )
+    await dialog.locator("#sq-cancel").click()
+    await expect(dialog).to_be_hidden()
+    assert len(await app.cron_service.list_enabled()) == 1
 
 
 async def _reply_in(page: Page, base_url: str, thread: str, text: str) -> None:

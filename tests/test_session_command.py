@@ -8,6 +8,8 @@ import pytest
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import TurnTicket
+from chief.cron.service import CronService
+from chief.persistence.store import MessageStore
 from chief.session_command import SessionCommand
 from chief.squads.service import SquadService
 from tests.fakes import disk_settings
@@ -207,7 +209,7 @@ async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
             "the valid ones are --squad, --model, --effort, --message",
         ),
         ("delete nobody", "error: no session called 'nobody'"),
-        ("delete a --model opus", "it takes no flags"),
+        ("delete a --model opus", "the valid ones are --end-schedules"),
         ("list --json=yes", "--json takes no value"),
         ("dance", "usage: one of"),
         ("", "usage: one of"),
@@ -382,3 +384,67 @@ async def test_only_the_owner_verifies_even_a_lead(
     assert await run(command, "verify a", sender="lead") == refused
     assert await run(command, "verify a", sender="peer") == refused
     assert not await manager._store.verified("web:a")
+
+
+async def test_a_chat_with_schedules_stays_until_its_delete_ends_them(
+    command: SessionCommand,
+    manager: SessionManager,
+    cron: CronService,
+    store: MessageStore,
+) -> None:
+    await run(command, "new bob")
+    await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:bob",
+        prompt="p",
+    )
+
+    refused = await run(command, "delete bob")
+
+    assert refused.startswith("error: not deleted; web:bob's schedules end with it:")
+    assert refused.endswith(
+        "To delete it and end them too: /session delete bob --end-schedules"
+    )
+    assert await manager.channel("web:bob") == "web"
+    assert len(await store.schedules_of("web:bob")) == 1
+
+    assert await run(command, "delete bob --end-schedules") == "session bob deleted"
+    assert await manager.channel("web:bob") is None
+    assert await store.schedules_of("web:bob") == []
+
+
+async def test_a_guarded_chat_with_schedules_still_says_to_unguard_it(
+    command: SessionCommand, cron: CronService
+) -> None:
+    await run(command, "guard a")
+    await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:a",
+        prompt="p",
+    )
+    refused = "error: it is guarded; unguard it first"
+    assert await run(command, "delete a") == refused
+    assert await run(command, "delete a --end-schedules") == refused
+
+
+async def test_the_retry_a_refused_delete_suggests_works_for_a_name_with_a_space(
+    command: SessionCommand, manager: SessionManager, cron: CronService
+) -> None:
+    await run(command, 'new "big bob"')
+    await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:big bob",
+        prompt="p",
+    )
+
+    refused = await run(command, 'delete "big bob"')
+    retry = refused.partition("/session ")[2]
+
+    assert await run(command, retry) == "session big bob deleted"
+    assert await manager.channel("web:big bob") is None

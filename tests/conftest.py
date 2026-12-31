@@ -18,7 +18,9 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
+from chief.cron.service import CronService
 from chief.handover import JOB_ENVS
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
@@ -179,6 +181,16 @@ def sock_path() -> Iterator[Path]:
 @pytest.fixture
 def store(engine: AsyncEngine) -> MessageStore:
     return MessageStore(make_session_factory(engine))
+
+
+@pytest.fixture
+def cron(engine: AsyncEngine) -> CronService:
+    """A cron service over the test database that never fires anything."""
+    return CronService(make_session_factory(engine), _nothing_wakes)
+
+
+async def _nothing_wakes(message: Message) -> None:
+    raise AssertionError("nothing wakes in these tests")
 
 
 @pytest.fixture(scope="session")

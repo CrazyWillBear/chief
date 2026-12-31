@@ -3,17 +3,24 @@
 from collections.abc import Awaitable, Callable
 
 from chief.adapters.base import OWNER, Message
+from chief.schedule_text import ending_refusal
 from chief.squads.board import Board
 from chief.squads.new_command import created_note, new_command
 from chief.squads.proxy_text import direct_note, proxy_state
-from chief.squads.roster import find
+from chief.squads.roster import find, made_by
 from chief.squads.service import SquadService
 from chief.squads.spend_command import limit_command, list_command
 from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import SquadError, repo_text, short_name, skipped_note
+from chief.squads.text import (
+    SquadError,
+    as_argument,
+    repo_text,
+    short_name,
+    skipped_note,
+)
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
@@ -92,10 +99,10 @@ class SquadCommand:
             ),
             "delete": Verb(
                 self._delete,
-                "delete <squad> [--sessions]",
+                "delete <squad> [--sessions] [--end-schedules]",
                 1,
                 1,
-                {"sessions": False},
+                {"sessions": False, "end-schedules": False},
             ),
             "stop": Verb(self._stop, "stop [squad]", 0, 1),
             "resume": Verb(self._resume, "resume [squad]", 0, 1),
@@ -239,6 +246,11 @@ class SquadCommand:
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words
         sessions = "sessions" in parsed.switches
+        if sessions and "end-schedules" not in parsed.switches:
+            made = made_by(find(await self._squads.all(), squad))
+            if ending := await self._squads.ending_note(made):
+                retry = f"/squad delete {as_argument(squad)} --sessions --end-schedules"
+                raise SquadError(ending_refusal(ending, retry))
         gone = await self._squads.delete(squad, sessions=sessions)
         if not sessions:
             return f"squad {squad} deleted; its sessions stay"

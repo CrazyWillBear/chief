@@ -15,9 +15,16 @@ from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.provider.model_names import UnknownModelError
+from chief.schedule_text import ending_refusal
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
-from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
+from chief.squads.text import (
+    WEB_PREFIX,
+    SquadError,
+    as_argument,
+    clean_name,
+    short_name,
+)
 from chief.verbs import Parsed, Verb, run_verb
 
 logger = logging.getLogger(__name__)
@@ -72,7 +79,13 @@ class SessionCommand:
                 1,
                 {"squad": True, "model": True, "effort": True, "message": True},
             ),
-            "delete": Verb(self._delete, "delete <name>", 1, 1),
+            "delete": Verb(
+                self._delete,
+                "delete <name> [--end-schedules]",
+                1,
+                1,
+                {"end-schedules": False},
+            ),
             "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
             "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
             "verify": Verb(partial(self._verify, True), "verify <name>", 1, 1),
@@ -224,6 +237,11 @@ class SessionCommand:
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
         thread = await self._find(name)
+        # Schedules end with their chat, so the owner must say so once they are named.
+        ending = await self._manager.ending_note([thread])
+        if ending and "end-schedules" not in parsed.switches:
+            retry = f"/session delete {as_argument(short_name(thread))} --end-schedules"
+            raise SquadError(ending_refusal(ending, retry))
         try:
             deleted = await self._manager.delete(thread)
         except ShieldedError:
