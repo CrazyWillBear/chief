@@ -179,14 +179,14 @@ A delete also ends the chat's schedules, in the same commit: the ones that wake 
 the commands it made under it (`MessageStore.schedules_of`). Each is taken off the cron,
 audited as `schedule_ended`, and a command of it that is running is ended too. Each
 maker still in another chat is told once (`schedules_ended`, `ended_schedules.py`).
-Before the delete goes ahead, every surface names them: `/session delete` and `/prune`
-refuse until `--end-schedules` is given, the `session` tool's delete is carded when
-any would end, a squad delete does the same for each chat it takes, and the web
-dialogs list them. `/clear`, compaction and renames keep them. The weekly cleanup of
-finished sessions ends them without asking, as it deletes without asking. A schedule
-that still runs for a chat that is gone (from before this rule, or a command made
-under a chat since deleted) is named to the owner once at boot, with its number to end
-it by; nothing is deleted for it (`name_left_behind`, the ids told kept in
+Before the delete goes ahead, every surface names them: `/session delete` refuses, and
+`/prune` keeps such a chat, until `--end-schedules` is given; the `session` tool's
+delete is carded when any would end; a squad delete does the same for each chat it
+takes; and the web dialogs list them. `/clear`, compaction and renames keep them. The
+weekly cleanup of finished sessions ends them without asking, as it deletes without
+asking. A schedule that still runs for a chat that is gone (from before this rule, or a
+command made under a chat since deleted) is named to the owner once at boot, with its
+number to end it by; nothing is deleted for it (`name_left_behind`, the ids told kept in
 `left-behind-schedules-told`).
 
 ### Read marks
