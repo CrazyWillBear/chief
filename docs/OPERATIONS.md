@@ -326,6 +326,30 @@ be rolled back. It never restores what the shell can't change either
 (`config.yaml`, gate lists, classifiers, packages); those are the owner's to
 restore.
 
+## Applying config without a restart: `reload`
+
+The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
+`mcp_servers`, `gate.never`, `gate.approved`, `gate.always_ask`, `gate.always_scope`
+and `typesafe.screen_tools`. Every other key that differs from what runs is named as
+needing a restart, and left as it is.
+
+- **You are asked first**, with a card of exactly what changes: what each server runs
+  or reaches (the names of its `env` and `headers` entries, never their values), its
+  tools, and each gate entry added or removed. There is no "always" for this card.
+  Only trying failed servers again needs none.
+- **All or nothing.** If `config.yaml` changed after the card, you are asked again. New
+  and changed servers connect beside the old ones; if one can't start, nothing changes
+  and the answer says why.
+- **Between turns.** It waits for running subagents (up to
+  `subagents.restart_wait_s`), then holds new messages while running turns finish. A
+  turn or call still going after 30 seconds stops the reload, not the turn. A restart
+  asked meanwhile goes first.
+- **Waiting cards** for a changed or removed server's tools, or for a tool now in
+  `gate.never`, are withdrawn, and their chats are told.
+- **These still need a restart:** a server whose command, script or folder is inside the
+  instance and not yet read-only to the shell (a restart walls it off first), and a
+  change to an entry that signs in (`auth: oauth`); adding or removing one is fine.
+
 ## The service
 
 Chief's service is `chief.service` on Linux, a **system-level** systemd unit

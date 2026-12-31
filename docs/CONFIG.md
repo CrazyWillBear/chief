@@ -34,7 +34,7 @@ the judgement calls with their own messages stay in `config/coerce.py`.
 
 `mcp_servers` has no env override and only a commented example in the template.
 To add an MCP server you edit `config.yaml`
-and restart. A stdio entry may also declare `env` (a `dict[str, str]`) and `cwd`
+and `reload` ([OPERATIONS.md](./OPERATIONS.md)). A stdio entry may also declare `env` (a `dict[str, str]`) and `cwd`
 (a string path) — `env` is opt-in, not inherited: the child process gets the
 MCP SDK's minimal default set (`PATH`, `HOME`, …) plus exactly the keys listed
 here, never the daemon's own environment. Chief can read a key written there, as

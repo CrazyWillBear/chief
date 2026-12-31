@@ -266,7 +266,8 @@ path the shell can write and then opens it must do the same, resolving with
    read-only files below (`config.yaml`, the classifiers, the packages, the gate
    lists; #372), and `update`, which only switches core to a release tag of
    `update.source` and fetches `packages_repo` (#363, #568; both keys live in
-   `config.yaml`, so only the owner sets them, and no argument names an address)
+   `config.yaml`, so only the owner sets them, and no argument names an address),
+   and `reload`, which asks with its own card (below)
 6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
    a tool in `gate.always_scope` runs when the rule rendered from this call is
    in `approved`.
@@ -535,6 +536,21 @@ rules are read from that chat's `Settings.yaml`.
 
 `dispatch()` ignores its own `context` parameter and always uses `self._context`.
 Passing one does nothing.
+
+### `reload` — `reload/`
+
+A reload puts `config.yaml`'s MCP servers and gate lists in force, which a restart did
+with no card of its own. It always raises one, built from the diff against what runs:
+commands and addresses as written, names of `env` and `headers` entries but never their
+values, every gate entry added or removed, a server called `exa` (which runs without
+asking), and the saved "always" rules that carry over to a changed server. It offers no
+"always", no hook and no auto mode answers it, and subagents never get the tool. What was
+on the card is what is applied: a file changed since is asked about again, and the
+servers were parsed (secrets expanded) before the card. A server that would run code of
+the instance which the shell can still change waits for a restart, as only a start walls
+it off. Waiting cards for a changed or removed server's tools are withdrawn in the same
+step, so a yes given for one server never runs on another. Why a server failed to start
+is reported without header or `env` values, or a password or query in an address.
 
 ## Approvals — `approvals.py`
 
