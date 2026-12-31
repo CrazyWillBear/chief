@@ -5,11 +5,12 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from chief.config import Config, load_config
+from chief.config import Config
 from chief.install.update import sync_deps
 from chief.install.update_box import update_box
 from chief.provider.base import ToolSpec
 from chief.restart.notice import RestartNotice
+from chief.startcheck import check_startable
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _UPDATE_SPEC = ToolSpec(
@@ -38,7 +39,7 @@ def register_update_tool(
     repo_dir: Path,
     request: Callable[[RestartNotice | None], None],
     outside_turn: Callable[[], AbstractContextManager[None]],
-    load: Callable[[], Config] = load_config,
+    load: Callable[[], Config] = check_startable,
     sync: Callable[[Path], str | None] = sync_deps,
 ) -> None:
     """Register the ``update`` tool.

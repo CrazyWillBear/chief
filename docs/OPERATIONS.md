@@ -27,6 +27,10 @@ and the wizard, all run as chief → the `chief` command → the service → sta
 open the web UI. From a clone, run it directly to skip the bootstrap; chief's
 account has to be able to read the clone, so not one in a private home directory.
 
+The two scripts share the print functions in `bootstrap.sh`; `chief/install/look.py`
+gives the questions the same look. Colour and wrapping are for a real terminal only
+(`NO_COLOR` and `TERM=dumb` turn colour off), so a log keeps one message per line.
+
 `--non-interactive` is for scripts, and Linux only. It asks nothing, takes the
 defaults, and needs root or a sudo that wants no password; otherwise it stops and
 says so. On a Mac it always stops: chief's account needs your answers there.
@@ -401,7 +405,9 @@ pass. With no check run, or when GitHub can't be asked, it runs `scripts/check.s
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,
-taken only from `update.source` (the official repo by default).
+taken only from `update.source` (the official repo by default). That source is read
+the way a start reads the config, so a config chief could not start from refuses the
+update before anything moves.
 
 1. `git ls-remote --tags <source>`, keeping exact `vX.Y.Z` names and ordering
    them **numerically**, so `v0.10.0` beats `v0.9.0`. Untagged branch commits

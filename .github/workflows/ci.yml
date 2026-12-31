@@ -7,9 +7,19 @@ on:
     branches: [main]
 
 jobs:
-  done-check:
-    name: pytest + ruff + mypy
+  groups:
+    name: ${{ matrix.groups }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # At most four slow groups a job, one for each core. tests/test_check_script.py
+      # fails when a test file is in none of them.
+      matrix:
+        groups:
+          - ruff format mypy daemon1 squads1 rest1
+          - daemon2 squads2 rest2 top
+          - daemon3 squads3 rest3 web
+          - daemon4 boot1 boot2
 
     steps:
       # Full history: the judge-replacement tests read older versions of files.
@@ -31,9 +41,9 @@ jobs:
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # Without a browser installed it skips the browser tests (cockpit-e2e.yml).
+      # The browser group is not in the matrix: cockpit-e2e.yml runs those tests.
       - name: scripts/check.sh
-        run: scripts/check.sh
+        run: scripts/check.sh ${{ matrix.groups }}
         env:
           CHIEF_REQUIRE_SANDBOX: "1"
 
@@ -47,4 +57,22 @@ jobs:
       # Cheap static gate on the installer scripts (#154); the full run is the
       # opt-in installer-e2e workflow.
       - name: shellcheck installer scripts
+        if: contains(matrix.groups, 'ruff')
         run: shellcheck bootstrap.sh install.sh src/chief/install/launcher.sh tests/install/e2e_check.sh
+
+  # The one check to go by: scripts/release.py asks GitHub for it by this name.
+  # always() because a job skipped over a failed need counts as passed.
+  done-check:
+    name: pytest + ruff + mypy
+    needs: [groups]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: every job above succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          [ -n "$RESULTS" ]
+          for result in $RESULTS; do [ "$result" = success ]; done

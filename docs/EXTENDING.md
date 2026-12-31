@@ -325,7 +325,8 @@ Install is **document-driven** — there is no install tool. The agent reads
 2. read `manifest.yaml` + `INSTALL.md`, gather owner-facing questions
 3. run `install.sh` when present
 4. set config keys **only** via `uv run --project "$CHIEF_CODE" python -m chief.config_apply key=value`
-5. `restart`
+5. `restart`, unless the package brings only skills
+   ([when one is needed](./ARCHITECTURE.md#restart))
 6. `chief-pkg verify <name>` must print "fully installed"
 
 Steps 3 and 4 need a shell that can write `config.yaml` and
@@ -483,8 +484,9 @@ Rules that matter:
 `edit_file` (replaces **every** occurrence of `old`) are not.
 
 **Writes have no repo confinement and no carve-outs** — `secrets/`, `.git/`,
-`data/`, and off-repo paths are all reachable. Config, package and prompt edits
-are inert until a `restart`. The approval gate is the only guard on where writes land.
+`data/`, and off-repo paths are all reachable. Config and package hook edits
+are inert until a `restart` ([when one is needed](./ARCHITECTURE.md#restart)). The
+approval gate is the only guard on where writes land.
 
 The shell is one long-lived subprocess **per thread**, so `export`/`cd`/jobs
 persist across commands. Notable behavior:

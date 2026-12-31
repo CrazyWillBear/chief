@@ -3,6 +3,9 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
+import pytest
+
+from chief.config import AliasSpec, BackendSpec, Config, ConfigError
 from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
@@ -11,6 +14,7 @@ from chief.provider.base import (
     TextDelta,
     ToolSpec,
 )
+from chief.provider.factory import build_provider
 from chief.provider.router import RouterProvider
 
 
@@ -101,3 +105,14 @@ async def test_alias_can_target_the_default_backend_by_name() -> None:
     )
     await drain(router, "fast")
     assert default.models == ["qwen/qwen3-coder"]
+
+
+def test_an_alias_to_an_unknown_backend_names_its_key() -> None:
+    config = Config(
+        provider_backends={
+            "proxy": BackendSpec(base_url="http://127.0.0.1:1/v1", api_key="x")
+        },
+        provider_aliases={"opus": AliasSpec(backend="typo", model="m")},
+    )
+    with pytest.raises(ConfigError, match=r"provider_aliases\.opus\.backend"):
+        build_provider(config)

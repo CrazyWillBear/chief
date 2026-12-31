@@ -84,8 +84,8 @@ class ServerConfig:
 def server_config_from_entry(name: str, entry: dict[str, Any]) -> ServerConfig | None:
     """Build a ``ServerConfig`` from a ``config.yaml`` entry.
 
-    A malformed ``timeout``, ``headers``, ``auth``, ``scopes`` or tool filter is
-    logged and skips only this server, not the whole daemon boot.
+    A malformed ``command``, ``env``, ``timeout``, ``headers``, ``auth``, ``scopes``
+    or tool filter is logged and skips only this server, not the whole daemon boot.
 
     Args:
         name: The server's key under ``mcp_servers``.
@@ -101,7 +101,9 @@ def server_config_from_entry(name: str, entry: dict[str, Any]) -> ServerConfig |
         scopes = _string_list(entry, "scopes")
         include = _string_list(entry, "include_tools")
         exclude = _string_list(entry, "exclude_tools") or ()
-    except ValueError as exc:
+        command = tuple(entry["command"]) if entry.get("command") else None
+        env = dict(entry["env"]) if entry.get("env") else None
+    except (TypeError, ValueError) as exc:
         logger.warning("mcp server %r skipped: %s", name, exc)
         return None
     return ServerConfig(
@@ -109,8 +111,8 @@ def server_config_from_entry(name: str, entry: dict[str, Any]) -> ServerConfig |
         url=entry.get("url"),
         cwd=entry.get("cwd"),
         timeout=timeout,
-        command=tuple(entry["command"]) if entry.get("command") else None,
-        env=dict(entry["env"]) if entry.get("env") else None,
+        command=command,
+        env=env,
         headers=headers,
         auth=auth,
         scopes=scopes,

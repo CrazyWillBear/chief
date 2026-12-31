@@ -9,8 +9,8 @@ A package is a directory with a `manifest.yaml`, an `INSTALL.md`, an
 `UNINSTALL.md`, and usually a `skills/` dir. Discovery is a small CLI you run
 through the `shell` tool; install and uninstall are **document-driven** — you
 follow the package's own `INSTALL.md` / `UNINSTALL.md` using your file tools
-(`read_file`, `write_file`, `edit_file`), the `shell` tool, and `restart`. There
-is no install/uninstall tool.
+(`read_file`, `write_file`, `edit_file`), the `shell` tool, and sometimes
+`restart`. There is no install/uninstall tool.
 
 ## Discover — `chief-pkg`
 
@@ -79,6 +79,19 @@ overrides the steps below and every package doc**: run no `install.sh`,
   (`echo "$CHIEF_CODE"`), e.g.
   `cd ~/.chief && UV_PROJECT=<code> bash <package>/install.sh`.
 
+## When a restart is needed
+
+A `restart` cuts off running subagents and open approval cards, so do one only
+for what loads at boot.
+
+- **Needed**, at install and removal: a package with hooks, an MCP server, gate
+  entries or any other change to `config.yaml`, or one named in
+  `typesafe.screen_tools`. Its `manifest.yaml` (`hooks`, `mcp_servers`,
+  `config_keys`) and `install.sh` show which.
+- **Not needed**: a package that brings only skills, even if its own doc still
+  asks for one. A skill added, edited or removed is live within about five
+  seconds.
+
 ## Install (follow the package's `INSTALL.md`)
 
 1. `chief-pkg search <what the owner wants>` to find it and its path.
@@ -102,8 +115,7 @@ overrides the steps below and every package doc**: run no `install.sh`,
    shell-append blocks to `config.yaml`: a duplicated block fails the restart
    gate, and nothing rolls a bad value back
    (`data/config-history/` holds every config that booted healthy).
-5. `restart` — config lands by disk reload. The skill files need no restart;
-   they go live within about five seconds.
+5. `restart` if the package needs one (above).
 6. Verify before reporting success: `chief-pkg verify <name>` must print
    "fully installed" (it checks the registry entry, skills, config keys, and
    secrets), then confirm the capability with one real call.
@@ -119,4 +131,4 @@ overrides the steps below and every package doc**: run no `install.sh`,
    `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`. Its **final step
    deletes the `UNINSTALL.md` itself**; the vanished file is the completion
    signal.
-3. `restart` to bring the removal live.
+3. `restart` if the package needed one (above).

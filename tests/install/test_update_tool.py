@@ -3,6 +3,8 @@
 from contextlib import nullcontext
 from pathlib import Path
 
+import pytest
+
 from chief.config import Config
 from chief.install import update_guard
 from chief.install.update_tool import register_update_tool
@@ -101,4 +103,31 @@ async def test_update_tool_reports_a_bad_config_and_moves_nothing(
     before = _head(box)
     result = await registry.dispatch(ToolCall(id="1", name="update", arguments={}))
     assert result.startswith("error: ") and "nonsense" in result
+    assert _head(box) == before and requests == []
+
+
+async def test_update_tool_refuses_a_config_chief_could_not_start_from(
+    box: Path, upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default source read runs the start check, so a bad alias moves nothing."""
+    instance = tmp_path / "instance"
+    instance.mkdir()
+    (instance / "config.yaml").write_text(
+        "provider_aliases:\n  opus: {backend: typo, model: m}\n"
+    )
+    monkeypatch.chdir(instance)
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    registry = ToolRegistry()
+    requests: list[RestartNotice | None] = []
+    register_update_tool(
+        registry,
+        repo_dir=box,
+        request=requests.append,
+        outside_turn=nullcontext,
+        sync=SyncSpy(),
+    )
+    before = _head(box)
+    result = await registry.dispatch(ToolCall(id="1", name="update", arguments={}))
+    assert result.startswith("error: ")
+    assert "provider_aliases.opus.backend" in result
     assert _head(box) == before and requests == []
