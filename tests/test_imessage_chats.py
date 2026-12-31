@@ -97,6 +97,14 @@ async def test_who_cannot_be_set_up_is_refused(
         "'bob@x.com'",
         "(bob@x.com)",
         "[bob@x.com]",
+        "Bob<bob@x.com>",
+        "Bob<bob@x.com>,",
+        "bob<@x.com",
+        "bob>x@x.com",
+        "bob,al@x.com",
+        "bob@x.com,",
+        "bob\t@x.com",
+        "bob\x07@x.com",
     ],
 )
 async def test_an_email_with_more_around_it_is_no_address(
