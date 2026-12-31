@@ -191,7 +191,7 @@ Notes on specific keys:
   files, which are read on each call.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
 - **`tool_profiles.<n>`** names a permission group, picked by an agent file's or a
-  spawn's `permission_groups` (`chief.subagents.tool_filter`), and a permission group a chat may
+  spawn's `permission_groups` (`chief.subagents.tool_filter`), which a chat may
   be given (Permission groups, below). `allow` and `deny`
   are lists of tool-name globs, or `server:<name>` for exactly the tools of that
   MCP server; for a subagent an empty `allow` means every tool. `readonly`

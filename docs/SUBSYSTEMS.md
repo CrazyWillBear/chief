@@ -408,7 +408,7 @@ approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its pare
 A session is offered what any of its permission groups allows, less what is off
 (`agent/tool_sets.py`; the lists and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
-`HookRegistry.tool_lists` holds the lists packages register.
+`HookRegistry.tool_lists` holds the permission groups packages register.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that
@@ -765,16 +765,25 @@ parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
 `admits` (`subagents/tool_filter.py`) is the agent file's filter, then the
-spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
-allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
-`ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
-globs and `server:<name>` entries, empty = all), `allow` admits it (empty = all), and neither the
-profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
+spawn's; a tool must pass both. Each layer is `resolve_tool_filter(groups,
+allow, deny, lists, servers)`. A `deny` glob that matches the tool refuses it
+(`tools.registry.matches`, fnmatchcase). With groups, the tool is admitted when
+one group admits it or an `allow` glob matches it: a group admits its own
+`allow` globs and `server:<name>` entries (empty means all) less its own `deny`,
+and `readonly` admits the specs flagged `ToolSpec.read_only`, so MCP tools are
+out. Without groups, `allow` narrows to the tools it matches (empty means all).
 It reads the spec when the filter runs, so late MCP tools are classified too;
-a name with no spec passes, for the registry's own unknown-tool refusal. A
-pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
-`ToolFilterError` (the same check, `config.coerce.list_problem`,
+a name with no spec passes, for the registry's own unknown-tool refusal. An
+allow/deny pattern shared by both lists, an unknown group, or a deny matching
+`send_msg` is a `ToolFilterError` (the same check, `config.coerce.list_problem`,
 refuses a bad `tool_profiles` at boot).
+
+`PassableGroups` (`subagents/passable.py`) decides which permission groups a chat
+can pass on, writes the `spawn_agent` description's group lines (through
+`OfferScope`'s `notes`, re-read on each `specs()`) and words the refusals.
+`SubagentPool.spawn` admits only the tools the chat offers at the spawn, so the
+chat's groups and Off switches, read at each of the run's calls, only take tools
+away.
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
 `group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the

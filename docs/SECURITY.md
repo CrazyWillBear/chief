@@ -903,7 +903,10 @@ may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") 
 is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
 so a parent can narrow a subagent's tools but never widen them past its agent file, and
 a file that names no groups leaves the choice to the parent, capped at what the parent's
-own chat is offered; a `readonly` agent never gets a shell. A subagent's own
+own chat is offered; a `readonly` agent never gets a shell. The chat's groups and Off
+switches are read at each of the run's tool calls, and a tool the chat did not offer at
+the spawn never appears, so a change to the chat while the run goes on only takes tools
+away. A subagent's own
 `finish` never reaches the gate (it only ends the run).
 
 ## Audit — `audit.py`
