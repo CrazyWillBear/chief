@@ -14,7 +14,13 @@ from typing import Any
 
 import yaml
 
-from chief.classifier_defs import ClassifierDef, parse_definition, problems
+from chief.classifier_defs import (
+    NOT_USED,
+    ClassifierDef,
+    ClassifierRegistry,
+    parse_definition,
+    problems,
+)
 from chief.classifier_files import (
     Record,
     digest,
@@ -95,6 +101,7 @@ class _Facts:
     records: dict[str, Record]
     newest: dict[str, dict[str, Any]]
     watches: list[MonitorRow]
+    unused: dict[str, tuple[str, str]]
 
 
 class ClassifierView:
@@ -186,6 +193,10 @@ class ClassifierView:
             found.append(Entry(file, copy, origin, removed, source, shipped))
         return sorted(found, key=_listing_order)
 
+    def unused(self, snap: Snapshot) -> dict[str, tuple[str, str]]:
+        """Each file another file's name keeps out of use: its name, and the holder."""
+        return ClassifierRegistry(self._folder, lambda: snap.installed).unused()
+
     def read(
         self, runs: list[dict[str, Any]], watches: list[MonitorRow]
     ) -> dict[str, Any]:
@@ -209,6 +220,7 @@ class ClassifierView:
             records=load_records(self._folder),
             newest=_newest(runs),
             watches=watches,
+            unused=self.unused(snap),
         )
         rows = [self._row(snap, entry, facts) for entry in self.entries(snap)]
         names = [
@@ -286,7 +298,11 @@ class ClassifierView:
                 for watch in watches_on(name, facts.watches)
             ],
             "request": _request(entry.origin, usable),
+            "unused": NOT_USED if entry.file in facts.unused else "",
         }
+        if entry.file in facts.unused:
+            # Runs, watches and requests belong to the holder of the name.
+            row.update(last=None, watches=[], request="")
         if name == SCREEN_CLASSIFIER:
             default = snap.config.typesafe_screen_threshold
             value = settings.threshold if settings.threshold is not None else default
@@ -298,6 +314,8 @@ class ClassifierView:
         self, snap: Snapshot, facts: _Facts, rows: list[dict[str, Any]]
     ) -> list[str]:
         notices = []
+        # A file whose name another holds says nothing: the holder speaks for the name.
+        rows = [row for row in rows if not row["unused"]]
         if snap.problem:
             notices.append(
                 "Chief can't read config.yaml, so this page shows the config from "

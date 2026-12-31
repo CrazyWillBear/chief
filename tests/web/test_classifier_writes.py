@@ -15,7 +15,15 @@ from chief.persistence.models import MonitorRow
 from chief.policy import owner_audience
 from chief.web.classifier_page import ClassifierPage, Draft, RowDraft
 from chief.web.json_routes import Refusal
-from tests.web.test_classifier_page import DEFAULT, REPO, Rig, read, rig, row_of
+from tests.web.test_classifier_page import (
+    DEFAULT,
+    REPO,
+    YOURS,
+    Rig,
+    read,
+    rig,
+    row_of,
+)
 
 SCREEN = "core-classifiers/injection-screen.md"
 TOOL = "packages/auto-tool-approval/classifiers/tool-approval.md"
@@ -469,6 +477,40 @@ def test_deleting_a_second_file_of_a_name_leaves_its_settings_and_watches(
     assert last["action"] == "delete" and last["watches"] == []
 
 
+def test_a_file_another_holds_the_name_of_takes_no_save(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
+    mine = current.folder / "a-mine.md"
+    mine.write_text(YOURS.replace("my-check", "wake-judge"))
+    before = mine.read_text()
+    change = row_draft(current, "a-mine.md", body="Does it mention a trip?")
+    with pytest.raises(Refusal, match="is not used"):
+        page_of(current).save(start(current, {"a-mine.md": change}))
+    assert mine.read_text() == before
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_deleting_a_file_another_holds_the_name_of_keeps_its_settings_and_watches(
+    tmp_path: Path, renamed: bool
+) -> None:
+    current = rig(
+        tmp_path,
+        copies=("core-classifiers/wake-judge.md",),
+        yaml_text="classifiers:\n  wake-judge: {model: qwen/qwen3-coder}\n",
+    )
+    (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))
+    unused, holder = "a-mine.md", "wake-judge.md"
+    if renamed:
+        # Core's copy under another name no longer holds the name; the owner's does.
+        (current.folder / "wake-judge.md").rename(current.folder / "old-wake.md")
+        unused, holder = "old-wake.md", "a-mine.md"
+    page, watches = page_of(current), [watch_on("wake-judge", "YES")]
+    asked = page.delete_question(unused, watches)
+    assert "#7" not in asked and holder in asked
+    assert page.watches_on(unused, watches) == []
+    page.delete(unused, row_of(read(current), unused)["version"], watches)
+    assert not (current.folder / unused).exists()
+
+
 @pytest.mark.parametrize(("source", "file"), [(SCREEN, SCREEN_FILE), (TOOL, TOOL_FILE)])
 @pytest.mark.parametrize(
     ("own", "said"), [("scoreless/model", "scor"), (MY_MODEL, "no backup")]
@@ -643,9 +685,8 @@ def test_your_copy_of_a_shipped_classifier_warns_as_the_original_does(
 ) -> None:
     """Settings are saved by name, so a change on the copy reaches the original."""
     current = rig(tmp_path, copies=(shipped,), keyed=True)
-    name = Path(shipped).stem
-    text = (current.folder / f"{name}.md").read_text()
-    (current.folder / "zz-copy.md").write_text(text)
+    # A copy holds the name only once the original is gone from the folder.
+    (current.folder / Path(shipped).name).rename(current.folder / "zz-copy.md")
     change = row_draft(current, "zz-copy.md", model=MY_MODEL)
     said = page_of(current).preview(start(current, {"zz-copy.md": change}))["weaker"]
     assert bool(said) is weaker
@@ -656,16 +697,16 @@ def test_your_copy_of_a_shipped_classifier_warns_as_the_original_does(
     )
 
 
-def test_a_score_set_from_a_copy_is_compared_with_the_one_in_force(
+def test_the_score_in_force_is_compared_whatever_an_unused_copy_says(
     tmp_path: Path,
 ) -> None:
-    """The original answers for the name, whatever the copy's own numbers say."""
+    """The original answers for the name, whatever an unused copy's numbers say."""
     current = rig(tmp_path, copies=(TOOL,), keyed=True)
     text = (current.folder / TOOL_FILE).read_text()
     higher = text.replace("threshold: 0.6", "threshold: 0.9")
     (current.folder / "zz-copy.md").write_text(higher)
-    change = row_draft(current, "zz-copy.md", thresholds={"spend": 0.8})
-    preview = page_of(current).preview(start(current, {"zz-copy.md": change}))
+    change = row_draft(current, TOOL_FILE, thresholds={"spend": 0.8})
+    preview = page_of(current).preview(start(current, {TOOL_FILE: change}))
     assert preview["changes"] == ["Money: 0.60 to 0.80."]
     assert preview["weaker"] == [
         "Less safe. Money: an action that scores from 0.60 to just under 0.80 would "
