@@ -473,7 +473,8 @@ class SessionFiles:
 
         Args:
             thread_key: The chat.
-            places: The entries each tool is to have, by its name.
+            places: The entries each tool is to have, by its name; ``server:<name>``
+                in ``off`` stands for every tool of an MCP server.
 
         Raises:
             OSError: The chat's ``tools`` or ``ask`` value is bad, or the write

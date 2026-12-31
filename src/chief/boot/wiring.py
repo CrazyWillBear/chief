@@ -328,6 +328,7 @@ def build_adapters(
                         tool_names,
                         tool_servers,
                         audience,
+                        walled=shell_problem is None,
                     ),
                     tool_names,
                     frozenset(config.provider_aliases),

@@ -40,3 +40,17 @@ def tools_off(block: Block) -> dict[str, str]:
     """
     off = (block or {}).get("off")
     return dict(off) if isinstance(off, dict) else {}
+
+
+def taken(block: Block, name: str, servers: Mapping[str, str]) -> bool:
+    """Tell whether a block takes a tool away, by its name or its whole server.
+
+    Args:
+        block: The block.
+        name: The tool's name.
+        servers: Each MCP tool's server name.
+    """
+    off = tools_off(block)
+    if name in off or name not in servers:
+        return name in off
+    return f"server:{servers[name]}" in off and name not in tools_named(block, "on")

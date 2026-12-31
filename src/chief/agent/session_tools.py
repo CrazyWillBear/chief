@@ -417,7 +417,7 @@ def register_session_tools(
                 return f"error: {'; '.join(refused)}"
             return f"session '{thread_key}' tools: no change"
         try:
-            tool_sets.set_off(thread_key, off)
+            manager.files.set_tools_off(thread_key, off)
         except OSError as error:
             return f"error: {error}"
         if audit is not None:

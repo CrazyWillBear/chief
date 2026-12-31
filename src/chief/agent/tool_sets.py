@@ -5,15 +5,17 @@ one of config's ``tool_profiles``), which add up: a tool is offered if any of th
 admits it, and a list's ``deny`` counts only inside that list. An entry is a tool name,
 a glob, or ``server:<name>`` for one MCP server's tools. ``on`` adds extra names on top
 of the lists, and ``off`` takes names away whatever the lists say, each marked with the
-session that took it. A chat that names no list takes ``full``, or ``texting`` if it has
-other people (anyone but the owner) in it. A list that is unknown, or gives neither a
-tool nor a permission, is skipped and the owner told once. The owner's own chat always
-keeps the reporting tools. With no list left it is offered those and its ``on`` tools,
-with a bad block those alone; a chat with other people is then offered nothing, unless
-it names no list at all (``set: []``), which leaves its ``on`` tools. Only the owner
-picks a chat's lists, so they may offer it anything; ``steer_words`` says what the panel
-warns about. The block is read live, so an edit applies to the next model call, and so
-does a change to the groups (``set_profiles``).
+session that took it. ``server:<name>`` in ``off`` takes all of a server's tools, those
+it adds later too, but not one that is in ``on`` by its own name. A chat that names no
+list takes ``full``, or ``texting`` if it has other people (anyone but the owner) in it.
+A list that is unknown, or gives neither a tool nor a permission, is skipped and the
+owner told once. The owner's own chat always keeps the reporting tools. With no list
+left it is offered those and its ``on`` tools, with a bad block those alone; a chat with
+other people is then offered nothing, unless it names no list at all (``set: []``),
+which leaves its ``on`` tools. Only the owner picks a chat's lists, so they may offer it
+anything; ``steer_words`` says what the panel warns about. The block is read live, so an
+edit applies to the next model call, and so does a change to the groups
+(``set_profiles``).
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -40,7 +42,13 @@ from chief.agent.steering import (
     steer_words,
 )
 from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
-from chief.agent.tools_block import Block, set_names, tools_named, tools_off
+from chief.agent.tools_block import (
+    Block,
+    set_names,
+    taken,
+    tools_named,
+    tools_off,
+)
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.permissions import Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
@@ -164,9 +172,9 @@ class ToolSets:
         """
         if always_offered(name, other_people=other_people):
             return True
-        return self._listed(
-            thread_key, name, other_people=other_people
-        ) and name not in self.off(thread_key)
+        return self._listed(thread_key, name, other_people=other_people) and not taken(
+            self._files.tools(thread_key), name, self._servers
+        )
 
     def server_of(self, name: str) -> str:
         """Name the MCP server a tool is from.
@@ -319,9 +327,9 @@ class ToolSets:
         given = self.given(block, other_people=other_people)
         if widest([held, given], other_people=other_people) != held:
             return True
-        taken, now = tools_off(block), self._files.tools(target)
+        now = self._files.tools(target)
         lists = self._profiles(self._files.tools(target), other_people=other_people)
-        known = {*tool_names, *taken}
+        known = {*tool_names, *tools_off(block)}
         named = servers_named(self._lists.values(), self._opt_in)
         if any(
             open_gains(profile, lists, known, str, self._opt_in)
@@ -329,7 +337,7 @@ class ToolSets:
         ):
             return True
         return any(
-            name not in taken
+            not taken(block, name, self._servers)
             and not always_offered(name, other_people=other_people)
             and self._adds(now, block, name, named, other_people=other_people)
             for name in (
@@ -434,7 +442,7 @@ class ToolSets:
         words = [
             SENDS_UNASKED if name in unasked else steer_words(name, servers)
             for name in candidates
-            if name not in tools_off(before)
+            if not taken(before, name, self._servers)
             for servers in self._adds(
                 before, after, name, named, other_people=True, lists=lists, shown=shown
             )
@@ -538,25 +546,20 @@ class ToolSets:
         """
         return tools_off(self._files.tools(thread_key))
 
-    def set_off(self, thread_key: str, off: dict[str, str]) -> None:
-        """Replace the tools taken from a session; {} gives every tool back.
-
-        Args:
-            thread_key: The session.
-            off: Tool name to the session that took it.
-
-        Raises:
-            OSError: The session's ``tools`` block is bad, or the write failed.
-        """
-        self._files.set_tools_off(thread_key, off)
-
     def _profiles(
         self, block: Block, *, other_people: bool, lists: _Lists | None = None
     ) -> list[ToolProfile]:
-        """Return the lists a ``tools`` block offers from; none for a bad block."""
+        """Return the lists a ``tools`` block offers from, less the servers it takes.
+
+        None for a bad block.
+        """
         if block is LOCKED_TOOLS:
             return []
-        return self._usable(set_names(block, other_people=other_people), lists)
+        off = tools_off(block)
+        return [
+            replace(p, allow=tuple(entry for entry in p.allow if entry not in off))
+            for p in self._usable(set_names(block, other_people=other_people), lists)
+        ]
 
     def _usable(
         self, names: Sequence[str], lists: _Lists | None = None

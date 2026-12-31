@@ -21,9 +21,12 @@ from chief.autocompact_command import shown_setting
 from chief.permissions import defaults
 from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
 from chief.policy import Audience
+from chief.web.tool_choices import SERVER
 
 REPORTS_BACK = "Reports back, so it stays on."
-NOT_OFFERED = "Not offered in this chat: its groups or its MCP settings leave it out."
+NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+OPT_IN = "Off unless a group names its service, or it is set to On here."
+NO_WALLS = "Can't be set: commands here run without walls, so they are always online."
 SENDS_ASK = "On lets it message your own chats without asking."
 
 
@@ -37,6 +40,8 @@ class SettingsView:
         tool_names: Callable[[], list[str]],
         tool_servers: Mapping[str, str],
         audience: Audience,
+        *,
+        walled: bool = True,
     ) -> None:
         """Bind the panel to what holds the settings.
 
@@ -46,7 +51,10 @@ class SettingsView:
             tool_names: Every registered tool name the panel lists.
             tool_servers: The MCP server each MCP tool belongs to, by tool name.
             audience: Tells whether a chat's surface is the owner's alone.
+            walled: Whether the shell has a sandbox, without which every command has
+                the internet.
         """
+        self.walled = walled
         self._manager = manager
         self._files = manager.files
         self._sets = tool_sets
@@ -79,6 +87,7 @@ class SettingsView:
             "groups": self._groups(thread, others),
             "steer": self._steer(thread, others, tools := self.tools(thread, others)),
             "tools": tools,
+            "services_off": self.services_off(thread),
             "permissions": self._permissions(thread, others),
             "instructions": {"text": text, "problem": problem},
             "model": files.model(thread),
@@ -120,9 +129,21 @@ class SettingsView:
         gains = [
             row["name"]
             for row in self.tools(chat, others)
-            if row["base"] == "off" and self._sets.offers(group, row["name"], shown)
+            if row["base"] == "off"
+            and row["holder"] is None
+            and self._sets.offers(group, row["name"], shown)
         ]
-        return gains + [e for e in self._sets.lists[group].allow if is_open(e)]
+        off = self._sets.off(chat)
+        entries = self._sets.lists[group].allow
+        return gains + [e for e in entries if is_open(e) and e not in off]
+
+    def services_off(self, thread: str) -> dict[str, str]:
+        """Return the MCP servers off as a whole in a chat, each with who took it."""
+        return {
+            name.removeprefix(SERVER): holder
+            for name, holder in self._sets.off(thread).items()
+            if name.startswith(SERVER)
+        }
 
     def tools(self, thread: str, others: bool) -> list[dict[str, Any]]:
         """Return each listed tool, with what the chat really does with it.
@@ -131,7 +152,7 @@ class SettingsView:
             thread: The chat.
             others: Whether it has other people in it.
         """
-        frozen = self._bad(thread)
+        frozen = self.frozen(thread)
         chosen = [group["name"] for group in self._groups(thread, others)]
         return [
             self._tool(name, thread, others, chosen, frozen=frozen)
@@ -145,6 +166,7 @@ class SettingsView:
         mcp = self._manager.mcp
         fixed = always_offered(name, other_people=others)
         shown, hidden = mcp.shown(thread), mcp.hidden(thread)
+        hides = not fixed and mcp_hidden(name, mcp.registered, hidden)
         offered = fixed or mcp_offered(
             name,
             opt_in=mcp.opt_in,
@@ -154,19 +176,21 @@ class SettingsView:
             named=partial(self._sets.names_tool, thread, other_people=others),
         )
         asks = name in self._files.rules(thread, "ask")
-        holder = self._sets.off(thread).get(name)
+        off, server = self._sets.off(thread), self._servers.get(name)
+        holder = off.get(name) or off.get(f"{SERVER}{server}")
         groups = [group for group in chosen if self._sets.offers(group, name, shown)]
         # Sending from here to the owner's own chats asks until it is set to On.
         sends = others and name == SEND_MSG
         unasked = name in self._sets.added(thread, "unasked")
         # What it is where the chat itself says nothing of it.
-        hides = not fixed and mcp_hidden(name, mcp.registered, hidden)
         base = "off" if hides or not groups else "ask" if sends else "on"
         note = None
         if fixed:
             note = REPORTS_BACK
-        elif not offered:
+        elif hides:
             note = NOT_OFFERED
+        elif not offered:
+            note = OPT_IN
         elif sends:
             note = SENDS_ASK
         if not (offered and self._sets.admits(thread, name, other_people=others)):
@@ -177,18 +201,17 @@ class SettingsView:
             state = "on"
         return {
             "name": name,
-            "group": self._servers.get(name)
-            or ("MCP tools" if name.startswith("mcp_") else "Built in"),
+            "group": server or ("MCP tools" if name.startswith("mcp_") else "Built in"),
             "state": state,
             "base": base,
-            "holder": holder,
-            "editable": not (frozen or fixed or not offered),
+            "holder": holder if state == "off" else None,
+            "editable": not (frozen or fixed or hides),
             "fixed": fixed,
             "note": note,
             "groups": groups,
             "sends": sends,
             "changed": not (fixed or frozen)
-            and (asks or unasked or holder is not None or state != base),
+            and (asks or unasked or name in off or state != base),
         }
 
     def _listed(self, thread: str) -> list[str]:
@@ -196,10 +219,11 @@ class SettingsView:
         names = self._tool_names()
         asked = filter(_is_name, self._files.rules(thread, "ask"))
         own = [*self._sets.added(thread), *self._sets.added(thread, "unasked")]
-        named = [*self._sets.off(thread), *own, *asked]
+        off = filter(lambda name: not name.startswith(SERVER), self._sets.off(thread))
+        named = [*off, *own, *asked]
         return [*names, *dict.fromkeys(name for name in named if name not in names)]
 
-    def _bad(self, thread: str) -> bool:
+    def frozen(self, thread: str) -> bool:
         """Whether what the file says of tools can't be read, so can't be changed."""
         return (
             self._files.blocked(thread) is not None
@@ -257,7 +281,7 @@ class SettingsView:
             self._files.tools(thread), other_people=others
         ).entries()
         default = defaults(other_people=others).entries()
-        return {
+        shown: dict[str, dict[str, Any]] = {
             name: {
                 "set": own.get(name),
                 "now": value,
@@ -269,6 +293,9 @@ class SettingsView:
             }
             for name, value in now.entries().items()
         }
+        if not self.walled:
+            shown["internet"]["unset"] = NO_WALLS
+        return shown
 
     def _notices(self, thread: str, others: bool) -> list[str]:
         """Say what is wrong with a chat's settings and how to fix it, a line each."""

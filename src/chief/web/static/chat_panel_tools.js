@@ -5,7 +5,7 @@ const setTools = el("set-tools"), setFilter = el("set-filter");
 const SET_STATES = [["on", "On", "On"], ["ask", "Ask", "Ask me each time"],
   ["off", "Off", "Off"]];
 
-const setTool = (name, state) => saveSetting("tool", {tool: name, state});
+const setTool = (name, state) => saveSetting("tool", {tools: {[name]: state}});
 
 function toolStates(tool){
   if (tool.fixed)

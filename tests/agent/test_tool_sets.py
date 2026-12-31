@@ -84,7 +84,7 @@ def test_a_session_with_no_tools_setting_is_offered_every_tool(tmp_path: Path) -
 
 def test_an_off_tool_is_refused_and_the_rest_are_not(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {"shell": "cli:lead"})
+    SessionFiles(tmp_path).set_tools_off("cli:t", {"shell": "cli:lead"})
     assert not sets.admits("cli:t", "shell", other_people=False)
     assert sets.admits("cli:t", "web_fetch", other_people=False)
     assert sets.off("cli:t") == {"shell": "cli:lead"}
@@ -231,7 +231,7 @@ def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:
 
 def test_a_reporting_tool_is_offered_even_when_it_is_off(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {"send_msg": "owner"})
+    SessionFiles(tmp_path).set_tools_off("cli:t", {"send_msg": "owner"})
     assert sets.admits("cli:t", "send_msg", other_people=False)
 
 
@@ -383,7 +383,7 @@ def test_a_chat_with_other_people_refuses_a_tool_once_it_is_off(
     tmp_path: Path, tool: str
 ) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {tool: "owner"})
+    SessionFiles(tmp_path).set_tools_off("cli:t", {tool: "owner"})
     assert not sets.admits("cli:t", tool, other_people=True)
 
 
@@ -807,3 +807,35 @@ def test_offers_leaves_an_opt_in_tool_to_the_lists_that_name_it(tmp_path: Path) 
     sets = ToolSets(SessionFiles(tmp_path), lists, servers, opt_in=["docs"])
     assert sets.offers("docs", "mcp_docs_read")
     assert not sets.offers("full", "mcp_docs_read")
+
+
+@pytest.mark.parametrize(
+    ("tools", "offered"),
+    [
+        ("{set: full, off: {server:mail: owner}}", False),
+        ("{off: {server:mail: owner}, on: [mcp_mail_send]}", True),
+        (
+            "{off: {server:mail: owner, mcp_mail_send: owner}, on: [mcp_mail_send]}",
+            False,
+        ),
+        ("{off: {server:exa: owner}}", True),
+        ("{off: {server:None: owner}}", True),
+    ],
+    ids=["service", "on-beats-it", "off-beats-on", "another", "no-service"],
+)
+def test_a_service_that_is_off_takes_its_tools_but_those_set_to_on(
+    tmp_path: Path, tools: str, offered: bool
+) -> None:
+    sets = _sets(tmp_path, f"tools: {tools}\n")
+    assert sets.admits("cli:t", "mcp_mail_send", other_people=False) is offered
+    assert sets.admits("cli:t", "shell", other_people=False)
+
+
+def test_a_group_gives_nothing_new_of_a_service_that_is_off(tmp_path: Path) -> None:
+    lists = {**LISTS, "mail": ToolProfile(("server:mail",))}
+    text = "tools: {set: texting, off: {server:mail: owner}}\n"
+    sets = _sets(tmp_path, text)
+    after = ["texting", "mail"]
+    assert sets.newly_steerable("cli:t", after, lists, ["mcp_mail_send"]) == []
+    sets = _sets(tmp_path, "tools: {set: texting}\n")
+    assert sets.newly_steerable("cli:t", after, lists, ["mcp_mail_send"])

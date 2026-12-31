@@ -8,7 +8,7 @@ that text as ``agreed``. A change made here is the owner typing in the chat, so 
 recorded as such.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 
 from starlette.exceptions import HTTPException
@@ -20,7 +20,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.steering import PERMISSION_WORDS
 from chief.agent.tool_sets import ToolSets
 from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
-from chief.permissions import CHOICES
+from chief.permissions import CHOICES, Permissions
 from chief.persistence.instructions_edit import (
     InstructionsError,
     replace_instructions,
@@ -29,8 +29,14 @@ from chief.persistence.session_settings import RULE_LISTS
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.web.chat_names import owner_name
 from chief.web.request_body import Body, json_object, text_field
-from chief.web.settings_view import SettingsView
-from chief.web.tool_choices import DEFAULT, STATES, places, widens
+from chief.web.settings_view import NO_WALLS, SettingsView
+from chief.web.tool_choices import (
+    DEFAULT,
+    STATES,
+    FixedToolError,
+    UnknownToolError,
+    settle,
+)
 
 MAIN = "web:main"
 FINISHED = "this chat is finished, so it can only be read"
@@ -119,6 +125,14 @@ def build_settings_routes(
             raise HTTPException(400, str(error)) from error
         files.set(chat.thread, "name", chosen or None)
 
+    def reach(chat: _Chat) -> Permissions:
+        """What the chat may reach now."""
+        return tool_sets.permissions(
+            chat.thread,
+            other_people=chat.other_people,
+            cut_off=manager.squads.cut_off(chat.thread),
+        )
+
     async def groups(chat: _Chat, body: Body) -> None:
         add, remove = text_field(body, "add"), text_field(body, "remove")
         if bool(add) == bool(remove):
@@ -127,36 +141,54 @@ def build_settings_routes(
             raise HTTPException(400, "unknown permission group")
         chosen = tool_sets.chosen(chat.thread, other_people=chat.other_people)
         names = [n for n in chosen if n not in (add, remove)] + ([add] if add else [])
+        asked = f"the group {remove} taken away"
+        if add:
+            gains = view.newly_given(chat.thread, chat.other_people, add)
+            given = ", ".join(gains) or "no tool"
+            asked = f"the group {add}, which newly gives {given}"
         if chat.other_people:
             words = tool_sets.newly_steerable(
                 chat.thread, names, tool_sets.lists, tool_names()
             )
-            what = f"the group {remove} taken away"
-            if add:
-                gains = view.newly_given(chat.thread, chat.other_people, add)
-                given = ", ".join(gains) or "no tool"
-                what = f"the group {add}, which newly gives {given}"
-            _ask_first(chat, words, what, body)
+            _ask_first(_steering(chat, words, asked), body)
+        elif view.walled and not files.permissions(chat.thread).internet:
+            block = {**(files.tools(chat.thread) or {}), "set": names}
+            after = tool_sets.given(block, other_people=False).internet
+            if after == "yes" != reach(chat).internet:
+                _ask_first(_going_online(chat, asked), body)
         files.set_tools_list(chat.thread, names)
 
     async def tool(chat: _Chat, body: Body) -> None:
-        named, state = text_field(body, "tool"), text_field(body, "state")
-        rows = view.tools(chat.thread, chat.other_people)
-        row = next((row for row in rows if row["name"] == named), None)
-        if row is None:
-            raise HTTPException(404, "unknown tool")
-        if state not in (*STATES, DEFAULT):
-            raise HTTPException(400, "state must be on, ask, off or default")
-        if row["fixed"]:
-            raise HTTPException(400, f"{named} is always on")
-        if not row["editable"]:
-            raise HTTPException(409, "this tool can't be changed here")
-        want = row["base"] if state == DEFAULT else state
-        if widens(row["state"], want):
-            words = [view.steers(named, want)]
-            _ask_first(chat, words, f"{named} set to {want.capitalize()}", body)
-        entries = places(state, row["base"], sends=row["sends"])
-        files.set_tools(chat.thread, {named: entries})
+        picks = body.get("tools")
+        if not isinstance(picks, dict) or not picks:
+            raise HTTPException(400, "tools must name at least one tool and its state")
+        if any(state not in (*STATES, DEFAULT) for state in picks.values()):
+            raise HTTPException(400, "a state must be on, ask, off or default")
+        if view.frozen(chat.thread):
+            raise HTTPException(409, "this chat's tools can't be changed here")
+        try:
+            choices = settle(
+                picks,
+                view.tools(chat.thread, chat.other_people),
+                servers_off=view.services_off(chat.thread),
+                switched_on=tool_sets.added(chat.thread),
+            )
+        except UnknownToolError as error:
+            raise HTTPException(404, f"unknown tool: {error}") from error
+        except FixedToolError as error:
+            raise HTTPException(409, f"{error} can't be changed here") from error
+        if chat.other_people:
+            words = (view.steers(*pick) for pick in choices.wider.items())
+            by_state = {
+                state: [name for name, to in choices.wider.items() if to == state]
+                for state in dict.fromkeys(choices.wider.values())
+            }
+            asked = " and ".join(
+                f"{', '.join(names)} set to {state.capitalize()}"
+                for state, names in by_state.items()
+            )
+            _ask_first(_steering(chat, words, asked), body)
+        files.set_tools(chat.thread, choices.places)
 
     async def permissions(chat: _Chat, body: Body) -> None:
         named = [name for name in CHOICES if name in body]
@@ -166,19 +198,22 @@ def build_settings_routes(
         value = text_field(body, name)
         if value and value not in CHOICES[name]:
             raise HTTPException(400, f"{name} must be {', '.join(CHOICES[name])}")
-        if chat.other_people:
-            # Asked of a cut-off squad member too: once it leaves, nothing asks again.
-            given = tool_sets.given(files.tools(chat.thread), other_people=True)
-            now = tool_sets.permissions(
-                chat.thread,
-                other_people=True,
-                cut_off=manager.squads.cut_off(chat.thread),
-            )
-            wide, words = PERMISSION_WORDS[name]
-            if (value or given.entries()[name]) == wide != now.entries()[name]:
-                what = f"{name} set to {value or given.entries()[name]}"
-                _ask_first(chat, [words], what, body)
-        files.set_permission(chat.thread, name, value or None)
+        if name == "internet" and not view.walled:
+            raise HTTPException(409, NO_WALLS)
+        # Asked of a cut-off squad member too: once it leaves, nothing asks again.
+        given = tool_sets.given(
+            files.tools(chat.thread), other_people=chat.other_people
+        ).entries()[name]
+        wide, words = PERMISSION_WORDS[name]
+        asked = f"{name} set to {value or given}"
+        if (value or given) == wide != reach(chat).entries()[name]:
+            if chat.other_people:
+                _ask_first(_steering(chat, [words], asked), body)
+            elif name == "internet":
+                _ask_first(_going_online(chat, asked), body)
+        # One that is just what the groups give goes on following them.
+        follows = value == given and not manager.squads.cut_off(chat.thread)
+        files.set_permission(chat.thread, name, None if follows else value or None)
 
     async def instructions(chat: _Chat, body: Body) -> None:
         replace_instructions(
@@ -242,17 +277,27 @@ def build_settings_routes(
     ]
 
 
-def _ask_first(chat: _Chat, words: Sequence[str | None], what: str, body: Body) -> None:
-    """Raise the question about what other people could newly do, unless agreed to.
+def _steering(chat: _Chat, words: Iterable[str | None], asked: str) -> str:
+    """The question about what other people could newly do; "" when that is nothing.
 
     It names the chat and what is asked for, so a yes to it covers nothing else.
     """
-    known = [word for word in words if word]
-    if not (chat.other_people and known):
-        return
-    question = (
-        f"Other people in {chat.thread} could newly steer: {', '.join(known)}. "
-        f"Asked for: {what}."
+    known = list(dict.fromkeys(filter(None, words)))
+    if not known:
+        return ""
+    steer = f"Other people in {chat.thread} could newly steer: {', '.join(known)}."
+    return f"{steer} Asked for: {asked}."
+
+
+def _going_online(chat: _Chat, asked: str) -> str:
+    """The question about commands that get the internet without asking."""
+    return (
+        f"Anything chief can open in {chat.thread} could then be sent out without "
+        f"asking you. Asked for: {asked}."
     )
-    if text_field(body, "agreed") != question:
+
+
+def _ask_first(question: str, body: Body) -> None:
+    """Raise a question, unless there is none or it is agreed to."""
+    if question and text_field(body, "agreed") != question:
         raise _Question(question)

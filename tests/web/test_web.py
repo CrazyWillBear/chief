@@ -124,6 +124,7 @@ def build_app(
     chat_names: ChatNames | None = None,
     squad_lock: ChangeLock | None = None,
     opt_in: tuple[str, ...] = (),
+    walled: bool = True,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it.
 
@@ -186,7 +187,12 @@ def build_app(
                 manager,
                 tool_sets,
                 SettingsView(
-                    manager, tool_sets, _tool_names, _tool_servers(), audience
+                    manager,
+                    tool_sets,
+                    _tool_names,
+                    _tool_servers(),
+                    audience,
+                    walled=walled,
                 ),
                 _tool_names,
                 frozenset({"fast"}),
