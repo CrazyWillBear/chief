@@ -320,8 +320,9 @@ class RestartController:
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
         await self._drain(drain)
-        # A turn that ran the update is still committing when the update ends.
-        if await self._wait_out_update():
+        # A turn that ran the update is still committing when the update ends, and
+        # another update can start while it does: hold again until none runs.
+        while await self._wait_out_update():
             await self._drain(self._drain_timeout)
         if not self._requested:
             return  # another turn fired it while this one waited

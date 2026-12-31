@@ -677,6 +677,34 @@ async def test_a_turn_still_running_after_an_update_commits_before_the_exec(
     assert fired == [True]
 
 
+async def test_an_update_that_starts_while_turns_end_holds_the_exec_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.restart.controller.UPDATE_POLL_SECONDS", 0.01)
+    fired: list[bool] = []
+    updating = [True]
+    restart = waiting_on(
+        RestartController(
+            lambda: fired.append(True), drain_timeout=0.5, instance_dir=tmp_path
+        ),
+        Running(""),
+        updating=lambda: updating[0],
+    )
+    await restart.enter_turn()
+    restart.request()
+    fire = asyncio.create_task(restart.fire_if_requested())
+    await asyncio.sleep(0.6)  # the first drain gives up on the turn; the update holds
+    updating[0] = False
+    await asyncio.sleep(0.1)  # the update is over; the drain after it waits on the turn
+    updating[0] = True  # another update starts while that turn ends
+    restart.leave_turn()
+    await asyncio.sleep(0.2)
+    assert fired == []
+    updating[0] = False
+    await asyncio.wait_for(fire, 2)
+    assert fired == [True]
+
+
 async def test_the_update_probe_runs_off_the_event_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
