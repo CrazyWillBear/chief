@@ -324,9 +324,10 @@ class PermissionGroups:
             raise GroupError("Pick at least one group. For every tool, pick full.")
         usable = self._usable(disk)
         if missing := [name for name in unique if name not in usable]:
+            gone = ", ".join(missing)
             raise GroupError(
-                f"New squad members can't start on {', '.join(missing)}: no such "
-                "group can be used now. Open the page again."
+                f"New squad members can't start on {gone}: no such group can be used "
+                f"now. Untick {gone}, then save again."
             )
         self._write({}, self._order(disk), disk, new_members=unique)
         self._sets.set_new_members(unique)

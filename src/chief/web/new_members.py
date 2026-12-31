@@ -37,10 +37,11 @@ def default_notices(
             "the default below."
         )
     if missing := [name for name in default if name not in usable]:
+        gone = ", ".join(missing)
         notices.append(
-            f"The default for new squad members names {', '.join(missing)}, which "
-            "can't be used. Squads that follow the default get no new members until "
-            "you pick another group below."
+            f"The default for new squad members names {gone}, which can't be used. "
+            "Squads that follow the default get no new members until you untick "
+            f"{gone} below and save with at least one other group ticked."
         )
     return notices
 

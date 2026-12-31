@@ -943,6 +943,14 @@ def test_a_default_that_is_gone_is_said_until_it_is_fixed(page: Page) -> None:
     assert _notices(page) == ""
 
 
+def test_the_owner_is_told_to_untick_a_default_that_is_gone(page: Page) -> None:
+    page.config.write_text(CONFIG + "new_member_groups: [gone, basic]\n")
+    assert "untick gone" in _notices(page)
+    with pytest.raises(GroupError, match="Untick gone") as refused:
+        page.groups.set_new_members(["gone", "basic", "notes"])
+    assert "Open the page again" not in str(refused.value)
+
+
 def test_a_malformed_default_is_said_and_can_be_saved_over(page: Page) -> None:
     page.config.write_text(CONFIG + "new_member_groups: []\n")
     assert "must be a list" in _notices(page)
