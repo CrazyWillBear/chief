@@ -268,6 +268,16 @@ def test_a_file_another_holds_the_name_of_is_not_used_and_shows_no_settings(
     assert holder["watches"] == ["#7 when a deploy fails"]
 
 
+def test_a_copy_of_a_missing_shipped_file_says_it_is_missing(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))
+    reply = read(current)
+    assert row_of(reply, "a-mine.md")["unused"] == (
+        "not used: the shipped file with this name is missing"
+    )
+    assert row_of(reply, "wake-judge.md")["unused"] == ""
+
+
 def test_a_run_of_a_shared_name_is_noticed_once(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
     (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))

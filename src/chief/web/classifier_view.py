@@ -16,6 +16,7 @@ import yaml
 
 from chief.classifier_defs import (
     NOT_USED,
+    SHIPPED_MISSING,
     ClassifierDef,
     ClassifierRegistry,
     parse_definition,
@@ -298,7 +299,7 @@ class ClassifierView:
                 for watch in watches_on(name, facts.watches)
             ],
             "request": _request(entry.origin, usable),
-            "unused": NOT_USED if entry.file in facts.unused else "",
+            "unused": self._why_unused(entry.file, facts),
         }
         if entry.file in facts.unused:
             # Runs, watches and requests belong to the holder of the name.
@@ -309,6 +310,13 @@ class ClassifierView:
             _, question = score_words(name, "threshold")
             row["screen"] = {"value": value, "default": default, "question": question}
         return row
+
+    def _why_unused(self, file: str, facts: _Facts) -> str:
+        """Why the file does not answer; "" when it does."""
+        if file not in facts.unused:
+            return ""
+        holder = self._folder / facts.unused[file][1]
+        return NOT_USED if holder.is_file() else SHIPPED_MISSING
 
     def _notices(
         self, snap: Snapshot, facts: _Facts, rows: list[dict[str, Any]]

@@ -500,9 +500,9 @@ def test_deleting_a_file_another_holds_the_name_of_keeps_its_settings_and_watche
     (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))
     unused, holder = "a-mine.md", "wake-judge.md"
     if renamed:
-        # Core's copy under another name no longer holds the name; the owner's does.
+        # Core's copy under another name is unused too; the missing file keeps the name.
         (current.folder / "wake-judge.md").rename(current.folder / "old-wake.md")
-        unused, holder = "old-wake.md", "a-mine.md"
+        unused = "old-wake.md"
     page, watches = page_of(current), [watch_on("wake-judge", "YES")]
     asked = page.delete_question(unused, watches)
     assert "#7" not in asked and holder in asked
@@ -678,14 +678,14 @@ def test_your_own_warns_when_a_watch_where_others_are_relies_on_it(
 
 @pytest.mark.parametrize(
     ("shipped", "weaker"),
-    [(SCREEN, True), ("core-classifiers/wake-judge.md", False)],
+    [(TOOL, True), ("packages/obsidian-memory/classifiers/memory-relevance.md", False)],
 )
 def test_your_copy_of_a_shipped_classifier_warns_as_the_original_does(
     tmp_path: Path, shipped: str, weaker: bool
 ) -> None:
     """Settings are saved by name, so a change on the copy reaches the original."""
-    current = rig(tmp_path, copies=(shipped,), keyed=True)
-    # A copy holds the name only once the original is gone from the folder.
+    current = rig(tmp_path, copies=(shipped,), installed=(), keyed=True)
+    # A copy holds a shipped name only once its package is removed and the file gone.
     (current.folder / Path(shipped).name).rename(current.folder / "zz-copy.md")
     change = row_draft(current, "zz-copy.md", model=MY_MODEL)
     said = page_of(current).preview(start(current, {"zz-copy.md": change}))["weaker"]

@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 #: Why a classifier file does not answer; the page and the boot notice both say it.
 NOT_USED = "not used: another file has this name"
+SHIPPED_MISSING = "not used: the shipped file with this name is missing"
 
 
 class LabelSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -83,7 +84,7 @@ class ClassifierRegistry:
         Args:
             root: Directory holding the ``*.md`` definitions.
             shipped: The file names core and the installed packages ship. It is asked
-                only when two files claim one name.
+                only when a file claims a name besides its own or another's.
         """
         self._root = root
         self._shipped = shipped
@@ -120,17 +121,22 @@ class ClassifierRegistry:
     def _resolve(self) -> tuple[list[ClassifierDef], dict[str, tuple[str, str]]]:
         """Work out which file answers each name, and which files do not.
 
-        A shipped file holds its own name, even while its copy is broken or renamed.
+        A shipped file holds its own name, even while its copy is broken, renamed or
+        missing.
         Of the other files that claim a name, the first by file name answers.
         """
         parsed = [(path, _parse(path)) for path in _definition_files(self._root)]
         claims = Counter(
             name for path, d in parsed for name in {path.stem, *([d.name] if d else [])}
         )
-        # Asked only on a clash, as it reads every package's manifest.
-        # ponytail: each lookup reads them again while a clash lasts; cache if it costs.
-        shipped = self._shipped() if any(n > 1 for n in claims.values()) else ()
-        owners = {path.stem: path for path, _ in parsed if path.name in shipped}
+        # Asked only when a file claims a name besides its own or another's, as it
+        # reads every package's manifest.
+        # ponytail: each lookup reads them again while one does; cache if it costs.
+        contested = any(n > 1 for n in claims.values()) or any(
+            d is not None and d.name != path.stem for path, d in parsed
+        )
+        shipped = self._shipped() if contested else ()
+        owners = {Path(file).stem: self._root / file for file in shipped}
         unused: dict[str, tuple[str, str]] = {}
         for path, d in sorted(parsed, key=lambda item: item[0].name not in shipped):
             if d is not None and owners.setdefault(d.name, path) != path:

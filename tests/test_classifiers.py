@@ -708,6 +708,14 @@ def test_a_shipped_copy_that_does_not_parse_still_holds_its_name(
     assert registry.unused() == {"a-mine.md": ("wake-judge", "wake-judge.md")}
 
 
+def test_a_missing_shipped_file_still_holds_its_name(tmp_path: Path) -> None:
+    registry = make_classifiers(
+        tmp_path, shipped={"wake-judge.md"}, **{"a-mine": WAKE_JUDGE}
+    )
+    assert registry.get("wake-judge") is None
+    assert registry.unused() == {"a-mine.md": ("wake-judge", "wake-judge.md")}
+
+
 def test_a_shipped_file_renamed_to_another_shipped_name_does_not_take_it(
     tmp_path: Path,
 ) -> None:

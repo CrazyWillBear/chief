@@ -731,9 +731,10 @@ finds nothing, so the screen and auto mode fail closed.
 
 `ClassifierRegistry._resolve` (`classifier_defs.py`) decides which file answers each
 name. A shipped file (core or an installed package ships its file name) holds the name
-that matches its file name, even while its copy is broken. Of the other files that claim
-a name, the first by file name answers. Every other file with that name is **not used**:
-the Classifiers page marks it "not used: another file has this name", offers only Delete
+that matches its file name, even while its copy is broken or missing. Of the other files
+that claim a name, the first by file name answers. Every other file with that name is
+**not used**: the Classifiers page marks it "not used: another file has this name" (or
+"not used: the shipped file with this name is missing"), offers only Delete
 (a save that touches it is refused), and boot tells the owner once about it
 (`stale_copies.py`; again once the clash clears and returns). `unused()` gives the map.
 

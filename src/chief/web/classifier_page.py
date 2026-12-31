@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from chief import classifier_files as cf
 from chief.audit import AuditLog
-from chief.classifier_defs import NOT_USED, ClassifierDef
+from chief.classifier_defs import ClassifierDef
 from chief.classifier_models import JEV, SCREEN_CLASSIFIER, ClassifierModels
 from chief.classifiers import Classifier
 from chief.config import ClassifierSettings, Config, ConfigError, load_config
@@ -344,7 +344,7 @@ class ClassifierPage:
                 raise Refusal(_STALE.format(file))
             if row["unused"]:
                 raise Refusal(
-                    f"{file} is {NOT_USED}, so there is nothing to save for it."
+                    f"{file} is {row['unused']}, so there is nothing to save for it."
                 )
             settled[row["name"]] = self._settle(
                 plan, cfg, row, now_loaded, change, allowed, watches, guarded[file]
