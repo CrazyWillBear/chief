@@ -20,7 +20,7 @@ from typing import Any
 from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
 from chief.agent.chat_reply import register_reply_tool
-from chief.agent.cross_chat_card import moved_row, timer_refusal
+from chief.agent.cross_chat_card import argument_refusal, moved_row
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -220,7 +220,7 @@ async def _build_agent_core(
 
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
         return (
-            timer_refusal(call)
+            argument_refusal(call)
             or await beyond(call, context)
             or await send_refusal(store, manager.squads, call, context)
         )

@@ -852,18 +852,6 @@ async def test_delete_requires_thread_key(
     assert result.startswith("error")
 
 
-@pytest.mark.parametrize("name", ["schedules", "shown"])
-async def test_a_delete_takes_no_shown_schedules_from_the_model(
-    engine: AsyncEngine, store: MessageStore, name: str
-) -> None:
-    await store.ensure_session("cli:other", "cli")
-    registry, manager = make_registry(store)
-    given = call("delete", thread_key="cli:other", **{name: ["1"]})
-    result = await registry.dispatch(given, context=CTX)
-    assert result.startswith("error: bad arguments")
-    assert await manager.channel("cli:other") == "cli"
-
-
 async def test_unknown_action_errors(engine: AsyncEngine, store: MessageStore) -> None:
     registry, _ = make_registry(store)
     result = await registry.dispatch(call("frobnicate"), context=CTX)

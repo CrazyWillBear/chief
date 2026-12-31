@@ -269,6 +269,25 @@ async def test_no_call_of_a_chats_own_names_stored_words(
         assert await wakes(box.app, tool) == []
 
 
+@pytest.mark.parametrize("tool", ["session", "squad"])
+@pytest.mark.parametrize("name", ["schedules", "shown"])
+async def test_a_delete_takes_no_shown_schedules_from_the_model(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    name: str,
+) -> None:
+    always = {"gate_always_ask": (tool,)}
+    async with squad(tmp_path, sock_path, monkeypatch, [], **always) as box:
+        await box.app.store.ensure_session("web:third", "web")
+        args = {"action": "delete", "thread_key": "web:third", name: ["made up"]}
+        refused = await call(box.app, LEADER, tool, **args)
+        assert refused == f"error: {tool} takes no argument `{name}`"
+        assert cards(box.app) == []
+        assert await box.app.store.channel("web:third") == "web"
+
+
 @TIMERS
 @pytest.mark.parametrize("asks", ["config", "chat"])
 async def test_a_move_between_owner_chats_that_is_carded_shows_what_the_row_holds(

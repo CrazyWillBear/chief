@@ -21,6 +21,13 @@ NOW_REASON = "other people are in the chat this wakes now"
 WATCH_REASON = "other people are in the chat this would wake, and it watches others"
 TIMER_TOOLS = ("schedule", "monitor")
 
+# What the gate alone says on a card, by tool: what a moved row holds, and the
+# schedules a delete would end.
+_GATE_ONLY = {
+    **dict.fromkeys(TIMER_TOOLS, ("stored",)),
+    **dict.fromkeys(("session", "squad"), ("schedules", "shown")),
+}
+
 # Loads a stored schedule or monitor, by its tool's name and its id.
 FindRow = Callable[[str, int], Awaitable[WakeRow | None]]
 
@@ -39,20 +46,19 @@ async def moved_row(find_row: FindRow, call: ToolCall) -> WakeRow | None:
     return await find_row(call.name, row_id) if isinstance(row_id, int) else None
 
 
-def timer_refusal(call: ToolCall) -> str | None:
-    """Say why a schedule or monitor call is refused before any card is raised.
+def argument_refusal(call: ToolCall) -> str | None:
+    """Say why a call's arguments get it refused before any card is raised.
 
-    Only the gate puts ``stored`` on a card. A retarget's card shows every argument,
-    so one that the tool would ignore could pass for what the row holds.
+    A card shows every argument, so one that the tool would not take, or would ignore,
+    could pass for what the gate says is stored.
 
     Args:
         call: The call as the model made it.
     """
-    if call.name not in TIMER_TOOLS:
-        return None
-    if "stored" in call.arguments:
-        return f"{call.name} takes no argument `stored`"
-    if call.arguments.get("action") != "retarget":
+    for name in _GATE_ONLY.get(call.name, ()):
+        if name in call.arguments:
+            return f"{call.name} takes no argument `{name}`"
+    if call.name not in TIMER_TOOLS or call.arguments.get("action") != "retarget":
         return None
     taken = ("action", f"{call.name}_id", "target_session")
     given = [name for name, value in call.arguments.items() if value is not None]
