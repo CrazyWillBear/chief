@@ -1,4 +1,5 @@
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,27 @@ def test_a_non_utf8_or_bad_roster_is_empty_not_an_error(tmp_path: Path) -> None:
     assert Roster(path).names_for(["+15550001111"]) == {}
     path.write_text('"+15550001111": 2026-02-30\n')  # a date that is not one
     assert Roster(path).name_for("+15550001111") is None
+
+
+def test_a_broken_roster_warns_once_until_it_was_readable_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "contacts.yaml"
+    roster = Roster(path)
+
+    def warnings_after_two_reads(text: str) -> int:
+        path.write_text(text)
+        caplog.clear()
+        roster.name_for("+15550001111")
+        roster.name_for("+15550001111")
+        assert all(r.exc_info is None for r in caplog.records)
+        return len(caplog.records)
+
+    with caplog.at_level(logging.WARNING, logger="chief.contacts"):
+        assert warnings_after_two_reads("{broken") == 1
+        assert warnings_after_two_reads("[broken") == 0
+        assert warnings_after_two_reads('"+15550001111": Brady\n') == 0
+        assert warnings_after_two_reads("{broken") == 1
 
 
 def test_unquoted_phone_key_still_matches(tmp_path: Path) -> None:

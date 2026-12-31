@@ -32,15 +32,19 @@ class Roster:
             path: The ``contacts.yaml`` file.
         """
         self._path = path
+        self._warned = False
 
     def _load(self) -> dict[str, str]:
         try:
             raw = yaml.safe_load(self._path.read_text(encoding="utf-8")) or {}
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError, yaml.YAMLError):
-            logger.exception("contacts roster %s unreadable", self._path)
+        except (OSError, ValueError, yaml.YAMLError) as err:
+            if not self._warned:
+                logger.warning("contacts roster %s unreadable: %s", self._path, err)
+                self._warned = True
             return {}
+        self._warned = False
         if not isinstance(raw, dict):
             return {}
         return {
