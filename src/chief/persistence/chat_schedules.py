@@ -52,7 +52,8 @@ class ChatScheduleStore(MailStore):
         """List the schedules whose chat is gone; a delete would have ended them.
 
         Such a schedule is left by a delete from before schedules ended with their
-        chat, or is a command made under a chat since deleted. It still runs.
+        chat, or is a command made under a chat since deleted. It still runs. A
+        command the owner kept at a delete is not left behind: it was chosen.
 
         Returns:
             Those schedules in id order.
@@ -62,7 +63,7 @@ class ChatScheduleStore(MailStore):
             return list(
                 await db.scalars(
                     select(ScheduleRow)
-                    .where(ScheduleRow.id.not_in(owned))
+                    .where(ScheduleRow.id.not_in(owned), ScheduleRow.kept.is_not(True))
                     .order_by(ScheduleRow.id)
                 )
             )

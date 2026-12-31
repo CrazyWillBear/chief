@@ -936,3 +936,33 @@ async def test_a_command_deleted_after_it_came_due_never_runs(rig: Rig) -> None:
     assert await rig.service.delete(schedule)
     await rig.service._firing.run(due, lambda: True)
     assert ran == []
+
+
+async def test_a_kept_command_runs_on_with_no_chat_after_its_chat_is_deleted(
+    rig: Rig,
+) -> None:
+    ran: list[tuple[str | None, int]] = []
+
+    async def run_command(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
+        ran.append((thread, schedule))
+        return {}
+
+    rig.boot(run_command=run_command)
+    async with rig.factory() as db:
+        db.add(
+            SessionRow(
+                thread_key="web:a",
+                channel="web",
+                read_to=NOON,
+                created_at=NOON - timedelta(days=1),
+            )
+        )
+        await db.commit()
+    schedule = await rig.add(thread="web:a", command="ls")
+    await rig.store.delete_session("web:a", keep_commands=True)
+
+    await rig.tick(minutes=1)
+
+    assert ran == [(None, schedule)]

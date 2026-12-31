@@ -347,20 +347,31 @@ class MessageStore(ChatScheduleStore):
             )
             await db.commit()
 
-    async def delete_session(self, thread_key: str) -> list[ScheduleRow]:
+    async def delete_session(
+        self, thread_key: str, *, keep_commands: bool = False
+    ) -> list[ScheduleRow]:
         """Delete a thread's session row, transcript, mail, squad place and schedules.
 
         Sessions that reached the owner through it do so themselves again. The
-        schedules that wake it or are its own commands end in the same commit.
+        schedules that wake it end in the same commit, and so do its own commands
+        unless ``keep_commands``: those are marked kept and run on with no chat.
 
         Args:
             thread_key: The thread's key.
+            keep_commands: Keep the chat's own commands running.
 
         Returns:
             The schedules that ended, so their makers can be told.
         """
         async with self._factory() as db:
-            ended = list(await db.scalars(schedules_query(thread_key)))
+            found = list(await db.scalars(schedules_query(thread_key)))
+            if keep_commands:
+                await db.execute(
+                    update(ScheduleRow)
+                    .where(ScheduleRow.id.in_([row.id for row in found if row.command]))
+                    .values(kept=True)
+                )
+            ended = [row for row in found if not (keep_commands and row.command)]
             await db.execute(
                 delete(ScheduleRow).where(ScheduleRow.id.in_([row.id for row in ended]))
             )

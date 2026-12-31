@@ -175,3 +175,30 @@ async def test_a_delete_of_a_shortened_chat_leaves_no_older_messages(
     assert await remaining(engine) == []
     async with make_session_factory(engine)() as db:
         assert list(await db.scalars(select(MessageRow.id))) == []
+
+
+async def test_keeping_commands_ends_only_the_wakes(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    wake = await schedule(engine, wake="web:a", created=NEW)
+    command = await schedule(engine, wake="web:a", created=NEW, command="ls")
+
+    ended = await store.delete_session("web:a", keep_commands=True)
+
+    assert [row.id for row in ended] == [wake]
+    assert await remaining(engine) == [command]
+
+
+async def test_a_kept_command_is_not_left_behind_but_an_older_one_still_is(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    await schedule(engine, wake="web:a", created=NEW, command="ls")
+    older = await schedule(
+        engine, wake="web:a", created=OLD - timedelta(days=1), command="ls"
+    )
+
+    await store.delete_session("web:a", keep_commands=True)
+
+    assert [row.id for row in await store.left_behind()] == [older]

@@ -329,6 +329,9 @@ class ScheduleRow(_Stamped, Base):
     # The thread that made it, so that thread is told when it ends. Nullable so
     # the column reconcile adds it to an existing database; old rows have none.
     made_by: Mapped[str | None] = mapped_column(String, default=None)
+    # A command the owner kept when its chat was deleted: it runs on with no chat.
+    # Nullable so the column reconcile adds it to an existing database.
+    kept: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class SpendRow(_Stamped, Base):
