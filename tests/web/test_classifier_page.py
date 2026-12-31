@@ -43,6 +43,8 @@ class Rig:
     view: ClassifierView
     folder: Path
     config_path: Path
+    classifier: Classifier
+    audit: AuditLog
 
 
 def rig(
@@ -67,13 +69,14 @@ def rig(
     registry.write_text(yaml.safe_dump({name: {} for name in installed}))
     live = load_config(config_path)
     typesafe = typesafe_stub(lambda state, questions: 500)[0] if keyed else None
+    audit = AuditLog(tmp_path / "audit.jsonl")
     classifier = Classifier(
         FakeProvider([]),
         ClassifierRegistry(folder),
         DEFAULT,
         typesafe=typesafe,
         models=ClassifierModels(live.models, live.classifiers),
-        audit=AuditLog(tmp_path / "audit.jsonl"),
+        audit=audit,
     )
     view = ClassifierView(
         classifier,
@@ -85,7 +88,7 @@ def rig(
         registry,
         lambda: DEFAULT,
     )
-    return Rig(view, folder, config_path)
+    return Rig(view, folder, config_path, classifier, audit)
 
 
 def read(

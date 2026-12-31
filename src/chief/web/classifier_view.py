@@ -171,6 +171,21 @@ class ClassifierView:
         self._registry = registry
         self._default_model = default_model
 
+    @property
+    def folder(self) -> Path:
+        """The classifiers folder the page saves into."""
+        return self._folder
+
+    @property
+    def config_path(self) -> Path:
+        """The config file the page saves into."""
+        return self._config_path
+
+    def load(self, snap: Snapshot, file: str) -> "Loaded | None":
+        """Read one listed file as a save reads it; None if it isn't listed."""
+        entry = next((e for e in self.entries(snap) if e.file == file), None)
+        return None if entry is None else _load(entry)
+
     def snapshot(self) -> Snapshot:
         """Read the config and what core and the packages ship, as they are now."""
         try:
@@ -263,16 +278,9 @@ class ClassifierView:
         }
 
     def _row(self, snap: Snapshot, entry: Entry, facts: _Facts) -> dict[str, Any]:
-        shipped_def = (
-            parse_definition(entry.source, entry.shipped)
-            if entry.source is not None and entry.shipped is not None
-            else None
-        )
-        text, definition, problem = _copy(entry.copy, shipped_def)
-        base = definition if definition is not None else shipped_def
+        loaded = _load(entry)
+        base, usable, text = loaded.base, loaded.usable, loaded.text
         name = base.name if base is not None else Path(entry.file).stem
-        # A broken copy sends no body, checks, labels or diff.
-        usable = None if problem else definition
         words = _words(entry.origin, name, base)
         record = facts.records.get(entry.file)
         edited, update, by_hand = _flags(text, entry.shipped, record)
@@ -281,14 +289,14 @@ class ClassifierView:
             order = self._classifier.order(base)
             first, backup = order[0], order[-1]
         settings = facts.models.settings(name)
-        file_model = definition.model if definition is not None else None
+        file_model = loaded.definition.model if loaded.definition is not None else None
         row: dict[str, Any] = {
             "file": entry.file,
             "name": name,
             "version": version_of(text) if text is not None else "",
             "origin": entry.origin,
             "removed": entry.removed,
-            "problem": problem,
+            "problem": loaded.problem,
             "title": words.title,
             "decides": words.decides,
             "yes_does": words.yes_does,
@@ -297,7 +305,7 @@ class ClassifierView:
             "first": first,
             "backup": backup,
             "scored": facts.keyed and first == JEV,
-            "checks": _checks(usable, shipped_def, settings.thresholds),
+            "checks": _checks(usable, loaded.shipped, settings.thresholds),
             "body": usable.prompt if usable is not None else "",
             "labels": list(usable.labels) if usable is not None else [],
             "counts_as_yes": (usable.counts_as_yes or "") if usable is not None else "",
@@ -396,6 +404,45 @@ def _utf8(path: Path) -> bool:
     except UnicodeDecodeError:
         return False
     return True
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """One listed file as it reads now.
+
+    Attributes:
+        entry: The file's entry.
+        text: The folder copy's text; None when there is no copy.
+        definition: The copy's definition, when it parses.
+        problem: Why the copy is broken; "" when it is usable.
+        shipped: The shipped file's definition, if core or a package ships it.
+    """
+
+    entry: Entry
+    text: str | None
+    definition: ClassifierDef | None
+    problem: str
+    shipped: ClassifierDef | None
+
+    @property
+    def usable(self) -> ClassifierDef | None:
+        """The copy's definition when it reads; a broken copy has none."""
+        return None if self.problem else self.definition
+
+    @property
+    def base(self) -> ClassifierDef | None:
+        """The definition the file is worked out from: its copy, else core's."""
+        return self.definition if self.definition is not None else self.shipped
+
+
+def _load(entry: Entry) -> Loaded:
+    shipped = (
+        parse_definition(entry.source, entry.shipped)
+        if entry.source is not None and entry.shipped is not None
+        else None
+    )
+    text, definition, problem = _copy(entry.copy, shipped)
+    return Loaded(entry, text, definition, problem, shipped)
 
 
 def _copy(
