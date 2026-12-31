@@ -18,6 +18,7 @@ from chief.persistence.models import (
     OpenCardRow,
     PeerMessageRow,
     SessionRow,
+    SidebarPlaceRow,
 )
 from chief.provider.base import SENDER_KEY, is_note
 from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
@@ -185,6 +186,7 @@ class MessageStore(MailStore):
                     "channel": channel,
                     "count": count,
                     "last": (last or created).isoformat(),
+                    "created": created.isoformat(),
                     "shielded": bool(shielded),
                     "error": error,
                     "verified": bool(verified),
@@ -202,6 +204,12 @@ class MessageStore(MailStore):
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions
+
+    async def channels(self) -> dict[str, str]:
+        """Map every thread's key to its channel."""
+        async with self._factory() as db:
+            rows = await db.execute(select(SessionRow.thread_key, SessionRow.channel))
+            return {thread_key: channel for thread_key, channel in rows}
 
     async def resolve_wake_target(
         self, target: str | None, default_channel: str, default_thread: str
@@ -364,6 +372,9 @@ class MessageStore(MailStore):
                 .values(made_by=None)
             )
             await leave(db, thread_key)
+            await db.execute(
+                delete(SidebarPlaceRow).where(SidebarPlaceRow.key == thread_key)
+            )
             await db.execute(
                 delete(FinishedSessionRow).where(
                     FinishedSessionRow.thread_key == thread_key
