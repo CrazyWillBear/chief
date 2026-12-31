@@ -219,8 +219,15 @@ def _private_folders(root: Path, key: str, value: object) -> list[Path]:
         except RuntimeError:  # an unknown ~user; the package reads it literally
             logger.warning("%s holds %r, which has no home; hiding nothing", key, name)
             continue
-        if folder.exists() or sys.platform == "darwin":
+        try:
+            there: bool | None = folder.exists()
+        except OSError:  # a parent this account cannot read, or a dead sync mount
+            logger.warning(
+                "cannot check %s, so it is hidden only on a Mac", folder, exc_info=True
+            )
+            there = None
+        if there or sys.platform == "darwin":
             folders.append(folder)
-        else:
+        elif there is False:
             logger.warning("%s names %s, not there yet: not hidden", key, folder)
     return folders

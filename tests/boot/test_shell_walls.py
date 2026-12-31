@@ -1,6 +1,8 @@
 """Which paths boot hands the shell sandbox as read-only, and the socket wall."""
 
+import errno
 import logging
+import os
 import shlex
 import stat
 import sys
@@ -455,3 +457,32 @@ def test_a_data_dir_that_cannot_be_made_is_left_out_and_logged(
     with caplog.at_level(logging.WARNING):
         assert package_private_folders(config, tmp_path) == (tmp_path / "vault",)
     assert str(tmp_path / _DEMO_DATA) in caplog.text
+
+
+@pytest.mark.parametrize("code", [errno.EACCES, errno.ESTALE, errno.ENOTCONN])
+@pytest.mark.parametrize(("platform", "hidden"), [("linux", False), ("darwin", True)])
+def test_a_folder_that_cannot_be_checked_does_not_stop_boot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    code: int,
+    platform: str,
+    hidden: bool,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder("locked/vault")
+    unreadable = tmp_path / "locked/vault"
+    real_exists = Path.exists
+
+    def exists(self: Path) -> bool:
+        if self == unreadable:  # a parent this account cannot read, or a dead mount
+            raise OSError(code, os.strerror(code), str(self))
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with caplog.at_level(logging.WARNING):
+        folders = package_private_folders(config, tmp_path)
+    data = tmp_path / _DEMO_DATA
+    assert folders == ((data, unreadable) if hidden else (data,))
+    assert str(unreadable) in caplog.text
