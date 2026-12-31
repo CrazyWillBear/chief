@@ -35,6 +35,18 @@ def photo_stash(config: Config) -> ImageStash:
     return ImageStash(config.db_path.parent / PHOTOS_DIR)
 
 
+def contacts_roster(config: Config) -> Roster:
+    """The owner's contacts roster, beside the database in the data dir.
+
+    Args:
+        config: The loaded config.
+
+    Returns:
+        The roster; it is read again on every lookup, so an edit applies at once.
+    """
+    return Roster(config.db_path.parent / CONTACTS_NAME)
+
+
 def build_monitors(
     config: Config,
     factory: SessionFactory,
@@ -64,7 +76,7 @@ def build_monitors(
         classifier,
         screen,
         config.imessage_owner_handles,
-        Roster(data / CONTACTS_NAME),
+        contacts_roster(config),
         histories(config),
         SeenCursors(data / CURSORS_FILE),
     )
