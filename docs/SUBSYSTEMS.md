@@ -880,6 +880,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
   the chats done are listed in `moved`. A chat whose folder is gone takes no pin. A chat
   whose file cannot be written is off until a later boot copies it, and the owner is told
   once. Old `sessions` entries are left as they were.
+- A member whose chat has someone other than the owner in it keeps its own setting; the
+  squad's never applies to it ([SECURITY.md](./SECURITY.md)).
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves

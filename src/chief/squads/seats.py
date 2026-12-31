@@ -259,6 +259,17 @@ class Seats:
             seat.channel, seat.thread_key
         )
 
+    async def outside(self, thread_key: str) -> bool:
+        """Tell whether someone other than the owner is in a session's chat.
+
+        Chief, the owner and a deleted session have no channel, so it is not so.
+
+        Args:
+            thread_key: The session.
+        """
+        channel = await self._manager.channel(thread_key)
+        return channel is not None and not self._audience(channel, thread_key)
+
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.
 

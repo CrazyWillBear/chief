@@ -275,6 +275,13 @@ async def test_a_stranger_member_is_not_charged_nor_charges_its_leader(
         assert await two.charged_to("web:lead", opened | mail("web:other")) is None
 
 
+async def test_a_seat_tells_whether_others_are_in_the_chat(
+    two: SquadService, stranger_site: str
+) -> None:
+    seats = [await two.seat(thread) for thread in (STRANGER, "web:a", "web:lead")]
+    assert [seat and seat.outside for seat in seats] == [True, False, False]
+
+
 async def test_a_strangers_mail_does_not_free_a_turn_other_mail_opened_too(
     two: SquadService, stranger_site: str
 ) -> None:

@@ -7,7 +7,6 @@ through :class:`SquadService`, and every route that deletes a session passes
 
 from collections.abc import Awaitable, Callable, Collection, Sequence
 
-from chief.agent.inbox import WokenBy
 from chief.agent.manager import SessionManager
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.card_surface import Tell
@@ -96,7 +95,6 @@ class SquadService(SquadCreation):
             on_made,
         )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
-        self._audience = audience
         self._tell = tell
         self._tell_as_owner = tell_as_owner
         self._primary = primary
@@ -333,44 +331,6 @@ class SquadService(SquadCreation):
         if found.stopped:
             await self._seats.wake(found.members)
         return result
-
-    async def charged_to(
-        self, thread_key: str, woken_by: WokenBy = frozenset()
-    ) -> str | None:
-        """Name the squad a model call is charged to, if any.
-
-        Nothing is charged for a member whose chat has others in it, and its mail
-        charges no leader turn: a stranger could otherwise spend the squad's limit
-        and halt every member. Other mail that opened the same turn still does.
-
-        Args:
-            thread_key: The thread making the call.
-            woken_by: Each sender of the mail that opened the turn, with the squad
-                key that mail carries; empty for a typed turn. A member's notice is
-                sent as ``member (reason)``, so the name is what precedes that.
-
-        Returns:
-            The squad's key, or None when the call is charged to no squad.
-        """
-        squad = squad_of(await self._store.all(), thread_key)
-        if squad is None:
-            return None
-        if thread_key != squad.leader and await self._outside(thread_key):
-            return None
-        counted = [
-            (sender, key)
-            for sender, key in woken_by
-            if not await self._outside(sender.partition(" (")[0])
-        ]
-        return await super().charged_to(thread_key, frozenset(counted))
-
-    async def _outside(self, sender: str) -> bool:
-        """Tell whether a sender is a session whose chat has others in it.
-
-        Chief, the owner and a deleted session have no channel, so they are not.
-        """
-        channel = await self._manager.channel(sender)
-        return channel is not None and not self._audience(channel, sender)
 
     async def shielded(self, thread_key: str) -> bool:
         """Tell whether a session is guarded.

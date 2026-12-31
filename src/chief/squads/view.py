@@ -6,6 +6,7 @@ The dispatcher, the message router, the web page and the tools reach it through
 """
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
 from chief.persistence.models import PeerMessageRow
-from chief.persistence.squads import Squad
+from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
 from chief.squads.changes import HeldSquads
 from chief.squads.group_text import chat_messages
@@ -23,7 +24,7 @@ from chief.squads.instructions import squad_instructions_file
 from chief.squads.prompt import prompt_block, tasks_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
-from chief.squads.seats import new_key_problem
+from chief.squads.seats import Seats, new_key_problem
 from chief.squads.task_notes import prompt_notes
 from chief.squads.task_rules import seen_by
 from chief.squads.task_text import open_section, shown_tasks
@@ -38,6 +39,22 @@ from chief.squads.text import (
 
 class SquadView(HeldSquads):
     """Answers questions about the squads as they are stored now."""
+
+    def __init__(
+        self,
+        store: SquadStore,
+        lock: AbstractAsyncContextManager[set[str]],
+        seats: Seats,
+    ) -> None:
+        """Bind to the stored squads.
+
+        Args:
+            store: Holds the squads.
+            lock: The lock squad changes hold.
+            seats: Tells whether others are in a session's chat.
+        """
+        super().__init__(store, lock)
+        self._seats = seats
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""
@@ -121,16 +138,20 @@ class SquadView(HeldSquads):
     ) -> str | None:
         """Name the squad a model call by a thread is charged to, if any.
 
-        A member's calls always are, unless ``SquadService`` exempts it for a chat
-        with others in it. A leader's are only when mail opened the
+        A member's calls always are. A leader's are only when mail opened the
         turn: from one of its members, from chief, from an owner post (sender
         ``""``), or carrying the squad's key, as news of a member's stop or finish
         does. So its ordinary chat with the owner is not charged.
 
+        Nothing is charged for a member whose chat has others in it, and its mail
+        charges no leader turn: a stranger could otherwise spend the squad's limit
+        and halt every member. Other mail that opened the same turn still does.
+
         Args:
             thread_key: The thread making the call.
             woken_by: Each sender of the mail that opened the turn, with the squad
-                key that mail carries; empty for a typed turn.
+                key that mail carries; empty for a typed turn. A member's notice is
+                sent as ``member (reason)``, so the name is what precedes that.
 
         Returns:
             The squad's key, or None when the call is charged to no squad.
@@ -139,10 +160,13 @@ class SquadView(HeldSquads):
         if squad is None:
             return None
         if thread_key != squad.leader:
-            return squad.key
+            return None if await self._seats.outside(thread_key) else squad.key
         senders = {CHIEF, "", *squad.members}
-        charged = any(sender in senders or key == squad.key for sender, key in woken_by)
-        return squad.key if charged else None
+        for sender, key in woken_by:
+            counts = sender in senders or key == squad.key
+            if counts and not await self._seats.outside(sender.partition(" (")[0]):
+                return squad.key
+        return None
 
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt.
@@ -243,7 +267,8 @@ class SquadView(HeldSquads):
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None:
             return None
-        return SquadSeat(squad.key, squad.name, squad.leader, squad.origin)
+        outside = await self._seats.outside(thread_key)
+        return SquadSeat(squad.key, squad.name, squad.leader, squad.origin, outside)
 
     async def squad_keys_of(self, *thread_keys: str) -> list[str]:
         """List the keys of the squads these threads lead or are in, each once.

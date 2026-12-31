@@ -13,7 +13,8 @@ Mode is a global default plus per-thread pins, persisted in the package's data
 dir and set only by owner slash commands (commands never reach strangers). A
 squad has one setting for its leader and members, on by default and set in the
 leader's thread; it starts on the pin of the chat it was made from, and a session's
-own pin waits until it leaves. A subagent's calls
+own pin waits until it leaves. A member whose chat has someone other than the owner
+in it keeps its own setting instead, as in no squad. A subagent's calls
 follow its parent thread's mode, judged on its own transcript with its parent's
 brief always pinned on top (the brief stands in for the owner's ask: handing it
 over was itself a judged ``spawn_agent`` call).
@@ -353,7 +354,9 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     async def seat_of(thread_key: str, made_now: bool = False) -> SquadSeat | None:
         seat = await context.squads.seat(thread_key)
-        if seat is None or seat.key in modes.squads:
+        if seat is None or seat.outside:
+            return None  # a chat with other people keeps its own setting
+        if seat.key in modes.squads:
             return seat
         if seat.origin and not made_now:
             # The read as it was made failed, and its chat's pin may have changed.

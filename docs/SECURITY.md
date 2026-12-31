@@ -102,9 +102,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
   folder. Turning it off drops what is unread in the group chat and between members. An iMessage
   chat with someone else is a member only while it is off, and turning it on is refused
   while one is. Such a member's messages, stop notices and held calls reach the leader as
-  untrusted text, and it keeps its own tool lists. **It takes the squad's auto mode setting
-  like any member** (on by default with `auto-tool-approval`, even with auto mode off
-  globally), so a `reply` the judge passes goes to that person with no approval card.
+  untrusted text, and it keeps its own tool lists and its own auto mode setting (below).
   **It does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
@@ -386,7 +384,12 @@ When a new squad's setting is off or the package is missing, `/squad new` and th
 warn the owner, and `squad create` tells the agent to. `/auto-mode off` leaves squads
 alone and says so; `/auto-mode off override` turns them off too.
 
-A member follows the squad's setting, not its own. So when an agent adds an existing chat
+**A member whose chat has someone other than the owner in it keeps its own setting**, also
+for its subagents: its own pin, else the global switch, as in no squad (`SquadSeat.outside`).
+The squad's setting, on by default, would send its `reply` to that person with no card
+while the owner has auto mode off.
+
+Any other member follows the squad's setting, not its own. So when an agent adds an existing chat
 that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,
 which neither `approved` nor `"*"` skips. The package says which chats those are through
 the `keeps_cards` hook; one that fails counts as yes. No other add raises this card: a
