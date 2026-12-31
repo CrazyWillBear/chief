@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult
+from chief.agent.inbox import WokenBy
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
@@ -656,7 +657,7 @@ class SessionManager:
         return await self._squads.stop_text(thread_key) is not None
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         """The squad a model call by a thread is charged to (see ``SquadLink``)."""
         return await self._squads.charged_to(thread_key, woken_by)

@@ -84,8 +84,8 @@ from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
-    SUBAGENT_PREFIX,
     between_owner_threads,
+    send_refusal,
     stores_as_lead,
 )
 from chief.persistence.db import SessionFactory
@@ -95,7 +95,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
-from chief.recipients import REPLY, recipients_of
+from chief.recipients import REPLY
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
@@ -173,27 +173,23 @@ async def _build_agent_core(
 
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         # A card for a lead's message the judge stopped saves no rule: "always" is once.
-        if await stores_as_lead(store, audience, manager.squads, call, context):
+        squads = manager.squads
+        if await stores_as_lead(store, audience, squads, call, context) or (
+            await squads.briefs_outside(context.thread_key, call)
+        ):
             return "lead message"
         return None
+
+    async def refusal(call: ToolCall, context: ToolContext) -> str | None:
+        return await send_refusal(store, manager.squads, call, context)
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         cut_off = manager.squads.cut_off(context.thread_key)
         if not cut_off and in_shared_folder(await seat(context.thread_key), call):
             return True
-        # The router refuses it anyway, and a card would show which names exist.
-        if cut_off and call.name == "send_msg":
-            to = recipients_of(call.arguments)
-            threads = to.threads if to else ()
-            # A subagent's is not checked there: it extends the brief, so is judged.
-            if any(thread.startswith(SUBAGENT_PREFIX) for thread in threads):
-                threads = ()
-            for thread in threads:
-                answering = await store.messaged(thread, context.thread_key)
-                if await manager.squads.message_problem(
-                    context.thread_key, thread, answering=answering
-                ):
-                    return True
+        # A send_msg with the same words would need a card.
+        if await manager.squads.briefs_outside(context.thread_key, call):
+            return False
         rules = gate.policy.rules
         if rules.messages_owner(call) or call.name in LEAD_CAPABLE_TOOLS:
             return True
@@ -249,6 +245,7 @@ async def _build_agent_core(
             post_tool=post_tool,
             scope=scope,
             outright=outright,
+            refusal=refusal,
             wipe_rule=session_wipe_rule(
                 manager,
                 fresh_schedule,

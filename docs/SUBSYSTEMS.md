@@ -882,6 +882,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
   the chats done are listed in `moved`. A chat whose folder is gone takes no pin. A chat
   whose file cannot be written is off until a later boot copies it, and the owner is told
   once. Old `sessions` entries are left as they were.
+- A member whose chat has someone other than the owner in it keeps its own setting; the
+  squad's never applies to it ([SECURITY.md](./SECURITY.md)).
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves
@@ -902,7 +904,8 @@ whether a session was made for the squad.
 
 `SquadService` (`service.py`) holds every rule; `/squad` (`command.py`) only parses
 and replies, and any other surface calls the same service. Members are `web` threads
-other than the owner's primary one; a leader is an owner-only `web` or `imessage`
+other than the owner's primary one, or an iMessage chat with someone else while
+[members talk](#members-talk) is off; a leader is an owner-only `web` or `imessage`
 thread (`seats.py`). A name that matches no session creates one, with an optional
 model and effort. Only an owner's message may change a squad through `/squad`: a
 schedule's or a peer's text can reach a command too, and gets `list` alone. Agents
@@ -941,7 +944,9 @@ members, the leader before it and any open tasks. Deleting a squad keeps its ses
 
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
-or a leave.
+or a leave. A member whose chat has others in it is told only its role, the leader's key
+(`send_msg` needs it), when to report, and to say nothing of the squad there; the leader
+is told whose chats those are, and that what it sends may be repeated in them.
 
 A member's approval cards, and its subagents', show in the leader's thread, tagged with
 the member's name; the outcome goes to the member. `boot/squads.py` tells `CardSurface`
@@ -959,8 +964,9 @@ calls" in [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 in `boot/squads.py`, runs `StopNotices` (`notices.py`), then the stall reminder's check
 (see "The stall reminder" below). `StopNotices` sends the leader one message from
 `chief`, saved as peer mail with the member's final text (cut at 2,000
-characters). It is owed only when the member has read something from the leader since
-the leader last heard from it: mail, or a group chat post of the leader's that woke
+characters), framed as untrusted text and stored as `system` when the member's
+chat has someone other than the owner in it. It is owed only when the member has read
+something from the leader since the leader last heard from it: mail, or a group chat post of the leader's that woke
 the member. The leader hears from the member by a message or a post of the member's that
 woke it, or by a notice for the same open work. It is not sent while an outcome is queued or the
 member has unread mail, or while its squad is stopped. A session with no squad but a
@@ -1001,13 +1007,14 @@ a member with no live session, as after a restart, is read from its transcript
 loaded just to look. A member that runs a tool or waits on the model is quiet since its
 last output, and gets one notice per quiet spell: output starts the next one. A stopped
 member is reported when it has not told its leader since its last work (its turn's start,
-or its last tool call other than a talk call), or it stopped without a word. A turn not
+or its last tool call other than a talk call; a held-call notice from a stranger member does not count), or it stopped without a word. A turn not
 yet begun (waiting for a free member slot) is not quiet. The notice comes from
 `"<member> (quiet)"`, names what it does and any call or approval the leader was not
 already told of (a card told of another leader still counts as untold). It is not sent
 for a turn the owner typed to the member (its `@name` group post included), for a
-member of a stopped squad, for a stopped leader while a member of its squad is at
-work, or for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied
+stopped member whose chat has someone else in it and that owes its leader no report (an
+outsider's talk with it is not the leader's work), for a member of a stopped squad, for a
+stopped leader while a member of its squad is at work, or for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied
 session's notices go to its proxy the same way, once it has one, and say `Session X`.
 
 **A sender can ask to be told once when a session stops.** `send_msg` with `tell_on_stop`
@@ -1097,10 +1104,10 @@ leader may call `members`. `create` needs a caller in no squad: with `lead_self`
 caller leads the new squad; otherwise a new session leads it, gets the brief and runs
 its first turn, and the caller stays out of the squad. `add`, `remove`, `delete` and
 `repo` need the caller to lead the squad, and the tool checks that, not the gate.
-`squad` is housekeeping and allowed outright, but seven steps raise an owner card
+`squad` is housekeeping and allowed outright, but eight steps raise an owner card
 through the same `ask` path, and neither `approved` nor `"*"` skips them: passing
-`squads.max_members`, adding an existing chat the owner pinned off auto mode (the
-`keeps_cards` hook), removing the last member, removing a member while the squad is at
+`squads.max_members`, adding a chat with someone other than the owner in it, adding an
+existing chat the owner pinned off auto mode (the `keeps_cards` hook), removing the last member, removing a member while the squad is at
 its spend limit, deleting the squad, deleting the sessions made for it, and changing a
 proxy. Denying a card stops only that step, and a squad that changed while the owner
 decided is left as it is, as is one that changed while a removal with no card was being
@@ -1144,12 +1151,18 @@ from a stopped squad, or left by deleting it, is woken the same way (`wake_held`
 promoted to leader is woken by its summary.
 
 **Spend and limit.** Each model call is charged to its squad as its cost lands
-(`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadView.charged_to`
+(`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadService.charged_to`
 names the squad: a member's calls always; a leader's only in a turn that mail from a
 member, from `chief` or from the owner opened, so its ordinary chat is not charged. A
-stop notice and a finished member's result carry their squad's key
-(`peer_messages.squad_key`), so the turn they open is charged too, unless that squad is
-gone. A subagent of a member is charged to its squad, but a leader's subagents are not.
+member whose chat has others in it (a stranger's) is charged to nothing, and its mail does
+not make a leader turn charged, so a stranger cannot spend the limit and halt the squad. A
+turn that other mail opened too is charged as if the stranger's were not there. The
+instance budget still counts a stranger's calls. A stop notice and a finished member's result
+carry their squad's key (`peer_messages.squad_key`), so the turn they open is charged
+too, unless that squad is gone or the member is a stranger's and no other mail counts.
+A held call of such a member reaches its leader as `member (gated call #N)`, so it does
+not make the leader's turn charged either. A subagent of a member is charged to its squad
+(unless that member is a stranger's), but a leader's subagents are not.
 A compaction's calls are charged like the turn's it runs in; `/compact` and idle
 compaction like a typed turn's, so a member's count and a leader's do not. Spend is
 keyed by the squad's id and creation time, so a squad deleted and made again starts
@@ -1224,7 +1237,7 @@ too long to post. Each squad session's `<squad>` section names it. It is named b
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
 
-**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why; one is refused when the file changed since the box was loaded). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through.
+**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why; one is refused when the file changed since the box was loaded). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through. A member chat with other people in it gets the text too, so the Settings tab warns while there is one, as does the card or reply that adds one while the file has text.
 
 ### Members talk
 
@@ -1235,8 +1248,8 @@ members alone. With it off:
 
 - A cut-off member messages only its leader, or a session outside the squad that wrote
   first; every other name gets one refusal, whether or not such a session exists
-  (`message_problem`, `peers/router.py`). The approval gate lets such a send through to
-  that refusal, so no card shows which names exist. The `session` tool refuses it the
+  (`message_problem`, `peers/router.py`). The approval gate gives that refusal itself
+  (`peers.trust.send_refusal`), so no card shows which names exist. The `session` tool refuses it the
   same way, `create` included, and leaves its siblings out of `list`; `squad
   action=members` lists only it and the leader.
 - It lists, moves and deletes only the schedules and monitors that wake itself, and
@@ -1250,6 +1263,16 @@ members alone. With it off:
   no other recipient.
 - The leader's section tells it to pass nothing from one member to another. That is a
   rule, not a lock ([SECURITY.md](./SECURITY.md)).
+
+An iMessage chat with someone other than the owner can join a squad only while the
+switch is off: `member_problem` and `joining` (`seats.py`) refuse it while the switch
+is on, and turning the switch on is refused while such a chat is a member, naming it
+and changing nothing. A new squad talks, so none can be created with one. Its first
+message runs on its own channel (`tell_as_owner`, `boot/squads.py`); its `send_msg`
+reaches only its leader; its stop notice reaches the leader as untrusted text (the
+`label` of `send_notice`, from `PeerRouter.label`). Removing it, or deleting its squad,
+leaves the chat with its transcript and channel, and no `<squad>` section. The owner's
+own iMessage thread can lead or proxy a squad, never join one.
 
 Turning it off moves every session's place on the board to the end, deletes the wakes
 posts still owed and the unread mail that carries a member's words or news to another

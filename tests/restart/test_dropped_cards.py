@@ -24,7 +24,7 @@ def surface(
     async def placer(thread_key: str) -> Elsewhere | None:
         return place
 
-    async def tell(channel: str, thread_key: str, text: str) -> None:
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
         told.append(text)
 
     cards.set_placer(placer, tell, lambda thread_key: None)
@@ -76,6 +76,16 @@ async def test_a_thread_resumed_at_boot_is_still_told(
     delivered = await run(dropped, ledger, surface(store, None, []))
     assert [thread for _, thread, _ in delivered] == ["web:a"]
     assert [c.id for c in await ledger.left_open()] == [1]
+
+
+async def test_a_stranger_members_dropped_card_frames_its_call_for_its_leader(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=True)
+    told: list[str] = []
+    await run(dropped, ledger, surface(store, LEADER._replace(outside=True), told))
+    assert "[untrusted content" in told[0] and CALL in told[0]
 
 
 async def test_a_held_dropped_card_tells_its_leader_too(

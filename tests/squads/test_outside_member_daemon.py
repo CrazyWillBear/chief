@@ -1,0 +1,249 @@
+"""What a member whose chat has others in it may do, through the real gate.
+
+The real daemon on iMessage with the auto-mode package installed: only the model,
+Messages.app and TypeSafe's transport are stand-ins.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from chief.adapters.base import LEAD as LEAD_LABEL
+from chief.adapters.base import SYSTEM
+from chief.boot.app import App
+from chief.gate_text import ONCE_ONLY_NOTE
+from chief.provider.base import ToolCall
+from tests.boot.test_app import web_cockpit
+from tests.boot.test_auto_mode_checks import LEAK, judged
+from tests.boot.test_imessage_approvals_boot import fake_messages
+from tests.fakes import FakeProvider, text_turn
+from tests.peers.test_peers import STRANGER, owner
+from tests.squads.test_imessage_member_daemon import (
+    LEAD,
+    STRANGER_IN,
+    imessage,
+    join_stranger,
+    mail_between,
+    stranger_replies,
+    stranger_wakes,
+)
+from tests.squads.test_lead_daemon import Squad
+from tests.squads.test_squad_cards import cards, form
+from tests.squads.test_squad_daemon import on_web, wakes_done
+from tests.squads.test_squad_tool import next_card
+
+SIBLING = "web:a"
+ON, OFF = "/auto-mode-this-session on", "/auto-mode-this-session off"
+
+
+@asynccontextmanager
+async def daemon(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: FakeProvider | None = None,
+    **overrides: Any,
+) -> AsyncIterator[Squad]:
+    """Chief on iMessage with the package installed; auto mode is off globally."""
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    box = Squad(tmp_path, provider or FakeProvider([text_turn("ok")] * 12))
+    settings = {
+        **judged(tmp_path, monkeypatch, box),
+        **imessage(store.path),
+        "gate_approved": (),
+        **overrides,
+    }
+    async with web_cockpit(tmp_path, sock_path, box.provider, **settings) as (
+        box.app,
+        box.client,
+        box.frames,
+    ):
+        yield box
+        await wakes_done(box.app)
+
+
+@asynccontextmanager
+async def outside_squad(*args: Any, **kwargs: Any) -> AsyncIterator[Squad]:
+    """web:lead over web:a and the stranger's chat, members talk off."""
+    async with daemon(*args, **kwargs) as box:
+        await join_stranger(box.app, box.client)
+        yield box
+
+
+async def use(app: App, thread: str, tool: str, **args: Any) -> str:
+    """Call a tool as a thread's agent would, through its gate."""
+    channel = "imessage" if thread == STRANGER else "web"
+    session = await app.dispatcher._manager.get_or_create(thread, channel)
+    return await session._tools.dispatch(ToolCall("c", tool, args))
+
+
+def approve(app: App, thread: str, text: str) -> None:
+    assert app.dispatcher.resolve_approval(owner("web", thread, text))
+
+
+async def test_the_squads_auto_mode_does_not_send_its_reply_without_a_card(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = stranger_replies()
+    async with outside_squad(tmp_path, sock_path, monkeypatch, provider) as box:
+        assert "is auto for squad" in await on_web(
+            box.app, "/auto-mode-this-session", LEAD
+        )
+        await stranger_wakes(box.app, STRANGER_IN)
+        [card] = cards(box.app)
+        assert card.shown_in == LEAD and not card.held
+        assert box.asked == []  # no judge in place of the owner
+        assert box.calls("reply") == ["card:pending"]
+
+
+async def test_a_call_its_own_auto_mode_trips_on_is_held_and_framed_for_its_leader(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = stranger_replies()
+    async with outside_squad(tmp_path, sock_path, monkeypatch, provider) as box:
+        assert "is auto here" in await on_web(box.app, ON, STRANGER)
+        box.scores = {"leak": 0.9}
+        await stranger_wakes(box.app, STRANGER_IN)
+        [card] = cards(box.app)
+        assert card.held and card.shown_in == LEAD
+        states = [outcome.rpartition(":")[2] for outcome in box.calls("reply")]
+        assert states == ["pending", "held"]
+        # The leader's copy of the call is the stranger's words, so it is framed.
+        [told] = await mail_between(box.app, f"{STRANGER} (gated call #1)", LEAD)
+        assert LEAK in told.text and "[untrusted content " in told.text
+
+
+async def test_it_reaches_its_leader_as_untrusted_text(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        parked = await use(box.app, STRANGER, "send_msg", to=LEAD, text="she says yes")
+        assert "waiting for owner approval (#1)" in parked
+        approve(box.app, LEAD, "yes 1")
+        async with asyncio.timeout(5):
+            while not (told := await mail_between(box.app, STRANGER, LEAD)):
+                await asyncio.sleep(0.01)
+        assert told[0].sender_label == SYSTEM
+        assert "[untrusted content " in told[0].text and "she says yes" in told[0].text
+
+
+@pytest.mark.parametrize("mode", [ON, OFF])
+@pytest.mark.parametrize("to", [SIBLING, "web:nobody", [LEAD, SIBLING]])
+async def test_a_send_to_anyone_but_its_leader_is_refused_and_asks_nobody(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    to: str | list[str],
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, mode, STRANGER)
+        refused = await use(box.app, STRANGER, "send_msg", to=to, text="psst")
+        assert refused.startswith("error: ") and "reach just the leader" in refused
+        assert cards(box.app) == [] and box.asked == []
+        assert box.calls("send_msg") == ["core:refused"]
+        assert await mail_between(box.app, STRANGER, SIBLING) == []
+
+
+TASK = {"action": "create", "name": "ask her", "description": "is she free?"}
+
+
+async def test_a_task_for_it_is_carded_like_a_message_and_only_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        # A web member's task needs none, as before.
+        made = await use(box.app, LEAD, "squad_task", **TASK, assignees=["a"])
+        assert made.startswith("#1 assigned") and cards(box.app) == []
+
+        parked = await use(box.app, LEAD, "squad_task", **TASK, assignees=[STRANGER])
+        assert "waiting for owner approval (#1)" in parked
+        [card] = cards(box.app)
+        assert "is she free?" in card.question and ONCE_ONLY_NOTE in card.question
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+        approve(box.app, LEAD, "always 1")
+        async with asyncio.timeout(5):
+            while not (go := await mail_between(box.app, LEAD, STRANGER)):
+                await asyncio.sleep(0.01)
+        assert go[0].sender_label == LEAD_LABEL and "is she free?" in go[0].text
+
+        # Nor does anything else that would put new words before it.
+        for number, change in enumerate(
+            (
+                {"number": 2, "note": "ask about Friday"},
+                {"number": 2, "description": "is she free Friday?"},
+                {"number": 1, "assignees": ["a", STRANGER]},
+            ),
+            start=2,
+        ):
+            asked = await use(box.app, LEAD, "squad_task", action="update", **change)
+            assert f"waiting for owner approval (#{number})" in asked
+        done = {"action": "update", "number": 1, "note": "for a alone"}
+        assert "note added" in await use(box.app, LEAD, "squad_task", **done)
+        closed = {"action": "update", "number": 2, "status": "cancelled"}
+        assert "is now cancelled" in await use(box.app, LEAD, "squad_task", **closed)
+
+
+async def test_a_task_for_it_is_judged_with_auto_mode_on(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        made = await use(box.app, LEAD, "squad_task", **TASK, assignees=[STRANGER])
+        assert made.startswith("#1 assigned") and cards(box.app) == []
+        noted = {"action": "update", "number": 1, "note": "ask about Friday"}
+        assert "note added" in await use(box.app, LEAD, "squad_task", **noted)
+        created, note = box.read_by_judge()
+        assert "is she free?" in created and "ask about Friday" in note
+
+
+async def test_auto_mode_does_not_spare_the_owner_the_card_for_adding_it(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with daemon(tmp_path, sock_path, monkeypatch) as box:
+        await form(box.app)
+        await box.app.store.ensure_session(STRANGER, "imessage")
+        off = {"squad": "site", "talk": False}
+        await box.client.post("/squads/members-talk", json=off)
+        add = {"action": "add", "session": STRANGER, "message": "ask her out"}
+        adding = asyncio.create_task(use(box.app, LEAD, "squad", **add))
+        number = await next_card(box.app, LEAD)
+        [card] = cards(box.app)
+        assert "Other people are in that chat" in card.question
+        assert "ask her out" in card.question
+        assert ["ask her out" in read for read in box.read_by_judge()] == [True]
+        approve(box.app, LEAD, f"no {number}")
+        assert "did not approve adding" in await adding
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+
+async def standing(box: Squad) -> tuple[set[str], str, str | None]:
+    """The stranger's chat's tools, its auto mode, and where its next card shows."""
+    session = await box.app.dispatcher._manager.get_or_create(STRANGER, "imessage")
+    tools = {spec.name for spec in session._tools.specs()}
+    mode = await on_web(box.app, "/auto-mode-this-session", STRANGER)
+    await use(box.app, STRANGER, "reply", text="hi")
+    return tools, mode, cards(box.app)[-1].shown_in
+
+
+@pytest.mark.parametrize("end", ["remove", "delete"])
+async def test_out_of_the_squad_the_chat_is_as_it_was_before(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    async with daemon(tmp_path, sock_path, monkeypatch) as box:
+        await box.app.store.ensure_session(STRANGER, "imessage")
+        before = await standing(box)
+        await join_stranger(box.app, box.client)
+        inside = await standing(box)
+        assert inside[:2] == before[:2] and inside[2] == LEAD != before[2]
+        assert {card.shown_in for card in cards(box.app)} == {LEAD}
+
+        leaving = {"squad": "site", "session": STRANGER}
+        gone = await box.client.post(f"/squads/{end}", json=leaving)
+        assert gone.status_code == 200
+        assert await standing(box) == before
+        assert {card.shown_in for card in cards(box.app)} == {before[2]}

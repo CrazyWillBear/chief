@@ -66,7 +66,9 @@ def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
     async def tell(leader: str, text: str) -> None:
         news.append((leader, text))
 
-    async def tell_new_leader(channel: str, thread: str, text: str) -> None:
+    async def tell_new_leader(
+        channel: str, thread: str, text: str, sender: str
+    ) -> None:
         pass
 
     factory = make_session_factory(engine)

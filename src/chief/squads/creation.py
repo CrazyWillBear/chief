@@ -7,7 +7,13 @@ from chief.squads.proxies import SquadProxies
 from chief.squads.roster import check_free, free_name
 from chief.squads.seats import Seat
 from chief.squads.shared import make_shared_dir
-from chief.squads.text import KeepsCardsError, SquadError, SquadFullError, short_name
+from chief.squads.text import (
+    KeepsCardsError,
+    OutsideError,
+    SquadError,
+    SquadFullError,
+    short_name,
+)
 
 
 class SquadCreation(SquadProxies):
@@ -57,10 +63,13 @@ class SquadCreation(SquadProxies):
                 seat = await self._seats.find(leader, model, effort, channel)
             check_free(squads, seat.thread_key)
             self._seats.check_leader(seat)
+            # A new squad talks, so a chat with others may not join it yet.
             joining = (
                 None
                 if member is None
-                else await self._seats.joining(squads, member, leader=seat.thread_key)
+                else await self._seats.joining(
+                    squads, member, talks=True, leader=seat.thread_key
+                )
             )
             await self._seats.fill(seat, model, effort, origin)
             if joining is not None:
@@ -109,7 +118,8 @@ class SquadCreation(SquadProxies):
             limit: Most members the squad may have; None means no limit.
             temporary: Whether it does one job, then finishes; it must be new.
             ask_first: Whether the owner must approve an existing session's
-                joining, by its thread key; None when they need not, or have.
+                joining, by its thread key; one whose chat has others in it always
+                needs it. None when the owner need not approve, or has.
             approved: The squad as the owner's card showed it, if there was one.
             origin: The agent thread adding it, if an agent is; a session it creates
                 records that agent as its maker.
@@ -118,20 +128,28 @@ class SquadCreation(SquadProxies):
             The session that joined.
 
         Raises:
+            OutsideError: If others are in the session's chat, unless ``ask_first``
+                is None.
             KeepsCardsError: If ``ask_first`` says so of the session.
             SquadFullError: If the squad already has ``limit`` members.
             SquadError: If there is no such squad, it is not as approved, or the
                 session can't join.
         """
         async with self.changing(squad, approved) as (squads, found):
-            seat = await self._seats.joining(squads, who, model, effort)
+            seat = await self._seats.joining(
+                squads, who, model, effort, talks=found.members_talk
+            )
             if temporary and not seat.created:
                 raise SquadError(
                     f"{short_name(seat.thread_key)} already exists; only a new "
                     "session can be temporary"
                 )
-            if ask_first and not seat.created and await ask_first(seat.thread_key):
-                raise KeepsCardsError(seat.thread_key)
+            if ask_first and not seat.created:
+                # First: such a chat keeps its own auto mode setting in a squad.
+                if await self.outside(seat.thread_key):
+                    raise OutsideError(seat.thread_key)
+                if await ask_first(seat.thread_key):
+                    raise KeepsCardsError(seat.thread_key)
             if limit is not None and len(found.members) >= limit:
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"

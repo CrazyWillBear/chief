@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.compaction import Compactor
 from chief.agent.compaction_keep import NOTE_PREFIX
-from chief.agent.inbox import Injected
+from chief.agent.inbox import Injected, WokenBy
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import (
     INSTRUCTIONS_INTRO,
@@ -107,10 +107,10 @@ class Charging(NoSquads):
     """A squad link that charges every call to one squad, and records who asked."""
 
     def __init__(self) -> None:
-        self.asked: list[tuple[str, frozenset[str]]] = []
+        self.asked: list[tuple[str, WokenBy]] = []
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         self.asked.append((thread_key, woken_by))
         return "1@site"
@@ -1579,7 +1579,7 @@ async def test_a_mail_opened_turn_charges_its_calls_with_the_mail_senders(
     session = await manager.get_or_create("cli:t", "cli")
     await _save_mail(store, "one", "two")  # both from cli:a
     await session.run_outcome_turn(noop_delta, "system")
-    assert link.asked == [("cli:t", frozenset({"cli:a"}))]
+    assert link.asked == [("cli:t", frozenset({("cli:a", None)}))]
 
 
 async def test_a_mail_opened_turn_charges_its_calls_with_the_mails_squad_key(
@@ -1593,7 +1593,7 @@ async def test_a_mail_opened_turn_charges_its_calls_with_the_mails_squad_key(
     message = PeerMessage("m-1", "cli:a", "cli:t", "done", squad_key="1@site")
     await store.save_mail(mail_row(message, "done", "peer"))
     await session.run_outcome_turn(noop_delta, "system")
-    assert link.asked == [("cli:t", frozenset({"cli:a", "1@site"}))]
+    assert link.asked == [("cli:t", frozenset({("cli:a", "1@site")}))]
 
 
 async def test_a_typed_turn_that_reads_mail_charges_with_no_senders(
@@ -1723,7 +1723,7 @@ async def test_a_turns_compaction_is_charged_like_the_turns_other_calls(
     session = await manager.get_or_create("cli:t", "cli")
     await _save_mail(store, "one")  # from cli:a
     await session.run_outcome_turn(noop_delta, "system")
-    assert link.asked == [("cli:t", frozenset({"cli:a"}))] * 2
+    assert link.asked == [("cli:t", frozenset({("cli:a", None)}))] * 2
     assert (await budget.squad_spend("1@site")).spent == 0.75
 
 

@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.adapters.base import OWNER, SYSTEM, Message
+from chief.adapters.base import OWNER, PEER, SYSTEM, Message
 from chief.agent.activity import Activity, read_activity
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
@@ -74,12 +74,17 @@ class Outbox:
         self.store = store
         self.sent: list[PeerMessage] = []
         self.announced: list[tuple[str, str, list[str]]] = []
+        self.outside: set[str] = set()  # the sessions whose chat has others in it
 
     async def deliver(
         self, message: PeerMessage, channel: str, rendered: str, label: str
     ) -> None:
         self.sent.append(message)
         await self.store.save_mail(mail_row(message, rendered, label))
+
+    async def label(self, sender: str, to: str) -> str:
+        """The label a session's words get: an outsider may be behind some."""
+        return SYSTEM if sender in self.outside else PEER
 
     async def announce(self, sender: str, post_id: str, to: Sequence[str]) -> list[str]:
         """Record a wake for a row the caller has already saved."""
@@ -418,6 +423,30 @@ async def test_an_output_seen_just_before_sending_cancels_the_notice(
     assert scene.outbox.sent == []
 
 
+async def test_a_stopped_chat_with_others_is_reported_only_when_it_owes_its_leader(
+    scene: Scene,
+) -> None:
+    # An outsider's own talk with the member is work, but not the leader's.
+    scene.outbox.outside.add(A)
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    assert scene.outbox.sent == []
+
+    # The leader's task was read after the member joined the squad.
+    await scene.mail(LEAD, A, time.time())
+    await scene.tick()
+    [sent] = scene.outbox.sent
+    assert "stopped without a word" in sent.text
+
+
+async def test_a_running_chat_with_others_that_hangs_is_reported(scene: Scene) -> None:
+    scene.outbox.outside.add(A)
+    scene.session.running = True
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    assert len(scene.outbox.sent) == 1
+
+
 async def test_a_quiet_notice_leaves_the_stop_notice_owed(scene: Scene) -> None:
     # The leader's task was read after the member joined the squad.
     await scene.mail(LEAD, A, time.time())
@@ -443,6 +472,27 @@ async def test_heard_from_matches_the_member_and_its_notices_exactly(
     assert await scene.store.heard_from(A, "web:other") == scene.now + 1
     await scene.mail(A, LEAD, scene.now + 2)
     assert await scene.store.heard_from(A, LEAD) == scene.now + 2
+
+
+async def test_a_held_call_notice_is_chiefs_report_not_the_member_hearing_from_it(
+    scene: Scene,
+) -> None:
+    # The gate reports a stranger member's held call to its leader; that is not the
+    # member speaking, so a quiet notice for the member still is due.
+    await scene.mail(f"{A} (gated call #1)", LEAD, scene.now)
+    assert await scene.store.heard_from(A, LEAD) is None
+    # The member's own stop notice over a held call is it speaking.
+    await scene.mail(f"{A} (held call #1)", LEAD, scene.now)
+    assert await scene.store.heard_from(A, LEAD) == scene.now
+
+
+async def test_a_held_call_notice_leaves_the_stop_notice_over_that_call_owed(
+    scene: Scene,
+) -> None:
+    read = time.time()  # after the member joined the squad
+    await scene.mail(LEAD, A, read)
+    await scene.mail(f"{A} (gated call #1)", LEAD, read + 1)
+    assert await scene.store.owes_report(A, LEAD, f"{A} (held call #1)")
 
 
 async def test_the_owners_typed_turn_is_stamped_and_is_not_work(

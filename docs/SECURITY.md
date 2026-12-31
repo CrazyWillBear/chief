@@ -60,7 +60,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
   which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
-  brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
+  brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
+  `update` that puts a name, description, note or assignee on a task of a member whose chat
+  has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode off
+  cards the owner each time, as a `send_msg` there does. A tripped call of a leader or verified session cards the
   owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
@@ -99,8 +102,22 @@ A leader's post in the group chat is `lead` only for the members it mentions
   none of `session`, `schedule` or `monitor`, the squad has no group chat, the task board
   shows a member only its own tasks and nothing another assignee wrote, and a member's
   copy names no other recipient. A member also loses its card-free writes into the shared
-  folder. Turning it off drops what is unread in the group chat and between members.
-  **It does not stop a schedule or monitor that a member aimed at another, or set on web
+  folder. Turning it off drops what is unread in the group chat and between members. An iMessage
+  chat with someone else is a member only while it is off, and turning it on is refused
+  while one is. Such a member's messages, stop notices and held calls reach the leader as
+  untrusted text, and it keeps its own tool lists and its own auto mode setting (below).
+  **An agent that adds one always raises the owner's card,** with or without a message:
+  it says that others are in that chat and that the leader's messages will direct it, and
+  shows the first message. Neither auto mode, `approved` nor `"*"` skips it. The owner's
+  own `/squad add` or page needs none. **Such a member gets the squad's `Instructions.md`
+  on every turn, like any other, and the people in its chat could talk it into repeating
+  it, so nothing private belongs there.** The squad page says so while the squad has such
+  a member; the card, `/squad add` and the page say it when one joins and the file has text.
+  Its `<squad>` section leaves out the squad's name, repo and worktree, and tells it never to
+  speak of the squad there; the leader's says that what it sends such a member may be
+  repeated. **Both are rules in a prompt, not locks,** and the leader's key is still in its
+  prompt and in the header of each message from the leader, since `send_msg` needs it.
+  **The switch does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
   branch, as before; only a text chat, which has neither, is closed. **That the leader
@@ -174,7 +191,9 @@ path the shell can write and then opens it must do the same, resolving with
    never be able to persist an "always" for a tool that doesn't exist.
 2. **`never`** → an error *string* to the model, not an exception; the turn
    continues and the model sees the denial. It beats everything below, packages
-   included.
+   included. A `send_msg` that members talk off forbids (`peers.trust.send_refusal`) is
+   refused here too (`core:refused`), with no card, hook or judge: a card would show which
+   names exist and ask about a send the router refuses whatever the owner says.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
    runs that one call and saves no rule; the card says so. Two sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
@@ -196,7 +215,8 @@ path the shell can write and then opens it must do the same, resolving with
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
-   is one of the judged calls above while auto mode is on for its thread.
+   is one of the judged calls above while auto mode is on for its thread, or a task call
+   for a member whose chat has other people in it.
    `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
    and its results `peer` (SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader
@@ -381,11 +401,17 @@ When a new squad's setting is off or the package is missing, `/squad new` and th
 warn the owner, and `squad create` tells the agent to. `/auto-mode off` leaves squads
 alone and says so; `/auto-mode off override` turns them off too.
 
-A member follows the squad's setting, not its own. So when an agent adds an existing chat
+**A member whose chat has someone other than the owner in it keeps its own setting**, also
+for its subagents: its own pin, else the global switch, as in no squad (`SquadSeat.outside`).
+The squad's setting, on by default, would send its `reply` to that person with no card
+while the owner has auto mode off.
+
+Any other member follows the squad's setting, not its own. So when an agent adds an existing chat
 that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,
 which neither `approved` nor `"*"` skips. The package says which chats those are through
 the `keeps_cards` hook; one that fails counts as yes. No other add raises this card: a
-new session, a chat with no pin or pinned on, or the owner's own `/squad add`.
+new session, a chat with no pin or pinned on, or the owner's own `/squad add`. A chat with
+other people in it raises its own card instead ("Members talk off", above).
 
 Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people

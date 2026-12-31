@@ -7,10 +7,17 @@ from chief.approvals import Approval
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
 from chief.squads import cards
+from chief.squads.instructions import has_instructions
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
 from chief.squads.temporary import need_job
-from chief.squads.text import KeepsCardsError, SquadError, SquadFullError, short_name
+from chief.squads.text import (
+    NeedsOwnerError,
+    OutsideError,
+    SquadError,
+    SquadFullError,
+    short_name,
+)
 from chief.squads.tool import Send, introduce
 from chief.tools import ToolContext
 
@@ -94,8 +101,18 @@ class SquadAdder:
                     approved=approved,
                 )
                 break
-            except KeepsCardsError as exc:
-                question = partial(cards.keeps_cards_question, squad, exc.thread_key)
+            except NeedsOwnerError as exc:
+                question = (
+                    partial(
+                        cards.outside_question,
+                        squad,
+                        exc.thread_key,
+                        message,
+                        has_instructions(squad.key),
+                    )
+                    if isinstance(exc, OutsideError)
+                    else partial(cards.keeps_cards_question, squad, exc.thread_key)
+                )
                 refusal = (
                     "not added: the owner did not approve adding "
                     f"{short_name(exc.thread_key)}"

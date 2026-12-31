@@ -9,10 +9,11 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from chief.agent.inbox import one_each
+from chief.agent.inbox import WokenBy, one_each
 from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
 from chief.persistence.models import PeerMessageRow
+from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
 if TYPE_CHECKING:  # a runtime import would cycle through the peer router
@@ -116,6 +117,10 @@ class SquadLink(Protocol):
         """Say why one session may not message another."""
         ...
 
+    async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
+        """Report whether a leader's ``squad_task`` call gives a stranger new words."""
+        ...
+
     async def outside_notes(
         self,
         sender: str,
@@ -164,14 +169,14 @@ class SquadLink(Protocol):
         ...
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         """Name the squad a model call by this thread is charged to; None for none.
 
         Args:
             thread_key: The thread making the call.
-            woken_by: The senders of the mail that opened the turn and the squad
-                keys it carries; empty for a typed turn.
+            woken_by: Each sender of the mail that opened the turn, with the squad
+                key that mail carries; empty for a typed turn.
         """
         ...
 
@@ -257,6 +262,10 @@ class NoSquads:
         """Refuse nothing."""
         return None
 
+    async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
+        """Return False: there are no tasks."""
+        return False
+
     async def outside_notes(
         self,
         sender: str,
@@ -301,7 +310,7 @@ class NoSquads:
         return False
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         """Charge no squad."""
         return None
