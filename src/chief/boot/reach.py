@@ -1,5 +1,6 @@
 """Which files each chat's file tools reach, by its ``files`` permission."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
@@ -22,6 +23,7 @@ def file_reach(
     audience: Audience,
     squads: Callable[[], SquadLink],
     closed: Sequence[Path] = (),
+    private: Callable[[], Sequence[Path]] = tuple,
 ) -> Confine:
     """Build the answer to what a call's chat reaches, read anew at each call.
 
@@ -32,6 +34,8 @@ def file_reach(
         squads: The sessions' squads, attached after the tools are.
         closed: Folders a chat with other people never writes in, ``secrets/`` and
             the blocked paths among them.
+        private: Lists the folders a chat with other people neither reads nor
+            writes, asked at each of its calls.
     """
     shut = (*closed, PROC)
 
@@ -50,7 +54,8 @@ def file_reach(
         if not guests and not squads().cut_off(thread):
             if seat := await squads().seat(thread):
                 own.append(own_shared_dir(seat))
-        return Reach(tuple(own), anywhere, guests, shut)
+        folders = tuple(await asyncio.to_thread(private)) if guests else ()
+        return Reach(tuple(own), anywhere, guests, shut, folders)
 
     return reach
 

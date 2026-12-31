@@ -1,8 +1,8 @@
 """What a reload of config.yaml would change, and how its card says so.
 
-The MCP servers, the gate's lists and the settings of :mod:`chief.reload.settings` can
-change while chief runs. Every other key that differs from what runs is named as needing
-a restart.
+The MCP servers, the gate's lists and the settings of :mod:`chief.reload.settings`
+(models and providers among them) can change while chief runs. Every other key that
+differs from what runs is named as needing a restart.
 """
 
 import json
@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from chief.agent.mcp_hide import tool_list
-from chief.config import Config
+from chief.config import Config, yaml_position
 from chief.config.load import yaml_key
 from chief.config.schema import AlwaysScope
 from chief.gate_rules import EXA_SERVER
@@ -62,6 +62,9 @@ class Running:
         tools: Gives a server's registered tools.
         needs_walls: Says whether a server's entry runs code the shell could change
             until chief restarts and walls it off.
+        chats: Each chat with a model of its own, and that model.
+        learned: A read config with what chief has learned that the file doesn't
+            say, so that it counts as no change.
     """
 
     config: Config
@@ -70,6 +73,8 @@ class Running:
     approved: set[str]
     tools: Callable[[str], list[str]]
     needs_walls: Callable[[Mapping[str, Any]], bool]
+    chats: Sequence[tuple[str, str]] = ()
+    learned: Callable[[Config], Config] = lambda new: new
 
 
 @dataclass
@@ -130,12 +135,15 @@ def compare(
     ]
     _servers(plan, running, desktop_closed)
     _gate(plan, running)
+    seen = running.learned(new)
     try:
-        plan.changes += setting_lines(running.config, new)
+        plan.changes += setting_lines(running.config, seen, running.chats)
     except ValueError as exc:
         raise ReloadRefused(str(exc)) from None
     plan.settings = {
-        name for name in SETTINGS if getattr(running.config, name) != getattr(new, name)
+        name
+        for name in SETTINGS
+        if getattr(running.config, name) != getattr(seen, name)
     }
     for name in plan.retry if plan.changes else ():  # a retry alone raises no card
         if lines := _approved_lines(name, plan):
@@ -320,8 +328,7 @@ def read_twice(path: Path, load: Callable[[Path], Config]) -> tuple[bytes, Confi
         config = load(path)
         unchanged = path.read_bytes() == data
     except yaml.MarkedYAMLError as exc:  # its own text quotes the line
-        mark = exc.problem_mark
-        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        where = yaml_position(exc)
         raise ReloadRefused(f"config.yaml is invalid: a YAML error{where}") from None
     except Exception as exc:
         why = mask(f"{type(exc).__name__}: {exc}")

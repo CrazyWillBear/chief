@@ -160,7 +160,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 A relative path, default or set, is under the instance dir.
 
 `Config.default_model` is a derived property: `self.models["default"]`, as loaded
-at boot. A `/model-global` change moves the live default, which this does not track.
+at boot or by the last `reload`. A `/model-global` change moves the live default,
+which this does not track.
 
 Notes on specific keys:
 
@@ -174,6 +175,20 @@ Notes on specific keys:
   the new default from their next call. The reply lists the
   threads that have their own model. Bare `/model-global` shows the default. A
   failed write changes nothing and replies `error: …`.
+- **A removed model.** A chat's `/model` choice that was an alias and no longer is one
+  is *missing*: the default model is used in its place, after a `reload` and after a
+  restart alike. The choice is kept, so it counts again once the alias is back.
+  Choosing the name again for a chat (`/model`, `switch_model`, `session create`)
+  takes it as written in that chat alone, and as the default model (`/model-global`)
+  it is sent as written while it is the default. The owner is told once of each chat
+  left on the default, in their own thread. A removed alias that config or a
+  file still names (`models.*`, a classifier's or a subagent file's model) goes to the
+  default backend as a model id if it is `vendor/model`; a bare one is left out, so the
+  default model answers, except `models.downgrade`, where a spent budget then refuses
+  the turn. Only names that have been aliases can be missing
+  (`data/state/model-aliases.json`), and never `jev` or the default model; any other
+  name goes to the default backend as a model id. `models.default` naming a removed
+  alias is sent as that bare id, so change it too.
 - **`models.default_effort` changes live with `/effort-global <level>`**, owner
   only: it writes the key and counts from each chat's next turn. The level is one
   word, otherwise unchecked. Bare, it shows the value; `default` clears it, which
@@ -207,15 +222,15 @@ Notes on specific keys:
   is skipped, so the backup answers, and the owner is told at start. The owner is
   also told which files' `model:` answers instead of `models.classifier`, `jev` or an
   older role, and which names under `classifiers:` no file has. When no
-  model can answer, a safety check withholds or asks. Read at boot and at each save on
-  the Settings page; the files are read on each call.
+  model can answer, a safety check withholds or asks. Read at boot, at each save on the
+  Settings page and by `/reload`; the files are read on each call.
 - **How strict a classifier is.** `classifiers.<name>.thresholds.<check>` beats the
   `threshold` of that check in the classifier's file, and
   `classifiers.injection-screen.threshold` beats `typesafe.screen_threshold`; no other
   classifier uses `threshold`. Each is a number above 0 and up to 1, and counts only
   while `jev` answers, as other models give no scores. The Classifiers tab of the
   Settings page writes these keys and the models, comments kept, and applies them
-  without a restart. **Before going back to a release without these two keys, take them
+  without a restart, as `/reload` does a hand edit. **Before going back to a release without these two keys, take them
   out:** it refuses to start on them, also when a failed update reverts itself.
 - **`temperature` and `default_effort` are popped out of the `models` block**, not
   sibling keys.
@@ -325,7 +340,10 @@ Notes on specific keys:
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no
-  `base_url`, fails boot. A backend must end each stream with its finish
+  `base_url`, fails boot, as does a `base_url` (or `provider_base_url`) that is not
+  `http(s)` with a host, and an `api_key_env` or `api_key_secret` naming one of
+  chief's own web login secrets (`CHIEF_WEB_PASSWORD`, or a path that leads to the
+  web password's or the session secret's file). A backend must end each stream with its finish
   signal: `[DONE]` or a non-null `finish_reason` (openai), `message_stop` or a
   non-null `stop_reason` (anthropic). A stream that closes without one is
   refused as cut off and never stored. Ollama, LM Studio and vLLM are not
@@ -362,8 +380,8 @@ Notes on specific keys:
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
   the same call retries at `medium`; the thread's `/effort` is cleared (a refused
-  default effort stays set but counts as `medium` on that model, until a restart or
-  the next time it is set, and the notice says that `config.yaml` still has it) and
+  default effort stays set but counts as `medium` on that model, until a restart, a
+  `reload` of the provider settings or the next time it is set, and the notice says that `config.yaml` still has it) and
   the owner told `<model> rejected <level>; using medium`. If `medium` is refused
   too, it retries without effort and `turn_off` writes `effort: off` on that model's
   alias (an unaliased model gets `{backend: default, model: <id>}`):
@@ -623,6 +641,9 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/imessage_held.json` | texts chief sent the owner while its desktop was closed on a Mac, sent when it opens; one that keeps failing is tried for a day |
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
+| `state/model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `state/models-as-written.json` | which chats have chosen a removed alias as written since it went |
+| `state/missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `state/mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |
 | `state/mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `state/imessage_cursor` (`.owner`, `.base`) | the last row read in each Messages database, and where reading first started |
@@ -667,7 +688,8 @@ The wizard sets these; re-run it any time with `chief wizard`.
   in `config.yaml`.
 - **Package secrets** are declared in the package's manifest (e.g. Google OAuth
   files); the agent asks you to place each file here during the install.
-- `provider_backends[*].api_key_secret` resolves relative to this directory.
+- `provider_backends[*].api_key_secret` resolves relative to this directory: a
+  file's name, or a path to it, relative (`models/proxy`, `./proxy`) or absolute.
 - `mcp-oauth/<server>.json` is the one daemon-written exception: the OAuth
   tokens, client registration and discovered endpoints (where the provider's
   token endpoint is) of an `auth: oauth` MCP server (mode 0600, directory 0700).

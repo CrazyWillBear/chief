@@ -1,15 +1,21 @@
 """Which paths boot hands the shell sandbox as read-only, and the socket wall."""
 
+import errno
 import logging
+import os
 import shlex
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from chief.adapters.base import Message
 from chief.adapters.socket import SocketAdapter
+from chief.boot.app import build_app
+from chief.boot.hooks import package_private_folders
 from chief.boot.tools import build_shell
 from chief.boot.walls import (
     core_rules,
@@ -17,13 +23,16 @@ from chief.boot.walls import (
     prepare_read_only,
     private_paths,
 )
-from chief.config import Config
+from chief.config import Config, ConfigError
 from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
 from chief.handover import STATE
 from chief.home import code_dir
-from chief.persistence.session_dirs import SESSIONS_DIR
+from chief.persistence.session_dirs import SESSIONS_DIR, session_dir
+from chief.persistence.session_files import SETTINGS_FILE
+from chief.provider.base import ToolCall
 from chief.squads.instructions import SQUADS_DIR
+from chief.tools import ToolContext
 from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import boot, make_config, shutdown
@@ -81,6 +90,86 @@ async def test_a_booted_daemon_walls_its_socket_from_the_shell(
     finally:
         await shutdown(app, streams)
     assert result["exit_code"] not in (0, TIMEOUT_EXIT_CODE), result["stderr"]
+
+
+def _git(folder: Path, *args: str) -> None:
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    subprocess.run(["git", "-C", str(folder), *who, *args], check=True)
+
+
+async def test_a_chat_with_other_people_cannot_read_the_instance_history(
+    tmp_path: Path,
+    sock_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    repo = tmp_path_factory.mktemp("owners-repo")
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    # As a squad's member has one: under the instance, its git in the owner's repo.
+    tree = tmp_path / "worktrees/team/member"
+    _git(repo, "worktree", "add", "-q", "-b", "squad/team/member", str(tree))
+    canary = tmp_path / ".git" / "canary"
+    canary.write_text("HISTORY-CANARY")
+    work = (
+        f"cd {shlex.quote(str(tree))} && echo x > f && git add f && "
+        "git -c user.name=t -c user.email=t@example.invalid commit -qm work && "
+        "git log -1 --format=%s"
+    )
+    try:
+        await app.store.ensure_session("web:main", "web")
+        await app.store.ensure_session("+15550003333", "imessage")
+        # A chat that may read the others: what its own walls hide does not count.
+        settings = session_dir("+15550003333") / SETTINGS_FILE
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("permissions: {chats: all}\n")
+        read = f"cat {shlex.quote(str(canary))}"
+        owners = await app.shell_service.run("web:main", read)
+        guests = await app.shell_service.run("+15550003333", read)
+        worked = await app.shell_service.run("+15550003333", work)
+    finally:
+        await app.stop()
+    assert "HISTORY-CANARY" in owners["stdout"]
+    assert "HISTORY-CANARY" not in guests["stdout"]
+    assert (worked["exit_code"], worked["stdout"]) == (0, "work"), worked["stderr"]
+
+
+_FAKE_TOKEN = "sk-test-FAKE-1234567890"
+
+
+async def test_a_config_that_does_not_parse_quotes_nothing_to_a_chat_with_others(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    require_sandbox(
+        build_sandbox(resolve_shell(), tmp_path / "secrets", (), enabled=True)
+    )
+    (tmp_path / "plain.txt").write_text("harmless")
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    guest = ToolContext("+15550003333", "imessage")
+    try:
+        await app.store.ensure_session(guest.thread_key, guest.channel)
+        Path("config.yaml").write_text(f"a: 1\ntoken: {_FAKE_TOKEN}: broken\n")
+        results = [
+            await app.mcp_manager._registry.dispatch(ToolCall("1", name, args), guest)
+            for name, args in (
+                ("shell", {"command": "true"}),
+                ("read_file", {"path": "plain.txt"}),
+            )
+        ]
+    finally:
+        await app.stop()
+    for result in results:
+        assert "chief's config can't be read right now" in result
+        assert _FAKE_TOKEN not in result
+        assert "mapping values" not in result
+    assert "line 2, column 31" in caplog.text
+    assert _FAKE_TOKEN not in caplog.text
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -356,3 +445,217 @@ async def test_the_socket_placeholder_is_made_through_no_link(
 
     assert not (tmp_path / "elsewhere").exists()
     assert not (tmp_path / "chief.sock").is_symlink()
+
+
+_DEMO_DATA = Path("data/hooks/demo")
+
+
+def _demo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    installed: bool = True,
+    declares: bool = True,
+    hooks_disabled: tuple[str, ...] = (),
+) -> Config:
+    """Set up a package ``demo`` declaring ``demo.folder``, in cwd, and its config."""
+    packages = tmp_path / "packages"
+    (packages / "demo").mkdir(parents=True)
+    keys = "private_folder_keys: [demo.folder]\n" if declares else ""
+    (packages / "demo" / "manifest.yaml").write_text(
+        f"name: demo\ndescription: d\n{keys}"
+    )
+    registry = tmp_path / "installed.yaml"
+    registry.write_text("demo:\n  source: bundled\n" if installed else "{}\n")
+    monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", registry)
+    monkeypatch.chdir(tmp_path)
+    return Config(packages_dir=packages, hooks_disabled=hooks_disabled)
+
+
+def _set_folder(value: object) -> None:
+    Path("config.yaml").write_text(yaml.safe_dump({"demo": {"folder": value}}))
+
+
+def test_a_private_folder_and_the_package_data_dir_are_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / _DEMO_DATA,
+        tmp_path / "vault",
+    )
+    assert (tmp_path / _DEMO_DATA).is_dir()
+
+
+def test_a_list_of_private_folders_is_hidden_in_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    for name in ("vault", "other"):
+        (tmp_path / name).mkdir()
+    _set_folder(["vault", "other"])
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / _DEMO_DATA,
+        tmp_path / "vault",
+        tmp_path / "other",
+    )
+
+
+def test_an_uninstall_that_leaves_the_key_does_not_unhide_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, installed=False)
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / _DEMO_DATA,
+        tmp_path / "vault",
+    )
+
+
+@pytest.mark.parametrize("registry", ["{not yaml", "- a list\n"])
+def test_a_broken_install_registry_does_not_unhide_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: str
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / "installed.yaml").write_text(registry)
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert tmp_path / "vault" in package_private_folders(config, tmp_path)
+
+
+def test_a_package_with_no_key_and_no_data_dir_hides_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, installed=False)
+    assert package_private_folders(config, tmp_path) == ()
+    assert not (tmp_path / _DEMO_DATA).exists()
+
+
+def test_a_package_that_names_no_folder_gets_no_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, declares=False)
+    assert package_private_folders(config, tmp_path) == ()
+    assert not (tmp_path / _DEMO_DATA).exists()
+
+
+def test_disabling_a_packages_hooks_does_not_unhide_its_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, hooks_disabled=("demo",))
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert tmp_path / "vault" in package_private_folders(config, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("text", "logged"),
+    [
+        (f"x: !!bool {_FAKE_TOKEN}\n", "KeyError"),
+        (f"x: !!int {_FAKE_TOKEN}\n", "ValueError"),
+        ("x: 1\nx: 2\n", "line 2"),
+    ],
+)
+def test_an_unreadable_config_raises_only_a_plain_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    text: str,
+    logged: str,
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    Path("config.yaml").write_text(text)
+    with pytest.raises(ConfigError) as raised:
+        package_private_folders(config, tmp_path)
+    assert str(raised.value) == "chief's config can't be read right now"
+    assert logged in caplog.text
+    assert _FAKE_TOKEN.lower() not in caplog.text.lower()
+
+
+@pytest.mark.parametrize("value", ["", "   ", None, ["", " "]])
+def test_a_blank_value_hides_no_folder_and_never_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: object
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / _DEMO_DATA).mkdir(parents=True)  # an index may be left in it
+    _set_folder(value)
+    assert package_private_folders(config, tmp_path) == (tmp_path / _DEMO_DATA,)
+
+
+@pytest.mark.parametrize("value", [7, {"path": "vault"}, "~no-such-user-chief/vault"])
+def test_a_value_that_names_no_folder_is_logged_and_hides_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    value: object,
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder(value)
+    with caplog.at_level(logging.WARNING):
+        assert package_private_folders(config, tmp_path) == (tmp_path / _DEMO_DATA,)
+    assert "demo.folder" in caplog.text
+
+
+@pytest.mark.parametrize(("platform", "hidden"), [("linux", False), ("darwin", True)])
+def test_a_folder_not_yet_there_is_hidden_only_where_a_mac_hides_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    platform: str,
+    hidden: bool,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder("not-yet")
+    with caplog.at_level(logging.WARNING):
+        folders = package_private_folders(config, tmp_path)
+    data = tmp_path / _DEMO_DATA
+    assert folders == ((data, tmp_path / "not-yet") if hidden else (data,))
+    assert ("not-yet" in caplog.text) is not hidden
+
+
+def test_a_data_dir_that_cannot_be_made_is_left_out_and_logged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "hooks").write_text("in the way")
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    with caplog.at_level(logging.WARNING):
+        assert package_private_folders(config, tmp_path) == (tmp_path / "vault",)
+    assert str(tmp_path / _DEMO_DATA) in caplog.text
+
+
+@pytest.mark.parametrize("code", [errno.EACCES, errno.ESTALE, errno.ENOTCONN])
+@pytest.mark.parametrize(("platform", "hidden"), [("linux", False), ("darwin", True)])
+def test_a_folder_that_cannot_be_checked_does_not_stop_boot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    code: int,
+    platform: str,
+    hidden: bool,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    config = _demo(tmp_path, monkeypatch)
+    _set_folder("locked/vault")
+    unreadable = tmp_path / "locked/vault"
+    real_exists = Path.exists
+
+    def exists(self: Path) -> bool:
+        if self == unreadable:  # a parent this account cannot read, or a dead mount
+            raise OSError(code, os.strerror(code), str(self))
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with caplog.at_level(logging.WARNING):
+        folders = package_private_folders(config, tmp_path)
+    data = tmp_path / _DEMO_DATA
+    assert folders == ((data, unreadable) if hidden else (data,))
+    assert str(unreadable) in caplog.text

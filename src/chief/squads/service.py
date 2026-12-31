@@ -5,7 +5,7 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence, Set
 
 from chief.agent.manager import SessionManager
 from chief.agent.text_owner import IMESSAGE_CHANNEL
@@ -55,7 +55,7 @@ class SquadService(SquadCreation):
         manager: SessionManager,
         audience: Audience,
         primary: str,
-        model_aliases: frozenset[str],
+        model_aliases: Set[str],
         tell: Tell,
         tell_as_owner: Callable[[str, str], Awaitable[None]],
         tell_owner: Callable[[str], Awaitable[None]],

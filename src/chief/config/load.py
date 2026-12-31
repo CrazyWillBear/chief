@@ -75,6 +75,15 @@ def load_raw(path: Path = Path("config.yaml")) -> dict[str, Any]:
     return raw
 
 
+def yaml_position(exc: Exception) -> str:
+    """Say where a parse failed, as `` at line L, column C``; "" if unknown.
+
+    Unlike the error's own text, this quotes nothing of the file.
+    """
+    mark = exc.problem_mark if isinstance(exc, yaml.MarkedYAMLError) else None
+    return f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+
+
 # Yaml blocks: the field ``<block>_<key>`` is read from ``<block>.<key>``; every
 # other field is a top-level key of its own name.
 _SECTIONS = (
@@ -187,6 +196,7 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         # ``from None``: pydantic's own text repeats the input, and the chained
         # traceback lands in the log — a block may hold credentials.
         raise ConfigError(_describe(exc)) from None
+    coerce.http_url("provider_base_url", config.provider_base_url)
     # These pass the type check but would misfire: a NaN or negative cap reads as
     # no cap at all, and zero sessions leaves every turn waiting forever.
     if not (math.isfinite(config.budget_cap_usd) and config.budget_cap_usd >= 0):
@@ -269,7 +279,11 @@ def _describe(exc: ValidationError) -> str:
     )
 
 
+# Blocks where someone may have written a credential inline.
+_UNQUOTED = ("mcp_servers", "models", "provider_backends", "provider_aliases")
+
+
 def _got(err: Any) -> str:
     """Quote the rejected value, unless its block can hold inline credentials."""
     # An mcp server spec may carry header tokens; the message lands in the log.
-    return "" if err["loc"][0] == "mcp_servers" else f", got {err['input']!r}"
+    return "" if err["loc"][0] in _UNQUOTED else f", got {err['input']!r}"

@@ -96,12 +96,14 @@ class Reach(NamedTuple):
         anywhere: Whether it reaches any path, not just those.
         guests: Whether other people write in the chat.
         closed: Folders such a chat never writes in.
+        private: Folders such a chat neither reads nor writes.
     """
 
     own: tuple[Path, ...] = ()
     anywhere: bool = True
     guests: bool = False
     closed: tuple[Path, ...] = ()
+    private: tuple[Path, ...] = ()
 
     def is_own(self, target: Path) -> bool:
         """Whether a resolved path is in one of the chat's own folders.
@@ -117,6 +119,8 @@ class Reach(NamedTuple):
         Args:
             target: The path, resolved.
         """
+        if self.guests and is_within(target, self.private):
+            return f"{target} is in a private folder; this chat may not open it"
         if self.anywhere or self.is_own(target):
             return None
         folders = " and ".join(str(folder) for folder in self.own)
@@ -260,8 +264,8 @@ def register_file_tools(
                     "write it"
                 )
         # As it was judged and carded: a link swapped in since then is refused when
-        # the file is opened, never followed.
-        return target if chat.is_own(target) else resolve(path)
+        # the file is opened, never followed. A read is judged here, so it opens that.
+        return target if not writing or chat.is_own(target) else resolve(path)
 
     def refused(path: str, verb: str = "read") -> str:
         return f"error: {_closed_text(path, verb)}"
@@ -280,10 +284,9 @@ def register_file_tools(
         return await closed(target, context) or _is_hidden(target, hidden)
 
     async def read_file(path: str, context: ToolContext | None = None) -> str:
-        found = await reach(path, context, writing=False)
-        if isinstance(found, str):
-            return found
-        target = real_path(found)
+        target = await reach(path, context, writing=False)
+        if isinstance(target, str):
+            return target
         if await unreadable(target, context):
             return refused(path)
         if not target.is_file():

@@ -39,8 +39,9 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   `always_ask`, `always_scope`), `typesafe.screen_tools` and `screen_threshold`,
   `budget`, `quiet_hours`, `compaction`, `squads`, `peers`,
   `subagents.idle_timeout_s`, `shell.timeout_seconds` and `output_limit`,
-  `stream.channel_defaults` and `update.schedule` without a restart, and tries
-  failed MCP servers again. The owner gets a card of exactly what changes; it
+  `stream.channel_defaults`, `update.schedule`, `models`, `classifiers`, the
+  `provider_*` keys, the `typesafe` settings and the model keys in `secrets/`
+  without a restart, and tries failed MCP servers again. The owner gets a card of exactly what changes; it
   applies after your turn and the result comes as a message. If a new or changed
   server can't start, nothing changes. It names what needs a restart instead. The
   owner can send `/reload` themself.

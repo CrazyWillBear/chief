@@ -67,6 +67,7 @@ class Classifier:
         typesafe: Asker | None = None,
         models: ClassifierModels | None = None,
         audit: AuditLog | None = None,
+        own_model: Callable[[str | None], str | None] = lambda model: model,
         timeout_s: float | None = None,
     ) -> None:
         """Create a classifier over the model seam.
@@ -79,6 +80,8 @@ class Classifier:
             typesafe: TypeSafe client that answers as ``jev``; None without a key.
             models: The configured models; None configures none.
             audit: Log each run is recorded in; never the text.
+            own_model: Returns a configured model that can run, else None, which
+                leaves it out.
             timeout_s: Seconds a model turn may take while another model is left
                 to step in; None for no bound.
         """
@@ -92,6 +95,7 @@ class Classifier:
         self.typesafe = typesafe
         self._models = models or ClassifierModels()
         self._audit = audit
+        self._own_model = own_model
         self._timeout_s = timeout_s
 
     @property
@@ -260,9 +264,10 @@ class Classifier:
             ``jev`` if there is a TypeSafe key, else the backup alone.
         """
         models = models or self._models
-        backup = backup or models.backup(definition.name) or self._default_model()
+        named = backup or models.backup(definition.name)
+        backup = self._own_model(named) or self._default_model()
         keyed = self.typesafe is not None
-        first = models.first(definition, keyed=keyed) or backup
+        first = self._own_model(models.first(definition, keyed=keyed)) or backup
         return (first,) if first == backup else (first, backup)
 
     async def first_answer[T](

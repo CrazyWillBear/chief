@@ -31,6 +31,16 @@ async def _never_stopped(parent: str) -> bool:
     return False
 
 
+def _no_downgrade() -> str | None:
+    """No downgrade model is set (the default)."""
+    return None
+
+
+def _as_named(model: str | None) -> str | None:
+    """No named model is missing (the default)."""
+    return model
+
+
 def _no_default(model: str) -> str | None:
     """No default effort is set (the default)."""
     return None
@@ -53,7 +63,9 @@ class RunDeps:
         budget: Spend budget, if any.
         post_tool: Tool-result screen (the core injection screen runs inside
             the subagent).
-        downgrade_model: Model to fall back to once the budget is spent.
+        downgrade_model: Returns the model to fall back to once the budget is
+            spent, None to stop the run.
+        own_model: Returns the model an agent names if it can run, else None.
         member_slots: Holds the turns of runs a squad member spawned, apart
             from ``slots``; None sends every run through ``slots``.
         stopped: Returns whether a parent thread's squad is stopped; a run
@@ -69,7 +81,8 @@ class RunDeps:
     slots: asyncio.Semaphore
     budget: Budget | None = None
     post_tool: PostTool | None = None
-    downgrade_model: str | None = None
+    downgrade_model: Callable[[], str | None] = _no_downgrade
+    own_model: Callable[[str | None], str | None] = _as_named
     member_slots: MemberSlots | None = None
     stopped: Callable[[str], Awaitable[bool]] = _never_stopped
     charged_to: Callable[[str], Awaitable[str | None]] = _never_charged
@@ -178,8 +191,8 @@ def _slot(run: SubagentRun, deps: RunDeps) -> AbstractAsyncContextManager[object
 def _model(run: SubagentRun, deps: RunDeps, status: BudgetStatus | None) -> str | None:
     """Pick the run's next model: its own, else the downgrade, else None (stop)."""
     if status is None or status.state is not BudgetState.EXHAUSTED:
-        return run.agent.model or deps.default_model()
-    return deps.downgrade_model
+        return deps.own_model(run.agent.model) or deps.default_model()
+    return deps.downgrade_model()
 
 
 def _span(seconds: float) -> str:

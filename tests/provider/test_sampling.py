@@ -315,3 +315,82 @@ async def test_a_refusal_after_output_is_never_retried() -> None:
     with pytest.raises(ProviderError):
         await final(policy, effort="high")
     assert (len(backend.sent), written) == (1, [])
+
+
+def swap(
+    policy: SamplingPolicy,
+    backend: Backend,
+    aliases: dict[str, AliasSpec] | None = None,
+    url: str = "https://new",
+) -> None:
+    policy.swap(backend, dict(aliases or {}), frozenset(), {"default": url})
+
+
+async def test_a_call_running_at_a_swap_finishes_where_it_started() -> None:
+    old, new = Backend(refuse_effort_except("medium")), Backend()
+    policy, written = make_policy(old)
+    running = asyncio.create_task(final(policy, effort="high"))
+    await asyncio.sleep(0)  # at the old backend
+    swap(policy, new)
+    completion = await running
+    assert [s.effort for s in old.sent] == ["high", "medium"] and not new.sent
+    assert completion.rejected_effort == "high"
+    await final(policy)
+    assert [s.effort for s in new.sent] == ["medium"]
+
+
+async def test_what_the_old_backend_refused_is_not_turned_off_on_the_new() -> None:
+    old, new = Backend(refuse_temperature), Backend()
+    aliases = {"a": AliasSpec("default", "m")}
+    policy, written = make_policy(old, aliases)
+    running = asyncio.create_task(final(policy, "a"))
+    await asyncio.sleep(0)
+    swap(policy, new, aliases)
+    await running
+    assert not written
+    await final(policy, "a")
+    assert new.sent[-1].temperature
+
+
+@pytest.mark.parametrize(
+    ("url", "model", "temperature"),
+    [
+        ("https://old", "m", False),
+        ("https://new", "m", True),
+        ("https://old", "n", True),
+    ],
+)
+async def test_what_was_not_saved_is_kept_while_the_model_is_reached_the_same(
+    url: str, model: str, temperature: bool
+) -> None:
+    backend = Backend(refuse_temperature)
+    policy, _ = make_policy(backend, {"a": AliasSpec("default", "m")}, saved=False)
+    swap(policy, backend, {"a": AliasSpec("default", "m")}, url="https://old")
+    await final(policy, "a")
+    new = Backend()
+    table = {"a": AliasSpec("default", model)}
+    assert policy.learned(table, saved=False)["a"].temperature is (model != "m")
+    swap(policy, new, table, url=url)
+    await final(policy, "a")
+    assert new.sent[-1].temperature is temperature
+
+
+async def test_what_was_saved_is_read_from_the_file_again() -> None:
+    backend = Backend(refuse_temperature)
+    policy, written = make_policy(backend)
+    await final(policy)
+    assert not policy.learned({}, saved=True)["m"].temperature
+    assert policy.learned({}, saved=False) == {}
+    swap(policy, backend)  # the owner took the line out again
+    await final(policy)
+    assert len(written) == 2  # tried, refused and saved anew
+
+
+async def test_a_learned_medium_goes_once_the_level_is_changed() -> None:
+    backend = Backend(refuse_effort_except("medium"))
+    aliases = {"a": AliasSpec("default", "m", effort="high")}
+    policy, _ = make_policy(backend, aliases)
+    await final(policy, "a")
+    assert policy.learned(aliases, saved=False)["a"].effort == "medium"
+    low = {"a": AliasSpec("default", "m", effort="low")}
+    assert policy.learned(low, saved=False) == low

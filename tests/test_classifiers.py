@@ -187,6 +187,23 @@ async def test_the_model_named_for_a_classifier_answers_it_instead_of_jev(
     assert bodies == []
 
 
+def test_a_removed_model_named_for_one_classifier_is_left_out(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, fancy=WITH_MODEL)
+    models = ClassifierModels({}, {"fancy": ClassifierSettings(model="gone")})
+    classifier = Classifier(
+        FakeProvider([]),
+        registry,
+        "m",
+        models=models,
+        own_model=lambda model: None if model == "gone" else model,
+    )
+    definition = registry.get("fancy")
+    assert definition is not None
+    assert classifier.order(definition) == ("m",)
+    # So is one a preview of a save would name.
+    assert classifier.order(definition, models=models) == ("m",)
+
+
 @pytest.mark.parametrize("stalls", [False, True])
 async def test_jev_steps_in_as_the_backup_of_every_method(
     tmp_path: Path, stalls: bool

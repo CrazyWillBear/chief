@@ -61,9 +61,11 @@ class Box:
         }
         (self.instance / "config.yaml").write_text(yaml.safe_dump(settings))
 
-    async def start(self, *script: Turn) -> None:
+    async def start(self, *script: Turn, built: bool = False) -> None:
+        """Boot; ``built`` takes the provider the config builds, not the fake."""
         self.provider = FakeProvider(list(script))
-        self.app, self._streams = await boot(load_config(), self.provider)
+        provider = None if built else self.provider
+        self.app, self._streams = await boot(load_config(), provider)
 
     async def stop(self) -> None:
         if self._streams is not None:
@@ -313,7 +315,7 @@ async def _save_on_the_classifiers_tab(port: int) -> None:
 async def test_what_the_classifiers_tab_applied_needs_no_restart(
     box: Box, monkeypatch: pytest.MonkeyPatch, edited_by_hand: bool
 ) -> None:
-    """A ``downgrade`` model the save only read along is not applied, so it is named."""
+    """A ``downgrade`` model the save only read along is still to be applied."""
     port = free_port()
     monkeypatch.setenv("CHIEF_WEB_PASSWORD", PASSWORD)
     box.write({}, web_port=port)
@@ -327,8 +329,12 @@ async def test_what_the_classifiers_tab_applied_needs_no_restart(
     saved = yaml.safe_load((box.instance / "config.yaml").read_text())
     assert saved["classifiers"] == {"wake-judge": {"model": "test-model"}}
     box.send("/reload")
-    said = await box.read("Nothing to reload")
-    assert ("needs a restart: models" in said) is edited_by_hand
+    if edited_by_hand:
+        said, _ = await box.card()
+        assert 'models."downgrade": unset -> "test-model"' in said
+    else:
+        said = await box.read("Nothing to reload")
+        assert "models" not in said
     assert "classifiers" not in said
 
 

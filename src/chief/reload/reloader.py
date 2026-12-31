@@ -29,6 +29,7 @@ from chief.gate_text import NO, YES, numbered_answers
 from chief.handover import DESKTOP_CLOSED, desktop_closed
 from chief.mcpclient.config import ServerConfig, mask, tool_prefix
 from chief.mcpclient.manager import CLOSE_SECONDS, Connection, McpManager
+from chief.missing_models import MissingModels
 from chief.provider.base import ToolSpec
 from chief.reload.plan import (
     Plan,
@@ -52,10 +53,12 @@ _SPEC = ToolSpec(
         "Apply config.yaml's mcp_servers, gate lists, typesafe.screen_tools and "
         "screen_threshold, budget, quiet_hours, compaction, squads, peers, "
         "subagents.idle_timeout_s, shell.timeout_seconds and output_limit, "
-        "stream.channel_defaults and update.schedule without a restart, after "
-        "changing them; also tries failed MCP servers again. The owner is asked "
-        "with a card of what changes. It applies after this turn and the result "
-        "comes as a message. Other keys need `restart`, and are named."
+        "stream.channel_defaults, update.schedule, models, classifiers, the "
+        "provider_* keys, the typesafe settings and both model keys (in secrets/) "
+        "without a restart, after changing them; also tries failed MCP servers "
+        "again. The owner is asked with a card of what changes. It applies after "
+        "this turn and the result comes as a message. Other keys need `restart`, "
+        "and are named."
     ),
     parameters={"type": "object", "properties": {}},
 )
@@ -84,6 +87,9 @@ class Reloader:
         tell: Says the result.
         live: Puts into the applied config what chief itself changed since, given
             the new one.
+        learned: Puts into a read config what chief learned that no file says.
+        missing: Knows each chat's stored model, and tells the owner of a missing
+            one.
         needs_walls: Says whether a server's entry needs a restart to be walled off.
         audit: Records each card's answer and each change.
         warn: Tells the owner of names a new server no longer reads from the instance.
@@ -103,6 +109,8 @@ class Reloader:
     restart: RestartController
     tell: Tell
     live: Callable[[Config, Config], Config]
+    learned: Callable[[Config], Config]
+    missing: MissingModels
     needs_walls: Callable[[Mapping[str, Any]], bool]
     audit: AuditLog
     warn: Callable[[Iterable[ServerConfig]], Awaitable[None]]
@@ -154,6 +162,8 @@ class Reloader:
             approved=self.policy.approved,
             tools=self.manager.tools,
             needs_walls=self.needs_walls,
+            chats=await self.missing.stored(),
+            learned=self.learned,
         )
         approved = set(new.gate_approved) | load_approved(self.approved_file)
         return compare(running, data, new, approved, desktop_closed())
@@ -268,6 +278,8 @@ class Reloader:
             )
             if "update_schedule" in plan.settings:
                 said += await self._reschedule(plan.new)
+            if "provider_aliases" in plan.settings:
+                await self.missing.tell_owner()
             await self.warn([server.config for server in prepared if server.shown])
             return said
         finally:

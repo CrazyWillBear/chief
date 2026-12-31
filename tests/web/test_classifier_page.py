@@ -410,7 +410,7 @@ def test_notice_when_saved_models_differ_from_the_ones_in_use(tmp_path: Path) ->
     current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
     current.config_path.write_text("models:\n  classifier: other/judge\n")
     notices = read(current)["notices"]
-    assert any("next save here or restart" in notice for notice in notices)
+    assert any("next save here, reload or restart" in notice for notice in notices)
 
 
 def test_the_added_checks_come_from_the_record(tmp_path: Path) -> None:

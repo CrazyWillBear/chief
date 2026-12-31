@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from chief.mcpclient.told import ToldNames
+from chief.told import ToldNames
 
 
 def test_the_names_told_are_kept(tmp_path: Path) -> None:

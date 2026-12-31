@@ -798,6 +798,7 @@ says what `read_file`, `write_file` and `edit_file` reach, for the chat's subage
   else is refused without a card, the main checkout of the squad's repo included.
 - `any`: every file chief's account can, less `secrets/`, the blocked paths, `/proc` and
   what holds other chats' messages (`chats` decides that). Other chats' settings are readable.
+  Where other people write, packages' private folders (below) are refused too.
 
 The default is `any` in the owner's own chats and `own` where other people write. The
 chat's own entry beats its groups, and groups only give. A bad entry, or a settings file
@@ -908,6 +909,20 @@ elsewhere itself. Nor is this: every chat can write skills and scripts in the in
 so one held to `own` can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
+A package can name folders of its own as private: `private_folder_keys` in its manifest
+lists the config keys holding them (`obsidian-memory` names its vault), and its hook data
+dir, which holds its index, is private too. In a chat with other people the shell hides
+them and the file tools refuse to read or write them, whatever the chat's permissions.
+This holds for any package found whose key is set, installed or not. The folders are
+looked up when a command or file tool runs (on Linux, the shell does not hide one that is
+not there, or not checkable, then). That shell also hides the instance's `.git`, whose
+history may hold what was in them. A scheduled command takes the walls of the chat that
+made it, and keeps them once that chat is deleted: the owner's commands still see the
+vault, a guest's do not. On Linux a hidden folder looks empty, not missing, so a command
+that mirrors or prunes what it sees (`rsync --delete`) acts on that empty folder.
+While `config.yaml` can't be read, such a chat's shell and file tools fail saying only
+that; the line and column go to chief's log, and nothing of the file is quoted.
+
 In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
 registered for such chats (`other_people=True`), which run nowhere else. So nothing a
 package recalls for the owner (their notes) reaches it. `TurnContext.owner_only` says
@@ -932,6 +947,9 @@ owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds
   by its folder's tie and by the `from_chat_with_someone_else` line that every write of
   a chat's puts in its front matter, so it stays one when it is moved or the tie goes.
   Saving over it from the owner's chat keeps the line.
+- **The vault is hidden from its shell and file tools.** Its shell has the vault and its
+  index walled off (see above), so `chief-memory` there finds nothing, and its file tools
+  refuse both.
 - **Nothing else in the vault reaches such a chat** unless the owner gives it a group
   with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
   chat is on already). Even then its searches leave out every other chat's folder, and
@@ -945,9 +963,9 @@ owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds
 
 What does not hold:
 
-- The vault is ordinary files. A chat with a shell, or whose file tools reach the vault,
-  reads and writes all of it, these folders too, and `chief-memory` there has the owner's
-  view. Don't give those to a chat with other people.
+- The vault is ordinary files. In the owner's chats, and in any shell without a sandbox,
+  the shell reads and writes all of it, these folders too, and `chief-memory` there has
+  the owner's view.
 - Whatever the owner, or a chat of theirs, puts in a chat's folder, that chat is shown.
 - The notes are what other people said, so they can hold instructions aimed at the model.
   They come in a hook block or a frame that says they are data, which is advice to it.
