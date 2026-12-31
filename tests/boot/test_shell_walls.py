@@ -121,10 +121,10 @@ async def test_a_chat_with_other_people_cannot_read_the_instance_history(
     try:
         await app.store.ensure_session("web:main", "web")
         await app.store.ensure_session("+15550003333", "imessage")
-        # A chat that may read the others: what its own walls hide does not count.
+        # A chat that may read all it can: what its own walls hide does not count.
         settings = session_dir("+15550003333") / SETTINGS_FILE
         settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text("permissions: {chats: all}\n")
+        settings.write_text("permissions: {chats: all, files: any}\n")
         read = f"cat {shlex.quote(str(canary))}"
         owners = await app.shell_service.run("web:main", read)
         guests = await app.shell_service.run("+15550003333", read)

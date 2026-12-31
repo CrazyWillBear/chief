@@ -170,7 +170,10 @@ async def test_only_a_chat_that_reads_all_sees_the_files_that_quote_others(
 
 
 async def test_a_program_of_a_deleted_chat_gets_nothing_from_the_next_by_its_name(
-    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     config = make_config(tmp_path, sock_path)
@@ -183,13 +186,15 @@ async def test_a_program_of_a_deleted_chat_gets_nothing_from_the_next_by_its_nam
         ShellKey("web:a", schedule=1),
     ]
     script = shlex.join([sys.executable, str(SCRIPT), "search", "plan"])
+    # Outside the instance, where a shell of no schedule there is may write too.
+    out = tmp_path_factory.mktemp("heard")
     try:
         await manager.create("web:a", "web")
         await store.append("web:a", [{"role": "user", "content": "plan old"}])
         for n, key in enumerate(keys):
-            loop = f"while :; do {script} >> heard{n} 2>&1; sleep 0.05; done &"
+            loop = f"while :; do {script} >> {out}/heard{n} 2>&1; sleep 0.05; done &"
             await app.shell_service.run(key, loop)
-        heard = [tmp_path / f"heard{n}" for n in range(len(keys))]
+        heard = [out / f"heard{n}" for n in range(len(keys))]
         async with asyncio.timeout(20):
             while not all(h.exists() and "plan old" in h.read_text() for h in heard):
                 await asyncio.sleep(0.05)
