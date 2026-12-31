@@ -88,7 +88,8 @@ function clBody(row){
   judge.onchange = () => clChange((d) => clPut(clEntry(d, row), "model", judge.value, row.model));
   pick.append("Judge for this one ", judge);
   const sliders = clSliders(row);
-  body.append(pick, make("p", "meta", `Without an answer: ${row.unanswered}`), ...sliders);
+  body.append(pick, make("p", "meta", `Without an answer: ${row.unanswered}`),
+    ...clFiles(row), ...sliders);
   if (sliders.length) body.append(make("p", "meta cl-why"));
   body.append(clAdvanced(row));
   return body;
@@ -119,6 +120,38 @@ function clQuestion(row, check, drafted){
     clPut(clEntry(d, row).questions ??= {}, check.name, input.value, check.question));
   line.append(span("cl-name", check.name), input);
   return line;
+}
+
+/* a changed copy: its difference from chief's wording, the way back to chief's, and for an
+   update, keeping the owner's copy. Each one asks first. */
+function clFiles(row){
+  if (!row.edited) return [];
+  const back = row.update ? "Use chief's version" : "Back to chief's wording";
+  const buttons = make("div", "cl-files"), use = make("button", "box", back);
+  use.type = "button";
+  use.onclick = () => clAct("/classifiers/restore", row, back,
+    "Chief's wording replaces yours. Your copy is kept in classifiers/kept, which chief doesn't read.");
+  buttons.append(use);
+  if (row.update && !row.problem) {
+    const keep = make("button", "box", "Keep mine");
+    keep.type = "button";
+    keep.onclick = () => clAct("/classifiers/keep", row, "Keep mine",
+      "Chief's new wording is set aside and your copy stays as it is. Chief stops asking about this update until core ships another.");
+    buttons.append(keep);
+  }
+  return [...(row.diff ? [make("pre", "cl-diff", row.diff)] : []), buttons];
+}
+
+/* a file action the owner confirms first; when it lands, the row's draft entry goes, as its
+   version no longer holds. A refusal leaves the draft for the owner to undo. */
+async function clAct(url, row, action, body){
+  if (!await ask(`${action}?`, body, action)) return;
+  const failed = await postJSON(url, {file: row.file, version: row.version});
+  if (failed) { notice(failed, "bad"); return loadClassifiers(); }
+  await loadClassifiers();
+  if (!clDraft) return;
+  delete clDraft.classifiers[row.file];
+  clChange(() => {});
 }
 
 /* the screen's one threshold, or one per check */

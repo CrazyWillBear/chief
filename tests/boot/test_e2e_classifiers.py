@@ -1,6 +1,7 @@
 """The settings page's classifiers tab, in a real browser against a live daemon."""
 
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -35,11 +36,13 @@ async def _classifiers(
     browser: Browser,
     size: ViewportSize = DESKTOP,
     key: str = "",
+    prepare: Callable[[Path], None] | None = None,
 ) -> AsyncIterator[tuple[App, Page]]:
     """A daemon whose instance is the test folder, with the classifiers tab open.
 
     The instance has core's classifiers and the auto-tool-approval package's, and its
-    config.yaml names the models the daemon was started with.
+    config.yaml names the models the daemon was started with. ``prepare`` may change
+    the instance before the daemon starts.
     """
     home = Path.cwd()
     seed_instance(code_dir(), home, ["auto-tool-approval"])
@@ -50,6 +53,8 @@ async def _classifiers(
     (home / "config.yaml").write_text(
         yaml.safe_dump({"models": {"default": "test-model"}})
     )
+    if prepare:
+        prepare(home)
     config = live_config(tmp_path, sock_path, typesafe_api_key=key)
     async with serving(config, FakeProvider([])) as (app, base):
         page = await browser.new_page(viewport=size)
@@ -79,6 +84,28 @@ async def test_the_key_shows_as_in_place_and_its_value_never_does(
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
         await expect(page.locator("#cl-key")).to_have_text("Jev key: in place")
         assert KEY not in await page.content()
+
+
+OWN_NOTE = "My own note."
+
+
+def _hand_edit(home: Path) -> None:
+    """The owner's copy of tool-approval.md, with a line of their own added."""
+    path = home / "classifiers" / "tool-approval.md"
+    path.write_text(path.read_text() + f"\n{OWN_NOTE}\n")
+
+
+def _ship_update(home: Path) -> None:
+    """The owner's edited copy, against a core version it was not laid down from."""
+    _hand_edit(home)
+    records = home / "classifiers" / ".chief-shipped.json"
+    raw = json.loads(records.read_text())
+    raw["tool-approval.md"]["digest"] = "an-older-core"
+    records.write_text(json.dumps(raw))
+
+
+def _copy(home: Path) -> str:
+    return (home / "classifiers" / "tool-approval.md").read_text()
 
 
 def _row(page: Page, title: str) -> Locator:
@@ -246,3 +273,95 @@ async def test_advanced_warns_that_the_version_is_kept_and_risky_wording_can_mis
         await expect(watch.locator(".cl-adv-warn")).not_to_contain_text(
             "can miss things"
         )
+
+
+async def test_an_update_shows_the_diff_and_use_chiefs_version_or_keep_mine(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_ship_update) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        await expect(row.locator(".cl-badge", has_text="Update")).to_be_visible()
+        await expect(row.locator("pre.cl-diff")).to_contain_text(OWN_NOTE)
+        await expect(
+            row.get_by_role("button", name="Use chief's version")
+        ).to_be_visible()
+        await expect(row.get_by_role("button", name="Keep mine")).to_be_visible()
+
+
+async def test_use_chiefs_version_asks_first_and_keeps_the_owners_copy(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_ship_update) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        await row.get_by_role("button", name="Use chief's version").click()
+        await expect(page.locator("#ask")).to_be_visible()
+        await expect(page.locator("#ask-body")).to_contain_text("kept")
+        await page.get_by_role("button", name="Cancel").click()
+        assert OWN_NOTE in _copy(Path.cwd())
+        await row.get_by_role("button", name="Use chief's version").click()
+        await page.click("#ask-ok")
+        await expect(row.locator(".cl-badge", has_text="Update")).to_have_count(0)
+        await expect(row.locator("pre.cl-diff")).to_have_count(0)
+        assert OWN_NOTE not in _copy(Path.cwd())
+        assert list((Path.cwd() / "classifiers" / "kept").glob("tool-approval.*.md"))
+
+
+async def test_keep_mine_asks_first_and_clears_the_update(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_ship_update) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        await row.get_by_role("button", name="Keep mine").click()
+        await expect(page.locator("#ask")).to_be_visible()
+        await page.click("#ask-ok")
+        await expect(row.locator(".cl-badge", has_text="Update")).to_have_count(0)
+        assert OWN_NOTE in _copy(Path.cwd())
+
+
+async def test_back_to_chiefs_wording_restores_a_hand_edit_and_keeps_a_copy(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_hand_edit) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        await expect(
+            row.locator(".cl-badge", has_text="Changed by hand")
+        ).to_be_visible()
+        await row.get_by_role("button", name="Back to chief's wording").click()
+        await expect(page.locator("#ask")).to_be_visible()
+        await page.click("#ask-ok")
+        await expect(
+            row.locator(".cl-badge", has_text="Changed by hand")
+        ).to_have_count(0)
+        assert OWN_NOTE not in _copy(Path.cwd())
+        assert list((Path.cwd() / "classifiers" / "kept").glob("tool-approval.*.md"))
+
+
+async def test_a_restore_after_the_file_moved_on_is_refused_and_changes_nothing(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_ship_update) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        (Path.cwd() / "classifiers" / "tool-approval.md").write_text(
+            _copy(Path.cwd()) + "More.\n"
+        )
+        await row.get_by_role("button", name="Use chief's version").click()
+        await page.click("#ask-ok")
+        await expect(page.locator("#toast")).to_contain_text(
+            "changed since you started editing"
+        )
+        assert "More." in _copy(Path.cwd())

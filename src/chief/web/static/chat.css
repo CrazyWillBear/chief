@@ -256,3 +256,5 @@ details[open]::details-content{height:auto; opacity:1;}
 .cl-adv{margin-top:.2rem;}
 .cl-adv > :is(textarea,.cl-q-line){display:grid; gap:.2rem; width:100%; margin-top:.5rem;}
 .cl-adv textarea, .cl-question{font:inherit; width:100%;}
+.cl-files{display:flex; flex-wrap:wrap; gap:.4rem;}
+.cl-diff{margin:0; padding:.5rem; overflow:auto; border:1px solid var(--line); border-radius:8px; font-size:.85em;}
