@@ -21,7 +21,7 @@ function openSettings(){
     renderHeader(); renderBuffers();
   }
   showSettingsTab(settingsTab);
-  loadGroups();
+  loadGroups(); loadClassifiers();
 }
 /* shows one tab's panel and marks its tab */
 function showSettingsTab(name){

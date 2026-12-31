@@ -209,6 +209,12 @@ details[open]::details-content{height:auto; opacity:1;}
 .pg-acts{display:flex; align-items:center; gap:.2rem;}
 .pg-acts .magnet{width:2.2rem; height:2.2rem;}
 .pg-up svg{rotate:180deg;}
+.cl-who{display:flex; flex-wrap:wrap; gap:.8rem 1.2rem;}
+.cl-who label{display:grid; gap:.2rem;}
+.cl-box{padding:.6rem .8rem; border:2px solid var(--soft); border-radius:12px;}
+.cl-sum{display:flex; flex-wrap:wrap; align-items:baseline; gap:.15rem .7rem; cursor:pointer;}
+.cl-title{font-weight:700;}
+.cl-badge{font-size:.75rem; padding:0 .45rem; border:1px solid var(--soft); border-radius:999px;}
 .pg-dialog{width:min(36rem,calc(100vw - 2rem));}
 #pg-dialog{max-height:calc(100dvh - 2rem); overflow:hidden;}
 /* only the body scrolls; the padding keeps focus rings inside its edge */
