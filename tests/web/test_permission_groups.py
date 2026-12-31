@@ -34,6 +34,12 @@ tool_profiles:
 # the port
 web_port: 9000
 """
+PERMISSIONS_ONLY = """\
+tool_profiles:
+  notes: {allow: [read_file]}
+  online: {permissions: {internet: yes}}
+  safe: {deny: [shell]}
+"""
 BUILT_IN = ["full", "developer", "file-ops", "basic", "texting"]
 
 
@@ -398,6 +404,29 @@ def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
     assert page.files.naming("file-ops") == {"web:one": ["file-ops"]}
     assert page.files.naming("basic") == {"web:two": ["basic"]}
     assert "tool_profiles" not in load_raw(page.config)
+
+
+def test_a_group_with_only_permissions_is_not_enough_to_stay_on(tmp_path: Path) -> None:
+    page = Page(tmp_path, PERMISSIONS_ONLY)
+    page.files.set_tools_list("web:one", ["notes", "online"])
+    page.groups.set_new_members(["notes", "online"])
+    squads = {"crew": ("notes", "online")}
+    left = "web:one\nsquad crew\nthe default for new squad members"
+    before = page.config.read_text()
+
+    with pytest.raises(GroupError, match=f"take its place:\n{left}$"):
+        page.groups.delete("notes", None, others=[], agreed="", squads=squads)
+    with pytest.raises(GroupError, match="another group"):
+        page.groups.delete("notes", "online", others=[], agreed="", squads=squads)
+    assert page.config.read_text() == before
+    assert page.files.naming("notes") == {"web:one": ["notes", "online"]}
+
+    with pytest.raises(SquadsFirstError) as first:
+        page.groups.delete("notes", "basic", others=[], agreed="", squads=squads)
+    assert first.value.moves == {"crew": ["basic", "online"]}
+    page.groups.delete("notes", "basic", others=[], agreed="", squads=first.value.moves)
+    assert page.files.naming("basic") == {"web:one": ["basic", "online"]}
+    assert page.default() == (["basic", "online"], ("basic", "online"))
 
 
 def test_an_agent_never_loses_its_group_without_a_replacement(page: Page) -> None:
@@ -952,19 +981,13 @@ def test_the_owner_is_told_to_untick_a_default_that_is_gone(page: Page) -> None:
 
 
 def test_a_group_with_only_permissions_can_be_the_default(tmp_path: Path) -> None:
-    config = (
-        "tool_profiles:\n"
-        "  notes: {allow: [read_file]}\n"
-        "  online: {permissions: {internet: yes}}\n"
-        "  safe: {deny: [shell]}\n"
-    )
-    page = Page(tmp_path, config)
+    page = Page(tmp_path, PERMISSIONS_ONLY)
     page.groups.set_new_members(["notes", "online"])
     assert page.default() == (["notes", "online"], ("notes", "online"))
+    page.groups.set_new_members(["online"])
+    assert page.default() == (["online"], ("online",))
     assert _notices(page) == ""
 
-    page.groups.delete("notes", None, others=[], agreed="")
-    assert page.default() == (["online"], ("online",))
     with pytest.raises(GroupError, match="safe"):  # only for subagents
         page.groups.set_new_members(["safe"])
 

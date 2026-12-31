@@ -45,14 +45,26 @@ def moved(names: Sequence[str], old: str, new: str | None) -> list[str]:
     return [name for name in dict.fromkeys(kept) if name]
 
 
+def pickable(names: Sequence[str], lists: Mapping[str, ToolProfile]) -> list[str]:
+    """Return the names of the groups a chat can be given, permissions alone included.
+
+    Args:
+        names: The names to choose from.
+        lists: Every group by name.
+    """
+    return [n for n in names if n in lists and not lists[n].for_subagents]
+
+
 def without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfile]:
-    """Return the groups a chat can be on, but for one that is to go.
+    """Return the groups that are enough for a chat to stay on once one is to go.
+
+    Each gives a tool: a chat left with permissions alone has nothing to use them with.
 
     Args:
         lists: Every group by name.
         gone: The one to leave out.
     """
-    return {n: p for n, p in lists.items() if n != gone and not p.for_subagents}
+    return {n: p for n, p in lists.items() if n != gone and p.allow}
 
 
 def moves_from(
@@ -67,7 +79,7 @@ def moves_from(
         naming: The groups each has now; those without ``old`` are passed over.
         old: The group's name now.
         new: Its new name, or the group that replaces it.
-        left: On a delete, the groups there still are: what has one of them does
+        left: On a delete, the groups :func:`without` it: what has one of them does
             without ``new``. None on a rename.
     """
     moves = {}

@@ -29,6 +29,7 @@ from chief.web.group_moves import (
     SquadsFirstError,
     moved,
     moves_from,
+    pickable,
     without,
 )
 from chief.web.group_order import Weight, group_choices, ordered, starting_place
@@ -353,8 +354,7 @@ class PermissionGroups:
 
     def _usable(self, disk: GroupsFile) -> list[str]:
         """The groups a chat can be given now that the file keeps too, sorted."""
-        kept = without(self._lists(disk), "")
-        return [name for name in self._sets.list_names() if name in kept]
+        return pickable(self._sets.list_names(), self._lists(disk))
 
     def _apply(self) -> None:
         """Take the groups and the default for new squad members from the file."""
