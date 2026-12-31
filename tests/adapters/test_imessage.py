@@ -19,7 +19,12 @@ from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
 from chief.adapters.imessage_attachments import ImageStash, Labelled
 from chief.adapters.imessage_held import HeldText, HeldTexts
-from chief.adapters.imessage_send import TIMED_OUT, UNREACHABLE
+from chief.adapters.imessage_send import (
+    NO_ACCOUNT,
+    TIMED_OUT,
+    UNCONFIRMED,
+    UNREACHABLE,
+)
 from chief.adapters.imessage_store import GroupChat, group_chats, open_ro
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
@@ -394,9 +399,12 @@ async def test_a_held_text_messages_did_not_confirm_is_told_not_sent_again(
     )
 
 
-async def test_an_unconfirmed_text_is_no_success_for_its_sender(tmp_path: Path) -> None:
+@pytest.mark.parametrize("outcome", [TIMED_OUT, UNCONFIRMED])
+async def test_an_unconfirmed_text_is_no_success_for_its_sender(
+    tmp_path: Path, outcome: str
+) -> None:
     harness = Harness(tmp_path)
-    harness.jxa_result = TIMED_OUT
+    harness.jxa_result = outcome
     with pytest.raises(Unconfirmed, match="may not have gone out"):
         await harness.adapter().send(OWNER, "hi")
 
@@ -501,14 +509,21 @@ async def test_with_the_desktop_closed_reply_says_it_did_not_send(
     assert not (tmp_path / "state" / HELD).exists()
 
 
-async def test_a_handle_messages_cannot_reach_is_reported_as_not_sent(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("outcome", "why"),
+    [
+        (f"{UNREACHABLE}: participant, chat", "(tried participant, chat)"),
+        (NO_ACCOUNT, "Messages has no iMessage account"),
+    ],
+)
+async def test_a_text_that_cannot_go_out_is_reported_as_not_sent(
+    tmp_path: Path, outcome: str, why: str
 ) -> None:
     harness = Harness(tmp_path)
-    harness.jxa_result = UNREACHABLE
+    harness.jxa_result = outcome
     result = await _reply_from_a_stranger(harness)
     assert result.startswith("error: reply did not send: ")
-    assert "nothing was sent" in result
+    assert why in result and "nothing was sent" in result
     assert len(harness.jxa_calls) == 1
 
 

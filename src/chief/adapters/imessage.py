@@ -24,8 +24,10 @@ from chief.adapters.imessage_cursor import RowCursor, Store
 from chief.adapters.imessage_fifo import HandleTicketed, ThreadFifo, Track
 from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import (
+    NO_ACCOUNT,
     SEND_TEXT_SCRIPT,
     TIMED_OUT,
+    UNCONFIRMED,
     UNREACHABLE,
     RunJxa,
     run_jxa_subprocess,
@@ -213,9 +215,10 @@ class IMessageAdapter(Adapter):
             text: Message body.
 
         Raises:
-            RuntimeError: If the send fails, Messages can't reach the handle over
-                iMessage, or Messages can't run and the handle isn't the owner's.
-            Unconfirmed: Messages took it but did not say in time that it is out.
+            RuntimeError: If the send fails, Messages has no iMessage account or
+                can't reach the handle over it, or Messages can't run and the
+                handle isn't the owner's.
+            Unconfirmed: Messages took it but never confirmed that it is out.
         """
         if self._closed:
             # Held, it would be dropped later, after its sender was told it went.
@@ -224,11 +227,15 @@ class IMessageAdapter(Adapter):
             self._held.add(thread_key, text)
             return
         outcome = await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text))
-        if outcome == TIMED_OUT:
+        if outcome in (TIMED_OUT, UNCONFIRMED):
             raise Unconfirmed
-        if outcome == UNREACHABLE:
+        if outcome == NO_ACCOUNT:
+            raise RuntimeError("Messages has no iMessage account, so nothing was sent")
+        kind, _, tried = outcome.partition(": ")
+        if kind == UNREACHABLE:
             raise RuntimeError(
-                f"Messages can't reach {thread_key} over iMessage, so nothing was sent"
+                f"Messages can't reach {thread_key} over iMessage (tried {tried}), "
+                "so nothing was sent"
             )
 
     async def _send_held(self) -> None:
