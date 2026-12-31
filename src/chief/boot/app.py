@@ -378,7 +378,7 @@ async def _build_agent_core(
     cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
     ask = approval_asker(cards)
     park = approval_parker(
-        cards, gate.outcomes, dispatcher.deliver_outcome, restart.outside_turn
+        cards, gate.outcomes, dispatcher.deliver_outcome, restart.closing_card
     )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen

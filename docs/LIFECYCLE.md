@@ -163,16 +163,27 @@ additionally early-returns on `sender == "owner"` to avoid double-waking.
 `Dispatcher.deliver_outcome` is how a parked approval's outcome reaches its
 thread. It records an empty system message in flight, queues a synthetic
 `approval_result` call plus its result on the session, which stores the pair
-once the thread's lock frees (never inside a running turn's tool round), fires
+once no turn is running (never inside a running turn's tool round), fires
 any pending restart, then runs a turn with no user message, ends the record and
 fires any restart the turn itself requested. The call that just settled may have
 requested a restart, and the next turn's admission would otherwise block on it
-forever. A death after the pair is stored but before the turn runs leaves the
-record behind: the next boot's `replay` sees a system message with no text and
-runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
-unless the transcript still ends on a message no turn has answered). A death
-before the pair was stored loses the outcome (the queue is in memory); the record
-is dropped.
+forever. A message that restart holds may be ahead of the outcome's turn, or the chat
+gone, so `RestartController.closing_card` also fires it without a turn, once the
+outcome is stored or given up on and no answer is still being sent. Whichever turn holds the thread next stores what is queued and reads it, so
+an outcome behind a queued message is answered with it. A turn that a restart holds
+back has not begun, so an outcome is stored ahead of it: the restart waits for that,
+from the card's closing on. After a restart, all cards of one thread that it cut off
+are told in one turn (`restart/dropped_cards.py`), and a held card's leader just
+before it. An outcome whose write fails stays queued for the thread's next turn; a
+message being answered goes on without it. A death after the pair is stored
+but before the turn runs leaves the record behind: the next boot's `replay` sees a
+system message with no text and runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
+unless the transcript still ends on a message no turn has answered). Two
+rare limits remain, as the queue is in memory: an outcome is lost if chief crashes or
+stops before it is stored, or if a turn in its thread runs past the restart's
+30-second drain limit (`DRAIN_TIMEOUT_SECONDS`); a forced `/compact` longer than that
+counts the same. The record is then dropped, and the
+card's row tells the thread that the call's result is unknown.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error
@@ -464,8 +475,11 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    iMessage worker after the cursor is durable — never inside `Session.run_turn`
    where the reply is still unsent. `enter_turn` holds new turns while
    `fire_if_requested` waits on idle, bounded by `DRAIN_TIMEOUT_SECONDS`, then
-   ends the MCP servers and shells, then `os.execv`. An approved call and a scheduled command run outside a turn and count
-   as one there (`outside_turn`). See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
+   ends the MCP servers and shells, then `os.execv`. An approved call, until its
+   outcome is stored, and a scheduled command run outside a turn and count as one
+   there (`outside_turn`), so an outcome is stored before any child process is ended.
+   A restart due when a closed card's call ends is fired from there (`closing_card`).
+   See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
