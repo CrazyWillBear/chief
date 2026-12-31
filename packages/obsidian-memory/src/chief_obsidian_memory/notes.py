@@ -9,7 +9,7 @@ from typing import Literal
 
 from chief_obsidian_memory.clip import CHARS_PER_TOKEN
 from chief_obsidian_memory.folders import open_folder
-from chief_obsidian_memory.pinned import capped
+from chief_obsidian_memory.pinned import capped, joined
 
 Mode = Literal["new", "append", "replace"]
 
@@ -39,19 +39,23 @@ def write_note(folder_fd: int, file: str, text: str, mode: Mode, limit: int) -> 
         limit: The most characters it may hold after.
 
     Raises:
-        NoteError: The name, the text or the mode does not fit.
+        NoteError: The name, the text or the mode does not fit, or the note to add
+            to is not UTF-8 text.
         OSError: The write failed.
     """
     if problem := _name_problem(file):
         raise NoteError(problem)
     if not text.strip():
         raise NoteError("there is no text to write")
-    held = None if mode == "new" else _read(folder_fd, file, limit + 1)
+    held = None
+    if mode != "new":
+        held = _read(folder_fd, file, limit + 1, exact=mode == "append")
     if mode == "replace" and held is None:
         raise NoteError(f"there is no {file} to replace; write it with mode new")
-    if mode == "append" and held:
-        text = f"{held.rstrip()}\n{text}"
     text = text.rstrip() + "\n"
+    if mode == "append" and held:
+        # As it was read, so the note keeps every byte and one over the limit shows.
+        text = held + ("" if held.endswith("\n") else "\n") + text
     if len(text) > limit:
         raise NoteError(
             f"{file} would hold {len(text)} characters, and {limit} is the most"
@@ -90,7 +94,7 @@ def write_chat_note(
                 "one of them instead"
             )
         write_note(folder_fd, file, text, mode, _CHAT_NOTE_CHARS)
-        size = sum(len(section) for section in _sections(folder_fd, cap_tokens))
+        size = len(joined(_HEADER, list(_sections(folder_fd, cap_tokens))))
     room = cap_tokens * CHARS_PER_TOKEN
     told = f"Saved {file}. The notes take {size} of the {room} characters shown a turn."
     return told if size <= room else f"{told} What is over is cut: shorten them."
@@ -147,18 +151,28 @@ def _sections(folder_fd: int, cap_tokens: int) -> Iterator[str]:
                 yield f"## {file}\n{text.strip()}"
 
 
-def _read(folder_fd: int, file: str, limit: int) -> str | None:
-    """Read up to ``limit`` characters of a regular file, or None if it is missing."""
+def _read(folder_fd: int, file: str, limit: int, *, exact: bool = False) -> str | None:
+    """Read up to ``limit`` characters of a regular file, or None if it is missing.
+
+    ``exact`` is for text that is written back: it refuses what is not UTF-8 and
+    keeps line endings. Without it, the text is fit only to be shown.
+    """
     # Without O_NONBLOCK, opening a pipe waits for a writer.
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         fd = os.open(file, flags, dir_fd=folder_fd)
     except FileNotFoundError:
         return None
-    with os.fdopen(fd, encoding="utf-8", errors="replace") as note:
+    errors, newline = ("strict", "") if exact else ("replace", None)
+    with os.fdopen(fd, encoding="utf-8", errors=errors, newline=newline) as note:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise NoteError(f"{file} is not a file")
-        return note.read(limit)
+        try:
+            return note.read(limit)
+        except UnicodeDecodeError:
+            raise NoteError(
+                f"{file} is not UTF-8 text, so adding to it would damage it"
+            ) from None
 
 
 def _create(folder_fd: int, file: str, text: str) -> None:

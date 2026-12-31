@@ -26,8 +26,8 @@ def pinned_block(
 
     Returns:
         The block, or None when no pinned note exists. Missing, unreadable and
-        vault-escaping paths are skipped silently. Each note gets an equal share
-        of the cap, so one long note cannot push the others out.
+        vault-escaping paths are skipped silently. The cap is shared
+        (:func:`capped`), so one long note cannot push the others out.
     """
     sections = [
         section
@@ -37,8 +37,20 @@ def pinned_block(
     return capped(_HEADER, sections, settings.pinned_cap_tokens)
 
 
+def joined(header: str, sections: list[str]) -> str:
+    """Join sections under a header, uncut.
+
+    Args:
+        header: The line above them.
+        sections: The sections.
+    """
+    return "\n\n".join([header, *sections])
+
+
 def capped(header: str, sections: list[str], cap_tokens: int) -> str | None:
-    """Join sections under a header, each with an equal share of the cap.
+    """Join sections under a header, cutting the longest where they pass the cap.
+
+    Each gets an equal share, and what a short one leaves goes to the longer ones.
 
     Args:
         header: The line above them.
@@ -50,10 +62,19 @@ def capped(header: str, sections: list[str], cap_tokens: int) -> str | None:
     """
     if not sections:
         return None
-    room = cap_tokens * CHARS_PER_TOKEN - len(header)
-    share = max(0, room) // len(sections)
-    body = "\n\n".join(clip_chars(section, share) for section in sections)
-    return clip_tokens(f"{header}\n\n{body}", cap_tokens)
+    cap = cap_tokens * CHARS_PER_TOKEN
+    if len(whole := joined(header, sections)) <= cap:
+        return whole
+    # Three more for each: the blank line above it and the mark of a cut.
+    room = max(0, cap - len(header) - 3 * len(sections))
+    share = 0
+    for done, size in enumerate(sorted(map(len, sections))):
+        share = room // (len(sections) - done)
+        if size > share:
+            break
+        room -= size
+    cut = [clip_chars(section, share) for section in sections]
+    return clip_tokens(joined(header, cut), cap_tokens)
 
 
 def _section(vault: Path, rel: str) -> str | None:

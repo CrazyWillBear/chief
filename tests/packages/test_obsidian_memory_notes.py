@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 
 import pytest
+from chief_obsidian_memory.folders import open_folder
 from chief_obsidian_memory.notes import (
     Mode,
     NoteError,
     notes_block,
     write_chat_note,
+    write_note,
 )
 
 MIA = "people/Mia"
@@ -132,3 +134,55 @@ def test_a_folder_that_is_gone_shows_nothing_and_comes_back_with_a_note(
     assert notes_block(vault, MIA, CAP) is None
     _write(vault, "a.md")
     assert (vault / MIA / "a.md").read_text() == "Likes tea\n"
+
+
+def test_append_keeps_every_byte_that_was_there(vault: Path) -> None:
+    note = vault / MIA / "a.md"
+    held = "\ufeffone  \r\ntwo \u00e9\r\n\r\n".encode()
+    note.write_bytes(held)
+    _write(vault, "a.md", "three", "append")
+    assert note.read_bytes() == held + b"three\n"
+
+
+def test_append_refuses_a_note_it_can_not_read_as_text(vault: Path) -> None:
+    note = vault / MIA / "a.md"
+    held = "caf\u00e9".encode("latin-1")
+    note.write_bytes(held)
+    with pytest.raises(NoteError, match="UTF-8"):
+        _write(vault, "a.md", "more", "append")
+    assert note.read_bytes() == held
+    _write(vault, "a.md", "whole", "replace")
+    assert note.read_text() == "whole\n"
+
+
+def test_append_loses_nothing_past_a_run_of_blank_space(vault: Path) -> None:
+    note = vault / MIA / "a.md"
+    held = "start" + "\n" * 200 + "END"
+    note.write_text(held)
+    with (
+        open_folder(vault, MIA) as folder_fd,
+        pytest.raises(NoteError, match="100 is the most"),
+    ):
+        write_note(folder_fd, "a.md", "x", "append", 100)
+    assert note.read_text() == held
+
+
+def test_what_short_notes_leave_goes_to_the_long_ones(vault: Path) -> None:
+    for n in range(9):
+        _write(vault, f"n{n}.md", "s" * 200)
+    said = _write(vault, "long.md", "l" * 3500 + "END")
+    assert "cut" not in said
+    block = notes_block(vault, MIA, CAP)
+    assert block is not None
+    assert "lEND" in block
+
+
+def test_the_writer_is_told_of_a_cut_exactly_when_there_is_one(vault: Path) -> None:
+    _write(vault, "a.md", "a" * 3900)
+    for size in range(3850, 3990):
+        said = _write(vault, "b.md", "b" * size, "replace" if size > 3850 else "new")
+        block = notes_block(vault, MIA, CAP)
+        assert block is not None
+        assert ("is cut" in said) is ("\u2026" in block)
+        assert len(block) <= CAP * 4
+    assert "is cut" in said
