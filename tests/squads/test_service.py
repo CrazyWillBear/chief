@@ -1102,6 +1102,24 @@ async def test_the_default_groups_never_give_more_than_the_maker_may_reach(
     assert disk_settings("web:newa") == member
 
 
+@pytest.mark.parametrize("groups", ["full", "[basic, everywhere]", "basic"])
+async def test_the_default_groups_never_give_any_file_to_a_member_of_a_held_maker(
+    squads: SquadService, groups: str
+) -> None:
+    everywhere = ToolProfile(permissions=Permissions(files="any"))
+    squads._tool_sets.set_profiles({"everywhere": everywhere})
+    squads._tool_sets.set_new_members(["basic", "everywhere"])
+    session_dir("web:chat").mkdir(parents=True)
+    (session_dir("web:chat") / SETTINGS_FILE).write_text(
+        f"tools: {{set: {groups}}}\npermissions: {{files: own}}\n"
+    )
+    await squads.create("site", "lead", member="one", origin="web:chat")
+    await squads.add("site", "two", origin="web:chat")
+    for member in ("web:one", "web:two"):
+        has = squads._tool_sets.permissions(member, other_people=False)
+        assert has.files == "own"
+
+
 async def test_an_agent_with_none_of_the_groups_picked_for_a_squad_is_refused(
     squads: SquadService, manager: SessionManager
 ) -> None:
