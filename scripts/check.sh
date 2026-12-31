@@ -4,7 +4,9 @@
 #
 # Usage: scripts/check.sh [-j N] [GROUP...]
 #   -j N   run at most N groups at once (default: the number of cores)
-#   GROUP  run only these groups (default: all); CI gives each of its jobs a few
+#   GROUP  run only these groups (default: all); CI gives each of its jobs a few.
+#          "browser" is every browser test in one group; CI runs them as browserN.
+# With CHIEF_REQUIRE_BROWSER set, a missing browser fails instead of skipping.
 #
 # Each group gets its own TMPDIR, removed when the group ends or the script is
 # stopped. Logs and the summary stay in a run folder under $TMPDIR (default /tmp).
@@ -31,20 +33,27 @@ esac
 
 # A "group file" line for each test file, so each lands in exactly one group. A new
 # folder falls into rest or top. deal hands a slow set out over that many groups in
-# turn, so that each takes under two minutes on CI.
+# turn, so that each takes under two minutes on CI. A file with browser tests is
+# also dealt into a browser group: its other group leaves the marked tests out.
 plan=$(find tests -name 'test_*.py' -o -name '*_test.py' | sort | awk '
   function deal(set, groups) {print set (dealt[set]++ % groups + 1), $0}
+  function drives_a_browser(file,  line, found) {
+    while ((getline line < file) > 0) if (line ~ /mark\.browser/) found = 1
+    close(file)
+    return found
+  }
+  drives_a_browser($0) {deal("browser", 3)}
   /^tests\/squads\/.*daemon/ {deal("daemon", 4); next}
   /^tests\/squads\// {deal("squads", 3); next}
   /^tests\/boot\// {deal("boot", 2); next}
   /^tests\/(web|agent)\// {print "web", $0; next}
   /^tests\/.*\// {deal("rest", 3); next}
   {print "top", $0}') || exit 1
-groups=$(printf '%s\n' ruff format mypy; cut -d' ' -f1 <<< "$plan" | sort -u; echo browser)
+groups=$(printf '%s\n' ruff format mypy; cut -d' ' -f1 <<< "$plan" | sort -u)
 for name in "$@"; do
-  grep -qxF -e "$name" <<< "$groups" || {
+  [ "$name" = browser ] || grep -qxF -e "$name" <<< "$groups" || {
     usage
-    echo "no group \"$name\"; there are: ${groups//$'\n'/ }" >&2
+    echo "no group \"$name\"; there are: ${groups//$'\n'/ } browser" >&2
     exit 2
   }
 done
@@ -180,16 +189,18 @@ for name in "$@"; do
     ruff) start ruff uv run ruff check . ;;
     format) start format uv run ruff format --check . ;;
     mypy) start mypy uv run mypy . ;;
-    browser)
-      if [ "$probe" -eq 3 ]; then
-        echo "browser: skipped, no browser installed (uv run playwright install chromium)"
-        note="; browser tests skipped: no browser installed"
-      else
-        # A probe failure other than "no browser" lands here too, so it fails the check.
-        start browser "${pytest[@]}" -m browser
-      fi ;;
     *)
       files=()
+      # A probe failure other than "no browser" does not skip, so it fails the check.
+      if [[ $name == browser* ]]; then
+        if [ "$probe" -eq 3 ] && [ -z "${CHIEF_REQUIRE_BROWSER:-}" ]; then
+          echo "$name: skipped, no browser installed (uv run playwright install chromium)"
+          note="; browser tests skipped: no browser installed"
+          continue
+        fi
+        files=(-m browser)
+      fi
+      # "browser" itself is not in the plan: with no file it runs every browser test.
       while read -r group file; do
         [ "$group" != "$name" ] || files+=("$file")
       done <<< "$plan"

@@ -317,9 +317,9 @@ path the shell can write and then opens it must do the same, resolving with
    and `search` are not listed. `launchctl` is not listed either: the wall
    refuses job creation in every profile, so a grant could not help.
    On macOS 26.5.2, `imsg chats` reads offline without a refusal, so reads stay
-   card-free. An offline Apple event is refused as Finder not running (`-600`),
-   and an offline `open` fails with LaunchServices error `-54`; both signatures
-   hold the call for the gate. macOS's own Apple event permission refusal
+   card-free. An offline Apple event is refused as Finder not running (`-600`)
+   or as a privilege violation (`-10004`), and an offline `open` fails with
+   LaunchServices error `-54`; these signatures hold the call for the gate. macOS's own Apple event permission refusal
    (`-1743`) is not a network signature, since a network grant cannot fix it. A
    granted Apple event has not been seen to work: Terminal on the test Mac has no
    Automation permission. A known command is matched by its program's
