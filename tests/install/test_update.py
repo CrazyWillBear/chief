@@ -5,6 +5,8 @@ would assert nothing — the pattern the old ``install/update.py`` tests used an
 the reason they missed everything. Only the dependency sync is stood in for.
 """
 
+import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
@@ -554,3 +556,35 @@ def test_remote_releases_lists_only_release_tags_with_their_commits(
 
 def test_remote_releases_is_none_for_an_unreachable_source(tmp_path: Path) -> None:
     assert releases.remote_releases(str(tmp_path / "nowhere")) is None
+
+
+def test_isolated_git_starts_only_the_ssh_the_daemon_would(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ssh named by the environment or found first on PATH is not used."""
+    ran = tmp_path / "ran"
+    planted = tmp_path / "bin/ssh"
+    _write(planted, f"#!/bin/sh\ntouch {ran}\nexit 1\n")
+    planted.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{planted.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(planted))
+    monkeypatch.setenv("GIT_SSH", str(planted))
+    monkeypatch.setattr(safebin, "_pinned", {})
+    source = "ssh://nobody@127.0.0.1:1/x"
+
+    def ask() -> str:
+        args = ("ls-remote", source)
+        return run_git(None, *args, timeout=20, isolated=True).stderr
+
+    safe = safebin.which("ssh")
+    said = ask()
+    assert not ran.exists()
+    if safe is not None:
+        assert "no safe ssh" not in said
+    monkeypatch.setattr("chief.safebin.which", lambda name: safe_git(name))
+    assert "no safe ssh" in ask()
+    assert not ran.exists()
+
+
+def safe_git(name: str) -> str | None:
+    return shutil.which(name) if name == "git" else None
