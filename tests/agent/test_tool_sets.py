@@ -339,6 +339,14 @@ def test_the_warning_covers_what_all_the_lists_give_together(tmp_path: Path) -> 
     ]
 
 
+def test_the_warning_names_the_terminal_before_what_else_a_list_gives(
+    tmp_path: Path,
+) -> None:
+    lists = {"dev": ToolProfile(allow=("load_skill", "read_file", "shell"))}
+    words = ToolSets(SessionFiles(tmp_path), lists).steerable(["dev"])
+    assert words[0] == "terminal commands, which reach past this chat"
+
+
 def test_reply_and_send_msg_never_warn(tmp_path: Path) -> None:
     assert steer_words("reply") is None
     assert steer_words("send_msg") is None

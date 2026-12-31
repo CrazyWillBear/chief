@@ -193,6 +193,16 @@ def test_in_total_counts_what_it_has_no_room_to_name() -> None:
     )
 
 
+def test_in_total_names_the_terminal_first_whatever_order_tools_come_in() -> None:
+    names = ["switch_model", "monitor", "edit_file", "write_file", "shell"]
+    tools = [{"name": n, "server": None, "powerful": True} for n in names]
+    on = {name: "on" for name in names}
+    said = call(
+        "inTotal", {**page(), "tools": [*tools, TOOLS[0]]}, chat(on, tools + [TOOLS[0]])
+    )
+    assert said["can"].startswith("can run commands, write files, edit files, ")
+
+
 def test_in_total_names_each_permission_that_does_something() -> None:
     reach = {
         "chats": {"now": "all"},

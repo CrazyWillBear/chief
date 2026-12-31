@@ -462,9 +462,17 @@ class ToolSets:
     def steerable(self, names: list[str]) -> list[str]:
         """Say in words what lists together would let a chat's people steer."""
         words: list[str | None] = []
+        worst = list(STEERS)  # in the order to say them, the terminal first
         for profile in self._usable(names):
             globbed = has_glob(profile.allow)
-            tools = STEERS if globbed else profile.allow
+            tools = (
+                STEERS
+                if globbed
+                else sorted(
+                    profile.allow,
+                    key=lambda t: worst.index(t) if t in worst else len(worst),
+                )
+            )
             words += [
                 steer_words(tool) for tool in tools if self._admits(profile, tool)
             ]

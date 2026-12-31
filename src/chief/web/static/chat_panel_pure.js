@@ -70,12 +70,15 @@ function inTotal(page, settings){
   return {can: [canDo(page, settings.tools, on), ...says].join(" "), count};
 }
 
+const WORST = ["shell", "spawn_agent", "write_file", "edit_file"];
 function canDo(page, tools, on){
   if (on.length === tools.length) return "can use every tool.";
   const powerful = page.tools.filter((t) => t.powerful).map((t) => t.name);
-  const strong = (t) => powerful.includes(t.name);
+  /* the worst of them by name, then the other powerful ones, then the rest */
+  const rank = (t) => WORST.includes(t.name) ? WORST.indexOf(t.name)
+    : WORST.length + !powerful.includes(t.name);
   const own = on.filter((t) => t.group === "Built in" && !t.fixed)
-    .sort((a, b) => strong(b) - strong(a)).map((t) => {
+    .sort((a, b) => rank(a) - rank(b)).map((t) => {
       const title = toolTitle(t.name);
       return title.charAt(0).toLowerCase() + title.slice(1);
     });
