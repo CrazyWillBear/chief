@@ -1,0 +1,199 @@
+"""Adding, changing and removing MCP servers while chief runs, with real servers.
+
+A new connection is made beside the old one and only then takes its place, so a server
+that can't start leaves everything as it was.
+"""
+
+import asyncio
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+
+from chief.agent.tool_sets import ToolSets
+from chief.config.schema import ToolProfile
+from chief.mcpclient.config import ServerConfig
+from chief.mcpclient.manager import McpManager
+from chief.persistence.session_files import SessionFiles
+from chief.provider.base import ToolCall
+from chief.tools import ToolRegistry
+
+SCRIPT = """
+import asyncio
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("stub")
+
+
+def said(text):
+    async def tool() -> str:
+        return text
+    return tool
+
+
+for name in {tools!r}:
+    mcp.tool(name=name)(said({says!r}))
+
+
+@mcp.tool()
+async def slow() -> str:
+    await asyncio.sleep(60)
+    return "late"
+
+
+mcp.run()
+"""
+
+
+class Rig:
+    """A manager with what the gate and the groups read of its servers."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.registry = ToolRegistry()
+        self.server_of: dict[str, str] = {}
+        self.names: set[str] = set()
+        self.opt_in_tools: set[str] = set()
+        self.opt_in: list[str] = []
+        self.manager = McpManager(
+            self.registry,
+            opt_in_tools=self.opt_in_tools,
+            mcp_tools=self.names,
+            server_of=self.server_of,
+            opt_in_servers=self.opt_in,
+        )
+
+    def config(
+        self, name: str, *tools: str, says: str = "one", opt_in: bool = False
+    ) -> ServerConfig:
+        script = self.root / f"{name}-{says}.py"
+        script.write_text(SCRIPT.format(tools=tools, says=says))
+        command = (sys.executable, str(script))
+        return ServerConfig(name=name, command=command, opt_in=opt_in)
+
+    async def call(self, tool: str) -> str:
+        return await self.registry.dispatch(ToolCall("1", tool, {}))
+
+    def tools(self) -> list[str]:
+        names = [spec.name for spec in self.registry.specs()]
+        assert {*names} == self.names == {*self.server_of}
+        return [name for name in names if not name.endswith("_slow")]
+
+
+@pytest.fixture
+async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
+    rig = Rig(tmp_path)
+    await rig.manager.connect(rig.config("mail", "read", "send"))
+    await rig.manager.connect(rig.config("cal", "list"))
+    yield rig
+    await rig.manager.stop()
+
+
+async def test_a_prepared_server_shows_nothing_until_it_is_swapped_in(rig: Rig) -> None:
+    before = rig.tools()
+    new = await rig.manager.prepare(rig.config("bank", "pay"))
+    assert rig.tools() == before and new.tools == ["mcp_bank_pay", "mcp_bank_slow"]
+    assert rig.manager.swap([new], []) == []
+    assert rig.tools() == [*before, "mcp_bank_pay"]
+    assert await rig.call("mcp_bank_pay") == "one"
+
+
+async def test_a_changed_server_takes_the_place_of_the_old_one(rig: Rig) -> None:
+    changed = rig.config("mail", "read", "draft", says="two", opt_in=True)
+    new = await rig.manager.prepare(changed)
+    assert await rig.call("mcp_mail_read") == "one"  # the old one still answers
+    waiting = asyncio.create_task(rig.call("mcp_mail_slow"))
+    await asyncio.sleep(0.05)
+
+    [closing] = rig.manager.swap([new], [])
+
+    assert await rig.call("mcp_mail_read") == "two"
+    assert rig.tools() == ["mcp_cal_list", "mcp_mail_read", "mcp_mail_draft"]
+    assert "not connected" in await waiting  # and not left without an answer
+    await asyncio.wait([closing], timeout=5)
+    assert closing.done()
+    assert rig.opt_in == ["mail"]
+    assert rig.opt_in_tools == {"mcp_mail_read", "mcp_mail_draft", "mcp_mail_slow"}
+    assert "unknown tool" in await rig.call("mcp_mail_send")
+
+
+async def test_a_removed_server_says_so_and_can_come_back(rig: Rig) -> None:
+    rig.manager.swap([], ["mail"])
+    assert rig.tools() == ["mcp_cal_list"]
+    said = await rig.call("mcp_mail_send")
+    assert "'mail' was removed" in said
+    assert await rig.call("mcp_cal_list") == "one"
+
+    rig.manager.swap([await rig.manager.prepare(rig.config("mail", "read"))], [])
+    assert await rig.call("mcp_mail_read") == "one"
+    assert "unknown tool" in await rig.call("mcp_mail_send")
+
+
+async def test_a_server_that_cannot_start_changes_nothing(rig: Rig) -> None:
+    before = rig.tools()
+    broken = ServerConfig(
+        name="mail", command=(sys.executable, "-c", "raise SystemExit")
+    )
+    with pytest.raises(RuntimeError, match="mail"):
+        await rig.manager.prepare(broken)
+    assert rig.tools() == before and await rig.call("mcp_mail_read") == "one"
+    assert rig.manager.failed == {}  # the one that runs did not fail
+
+
+async def test_one_that_failed_at_start_is_remembered_until_it_is_there(
+    rig: Rig,
+) -> None:
+    broken = ServerConfig(
+        name="bank", command=(sys.executable, "-c", "raise SystemExit")
+    )
+    with pytest.raises(RuntimeError):
+        await rig.manager.connect(broken)
+    assert "failed to start" in rig.manager.failed["bank"]
+    rig.manager.swap([await rig.manager.prepare(rig.config("bank", "pay"))], [])
+    assert rig.manager.failed == {}
+    with pytest.raises(RuntimeError):
+        await rig.manager.connect(ServerConfig(name="gone", command=broken.command))
+    rig.manager.swap([], ["gone"])
+    assert rig.manager.failed == {}
+
+
+async def test_a_prepared_server_that_is_not_wanted_after_all_ends(rig: Rig) -> None:
+    before = rig.tools()
+    new = await rig.manager.prepare(rig.config("mail", "read", says="two"))
+    await rig.manager.discard(new)
+    assert new.task.done() and rig.tools() == before
+    assert await rig.call("mcp_mail_read") == "one"
+
+
+async def test_stopping_also_ends_a_server_that_was_only_prepared(rig: Rig) -> None:
+    new = await rig.manager.prepare(rig.config("bank", "pay"))
+    await rig.manager.stop()
+    assert new.task.done()
+
+
+async def test_two_servers_never_share_a_tools_name(rig: Rig) -> None:
+    """``mcp_mail_box_open`` may be mail's ``box_open`` or mail_box's ``open``."""
+    rig.manager.swap([await rig.manager.prepare(rig.config("mail", "box_open"))], [])
+    before = rig.tools()
+    new = await rig.manager.prepare(rig.config("mail_box", "open", says="two"))
+    with pytest.raises(ValueError, match=r"mcp_mail_box_open.*mail"):
+        rig.manager.swap([new], [])
+    assert rig.tools() == before and await rig.call("mcp_mail_box_open") == "one"
+    # With the other one gone in the same step, it is free.
+    rig.manager.swap([new], ["mail"])
+    assert await rig.call("mcp_mail_box_open") == "two"
+    assert rig.server_of["mcp_mail_box_open"] == "mail_box"
+
+
+async def test_the_groups_follow_which_servers_are_opt_in(
+    rig: Rig, tmp_path: Path
+) -> None:
+    groups = {"mail": ToolProfile(("server:mail",))}
+    sets = ToolSets(SessionFiles(tmp_path), groups, rig.server_of, opt_in=rig.opt_in)
+    assert sets.all_of(["full"], "mail")
+    changed = await rig.manager.prepare(rig.config("mail", "read", opt_in=True))
+    rig.manager.swap([changed], [])
+    assert sets.is_opt_in("mcp_mail_read") and not sets.all_of(["full"], "mail")
+    rig.manager.swap([], ["mail"])
+    assert rig.opt_in == [] and sets.all_of(["full"], "mail")

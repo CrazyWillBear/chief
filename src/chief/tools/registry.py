@@ -287,6 +287,22 @@ class ToolRegistry:
         """
         self._off[prefix] = reason
 
+    def turn_on(self, prefix: str) -> None:
+        """Take back what :meth:`turn_off` said of a group of tools.
+
+        Args:
+            prefix: What their names start with.
+        """
+        self._off.pop(prefix, None)
+
+    def unregister(self, name: str) -> None:
+        """Remove a tool; one that is not there is no error.
+
+        Args:
+            name: The tool's name.
+        """
+        self._tools.pop(name, None)
+
     def specs(self) -> list[ToolSpec]:
         """Return every registered tool spec, for the provider call."""
         return [tool.spec for tool in self._tools.values()]

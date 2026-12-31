@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 LOGIN_WAIT_SECONDS = 60.0  # how long a /login or a paste waits on the far end
 LINK_SENT = "login link sent to the owner"
 REPLACED = "replaced by a newer login request"
+REMOVED = "the server was removed from chief's config"
 _UNAVAILABLE = {
     "connected": "{} is already connected",
     "connecting": "{} is still connecting; try again in a moment",
@@ -211,6 +212,22 @@ class OAuthBroker:
             server: Name of the server.
         """
         self._servers[server].state = "disabled"
+
+    def forget(self, server: str) -> None:
+        """Stop tracking a server that is gone; an open login ends with a reason.
+
+        Its stored tokens stay, for a server that comes back.
+
+        Args:
+            server: Name of the server.
+        """
+        record = self._servers.pop(server, None)
+        if record is None:
+            return
+        self._notices.clear(server)
+        if record.attempt is not None:
+            record.attempt.finish(LoginResult(False, f"login failed: {REMOVED}"))
+        record.reject_flow(REMOVED)
 
     def login_failed(self, attempt: LoginAttempt, exc: BaseException) -> None:
         """End ``attempt`` with the reason; the server stays parked.

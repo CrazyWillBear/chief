@@ -1490,3 +1490,59 @@ async def test_a_link_answered_twice_connects_once(rig: Rig) -> None:
 
     assert (first.status_code, second.status_code) == (200, 400)
     assert [r["grant_type"] for r in rig.fake.token_requests] == ["authorization_code"]
+
+
+# -- servers added and removed while chief runs ------------------------------
+
+
+async def test_a_removed_server_ends_its_open_login_with_a_reason(rig: Rig) -> None:
+    await connect_parked(rig)
+    assert await rig.broker.start_login(SERVER, SURFACE) == LINK_SENT
+    callback = await rig.fake.browser_approve(link_in(rig.sent[-1][1]))
+
+    [closing] = rig.manager.swap([], [SERVER])
+    await asyncio.wait([closing], timeout=5)
+
+    assert closing.cancelled() and rig.broker.needs_auth() == []
+    result = await rig.broker.complete_login(callback, SERVER)
+    assert not result.ok and "not recognized" in result.message
+    assert "is not an OAuth MCP server" in await rig.broker.start_login(SERVER, SURFACE)
+
+
+async def test_a_login_being_asked_for_hears_that_the_server_was_removed(
+    rig: Rig,
+) -> None:
+    await connect_parked(rig)
+    asking = asyncio.create_task(rig.broker.start_login(SERVER, SURFACE))
+    await asyncio.sleep(0)  # it has asked, and waits for the login page
+    rig.manager.swap([], [SERVER])
+    said = await asyncio.wait_for(asking, 5)
+    assert "the server was removed" in said
+
+
+async def test_a_server_that_comes_back_still_has_its_login(rig: Rig) -> None:
+    await log_in(rig)
+    [closing] = rig.manager.swap([], [SERVER])
+    await asyncio.wait([closing], timeout=5)
+    assert "was removed" in await rig.registry.dispatch(PING)
+
+    rig.manager.swap([await rig.manager.prepare(rig.config)], [])
+    assert rig.broker.state(SERVER) == "connected"
+    assert await rig.registry.dispatch(PING) == "pong"
+
+
+async def test_a_server_with_a_login_is_not_prepared_beside_itself(rig: Rig) -> None:
+    await log_in(rig)
+    with pytest.raises(ValueError, match="still connected"):
+        await rig.manager.prepare(rig.config)
+    assert rig.broker.state(SERVER) == "connected"
+    assert await rig.registry.dispatch(PING) == "pong"
+
+
+async def test_a_parked_server_not_wanted_after_all_waits_for_no_login(
+    rig: Rig,
+) -> None:
+    server = await rig.manager.prepare(rig.config)
+    assert server.tools == [] and rig.broker.needs_auth() == [SERVER]
+    await rig.manager.discard(server)
+    assert rig.broker.needs_auth() == [] and server.task.done()
