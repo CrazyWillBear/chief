@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.agent.wipe import ShieldedError
 from chief.owner import owner_thread
 from chief.persistence.db import init_schema, make_engine, make_session_factory
+from chief.persistence.models import ScheduleRow
 from chief.persistence.store import MessageStore
 from tests.agent.test_session_tools import CTX, call, make_registry
 
@@ -75,10 +77,10 @@ async def test_guarding_waits_out_a_wipe_and_then_finds_no_session(
     deleting, go_on = asyncio.Event(), asyncio.Event()
     real = said.delete_session
 
-    async def slow(thread_key: str) -> None:
+    async def slow(thread_key: str, **options: Any) -> list[ScheduleRow]:
         deleting.set()
         await go_on.wait()
-        await real(thread_key)
+        return await real(thread_key, **options)
 
     monkeypatch.setattr(said, "delete_session", slow)
     delete = asyncio.create_task(manager.delete("web:a"))

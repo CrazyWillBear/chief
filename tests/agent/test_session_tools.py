@@ -15,6 +15,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.approvals import Approval
 from chief.audit import AuditLog
 from chief.config.schema import ToolProfile
+from chief.cron.service import CronService
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.persistence.session_dirs import session_dir
@@ -659,6 +660,76 @@ async def test_delete_removes_a_thread(
     )
     assert "cli:other" in result
     assert await store.channel("cli:other") is None
+
+
+async def test_delete_names_the_schedules_it_ended(
+    engine: AsyncEngine, store: MessageStore, cron: CronService
+) -> None:
+    await store.ensure_session("cli:other", "cli")
+    wake = await cron.create(
+        description="brief",
+        spec="@every 60",
+        wake_channel="cli",
+        wake_thread="cli:other",
+        prompt="p",
+    )
+    registry, _ = make_registry(store)
+    result = await registry.dispatch(
+        call("delete", thread_key="cli:other"), context=CTX
+    )
+    assert result == (
+        "session 'cli:other' deleted\n"
+        "cli:other's schedules that ended:\n"
+        f"#{wake} [@every 60] brief -> wakes cli:other"
+    )
+
+
+async def test_delete_with_keep_commands_keeps_the_command(
+    engine: AsyncEngine, store: MessageStore, cron: CronService
+) -> None:
+    await store.ensure_session("cli:other", "cli")
+    wake = await cron.create(
+        description="brief",
+        spec="@every 60",
+        wake_channel="cli",
+        wake_thread="cli:other",
+        prompt="p",
+    )
+    command = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="cli",
+        wake_thread="cli:other",
+        command="ls",
+    )
+    registry, _ = make_registry(store)
+    result = await registry.dispatch(
+        call("delete", thread_key="cli:other", keep_commands=True), context=CTX
+    )
+    assert result == (
+        "session 'cli:other' deleted\n"
+        "cli:other's schedules that ended:\n"
+        f"#{wake} [@every 60] brief -> wakes cli:other"
+    )
+    assert [row.id for row in await cron.list_enabled()] == [command]
+
+
+async def test_delete_keeps_commands_only_for_a_true_flag(
+    engine: AsyncEngine, store: MessageStore, cron: CronService
+) -> None:
+    await store.ensure_session("cli:other", "cli")
+    await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="cli",
+        wake_thread="cli:other",
+        command="ls",
+    )
+    registry, _ = make_registry(store)
+    await registry.dispatch(
+        call("delete", thread_key="cli:other", keep_commands="false"), context=CTX
+    )
+    assert await cron.list_enabled() == []
 
 
 async def test_clear_wipes_transcript_keeps_row(

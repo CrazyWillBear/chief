@@ -14,10 +14,17 @@ from chief.agent.seeding import create_seeded
 from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
+from chief.persistence.models import ScheduleRow
 from chief.provider.model_names import UnknownModelError
+from chief.schedule_text import ended_note
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
-from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
+from chief.squads.text import (
+    WEB_PREFIX,
+    SquadError,
+    clean_name,
+    short_name,
+)
 from chief.verbs import Parsed, Verb, run_verb
 
 logger = logging.getLogger(__name__)
@@ -72,7 +79,13 @@ class SessionCommand:
                 1,
                 {"squad": True, "model": True, "effort": True, "message": True},
             ),
-            "delete": Verb(self._delete, "delete <name>", 1, 1),
+            "delete": Verb(
+                self._delete,
+                "delete <name> [--keep-commands]",
+                1,
+                1,
+                {"keep-commands": False},
+            ),
             "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
             "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
             "verify": Verb(partial(self._verify, True), "verify <name>", 1, 1),
@@ -224,13 +237,20 @@ class SessionCommand:
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
         thread = await self._find(name)
+        ended: list[ScheduleRow] = []
         try:
-            deleted = await self._manager.delete(thread)
+            deleted = await self._manager.delete(
+                thread,
+                keep_commands="keep-commands" in parsed.switches,
+                ended=ended,
+            )
         except ShieldedError:
             return f"error: {UNGUARD_FIRST}"
         if not deleted:
             return busy_error(thread)
-        return f"session {short_name(thread)} deleted"
+        short = short_name(thread)
+        note = ended_note(short, ended)
+        return f"session {short} deleted" + (f"\n{note}" if note else "")
 
     async def _shield(self, shielded: bool, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words

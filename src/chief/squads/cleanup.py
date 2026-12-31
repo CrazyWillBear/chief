@@ -2,12 +2,16 @@
 
 import logging
 import time
+from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
 from chief.agent.wipe import ShieldedError
 from chief.periodic import Periodic
 from chief.persistence.finished import Finished, FinishedStore
+from chief.persistence.models import ScheduleRow
+from chief.schedule_text import ended_note
 from chief.squads.finishing import Tidy
+from chief.squads.text import short_name
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +27,7 @@ class FinishedCleanup(Periodic):
         finished: FinishedStore,
         manager: SessionManager,
         tidy: Tidy,
+        tell_owner: Callable[[str], Awaitable[None]],
         check_seconds: float = _CHECK_SECONDS,
     ) -> None:
         """Set up the service; nothing runs until :meth:`start`.
@@ -31,12 +36,14 @@ class FinishedCleanup(Periodic):
             finished: Lists the finished sessions.
             manager: Deletes a session, refusing one that is mid-turn.
             tidy: Ends what a finished session left running.
+            tell_owner: Tells the owner which schedules a delete ended.
             check_seconds: How long the loop sleeps between passes.
         """
         super().__init__(check_seconds)
         self._finished = finished
         self._manager = manager
         self._tidy = tidy
+        self._tell_owner = tell_owner
 
     async def tick(self, now: float | None = None) -> None:
         """Visit every finished session once.
@@ -57,9 +64,16 @@ class FinishedCleanup(Periodic):
         await self._tidy(done.thread_key)
         if now - done.at < KEEP_SECONDS:
             return
+        ended: list[ScheduleRow] = []
         try:
-            deleted = await self._manager.delete(done.thread_key)
+            deleted = await self._manager.delete(done.thread_key, ended=ended)
         except ShieldedError:
             return  # it goes at a later pass, once the owner unguards it
         if deleted:
             logger.info("deleted %s, which finished a week ago", done.thread_key)
+        if ended:  # the owner approved each command, and nobody asked before it went
+            name = short_name(done.thread_key)
+            await self._tell_owner(
+                f"The finished session {name} is over a week old, so it was deleted.\n"
+                + ended_note(name, ended)
+            )

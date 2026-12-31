@@ -60,7 +60,7 @@ def deletion_report(squad: Squad, deletion: Deletion, shielded: list[str]) -> st
     if deletion.sessions:
         text += f" and sessions {short_names(deletion.sessions)}"
     note = skipped_note([*shielded, *deletion.shielded])
-    return f"{text}; kept {short_names(kept)}{note}"
+    return "\n".join([f"{text}; kept {short_names(kept)}{note}", *deletion.schedules])
 
 
 def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:

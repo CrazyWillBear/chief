@@ -836,10 +836,10 @@ async def test_a_message_landing_mid_wipe_never_sees_the_wiped_history(
     op = "clear" if wipe == "clear" else "delete_session"
     real, entered, go = getattr(store, op), asyncio.Event(), asyncio.Event()
 
-    async def slow(thread_key: str) -> None:
+    async def slow(thread_key: str, **options: bool) -> object:
         entered.set()
         await go.wait()
-        await real(thread_key)
+        return await real(thread_key, **options)
 
     async def land() -> None:
         session = await manager.get_or_create("cli:t", "cli")

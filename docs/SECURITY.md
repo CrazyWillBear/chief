@@ -821,11 +821,13 @@ shell starts with one end of a socket pair, so chief knows who asks by the end i
 holds, never by what the question says. No other shell can open that end. The questions
 are three fixed ones (list, search, read), never SQL, and the permission is read again
 for each. A chat's subagents share one shell, and a scheduled command has its own; both
-ask as that chat, and may read what it may when they ask. Once that chat is deleted its
-scheduled commands count as no chat's, also when a new one gets the same name. Its
+ask as that chat, and may read what it may when they ask. A delete ends that chat's
+scheduled commands with it, unless the delete keeps them (`keep_commands`); a kept one, or
+one that outlived its chat (from before that rule), counts as no chat's, and a new chat
+with the same name does not inherit it. Its
 shells are closed when it is deleted, with the programs still running in them (a
-schedule's shell also with the schedule), so none can ask as the next chat by that
-name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
+schedule's shell with the schedule). A kept command that is running then runs on, but
+gets no more answers, and its shell is closed when it ends. So none can ask as the next chat by that name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
 its shell's process group with `setsid` run on; it gets no answers. Which chat a shell
 belongs to is never read from a name (`ShellKey`): an agent can name a chat anything. A
 granted network run gets no answers. The line is no wall between a chat and what it
@@ -1023,9 +1025,10 @@ message outside its squad only to answer a session that messaged it
 (`SquadView.reach_problem`): a member may wake only sessions in its squad, and only
 its own squad may wake or act on a member. Only a squad's leader may delete or clear
 its sessions with the `session` tool, and a delete of a session with limits its maker's
-new chats would lack needs the owner's card. A finished temporary session can neither message
-nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
-(`id`, `sender`, `to`, `reply_to` — never the text).
+new chats would lack, or one whose delete would end or keep schedules, needs the owner's
+card. A finished temporary session can neither message nor be messaged, whoever asks. Every
+`send_msg` writes a `peer_message` audit line (`id`, `sender`, `to`, `reply_to` — never
+the text).
 
 **The owner's first message to a squad member** is the one mail stored as `owner`. It
 carries the owner's authority: the judge reads it as the owner's request. Only
