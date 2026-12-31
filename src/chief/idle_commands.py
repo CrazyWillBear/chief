@@ -12,6 +12,7 @@ from math import ceil
 
 from chief.adapters.base import Message
 from chief.agent.idle_compact import CHECK_SECONDS, IdleCompactService
+from chief.agent.manager import SessionManager
 from chief.config import ConfigError, merge_config
 from chief.persistence.settings import IdleState
 from chief.persistence.store import MessageStore
@@ -92,16 +93,22 @@ class IdleCompactCommand:
     """Reads and sets idle compaction, for one thread or for all."""
 
     def __init__(
-        self, service: IdleCompactService, store: MessageStore, default_s: int
+        self,
+        service: IdleCompactService,
+        manager: SessionManager,
+        store: MessageStore,
+        default_s: int,
     ) -> None:
         """Bind the command to the service it controls.
 
         Args:
             service: The running service; the global setting is its live value.
+            manager: Registers a thread that has no row yet.
             store: Holds each thread's own setting.
             default_s: What ``on`` means, in seconds.
         """
         self._service = service
+        self._manager = manager
         self._store = store
         self._default_s = default_s
 
@@ -133,7 +140,7 @@ class IdleCompactCommand:
             if words != ["clear"] and seconds is None:
                 return THREAD_USAGE
             # A new thread has no row yet, and a setting needs one.
-            await self._store.ensure_session(thread, message.channel)
+            await self._manager.create(thread, message.channel)
             await self._store.set_idle_compact_s(thread, seconds)
         state = await self._store.idle_state(thread)
         own = state.setting if state else None
