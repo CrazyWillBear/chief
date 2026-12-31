@@ -1,8 +1,9 @@
 """Names the web page shows for iMessage chats.
 
 A group's Messages name or its people, and a one-to-one chat's contact name. Read on
-every call, so a rename or a contacts edit shows on the next one. A store that cannot
-be read gives no label, and the page keeps today's text.
+every call, so a rename or a contacts edit shows on the next one. A locked store keeps
+the labels of its last good read; one that cannot be read gives none, and the page keeps
+today's text.
 """
 
 import logging
@@ -102,6 +103,13 @@ def _label(
     return None
 
 
+def _is_locked(err: Exception) -> bool:
+    """Whether a read failed only because another process holds the store."""
+    # The low byte is the primary code; the rest says which kind of busy it was.
+    code = getattr(err, "sqlite_errorcode", 0)
+    return code & 0xFF == sqlite3.SQLITE_BUSY
+
+
 class ChatNames:
     """Says what iMessage chats are called on the web page."""
 
@@ -116,6 +124,7 @@ class ChatNames:
         self._stores = list(stores)
         self._roster = roster
         self._unreadable: set[Path] = set()
+        self._last_read: dict[Path, dict[str, GroupChat]] = {}
 
     def names(self, threads: Sequence[str]) -> dict[str, str]:
         """Give each chat its label where it has one.
@@ -144,8 +153,13 @@ class ChatNames:
             if not missing:
                 break
             try:
-                found.update(group_chats(store, missing))
+                read = group_chats(store, missing)
             except (sqlite3.Error, OSError) as err:
+                if _is_locked(err):
+                    logger.info("Messages %s locked; using its last good read", store)
+                    last = self._last_read.get(store, {})
+                    found.update({t: last[t] for t in missing if t in last})
+                    continue
                 if store not in self._unreadable:
                     logger.warning(
                         "Messages %s unreadable; chats show their numbers: %s",
@@ -155,4 +169,6 @@ class ChatNames:
                     self._unreadable.add(store)
                 continue
             self._unreadable.discard(store)
+            self._last_read[store] = read
+            found.update(read)
         return found

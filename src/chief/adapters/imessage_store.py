@@ -91,6 +91,8 @@ GUID_QUERY = (
 # What each tapback answers a card with: 👍 like, ❤️ love, 👎 dislike.
 TAPBACK_ANSWERS = {2001: "yes", 2000: "always", 2002: "no"}
 POLL_BATCH_LIMIT = 200
+# The page waits on this read, so it gives up on a locked store far sooner.
+GROUPS_TIMEOUT = 0.2
 
 # ``message.date`` counts from 2001-01-01 UTC, not 1970. Nothing chief polls
 # predates iMessage, so an earlier date is unset or corrupt.
@@ -172,16 +174,19 @@ def text_of(text: object, body: object) -> str:
     return ""
 
 
-def open_ro(db_path: Path) -> closing[sqlite3.Connection]:
+def open_ro(db_path: Path, timeout: float = 5.0) -> closing[sqlite3.Connection]:
     """Open a ``chat.db`` read-only, closed when the ``with`` block exits.
 
     Args:
         db_path: The ``chat.db`` to read.
+        timeout: How many seconds a read waits for a locked store.
 
     Returns:
         A context manager yielding the connection.
     """
-    return closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True))
+    return closing(
+        sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=timeout)
+    )
 
 
 #: One polled row: (rowid, sender, text, group_chat, date, guid, kind, target,
@@ -345,11 +350,15 @@ def group_chats(db_path: Path, identifiers: Sequence[str]) -> dict[str, GroupCha
 
     Returns:
         Each group found, keyed by its identifier; one-to-one chats are absent.
+
+    Raises:
+        sqlite3.Error: The store cannot be read, or stayed locked for
+            ``GROUPS_TIMEOUT`` seconds.
     """
     if not identifiers:
         return {}
     query = GROUPS_QUERY.format(marks=",".join("?" * len(identifiers)))
-    with open_ro(db_path) as conn:
+    with open_ro(db_path, GROUPS_TIMEOUT) as conn:
         rows = conn.execute(query, list(identifiers)).fetchall()
     names: dict[str, str] = {}
     people: dict[str, list[str]] = {}

@@ -3,6 +3,8 @@ people, and a one-to-one chat's contact name, read fresh on each call."""
 
 import logging
 import sqlite3
+import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,7 @@ from tests.adapters.test_imessage import FakeStore
 ANA, BEN, CY = "+15550000001", "+15550000002", "+15550000003"
 UNLISTED = "+15550009999"
 CONTACTS = f'"{ANA}": Ana\n"{BEN}": Ben\n"{CY}": Cy\n'
-GROUP = "chat123456789"  # a group id that is not in any store: must get no label
+GROUP = "chat123456789"  # a real group id's shape: no label unless a store holds it
 
 
 def roster(tmp_path: Path, text: str = CONTACTS) -> Roster:
@@ -189,3 +191,29 @@ def test_a_renamed_group_and_an_edited_contacts_file_show_on_the_next_call(
         )
     contacts.write_text(f'"{ANA}": Anna\n')
     assert cn.names(["chat12", ANA]) == {"chat12": "Group: New", ANA: "Anna"}
+
+
+def test_a_locked_chat_db_keeps_the_last_names_without_a_long_wait(
+    tmp_path: Path, db: FakeStore
+) -> None:
+    db.add_group("chat18", "Old", [ANA])
+    cn = ChatNames([db.path], roster(tmp_path))
+    assert cn.names(["chat18"]) == {"chat18": "Group: Old"}
+    with closing(sqlite3.connect(db.path)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        writer.execute("UPDATE chat SET display_name = 'New'")
+        started = time.monotonic()
+        assert cn.names(["chat18", GROUP]) == {"chat18": "Group: Old"}
+        assert time.monotonic() - started < 2  # sqlite's own wait is 5 seconds
+        writer.commit()
+    assert cn.names(["chat18"]) == {"chat18": "Group: New"}
+
+
+def test_a_chat_db_gone_bad_does_not_keep_the_last_names(
+    tmp_path: Path, db: FakeStore
+) -> None:
+    db.add_group(GROUP, "Old", [ANA])
+    cn = ChatNames([db.path], roster(tmp_path))
+    assert cn.names([GROUP]) == {GROUP: "Group: Old"}
+    db.path.write_bytes(b"not a database" * 100)
+    assert cn.names([GROUP]) == {}
