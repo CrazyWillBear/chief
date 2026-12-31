@@ -40,11 +40,8 @@ from chief.monitors.tools import register_monitor_tools
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.persistence.session_files import (
-    INSTRUCTIONS_FILE,
-    SETTINGS_FILE,
-    session_dir,
-)
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SETTINGS_FILE
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
 from chief.restart.controller import RestartController
 from chief.restart.tool import register_restart_tool

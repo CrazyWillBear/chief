@@ -14,6 +14,7 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
+from chief.persistence.session_dirs import session_dir, sweep_orphans
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     LOCKED_TOOLS,
@@ -23,8 +24,6 @@ from chief.persistence.session_files import (
     SETTINGS_MAX_CHARS,
     SessionFiles,
     read_instructions,
-    session_dir,
-    sweep_orphans,
 )
 from chief.private_file import write_private
 
@@ -288,8 +287,8 @@ def test_sweep_logs_and_skips_an_orphan_it_cannot_remove(
     def refuse(path: str, *args: object, **kwargs: object) -> None:
         raise OSError("permission denied")
 
-    monkeypatch.setattr("chief.persistence.session_files.shutil.rmtree", refuse)
-    with caplog.at_level(logging.WARNING, logger="chief.persistence.session_files"):
+    monkeypatch.setattr("chief.persistence.session_dirs.shutil.rmtree", refuse)
+    with caplog.at_level(logging.WARNING, logger="chief.persistence.session_dirs"):
         assert sweep_orphans(set(), tmp_path) == []
     assert orphan.exists()
     assert "could not remove orphan dir" in caplog.text

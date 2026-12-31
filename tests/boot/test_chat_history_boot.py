@@ -12,7 +12,8 @@ import pytest
 from chief.boot.app import App, build_app
 from chief.home import chief_home, code_dir
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.state_dir import database_file
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall

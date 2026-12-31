@@ -19,7 +19,7 @@ from starlette.routing import Route
 
 from chief.adapters.base import OWNER, HandleMessage, Inject, Message, SendNow
 from chief.agent.restart_gate import TurnTicket
-from chief.persistence.session_files import nameable, tidy_key
+from chief.persistence.session_dirs import nameable, tidy_key
 from chief.persistence.store import MessageStore
 from chief.policy import GROUP_THREAD
 from chief.squads.seats import new_key_problem

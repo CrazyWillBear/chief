@@ -85,7 +85,7 @@ def _isolate_session_files(_isolated: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """Keep per-thread ``Settings.yaml`` writes out of the repo's own ``data/``."""
     sessions = _isolated / "sessions"
     sessions.mkdir()
-    monkeypatch.setattr("chief.persistence.session_files.SESSIONS_DIR", sessions)
+    monkeypatch.setattr("chief.persistence.session_dirs.SESSIONS_DIR", sessions)
 
 
 @pytest.fixture(autouse=True)

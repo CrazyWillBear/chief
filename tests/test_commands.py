@@ -18,7 +18,7 @@ from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.monitors.service import MonitorService
 from chief.persistence.db import SessionFactory, make_session_factory
-from chief.persistence.session_files import session_dir
+from chief.persistence.session_dirs import session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ProviderError
 from chief.provider.sampling import SamplingPolicy

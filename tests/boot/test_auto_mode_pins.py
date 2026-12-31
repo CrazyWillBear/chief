@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from chief.persistence.session_files import SessionFiles, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SessionFiles
 from tests.boot.auto_mode import install_auto_mode
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import FakeProvider

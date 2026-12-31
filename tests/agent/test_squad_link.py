@@ -8,7 +8,7 @@ import pytest
 
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import STOPPED_TEXT, DeleteRefusedError, NoSquads
-from chief.persistence.session_files import session_dir
+from chief.persistence.session_dirs import session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
