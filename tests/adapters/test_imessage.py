@@ -512,7 +512,10 @@ async def test_with_the_desktop_closed_reply_says_it_did_not_send(
 @pytest.mark.parametrize(
     ("outcome", "why"),
     [
-        (f"{UNREACHABLE}: participant, chat", "(tried participant, chat)"),
+        (
+            f"{UNREACHABLE}: participant, chat",
+            "can't reach +15559998888 over iMessage (tried participant, chat)",
+        ),
         (NO_ACCOUNT, "Messages has no iMessage account"),
     ],
 )
