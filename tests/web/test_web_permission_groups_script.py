@@ -191,11 +191,34 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         process.stdout.write(JSON.stringify({json.dumps(texts)}.map(withNames)));"""
     )
     assert said == [
-        "Could steer:\nAna: work (+1555): x, y\nAna: work (+1666): x\n"
-        "Main (web:main): x\n+1999: x",
-        "Pick a group for web:x:\nAna: work (+1555)\n+1999\nsubagent helper",
+        "Could steer:\n+1555 (Ana work): x, y\n+1666 (Ana work): x\n"
+        "web:main (Main): x\n+1999: x",
+        "Pick a group for web:x:\n+1555 (Ana work)\n+1999\nsubagent helper",
         "Pick at least one tool.",
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Group: Mum", "chat1 (Group: Mum)"),
+        ("Group: Mum (+1555): web search", "chat1 (Group: Mum +1555 web search)"),
+        ("Group: Mum\uff08+1555\uff09\uff1a x", "chat1 (Group: Mum +1555 x)"),
+        ("Group: x): y, +1555 [z", "chat1 (Group: x y, +1555 z)"),
+        ("SMS: Bank: x", "chat1 (SMS: Bank x)"),
+        ("():", "chat1"),
+    ],
+)
+def test_a_name_its_people_chose_cannot_look_like_another_entry(
+    name: str, shown: str
+) -> None:
+    source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
+    said = run_js(
+        f"""{source}
+        learnNames([{{thread: "chat1", name: {json.dumps(name)}}}]);
+        process.stdout.write(JSON.stringify(withNames("Q:\\nchat1: terminal")));"""
+    )
+    assert said == f"Q:\n{shown}: terminal"
 
 
 def test_a_long_group_counts_what_it_does_not_name() -> None:

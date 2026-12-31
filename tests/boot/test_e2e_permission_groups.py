@@ -207,7 +207,7 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         await page.click("#pg-save")
         body = page.locator("#ask-body")
         await expect(body).to_contain_text(
-            "\nAna Silva (+15550001111): terminal commands"
+            "\n+15550001111 (Ana Silva): terminal commands"
         )
         await expect(body).to_contain_text("\nNew chats with other people: terminal")
         await page.locator("#ask").get_by_role("button", name="Cancel").click()
@@ -240,14 +240,14 @@ async def test_a_chat_left_without_a_group_is_named_with_its_key(
         SessionFiles().set_tools_list("+15550001111", ["mine"])  # since the page loaded
         await page.click("#pg-delete-ok")
         problem = page.locator("#pg-delete-problem")
-        await expect(problem).to_contain_text("Ana Silva (+15550001111)")
+        await expect(problem).to_contain_text("+15550001111 (Ana Silva)")
 
         await page.click("#pg-delete-cancel")
         await _open(page)
         await expect(page.locator(_row(page, "mine"))).to_contain_text("Ana Silva")
         await delete.click()
         body = page.locator("#pg-delete-body")
-        await expect(body).to_contain_text("Ana Silva (+15550001111)")
+        await expect(body).to_contain_text("+15550001111 (Ana Silva)")
 
 
 async def test_a_broken_entry_shows_and_a_pattern_survives_a_save(

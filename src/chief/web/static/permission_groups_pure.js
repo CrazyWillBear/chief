@@ -74,7 +74,7 @@ function usersOf(squads, group){
 const withCommas = (users) => users.flatMap((pieces, at) => at ? [", ", ...pieces] : pieces);
 
 /* a question or refusal from the server. The lines after its first may each name a chat:
-   its key, or its key and ": words". Its name goes before the key, which stays: two chats
+   its key, or its key and ": words". Its name goes after the key, which stays: two chats
    can share a name, and this is about who gets access */
 const withNames = (text) => text.split("\n").map((line, at) => {
   const end = line.lastIndexOf(": ");
