@@ -79,11 +79,11 @@ function wakesOf(text, members) {
 const nameList = (names) => new Intl.ListFormat("en").format(names);
 
 /* What the message box says a message of the owner's will do once posted. */
-function wakeHint(text, members) {
+function wakeHint(text, members, shown = (m) => m.name) {
   const { woken, stray } = wakesOf(text, members);
   if (stray) return `@${stray} is not in this squad, so this can\u2019t be posted.`;
   const names = woken.map((m) =>
-    m.role === "leader" ? `${m.name} (the leader)` : m.name);
+    m.role === "leader" ? `${shown(m)} (the leader)` : shown(m));
   return `This will wake ${nameList(names)}.`;
 }
 

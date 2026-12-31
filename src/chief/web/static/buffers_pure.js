@@ -46,8 +46,9 @@ const STATUS_LABELS = {needs_you: "Needs you", error: "Error", working: "Working
   stopped: "Stopped", waiting: "Waiting", idle: "Idle"};
 /* the words for a status; "" for a chat the server has given none, such as a draft */
 const statusWords = (st) => st ? STATUS_LABELS[st.status] : "";
-/* the same with the reason why; an error's own text already starts by saying so */
-const statusLine = (st) => [statusWords(st), st?.reason.replace(/^error: /i, "")]
+/* the same with the reason why, its chats named; an error's own text already starts
+   by saying so */
+const statusLine = (st) => [statusWords(st), st && shownAs(st.reason.replace(/^error: /i, ""))]
   .filter(Boolean).join(": ");
 /* the chats that are not idle, most urgent first, and in the order given within a
    status: a folded squad has room for a few of these, and counts the rest */
@@ -65,13 +66,35 @@ const deletable = (s) => s.thread !== "web:main" && !s.shielded;
 
 const GROUP_RE = /^[0-9a-f]{32}$/i;
 const DRAFT = "web:(new chat)";  /* an unsent chat; named by its first message */
+/* the labels the server gave iMessage chats (a `name` on a /sessions row), by thread */
+const chatNames = new Map();
+
+/* takes the labels of a /sessions reply and says whether one changed: a row without
+   a name loses its label, and a chat the reply does not list keeps it */
+function learnNames(rows){
+  let changed = false;
+  for (const r of rows){
+    if (r.name !== undefined){
+      if (chatNames.get(r.thread) !== r.name) changed = true;
+      chatNames.set(r.thread, r.name);
+    } else if (chatNames.delete(r.thread)) changed = true;
+  }
+  return changed;
+}
 
 function threadTitle(tk){
   if (tk === "web:main") return "Main";
   if (tk === DRAFT) return "New chat";
+  if (chatNames.has(tk)) return chatNames.get(tk);
   if (GROUP_RE.test(tk)) return "Group " + tk.slice(0, 4);
   return tk.startsWith("web:") ? tk.slice(4) : tk;
 }
+
+/* a server text that may name a chat: a bare key, or a key after the lead the server
+   puts before it. The key shows as its chat's label, and the lead stays as written */
+const LEADS = /^(for your answer in |the leader |member )?(.*)$/s;
+const shownAs = (text) =>
+  text.replace(LEADS, (_, lead = "", key) => lead + (chatNames.get(key) ?? key));
 
 /* a new chat's thread key, from its first message; `taken` are existing keys.
    The server percent-encodes the key into a folder name (at most 255 bytes), so
