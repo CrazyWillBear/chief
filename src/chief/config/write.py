@@ -165,9 +165,9 @@ def _edit_roles(document: CommentedMap, roles: Mapping[str, str | None]) -> None
     if block:
         if not present:
             _add(document, _MODELS, block, last=True)
-        _put_above(document, after, below)
     elif present:
         del document[_MODELS]
+    _put_above(document, after, below)
 
 
 def _check_names(

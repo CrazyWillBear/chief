@@ -1368,6 +1368,19 @@ def test_edit_classifiers_sets_roles_and_scores_and_keeps_comments(
     assert text.rstrip().endswith("# the end")
 
 
+@pytest.mark.parametrize("after", ["web_port: 8131\n", ""])
+def test_removing_the_last_model_keeps_the_comments_below_models(
+    tmp_path: Path, after: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"models:\n  classifier: m/x\n# keep me\n{after}")
+
+    edit_classifiers({"classifier": None}, {}, path)
+
+    assert path.read_text().endswith(f"# keep me\n{after}")
+    assert "models" not in load_raw(path)
+
+
 def test_edit_classifiers_removes_what_is_none_or_empty(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(
