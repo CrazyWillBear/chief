@@ -76,7 +76,7 @@ async def test_a_chat_is_set_up_wakes_on_its_person_and_is_stopped(
         going = turn(app, MAIN, "SET-UP a chat with Mia")
         card = await next_card(app, MAIN)
         question = open_card(app, MAIN, card).question
-        assert '"Mia" (+15550003333)' in question and "tools: texting" in question
+        assert '"Mia" ("+15550003333")' in question and "tools: texting" in question
         assert await app.store.channel(MIA) is None
         answer(app, MAIN, f"yes {card}")
         await going

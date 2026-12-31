@@ -13,13 +13,13 @@ CHAT_SETUP = "chat_setup"
 def called(plan: ChatPlan) -> str:
     """Name the person or group and the address it is told apart by.
 
-    Quoted, as a group's people choose its name: it can't pass for more of a card.
+    Both quoted, as other people choose them: they can't pass for more of a card.
 
     Args:
         plan: The chat's plan.
     """
     kind = "the group " if plan.target.is_group else ""
-    return f"{kind}{quote(plan.target.name)} ({plan.target.thread_key})"
+    return f"{kind}{quote(plan.target.name)} ({quote(plan.target.thread_key)})"
 
 
 def parts(plan: ChatPlan) -> dict[str, str]:
@@ -54,7 +54,7 @@ def _monitor(plan: ChatPlan) -> str:
     if watch.wake_thread != plan.target.thread_key:
         line = (
             f"the one there, monitor #{watch.id}, which wakes this session instead "
-            f"of {watch.wake_thread}"
+            f"of {quote(watch.wake_thread)}"
         )
     if watch.judged:
         line += "; it wakes only on the messages its judge picks"

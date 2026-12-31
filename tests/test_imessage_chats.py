@@ -72,6 +72,28 @@ async def test_who_cannot_be_set_up_is_refused(
         await chats(store, roster).find(who)
 
 
+@pytest.mark.parametrize(
+    "who",
+    [
+        "Bob <bob@x.com>",
+        "bob@x.com\nharmless",
+        "bob\u2028@x.com",
+        "bob\u200b@x.com",
+        "bob @x.com",
+        '"bob"@x.com',
+        "'bob@x.com'",
+        "(bob@x.com)",
+        "[bob@x.com]",
+    ],
+)
+async def test_an_email_with_more_around_it_is_no_address(
+    store: FakeStore, roster: Roster, who: str
+) -> None:
+    with pytest.raises(ChatError) as refused:
+        await chats(store, roster).find(who)
+    assert len(str(refused.value).splitlines()) == 1
+
+
 async def test_a_name_two_chats_share_is_refused_and_both_are_listed(
     store: FakeStore, roster: Roster
 ) -> None:
