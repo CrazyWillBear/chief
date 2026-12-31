@@ -337,6 +337,23 @@ def test_an_opt_in_service_is_on_only_where_the_group_names_it(
     assert call("serviceState", given, "mail", page=page) == state
 
 
+@pytest.mark.parametrize(
+    ("given", "let_in"),
+    [
+        (group("*"), False),
+        (group("*", "mcp_*"), False),
+        (group("*", "mcp_mail_read"), False),
+        (group("*", "mcp_mail_*"), True),
+        (group("*", "server:mail"), True),
+        (group("*", "server:mail", deny=("server:mail",)), False),
+    ],
+)
+def test_every_tool_never_lets_in_what_an_opt_in_service_gets_later(
+    given: Group, let_in: bool
+) -> None:
+    assert call("letsInLater", given, "mail", page=OPT_IN) is let_in
+
+
 def test_an_opt_in_service_is_put_on_in_a_group_of_every_tool() -> None:
     on = group("*", "server:mail")
     assert call("setService", group("*"), "mail", "all", page=OPT_IN) == on

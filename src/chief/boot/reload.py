@@ -58,7 +58,8 @@ def build_reload(
             core.tool_sets.lists
         ):
             groups = new.tool_profiles
-        limit = core.manager.default_autocompact
+        compactor = core.manager.compactor
+        limit = None if compactor is None else compactor.default_limit
         return replace(
             running,
             models={**running.models, "default": core.manager.default_model},

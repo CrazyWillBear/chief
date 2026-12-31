@@ -229,6 +229,11 @@ class Compactor:
         self._message_budget = message_budget
         self._budgeted = budgeted
 
+    @property
+    def unset_limit(self) -> int | float:
+        """The limit that applies while no default is set, as tokens or a share."""
+        return DEFAULT_LIMIT_TOKENS if self._ratio == DEFAULT_RATIO else self._ratio
+
     async def compact(
         self,
         messages: list[dict[str, Any]],

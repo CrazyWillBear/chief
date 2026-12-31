@@ -48,7 +48,9 @@ packages_dir: .
 packages_repo: file:///pkgs
 quiet_hours: 22-7
 mcp_servers: {hound: {url: http://h}}
-models: {default: test/model, default_classifier: test/cheap, temperature: 0.7}
+models:
+  {default: test/model, default_classifier: test/cheap, temperature: 0.7,
+   default_effort: high}
 classifiers: {wake-judge: {model: jev}}
 provider_backends: {proxy: {base_url: http://b}}
 provider_aliases: {opus: {backend: proxy, model: m, effort: xhigh}}
@@ -119,9 +121,10 @@ EVERY_FIELD = {
     "packages_repo": "file:///pkgs",
     "quiet_hours": "22-7",
     "mcp_servers": {"hound": {"url": "http://h"}},
-    # ``temperature`` sits in the block but is no role.
+    # ``temperature`` and ``default_effort`` sit in the block but are no roles.
     "models": {"default": "test/model", "default_classifier": "test/cheap"},
     "temperature": 0.7,
+    "default_effort": "high",
     "classifiers": {"wake-judge": "jev"},
     "provider_backends": {"proxy": BackendSpec(base_url="http://b", api_key="")},
     "provider_aliases": {"opus": AliasSpec("proxy", "m", effort="xhigh")},
@@ -346,6 +349,27 @@ def test_alias_off_reads_as_off_however_yaml_types_it(
     alias = load_config(tmp_path / "config.yaml").provider_aliases["glm"]
     assert alias.effort == "off"
     assert alias.temperature is False
+
+
+@pytest.mark.parametrize(
+    ("written", "effort"),
+    [("xhigh", "xhigh"), ("off", "off"), ("'OFF'", "off"), ("", None), ("''", None)],
+)
+def test_the_default_effort_is_a_level_off_or_unset(
+    tmp_path: Path, written: str, effort: str | None
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"models:\n  default_effort: {written}\n")
+    config = load_config(path)
+    assert config.default_effort == effort
+    assert "default_effort" not in config.models
+
+
+def test_a_default_effort_that_names_no_level_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("models:\n  default_effort: on\n")
+    with pytest.raises(ConfigError, match="models.default_effort"):
+        load_config(path)
 
 
 def test_a_keep_recent_below_keep_chat_is_raised_with_a_warning(
