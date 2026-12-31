@@ -62,10 +62,15 @@ A leader's post in the group chat is `lead` only for the members it mentions
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
-  `update` that puts a name, description, note or assignee on a task of a member whose chat
-  has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode off
-  cards the owner each time, as a `send_msg` there does. A tripped call of a leader or verified session cards the
-  owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
+  `update` that puts a name, description, note or assignee on a task of a member whose
+  chat has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode
+  off cards the owner each time, as a `send_msg` there does. So are new words on a closed
+  task of such a chat that has left the squad, which reads them if it is added back.
+  Assigning such a member an existing task also puts its name, description and notes on
+  the card and in the judge's input, whole; text too long for the judge cards the owner,
+  and the call is refused if any of it changed before it ran. A tripped call of a leader or
+  verified session cards the owner; a member's goes to its leader. That card is once-only
+  (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
   stays silent on (auto mode off) is cleared only if core would allow it outright; a judge that breaks raises a card and stores nothing.
