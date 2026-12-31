@@ -401,7 +401,9 @@ pass. With no check run, or when GitHub can't be asked, it runs `scripts/check.s
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,
-taken only from `update.source` (the official repo by default).
+taken only from `update.source` (the official repo by default). That source is read
+the way a start reads the config, so a config chief could not start from refuses the
+update before anything moves.
 
 1. `git ls-remote --tags <source>`, keeping exact `vX.Y.Z` names and ordering
    them **numerically**, so `v0.10.0` beats `v0.9.0`. Untagged branch commits

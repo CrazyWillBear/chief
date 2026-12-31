@@ -7,6 +7,7 @@
 #
 # Each group gets its own TMPDIR, removed when the group ends or the script is
 # stopped. Logs and the summary stay in a run folder under $TMPDIR (default /tmp).
+# A run killed outright (SIGKILL) can't do that, so the next run clears its folders.
 # Exit status: 0 if every group passed, 1 if one failed or did not start, 2 on bad
 # usage. Stopping the script (Ctrl-C, TERM, HUP) stops every process it started.
 # Written for bash 3.2 and BSD tools as well as GNU: no mapfile, no wait -n.
@@ -28,16 +29,51 @@ case $slots in
 esac
 [ "$slots" -gt 0 ] || { usage; exit 2; }
 
+base=${TMPDIR:-/tmp}
+base=${base%/}
+
+drop_groups() {  # the group folders in a run folder; its logs stay
+  local dir
+  for dir in "${1:?}"/*/; do
+    dir=${dir%/}
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    chmod -R u+rwX "$dir" 2>/dev/null
+    rm -rf "$dir"
+  done
+}
+
+# Where a pid means something: the machine, and on Linux the pid namespace.
+here="$(uname -n) $(readlink /proc/self/ns/pid 2>/dev/null)"
+
+# A run folder names its script in "running" from its start until its cleanup, so
+# one that still does and whose script is gone was killed. It is left alone when it
+# is another user's, was marked in another pid namespace, or a pytest it started
+# lives on (--basetemp names the folder). A folder with no marker is never touched.
+clear_killed_runs() {
+  local dir pid where commands
+  for dir in "$base"/chief-check.*; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] || continue
+    { read -r pid && IFS= read -r where; } 2>/dev/null < "$dir/running" || continue
+    case $pid in ''|*[!0-9]*) continue ;; esac
+    [ "$where" = "$here" ] || continue
+    ! kill -0 "$pid" 2>/dev/null || continue
+    commands=$(ps -A -ww -o args=) || return
+    case $commands in *"/${dir##*/}/"*) continue ;; esac
+    drop_groups "$dir"
+    rm -f "$dir/running"
+  done
+}
+clear_killed_runs
+
 # Each pytest run and the probe write a lot of small files; refuse to start when
 # the filesystem is nearly out of inodes. Filesystems that report no inode counts
 # (btrfs) are skipped.
-base=${TMPDIR:-/tmp}
-base=${base%/}
 df -i "$base" | awk 'NR==1 {for (i = 1; i <= NF; i++) {h = tolower($i); if (h == "iused") u = i; if (h == "ifree") f = i}}
   NR > 1 && u && f && $u + $f > 0 && $f < 150000 {print "too few free files under " $NF ": " $f; bad = 1}
   END {exit bad}' >&2 || exit 1
 
 out=$(mktemp -d "$base/chief-check.XXXXXX") || exit 1
+printf '%s\n' "$$" "$here" > "$out/running"
 
 descendants() {  # every process below this script, including ones in new sessions
   ps -A -o pid= -o ppid= | awk -v root="$$" '
@@ -69,8 +105,8 @@ stop_tests() {  # freeze the whole tree first, so nothing forks or is reparented
 cleanup() {  # must not exit: the script's own status has to survive
   trap '' INT TERM HUP
   stop_tests
-  chmod -R u+rwX "${out:?}"/*/ 2>/dev/null
-  rm -rf "${out:?}"/*/
+  drop_groups "$out"
+  rm -f "$out/running"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -83,7 +119,7 @@ start() {  # name, command...
   shift
   # Background jobs of a non-interactive shell ignore SIGINT, so Ctrl-C reaches
   # only this script, whose trap stops the tree.
-  while [ "$(jobs -rp | wc -l)" -ge "$slots" ]; do sleep 1; done
+  while [ "$(jobs -rp | wc -l)" -ge "$slots" ]; do sleep 0.2; done
   names+=("$name")
   : > "$out/$name.log"
   (
@@ -97,7 +133,7 @@ start() {  # name, command...
   ) &
 }
 
-t=(uv run pytest -q -o tmp_path_retention_policy=failed)
+t=(uv run pytest -q)
 pytests() {  # name, test files...; no files must not mean "the whole suite"
   local name=$1
   shift

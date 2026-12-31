@@ -234,9 +234,10 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 
 `src/chief/restart/` is the plain reboot:
 
-- `tool.py` — the `restart` tool. It refuses when the live `config.yaml` fails to
-  load, records the call in the audit log, and asks for the exec. No commit, no
-  checks.
+- `tool.py` — the `restart` tool. It refuses when chief could not start from the
+  live `config.yaml` (`src/chief/startcheck.py` builds the same provider, quiet
+  hours and shell folders a start would), records the call in the audit log, and
+  asks for the exec. No commit, no checks.
 - `controller.py` holds the request and fires the deferred exec.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.

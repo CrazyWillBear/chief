@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.agent.windows import WindowResolver
 from chief.handover import JOB_ENVS
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
@@ -25,9 +26,25 @@ from chief.persistence.store import MessageStore
 _FIXTURE_VAULT = Path(__file__).parent / "fixtures" / "vault"
 
 
+@pytest.fixture
+def _isolated(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Path]:
+    """The folder of what the fixtures below keep out of ``tmp_path``.
+
+    Kept only when the test fails, like ``tmp_path``. pytest would leave it until
+    the whole run ends, and a booted daemon writes a git repo into it.
+    """
+    folder = tmp_path_factory.mktemp("isolated")
+    failed_before = request.session.testsfailed
+    yield folder
+    if request.session.testsfailed == failed_before:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_installed_packages(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    _isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Point ``build_app``'s package discovery at empty dirs.
 
@@ -44,7 +61,8 @@ def _isolate_installed_packages(
     Tests that want a package loaded build the library explicitly with their
     own roots, so nothing legitimately depends on these constants.
     """
-    empty = tmp_path_factory.mktemp("no-packages")
+    empty = _isolated / "no-packages"
+    empty.mkdir()
     monkeypatch.setattr("chief.boot.hooks.CLONED_PACKAGES_DIR", empty / "cloned")
     monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", empty / "installed.yaml")
     # Same reason: a box with a real TypeSafe key must not screen test traffic
@@ -53,24 +71,21 @@ def _isolate_installed_packages(
 
 
 @pytest.fixture(autouse=True)
-def _isolate_chief_home(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _isolate_chief_home(_isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep every test off the operator's real ``~/.chief``."""
-    monkeypatch.setenv("CHIEF_HOME", str(tmp_path_factory.mktemp("chief-home")))
+    home = _isolated / "chief-home"
+    home.mkdir()
+    monkeypatch.setenv("CHIEF_HOME", str(home))
     # Registers the cwd, so a ``chdir`` by ``enter_home()`` is undone.
     monkeypatch.chdir(Path.cwd())
 
 
 @pytest.fixture(autouse=True)
-def _isolate_session_files(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _isolate_session_files(_isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep per-thread ``Settings.yaml`` writes out of the repo's own ``data/``."""
-    monkeypatch.setattr(
-        "chief.persistence.session_files.SESSIONS_DIR",
-        tmp_path_factory.mktemp("sessions"),
-    )
+    sessions = _isolated / "sessions"
+    sessions.mkdir()
+    monkeypatch.setattr("chief.persistence.session_files.SESSIONS_DIR", sessions)
 
 
 @pytest.fixture(autouse=True)
@@ -113,6 +128,21 @@ def _isolate_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "chief.boot.hooks.session_start_notice", lambda *args, **kwargs: no_notice
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_model_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep booted apps off OpenRouter's model list; the default window applies.
+
+    That is also what they get with a network: no test model is on the list. A
+    resolver given its own client (``tests/agent/test_windows.py``) still fetches.
+    """
+    fetch = WindowResolver._fetch
+
+    async def offline(self: WindowResolver) -> dict[str, int] | None:
+        return await fetch(self) if self._client is not None else None
+
+    monkeypatch.setattr(WindowResolver, "_fetch", offline)
 
 
 @pytest.fixture(autouse=True)

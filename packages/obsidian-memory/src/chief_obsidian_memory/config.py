@@ -104,11 +104,8 @@ class MemorySettings:
     ``pinned_cap_tokens``, on every owner turn, ahead of the recall block and
     regardless of ``ambient_n``. A missing file is skipped.
 
-    The gate's model is not configured here: it is the ``model:`` field of the
-    ``memory-relevance`` classifier definition, which the install seeds to a
-    fast OpenRouter model (``openai/gpt-4.1-nano``) rather than the daemon's
-    ``default_classifier`` role — a scored gate does not need the agent's big
-    model, and that role often routes over a serializing proxy.
+    The gate's model is not configured here: ``memory-relevance`` is a classifier
+    like any other, and ``classifiers.memory-relevance.model`` gives it its own.
     """
 
     ambient_n: int = 5

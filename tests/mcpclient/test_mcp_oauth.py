@@ -22,6 +22,7 @@ from typing import Any
 
 import httpx
 import pytest
+from sse_starlette.sse import AppStatus
 from starlette.applications import Starlette
 
 from chief.adapters.base import Message
@@ -812,6 +813,21 @@ async def test_a_changed_server_url_ignores_the_stored_login(
         finally:
             await moved.manager.stop()
         assert len(elsewhere.registrations) == 1  # a fresh registration, not a reuse
+
+
+async def test_a_closed_fake_leaves_nothing_that_ends_a_later_ones_streams(
+    tmp_path: Path,
+) -> None:
+    """The next test's login would get no answer and wait out its whole minute."""
+    async with serve_fake() as closed:
+        rig = build(closed, tmp_path, [])
+        await log_in(rig)
+        await rig.manager.stop()
+
+    # One left polling would find the closed server and set the flag again.
+    names = [getattr(t.get_coro(), "__qualname__", "") for t in asyncio.all_tasks()]
+    assert "_shutdown_watcher" not in names
+    assert not AppStatus.should_exit
 
 
 async def test_a_server_that_does_not_connect_in_time_is_disabled_not_stuck_connecting(

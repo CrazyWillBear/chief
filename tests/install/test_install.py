@@ -407,7 +407,7 @@ def test_wizard_typesafe_key_is_optional(tmp_path: Path) -> None:
     assert again.screen == "kept"
 
 
-def test_wizard_skipped_typesafe_says_the_fallback(tmp_path: Path) -> None:
+def test_wizard_skipped_typesafe_says_who_answers(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(CONFIG)
     io, said = make_io()
@@ -420,7 +420,7 @@ def test_wizard_skipped_typesafe_says_the_fallback(tmp_path: Path) -> None:
         validate=lambda k: None,
     )
     assert result.screen == "skipped"
-    assert any("screen_fallback" in line for line in said)
+    assert any("models.classifier_backup" in line for line in said)
     headless, _ = make_io()
     result = run_wizard(
         secrets_dir=tmp_path / "s2",
@@ -692,3 +692,36 @@ def test_bootstrap_only_reuses_a_clone_that_has_an_account(
         assert left == ["chief"]
     else:
         assert len(left) == 1 and left[0].startswith("chief.old-")
+
+
+def test_chief_update_refuses_a_config_it_could_not_start_from(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (chief_home() / "config.yaml").write_text(
+        "provider_aliases:\n  opus: {backend: typo, model: m}\n"
+    )
+    updated: list[dict[str, object]] = []
+
+    def fake_update(**kwargs: object) -> int:
+        updated.append(kwargs)
+        return 0
+
+    monkeypatch.setattr("chief.install.commands.update", fake_update)
+    assert main(["update"]) == 1
+    assert updated == []
+    assert "provider_aliases.opus.backend" in capsys.readouterr().err
+
+
+def test_chief_update_checks_the_config_then_updates_from_its_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (chief_home() / "config.yaml").write_text("update:\n  source: /srv/releases\n")
+    sources: list[object] = []
+
+    def fake_update(**kwargs: object) -> int:
+        sources.append(kwargs["source"])
+        return 0
+
+    monkeypatch.setattr("chief.install.commands.update", fake_update)
+    assert main(["update"]) == 0
+    assert sources == ["/srv/releases"]

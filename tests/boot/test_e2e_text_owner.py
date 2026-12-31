@@ -19,7 +19,11 @@ from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 
 __all__ = ["browser"]  # fixture
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 OWNER = "+15550000001"  # the owner's own iMessage thread
 

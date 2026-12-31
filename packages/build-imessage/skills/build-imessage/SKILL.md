@@ -73,7 +73,7 @@ messages that already ran a turn.
   `instruction` predicate is a cheap first-pass filter: "Sender is not the
   owner and this message is worth waking the owner's agent for
   (time-sensitive, important, or actionable). Ignore chatter." — runs on the
-  default_classifier role. Useful for a chatty chat the owner still wants
+  classifiers' model (`models.classifier`). Useful for a chatty chat the owner still wants
   watched. It **must** carry `scope_sender` (one handle, written exactly as
   events carry it: `+15550001111`, never `555-000-1111`) or `scope_thread`
   (one group's chat id): it sends message text to a model, so ask the owner

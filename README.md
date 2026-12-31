@@ -77,8 +77,8 @@ Read the script before you run it. The URL above is the whole thing.
 
 You need an OpenRouter API key to chat
 (<https://openrouter.ai/settings/keys>). The first-run wizard asks for it, plus
-a web password, a monthly spend cap, and an optional TypeSafe key for the
-prompt-injection screen.
+a web password, a monthly spend cap, and an optional TypeSafe key, which lets
+the model `jev` screen for prompt injection and answer the other classifiers.
 
 The one-liner installs prerequisites (Homebrew on macOS, apt on Linux), puts Chief's
 code in `/opt/chief` at the latest tagged release, and gives Chief its **own account**
@@ -181,8 +181,9 @@ Chief holds your keys and reads whatever you connect it to.
 - The TypeSafe key is optional, and setting it sends data to an outside service
   (`api.typesafe.ai`): the output of screened tools (shell, subagents, MCP),
   the messages your monitors watch, any other text chief classifies, and, in
-  auto mode, the recent conversation with each call being judged. Without the key
-  the same checks run on your own model provider.
+  auto mode, the recent conversation with each call being judged. Without the key,
+  or with another model than `jev` as `models.classifier`, the same checks run on
+  your own model provider.
 - Run Chief on a capable model. It's autonomous and edits itself, so a weak
   model will make messes. Be careful with standing `always` approvals. If you
   want the approval flow to work differently, ask Chief to change it.

@@ -1,6 +1,9 @@
 """The classifier and the tool screen follow a live change to the default model,
-unless the config pins them with ``default_classifier`` or ``screen_fallback``."""
+unless the config names another model for them."""
 
+import asyncio
+import json
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -8,11 +11,13 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
+from chief.audit import AuditLog
 from chief.boot.hooks import build_hooks
 from chief.budget import Budget
 from chief.config import Config
 from chief.home import code_dir
 from chief.persistence.db import make_session_factory
+from chief.provider.base import Completion, ProviderEvent, ToolCall
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import FakeProvider, text_turn
 
@@ -27,6 +32,8 @@ from tests.fakes import FakeProvider, text_turn
         pytest.param(
             {"screen_fallback": "screen"}, "live", "screen", id="screen-pinned"
         ),
+        pytest.param({"classifier": "first"}, "first", "own", id="classifier"),
+        pytest.param({"classifier_backup": "b"}, "b", "b", id="backup-without-a-key"),
     ],
 )
 async def test_build_hooks_reads_the_live_default_unless_pinned(
@@ -40,6 +47,7 @@ async def test_build_hooks_reads_the_live_default_unless_pinned(
     monkeypatch.chdir(tmp_path)
     config = Config(
         models={"default": "boot", **models},
+        classifiers={"injection-screen": "own"} if "classifier" in models else {},
         classifiers_dir=code_dir() / "core-classifiers",
         db_path=tmp_path / "chief.db",
     )
@@ -55,6 +63,44 @@ async def test_build_hooks_reads_the_live_default_unless_pinned(
     await classifier.classify("wake-judge", "x")
     await screen.check("hello", spend_key="t")
     assert provider.models == [classifier_model, screen_model]
+
+
+class _StallingProvider:
+    """``slow`` never answers; any other model finds the text clean."""
+
+    async def stream(self, *, model: str, **_: object) -> AsyncIterator[ProviderEvent]:
+        if model == "slow":
+            await asyncio.Event().wait()
+        yield Completion(text="CLEAN")
+
+
+async def test_a_stalled_first_model_leaves_the_booted_screen_its_backup(
+    tmp_path: Path, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = Config(
+        models={"default": "m", "classifier": "slow", "classifier_backup": "fast"},
+        classifiers_dir=code_dir() / "core-classifiers",
+        db_path=tmp_path / "chief.db",
+        hooks_timeout_seconds=1.0,
+    )
+    log = tmp_path / "audit.jsonl"
+    hooks, _, _ = build_hooks(
+        config,
+        _StallingProvider(),
+        Budget(make_session_factory(engine), cap_usd=0),
+        AuditLog(log),
+        default_model=lambda: "m",
+    )
+    [(_, screen)] = hooks.post_tool()
+    call = ToolCall(id="1", name="shell", arguments={})
+    assert await screen(call, "some output") is None  # else it would be withheld
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [
+        (r["classifier"], r["model"], r["backup"])
+        for r in rows
+        if r["kind"] == "classifier"
+    ] == [("injection-screen", "fast", True)]
 
 
 @pytest.mark.parametrize(
