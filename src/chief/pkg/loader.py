@@ -11,6 +11,7 @@ roots — bundled ``packages/`` and the local clone of the chief-packages repo.
 import importlib.util
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,6 +73,30 @@ def dep_importable(dep: str) -> bool:
         return False
 
 
+def config_value(
+    config_raw: Mapping[str, object], key: str, default: object = None
+) -> object:
+    """Read a dotted manifest key from the raw config.
+
+    Args:
+        config_raw: The raw, nested ``config.yaml`` contents.
+        key: A dotted key such as ``imessage.enabled``.
+        default: Returned when the key is absent.
+
+    Returns:
+        The value at ``key``, or ``default``.
+    """
+    # Manifests name keys the way ``config_apply`` takes them, but the raw config is
+    # nested, so a flat lookup would miss every nested key. A non-mapping partway
+    # down is a misconfiguration, read as absent rather than raised.
+    node: object = config_raw
+    for part in key.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return default
+        node = node[part]
+    return node
+
+
 @dataclass(frozen=True)
 class HookSpec:
     """Where a package's agent-loop hooks live.
@@ -93,6 +118,9 @@ class Package:
         path: The package directory.
         skills: Package-relative skill paths the install copies.
         config_keys: Dotted config keys the package needs.
+        private_folder_keys: Dotted config keys whose values are private folders
+            (a string or a list of them), hidden from the sandboxed shell of a
+            chat with other people.
         secrets: Secret file names the package needs.
         python_deps: Import names the package needs importable.
         hooks: Where its agent-loop hooks live, if it has any.
@@ -104,6 +132,7 @@ class Package:
     path: Path
     skills: tuple[str, ...] = ()
     config_keys: tuple[str, ...] = ()
+    private_folder_keys: tuple[str, ...] = ()
     secrets: tuple[str, ...] = ()
     python_deps: tuple[str, ...] = ()
     hooks: HookSpec | None = None
@@ -242,6 +271,7 @@ def _build(meta: object, manifest: Path) -> Package:
         path=manifest.parent,
         skills=_names(meta, "skills"),
         config_keys=_names(meta, "config_keys"),
+        private_folder_keys=_names(meta, "private_folder_keys"),
         secrets=_names(meta, "secrets"),
         python_deps=_names(meta, "python_deps"),
         hooks=_parse_hooks(meta.get("hooks")),
