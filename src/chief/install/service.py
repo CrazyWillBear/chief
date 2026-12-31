@@ -24,13 +24,9 @@ from chief.handover import BOOT, DESKTOP, LAUNCHD_LABEL
 from chief.home import INSTANCE_DIRNAME, code_dir
 from chief.install import units
 from chief.install.account import default_home
-from chief.install.identity import (
-    account_home,
-    record_path,
-    recorded_account,
-    tree_owner,
-)
+from chief.install.identity import account_home, tree_owner
 from chief.install.old_install import old_command_steps
+from chief.install.record import record_path, recorded_account
 from chief.install.units import (
     SYSTEMD_UNIT,
     SYSTEMD_UNIT_NAME,

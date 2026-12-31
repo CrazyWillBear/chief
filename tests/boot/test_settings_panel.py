@@ -19,7 +19,11 @@ from tests.node_js import needs_node, run_js
 
 __all__ = ["browser"]  # fixture
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 PHONE: ViewportSize = {"width": 390, "height": 844}
 DESKTOP: ViewportSize = {"width": 1280, "height": 500}

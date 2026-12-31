@@ -25,7 +25,7 @@ tests set it themselves). `docs/OPERATIONS.md` has the account, the desktop logi
 and the boot check. Lifecycle via `chief start|stop|status|update|uninstall`; the
 command is root's and switches to chief's account before running code from the checkout.
 Upstream cuts tagged releases with
-`chief release [major|minor|patch]`; core code is **read-only** on a box, so
+`scripts/release.py major|minor|patch`; core code is **read-only** on a box, so
 `chief update` (and chief's card-free `update` tool, which also restarts) switches
 the checkout to the newest release tag of `update.source` and syncs deps, and a
 release that fails its boot health check reverts itself. The `self-update` skill

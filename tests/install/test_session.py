@@ -11,8 +11,8 @@ from chief.adapters.imessage import PROBLEM
 from chief.handover import BOOT, DESKTOP, LOCK
 from chief.install import units
 from chief.install.account_ask import Answers, ask_auto_login, ask_password
-from chief.install.identity import record_path
 from chief.install.posture import read_posture
+from chief.install.record import record_path
 from chief.install.session import (
     Desktop,
     SessionPlan,

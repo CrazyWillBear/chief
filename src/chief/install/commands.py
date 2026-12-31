@@ -25,7 +25,6 @@ from chief.install.lifecycle import (
 )
 from chief.install.look import bullet, error, heading, note, ok
 from chief.install.posture import read_posture
-from chief.install.release import cut_release
 from chief.install.service import ServiceManager
 from chief.install.update import update
 from chief.install.updatecheck import STATUS_PATH, refresh
@@ -159,8 +158,6 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         return 0
     if command == "update":
         return _update(args.repo)
-    if command == "release":
-        return cut_release(repo_dir=args.repo, part=args.part)
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.
