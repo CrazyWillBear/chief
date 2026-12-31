@@ -267,10 +267,13 @@ update:
 # Async subagents (`spawn_agent`). `max_concurrent` caps subagent turns running
 # at once, separate from max_concurrent_sessions so a fan-out can't starve your
 # chat threads; an idle subagent (waiting on its parent) holds no slot. One idle
-# longer than `idle_timeout_s` is killed and its parent told.
+# longer than `idle_timeout_s` is killed and its parent told. A restart waits up
+# to `restart_wait_s` seconds for running subagents, holding new ones back meanwhile;
+# 0 restarts at once.
 subagents:
   max_concurrent: 6
   idle_timeout_s: 1800
+  restart_wait_s: 600
 
 # Squads (`squad` tool). `max_members` is the most members a squad may have
 # before each extra one asks you; `max_concurrent` caps member turns running at
