@@ -646,7 +646,8 @@ if anything differs from what was approved. Then, in this order:
 2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
    is named. Its own `on` tools and `permissions` stay either way, so the card shows them
    and counts them in what people there could steer. The same goes for the
-   `permissions` in a `Settings.yaml` left by a chat that is gone.
+   `permissions` a new chat gets: those copied from its maker (`copied_limits`), else
+   those in a `Settings.yaml` left by a chat that is gone.
 3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
    wakes read. A group keeps its Messages name.
 4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat

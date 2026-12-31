@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
 from chief.agent.manager import SessionManager
-from chief.agent.seeding import create_made
+from chief.agent.seeding import copied_limits, create_made
 from chief.agent.tool_blocks import added_tools
 from chief.agent.tool_sets import ToolSets
 from chief.chats.channel import ChatChannel, ChatError, ChatTarget
@@ -15,7 +15,7 @@ from chief.hooks.pretool import SessionMadeHook
 from chief.monitors.predicate import watches_only
 from chief.monitors.service import MonitorService
 from chief.monitors.transcript import quote
-from chief.permissions import Permissions
+from chief.permissions import Permissions, read_permissions
 from chief.persistence.models import MonitorRow
 from chief.persistence.session_files import LOCKED_TOOLS
 from chief.persistence.squads import Squad
@@ -85,7 +85,8 @@ class ChatPlan:
         squad: The squad it will join, None for none.
         stays_in: The name of the asked-for squad when it is in it already.
         on: The tools the chat has of its own, on top of its groups.
-        permissions: The chat's own permissions, which beat its groups'.
+        permissions: The chat's own permissions, which beat its groups'; for a new
+            one, those it will get.
         namesakes: The addresses of the people who have the new name already.
     """
 
@@ -195,8 +196,11 @@ class ChatSetup:
             squad=squad,
             stays_in=stays_in,
             on=self._own_tools(key) if exists else (),
-            # A chat that is gone can leave its file, which a new one then goes by.
-            permissions=self._manager.files.permissions(key),
+            permissions=(
+                self._manager.files.permissions(key)
+                if exists
+                else await self._new_permissions(request.caller, key)
+            ),
             namesakes=(
                 tuple(await self._channel.named(target.name)) if new_name else ()
             ),
@@ -308,6 +312,23 @@ class ChatSetup:
         off = self._tool_sets.off(key)
         on = added_tools(self._manager.files.tools(key))
         return tuple(tool for tool in on if tool not in off)
+
+    async def _new_permissions(self, caller: str, key: str) -> Permissions:
+        """The permissions a new chat gets of its own: its maker's, else a left file's.
+
+        A chat that is gone can leave its file, which a new one then goes by where
+        nothing is copied over it.
+        """
+        files = self._manager.files
+        try:
+            copied = await copied_limits(
+                self._manager, files.limits_of(caller), caller, key, self._channel.name
+            )
+        except OSError as error:
+            raise ChatError(f"{key} can't get a chat: {error}") from error
+        if "permissions" in copied:
+            return read_permissions(copied["permissions"])[0]
+        return files.permissions(key)
 
     async def _squad(self, request: ChatRequest, key: str) -> tuple[Squad | None, str]:
         """The squad to join, or the name of the one it is in already."""

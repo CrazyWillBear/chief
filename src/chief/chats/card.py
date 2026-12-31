@@ -39,11 +39,12 @@ def parts(plan: ChatPlan) -> dict[str, str]:
     if plan.on:
         tools += f", and its own {', '.join(map(quote, plan.on))}"
     own = ", ".join(f"{k} {v}" for k, v in plan.permissions.entries().items())
+    kept = ", as now" if plan.exists else ""
     shown = {
         "session": "the one there, with its history" if plan.exists else "a new one",
         "name": "saved in the contacts" if plan.saves_name else "",
         "tools": tools,
-        "permissions": f"its own, as now: {own}" if own else "",
+        "permissions": f"its own{kept}: {own}" if own else "",
         "monitor": _monitor(plan),
         "squad": _squad(plan),
     }

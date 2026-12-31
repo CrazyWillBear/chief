@@ -237,14 +237,51 @@ async def test_what_a_chat_has_of_its_own_is_planned_and_may_not_grow_meanwhile(
         await rig.setup.carry_out(NEW_MIA, plan)
 
 
-async def test_permissions_left_by_a_chat_that_is_gone_are_on_the_card(
-    rig: ChatRig,
+@pytest.mark.parametrize(
+    ("makers", "left", "gets"),
+    [
+        ({"chats": "own", "internet": "no"}, {}, {"chats": "own", "internet": "no"}),
+        ({"chats": "own"}, {"chats": "all", "files": "any"}, {"chats": "own"}),
+        # A wider one is the owner's to give, so it is not copied.
+        ({"chats": "all"}, {"files": "any"}, {"files": "any"}),
+        ({}, {"chats": "all"}, {"chats": "all"}),
+        ({}, {}, {}),
+    ],
+    ids=["copied", "copied over a left one", "too wide to copy", "left", "none"],
+)
+async def test_a_new_chats_card_shows_the_permissions_it_gets(
+    rig: ChatRig, makers: dict[str, str], left: dict[str, str], gets: dict[str, str]
 ) -> None:
-    rig.manager.files.set_limits(MIA, {"permissions": {"chats": "all"}})
+    for thread, block in ((MAIN, makers), (MIA, left)):
+        if block:
+            rig.manager.files.set_limits(thread, {"permissions": block})
     plan = await rig.go(NEW_MIA)
     assert not plan.exists
-    assert "permissions: its own, as now: chats all" in chat_question(plan, [], [], 7)
-    assert disk_settings(MIA)["permissions"] == {"chats": "all"}
+    said = ", ".join(f"{name} {value}" for name, value in gets.items())
+    lines = chat_question(plan, [], [], 7).splitlines()
+    shown = [line for line in lines if line.startswith("permissions:")]
+    assert shown == ([f"permissions: its own: {said}"] if gets else [])
+    assert disk_settings(MIA).get("permissions", {}) == gets
+
+
+@pytest.mark.parametrize("changed", [MAIN, MIA], ids=["maker", "left file"])
+async def test_a_new_chats_permissions_may_not_change_while_the_owner_is_asked(
+    rig: ChatRig, changed: str
+) -> None:
+    plan = await rig.setup.plan(NEW_MIA)
+    rig.manager.files.set_limits(changed, {"permissions": {"chats": "own"}})
+    with pytest.raises(ChatError, match="changed while"):
+        await rig.setup.carry_out(NEW_MIA, plan)
+    assert await rig.manager.channel(MIA) is None
+
+
+async def test_a_maker_whose_limits_cannot_be_read_is_refused_before_the_card(
+    rig: ChatRig,
+) -> None:
+    rig.manager.files.set_auto(MAIN, True)
+    rig.manager.files.settings_path(MAIN).write_text("tools: [")
+    with pytest.raises(ChatError, match="not copied"):
+        await rig.setup.plan(NEW_MIA)
 
 
 def breaks(
