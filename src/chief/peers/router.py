@@ -114,6 +114,7 @@ class PeerRouter:
         self.wake_limit = WakeLimit(
             store, manager, wakes_per_hour, self._tell, pauses.paused
         )
+        manager.set_on_mail_drained(self.wake_limit.drained)
         self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
         self.pool: Subagents | None = None
@@ -431,18 +432,24 @@ class PeerRouter:
     ) -> None:
         """Note a stored message with the receiver's running turn, or wake it.
 
-        A ``member``'s mail wakes the receiver only while the wake limit admits it.
+        A ``member``'s mail does either only while the wake limit admits it. A running
+        turn still reads refused mail after its next tool batch.
         """
+        session = self._manager.peek(thread_key)
+        # The running turn may have read it between its save and this call.
+        if session is not None and mail_id in session.mail_read:
+            return
+        if member is not None and not self.wake_limit.admit(member, thread_key):
+            if session is not None:
+                session.note_context()
+            return
+        run = self._wake if member is None else self._admitted_wake(member)
 
         def wake() -> None:
-            if member is None:
-                self.wake_later(channel, thread_key)
-            elif self.wake_limit.admit(member, thread_key):
-                self.wake_later(channel, thread_key, self._admitted_wake(member))
+            self.wake_later(channel, thread_key, run)
 
         # Never awaits: a turn that closes its inbox either hands the message
         # back to ``wake`` or refuses it, so one of the two runs.
-        session = self._manager.peek(thread_key)
         if session is None or not session.offer_mail(mail_id, wake):
             wake()
 
@@ -450,8 +457,10 @@ class PeerRouter:
         """The wake of a receiver whose limit admitted ``member``'s mail."""
 
         async def wake(channel: str, thread_key: str) -> None:
-            self.wake_limit.started(thread_key, member)
-            await self._wake(channel, thread_key)
+            try:
+                await self._wake(channel, thread_key)
+            finally:
+                self.wake_limit.ended(thread_key, member)
 
         return wake
 

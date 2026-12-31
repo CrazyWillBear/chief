@@ -1034,13 +1034,15 @@ leave the same note twice.
 member whose chat has others in it wakes its leader at most `squads.outside_wakes_per_hour`
 times in any hour (default 6; `SquadView.limits_wake` says which mail counts, and a held
 call's notice never does). `WakeLimit` (`peers/wake_limit.py`) counts each member's wakes in
-memory. `PeerRouter._tell` counts a wake only when it starts a turn; mail that reaches a
-running turn is read there, uncounted. A refused wake leaves its mail unread, as an ordinary
-row, and nothing is stored for it: mail waits when it is unread, from a member at its limit
+memory. `PeerRouter._tell` asks it before a running turn is offered the mail as well as before
+a wake, since offered mail keeps that turn going. While admitted mail is unread, more from the
+same member is not counted again: one turn reads it all. Refused mail stays unread, as an
+ordinary row: a running turn reads it after its next tool batch, but does not go on for it, and nothing is stored for it: mail waits when it is unread, from a member at its limit
 now (`WakeLimit.waiting`). That names the leader's status, `mail from … is waiting` (`Board.held`),
 and the squad page's `mail_waiting` line. Once a member's oldest counted wake is an hour old,
 `WakeLimit.tick` (every minute) wakes the leader once, and its turn reads all the mail that
-waits. A restart resets the counts. At boot, `wake_unread` wakes the leader for unread mail
+waits. It does so without that hour once the member has left, or the squad has another leader
+or is deleted. A restart resets the counts. At boot, `wake_unread` wakes the leader for unread mail
 as it always did, uncounted.
 
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every

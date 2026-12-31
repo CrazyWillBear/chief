@@ -178,6 +178,7 @@ class Session:
         on_busy: Callable[[], None] | None = None,
         reply: Reply | None = None,
         mail_messages: AsMessages = one_each,
+        on_mail_drained: Callable[[], None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -303,7 +304,10 @@ class Session:
         # behind it can be told why it waits.
         self._compacting = False
         self._inbox = Inbox(
-            partial(store.unread_mail, thread_key), mail_messages, self._on_activity
+            partial(store.unread_mail, thread_key),
+            mail_messages,
+            self._on_activity,
+            on_mail_drained or (lambda: None),
         )
         # Closed approval cards' messages, appended when the lock next frees.
         self._outcomes: list[dict[str, Any]] = []
