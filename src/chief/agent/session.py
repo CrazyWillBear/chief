@@ -12,7 +12,8 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -309,8 +310,16 @@ class Session:
             self._on_activity,
             on_mail_drained or (lambda: None),
         )
-        # Closed approval cards' messages, appended when the lock next frees.
-        self._outcomes: list[dict[str, Any]] = []
+        # Closed approval cards' messages, each with what to call once it is stored.
+        self._outcomes: list[
+            tuple[list[dict[str, Any]], Callable[[], None] | None]
+        ] = []
+        self._storing = asyncio.Lock()  # held while outcomes are stored
+        # Set once their own turn failed to store them: they wait for any next turn.
+        self._outcomes_stranded = False
+        # Set while the lock's holder waits to begin its turn, behind a restart or
+        # the cap: the transcript is still free to take an outcome.
+        self._not_begun = False
         self.restart(history)
 
     def restart(self, history: list[dict[str, Any]]) -> None:
@@ -322,6 +331,7 @@ class Session:
             history: The transcript to go on from; extended in place.
         """
         self._messages = history
+        self._outcome_owed = False  # whether a stored outcome waits for a turn
         self._typed = typed_by_owner(history)
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
@@ -448,9 +458,10 @@ class Session:
             await announce(on_compact)
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
-        async with self._lock:
+        async with self._next_turn():
             if on_turn is not None:
                 on_turn()
+            await self._try_store_outcomes()
             return await self._admitted(
                 lambda: [user_message(user_text, at, images, sender)],
                 user_text,
@@ -467,19 +478,70 @@ class Session:
                 on_mail,
             )
 
-    def queue_outcome(self, messages: list[dict[str, Any]]) -> None:
-        """Hold a closed card's outcome messages for the next outcome turn.
+    @asynccontextmanager
+    async def _next_turn(self) -> AsyncIterator[None]:
+        """Hold the thread for one turn, which begins once it is admitted."""
+        async with self._lock:
+            self._not_begun = True
+            try:
+                yield
+            finally:
+                self._not_begun = False
+                # An outcome stored ahead of this turn is written without the lock.
+                async with self._storing:
+                    pass
+
+    def queue_outcome(
+        self,
+        messages: list[dict[str, Any]],
+        stored: Callable[[], None] | None = None,
+    ) -> None:
+        """Hold a closed card's outcome messages for the thread's next turn.
 
         Args:
             messages: The synthetic assistant call and the tool result answering
-                it, appended whole once the thread's lock frees.
+                it, appended whole once no turn is running.
+            stored: Called once they are in the stored transcript.
         """
-        self._outcomes.extend(messages)
+        self._outcomes.append((messages, stored))
+        self._outcomes_stranded = False
 
     @property
     def outcome_queued(self) -> bool:
-        """Whether a closed card's outcome is waiting for the next outcome turn."""
-        return bool(self._outcomes)
+        """Whether a closed card's outcome is waiting for a turn that is on its way."""
+        waiting = bool(self._outcomes) and not self._outcomes_stranded
+        return waiting or self._outcome_owed
+
+    async def _store_outcomes(self) -> None:
+        """Store the queued outcomes; the caller knows that no turn is running."""
+        async with self._storing:
+            queued = list(self._outcomes)
+            if not queued:
+                return
+            # Answer a cut-off call first, or the pair lands ahead of it.
+            await self._repair_unanswered()
+            await self._commit([m for messages, _ in queued for m in messages])
+            # Only now: after a failed write the next turn stores them.
+            del self._outcomes[: len(queued)]
+            self._outcome_owed = True
+            for _, stored in queued:
+                if stored is not None:
+                    stored()
+
+    async def _store_own_outcomes(self) -> None:
+        """Store the queued outcomes for the turn they are owed, or fail it."""
+        try:
+            await self._store_outcomes()
+        except Exception:
+            self._outcomes_stranded = True
+            raise
+
+    async def _try_store_outcomes(self) -> None:
+        """Store the queued outcomes; a failure only logs, never costs a turn."""
+        try:
+            await self._store_outcomes()
+        except Exception:
+            logger.exception("could not store outcomes on %s yet", self.thread_key)
 
     async def run_outcome_turn(
         self,
@@ -500,7 +562,7 @@ class Session:
 
         No one typed anything: the outcomes are appended first, then the turn
         runs on them and on all unread mail. The messages land between turns,
-        never inside a tool round, because the thread's lock is already held.
+        never inside a tool round.
 
         Args:
             on_delta: Receives streamed answer text.
@@ -523,15 +585,13 @@ class Session:
             queued outcomes and the mail (and, on resume, nothing is left
             unanswered).
         """
-        async with self._lock:
-            opening, self._outcomes = self._outcomes, []
+        if self._not_begun:
+            # The turn ahead may wait for a restart, which waits for this outcome.
+            await self._store_own_outcomes()
+        async with self._next_turn():
+            await self._store_own_outcomes()
             mail_opens = False
-            if opening:
-                # Answer a cut-off call first, or the pair lands ahead of it.
-                await self._repair_unanswered()
-                await self._store.append(self.thread_key, opening)
-                self._messages.extend(opening)
-            elif not (resume and _owes_reply(self._messages)):
+            if not (self._outcome_owed or (resume and _owes_reply(self._messages))):
                 if not await self._store.owes_wake(self.thread_key):
                     return None
                 mail_opens = True
@@ -539,7 +599,11 @@ class Session:
             # just holds it there, like any turn: firing here would not wait for
             # the reply another turn is still sending.
             if before is not None and not mail_opens:
-                await before()
+                try:
+                    await before()
+                except Exception:
+                    # Chief goes on, so the outcome is still to be read.
+                    logger.exception("a restart due on %s failed", self.thread_key)
             return await self._admitted(
                 list,
                 "",
@@ -589,6 +653,10 @@ class Session:
             await self._gate.enter_turn()
             self._inbox.open(on_mail)
             try:
+                self._not_begun = False
+                # Again: it waits for an outcome that is being stored right now.
+                await self._try_store_outcomes()
+                self._outcome_owed = False
                 self._on_activity()
                 self._running = True
                 self._stamp(work=True)

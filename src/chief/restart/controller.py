@@ -95,6 +95,7 @@ class RestartController:
         self._installing = 0
         self._closed = False
         self._task: asyncio.Task[None] | None = None
+        self._unattended: set[asyncio.Task[None]] = set()
 
     def set_subagent_wait(
         self,
@@ -396,6 +397,29 @@ class RestartController:
         finally:
             self._outside -= 1
             self.leave_turn()
+
+    @contextmanager
+    def closing_card(self) -> Iterator[None]:
+        """Count a closed card's call as work outside a turn, then fire its restart.
+
+        If the call asked for one, no turn is sure to fire it: a message the restart
+        holds can be ahead of the outcome's turn, or the chat gone. One that was due
+        before is fired by whoever asked, once that turn has ended.
+        """
+        with self.outside_turn():
+            due_already = self._requested  # after it took back one that can wait
+            yield
+        if self._requested and not due_already:
+            task = asyncio.create_task(self._fire_unattended())
+            self._unattended.add(task)
+            task.add_done_callback(self._unattended.discard)
+
+    async def _fire_unattended(self) -> None:
+        """Fire a due restart that no turn may fire; a failure is only logged."""
+        try:
+            await self.fire_once_answered(self._answering)
+        except Exception:
+            logger.exception("the restart failed")
 
     @contextmanager
     def installing(self) -> Iterator[None]:
