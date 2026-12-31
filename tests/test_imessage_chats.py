@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from chief.chats.channel import ChatError, ChatTarget
-from chief.chats.imessage import IMessageChats
 from chief.contacts import Roster
+from chief.imessage_chats import IMessageChats
 from tests.adapters.test_imessage import FakeStore
 
 OWNER = "+15559990000"

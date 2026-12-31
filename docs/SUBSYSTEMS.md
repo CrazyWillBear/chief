@@ -652,9 +652,10 @@ is told which failed ([EXTENDING.md](./EXTENDING.md)).
 chat, its history and its squad place stay.
 
 A channel supplies a `ChatChannel` (`channel.py`): how to find a person or group, the
-predicate that watches one, the tool that answers there, and how to save a name. iMessage
-is the only one, so the tool exists only where `imessage.enabled` is on. It finds groups in
-chief's own `chat.db` alone, as chief can't send to one it isn't in.
+predicate that watches one, the tool that answers there, and how to save a name. iMessage's
+(`src/chief/imessage_chats.py`) is the only one, so the tool exists only where
+`imessage.enabled` is on. It finds groups in chief's own `chat.db` alone, as chief can't
+send to one it isn't in.
 
 ## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 

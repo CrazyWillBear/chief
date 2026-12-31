@@ -7,9 +7,9 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
-from chief.chats.imessage import IMessageChats
 from chief.chats.setup import ChatPlan, ChatRequest, ChatSetup
 from chief.contacts import Roster
+from chief.imessage_chats import IMessageChats
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.squads.service import SquadService

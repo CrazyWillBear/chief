@@ -3,12 +3,12 @@
 from chief.boot.monitors import contacts_roster
 from chief.boot.squads import Squads
 from chief.boot.wiring import Core
-from chief.chats.imessage import IMessageChats
 from chief.chats.setup import ChatSetup
 from chief.chats.tool import register_chat_tool
 from chief.config import Config
 from chief.gate_surface import owner_notifier
 from chief.hooks.pretool import SessionMadeHook
+from chief.imessage_chats import IMessageChats
 from chief.owner import primary_target
 
 
