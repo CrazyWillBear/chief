@@ -14,7 +14,7 @@ from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError
 from chief.tools import ToolRegistry
-from tests.fakes import FakeProvider, disk_settings
+from tests.fakes import FakeProvider, disk_settings, write_settings
 
 ALIASES = frozenset({"opus"})
 
@@ -63,11 +63,6 @@ async def test_new_tells_open_pages_after_the_model_is_set(
     await create_seeded(manager, ALIASES, "web:a", "web", model="opus", effort="high")
     await create_seeded(manager, ALIASES, "web:a", "web")  # not new: tells nobody
     assert seen == [{"model": "opus", "effort": "high"}]
-
-
-def write_settings(thread_key: str, text: str) -> None:
-    session_dir(thread_key).mkdir(parents=True, exist_ok=True)
-    (session_dir(thread_key) / SETTINGS_FILE).write_text(text)
 
 
 def write_maker(text: str) -> None:

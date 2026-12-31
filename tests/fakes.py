@@ -116,6 +116,13 @@ def disk_settings(thread_key: str) -> dict[str, object]:
     return yaml.safe_load(path.read_bytes()) or {}
 
 
+def write_settings(thread_key: str, text: str) -> None:
+    """Hand-write a thread's ``Settings.yaml``, as the owner would."""
+    path = session_dir(thread_key)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / SETTINGS_FILE).write_text(text)
+
+
 #: Stored stream policies no code can read: a wrong value, a wrong shape, not JSON.
 bad_stream_policies = pytest.mark.parametrize(
     "stored", ['{"results": "nonsense"}', "[1]", "{not json"]
