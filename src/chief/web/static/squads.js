@@ -1,16 +1,13 @@
-/* the sidebar's squad moves: drag and drop, the row menu, and the dialog that asks
-   for a new session, a deleted squad, or a leader's successor */
-const DRAG_TYPE = "application/x-chief-thread";
-const navEl = el("buffers"), dragout = el("dragout");
+/* the sidebar's menus, a squad's requests, and the dialog that asks for a new session,
+   a deleted squad, or a leader's successor */
 const sqDialog = el("squad-ask"), sqForm = el("sq-form");
-/* the thread being dragged: dataTransfer can't be read in dragover */
-let dragged = null;
 
-/* a squad request: a refusal's text is shown, as is what a success has to say; the
-   chats the server deleted, of those it may have (`gone`), leave the page. The sidebar
-   then reloads, so it shows what stayed. True when it went through */
-async function sendSquad(path, body, gone = []){
-  const reason = await postJSON(path, body, notice);
+/* a squad request: a refusal's text is shown, as is what a success has to say, unless
+   `onText` takes it; the chats the server deleted, of those it may have (`gone`), leave
+   the page. The sidebar then reloads, so it shows what stayed. True when it went
+   through */
+async function sendSquad(path, body, gone = [], onText = notice){
+  const reason = await postJSON(path, body, onText);
   if (reason) notice(reason, "bad");
   gone = await unlisted(gone);  /* a guarded or busy one stayed */
   gone.forEach((tk) => forgetChat(tk));
@@ -23,56 +20,6 @@ async function unlisted(threads){
   return listed ? threads.filter((tk) => !listed.some((s) => s.thread === tk)) : [];
 }
 
-/* the move a drag or a menu item asks for; a leader leaving asks first */
-async function doMove(from, to){
-  const move = squadMove(state.squads, from, to);
-  if (!move) return;
-  closeDrawer();  /* on a narrow screen the drawer would cover the notice */
-  if (move.leaderLeaves) return leaderOut(move.leaderLeaves, false);
-  await sendSquad(`/squads/${move.path}`, move.body);
-}
-
-/* where a drag is over: a row, a squad's header or the take-out zone; else null */
-function dropTarget(target){
-  if (target.closest("#dragout")) return {out: true};
-  const li = target.closest("#buflist li");
-  if (!li) return null;
-  if (li.dataset.squad) return {squad: li.dataset.squad};
-  return sessionOf(li.dataset.thread)?.draft ? null : {thread: li.dataset.thread};
-}
-
-/* lights the one drop target a drag is over, and no other */
-function lightDrop(target){
-  for (const x of navEl.querySelectorAll(".over")) x.classList.remove("over");
-  target?.classList.add("over");
-}
-
-navEl.addEventListener("dragstart", (e) => {
-  const li = e.target.closest("#buflist li");
-  if (!li?.dataset.thread) return;
-  dragged = li.dataset.thread;
-  e.dataTransfer.setData(DRAG_TYPE, dragged);
-  e.dataTransfer.effectAllowed = "move";
-  /* shown a tick late: hiding it during dragstart can blank the drag image */
-  setTimeout(() => { dragout.hidden = !squadOf(state.squads, dragged); });
-});
-navEl.addEventListener("dragover", (e) => {
-  const to = dropTarget(e.target);
-  const drop = to && e.dataTransfer.types.includes(DRAG_TYPE)
-    && squadMove(state.squads, dragged, to);
-  lightDrop(drop ? e.target.closest("#dragout, #buflist li") : null);
-  if (drop) e.preventDefault();
-});
-navEl.addEventListener("drop", (e) => {
-  e.preventDefault();  /* or Firefox opens the dragged text as a link */
-  const to = dropTarget(e.target), from = dragged;
-  lightDrop(null);
-  if (to && from) doMove(from, to);
-});
-navEl.addEventListener("dragend", () => {
-  dragged = null; dragout.hidden = true; lightDrop(null);
-});
-
 /* Main is never deleted, so its guard only says who may clear it */
 function guardLabel(tk, shielded){
   if (tk === "web:main")
@@ -82,21 +29,26 @@ function guardLabel(tk, shielded){
     : "Guard: it can't be deleted, and only you can clear it";
 }
 
-/* the row menu: the chat's own actions, then every move a drag makes, so a touch screen
-   can too. The moves are one per chat, so they would push the rest out of sight */
+/* the row menu: the chat's own actions, then "Move…" and every squad move a drag makes.
+   The moves are one per chat, so they would push the rest out of sight */
 function openRowMenu(tk, anchor){
-  const home = squadOf(state.squads, tk), moves = [];
+  const home = squadOf(state.squads, tk), moves = [], view = arrangement();
+  const dropAt = (to) => async () => {
+    closeDrawer();  /* on a narrow screen the drawer would cover a dialog's outcome */
+    await doDrop(dropOn(view, {thread: tk}, to, .5));
+  };
   const done = finishedOf(tk), s = sessionOf(tk) || done;
   const member = !!home && home.leader !== tk;
   /* a finished chat is only read: it moves nowhere */
-  if (!done) {
-    if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
+  if (!done && !s.draft) {
+    moves.push([MOVE_LABEL, () => startMove({thread: tk}, rowOf[tk])]);
+    if (home) moves.push([`Take out of ${home.name}`, dropAt({out: true})]);
     else {
-      for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
+      for (const g of state.squads) moves.push([`Add to ${g.name}`, dropAt({squad: g.name})]);
       for (const x of state.sessions)
         if (x.thread !== tk && !x.draft && !squadOf(state.squads, x.thread))
           moves.push([`Join a new squad led by ${threadTitle(x.thread)}`,
-            {thread: x.thread}]);
+            dropAt({thread: x.thread})]);
     }
   }
   const items = [];
@@ -119,7 +71,7 @@ function openRowMenu(tk, anchor){
   }
   /* the first item takes the focus, so Delete is never it */
   const own = items.length;
-  items.push(...moves.map(([label, to]) => [label, () => doMove(tk, to)]));
+  items.push(...moves);
   if (!done && deletable(s) && !s.draft)
     items.splice(own || items.length, 0, ["Delete chat", () => delBuf(tk)]);
   /* a touch screen can't hover the row's icon for its words */
@@ -127,9 +79,11 @@ function openRowMenu(tk, anchor){
   showMenu(anchor, items, touch && !done ? statusLine(statusOf[tk]) : "");
 }
 
-/* a squad header's buttons, for a touch screen, which has no hover to show them */
+const MOVE_LABEL = "Move\u2026";
+/* a squad header's buttons, which a touch screen has no hover to show, and its move */
 const openSquadMenu = (name, anchor) => showMenu(anchor, [
   [`New session in ${name}`, () => newInSquad(name)],
+  [MOVE_LABEL, () => startMove({squad: name}, headOf[name])],
   [`Delete squad ${name}`, () => deleteSquad(name)]]);
 
 /* shows the menu at a row's button: the words, if any, then an item for each
@@ -224,7 +178,7 @@ const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
   {squad: squad.name, sessions: chats}, chats ? squad.made : []);
 
 /* the leader leaves: a member or a new session leads the rest, or the squad goes.
-   With erase its chat is deleted too, as the owner's × asked */
+   With erase its chat is deleted too, as the owner's × asked. True once it has left */
 async function leaderOut(squad, erase){
   const who = threadTitle(squad.leader);
   const a = await askSquad(
@@ -232,10 +186,11 @@ async function leaderOut(squad, erase){
       : `Take \u201c${who}\u201d out of ${squad.name}?`,
     `${who} leads ${squad.name}. Choose what happens next.`
       + (erase ? comesBack(squad.leader) : ""), "leader", squad.members);
-  if (!a) return;
+  if (!a) return false;
   const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
       session: a.how === "create" ? a.name : a.member,
       model: a.model, effort: a.effort});
   if (done && erase) await eraseChat(squad.leader);
+  return done;
 }

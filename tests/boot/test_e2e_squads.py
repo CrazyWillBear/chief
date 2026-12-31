@@ -23,7 +23,7 @@ from playwright.async_api import (
 from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
-from tests.boot.browser import live_config, login, serving, wait_for
+from tests.boot.browser import drag_onto, live_config, login, serving, wait_for
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
 
@@ -114,20 +114,7 @@ async def _open_menu(page: Page, title: str) -> Locator:
 
 
 async def _drop_on_take_out(page: Page, source: Locator) -> None:
-    """Drag a row onto the take-out zone by hand: the zone shows only once a drag
-    has started, so a drag_to aimed at it would find nothing to aim at."""
-    zone = page.locator("#dragout")
-    start = await source.bounding_box()
-    assert start
-    await page.mouse.move(start["x"] + 20, start["y"] + 10)
-    await page.mouse.down()
-    await page.mouse.move(start["x"] + 30, start["y"] + 20, steps=4)
-    await expect(zone).to_be_visible()
-    box = await zone.bounding_box()
-    assert box
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    await page.mouse.move(x, y, steps=8)
-    await page.mouse.up()
+    await drag_onto(page, source, page.locator("#dragout"))
 
 
 async def test_dragging_a_chat_onto_another_makes_a_squad_led_by_the_one_dropped_on(
@@ -136,7 +123,7 @@ async def test_dragging_a_chat_onto_another_makes_a_squad_led_by_the_one_dropped
     app, base_url = live
     await _seed(app, "web:alpha", "web:beta")
     page = await signed_in(browser, base_url)
-    await _row(page, "alpha").drag_to(_row(page, "beta"))
+    await drag_onto(page, _row(page, "alpha"), _row(page, "beta"))
 
     header = page.locator("#buflist li.squad")
     await expect(header).to_have_count(1)
@@ -152,7 +139,7 @@ async def test_dropping_a_chat_on_a_squads_header_adds_it_under_the_leader(
     await _seed(app, "web:alpha", "web:beta", "web:gamma")
     await _crew(app)
     page = await signed_in(browser, base_url)
-    await _row(page, "gamma").drag_to(_squad(page, "crew"))
+    await drag_onto(page, _row(page, "gamma"), _squad(page, "crew"))
 
     await expect(page.locator("#buflist li.member")).to_have_count(2)
     [squad] = await _squads(app).all()
@@ -172,6 +159,7 @@ async def test_dropping_a_member_on_the_take_out_zone_takes_it_out(
     await _crew(app)
     page = await signed_in(browser, base_url)
     await _drop_on_take_out(page, _row(page, "alpha"))
+    await page.locator("#ask").get_by_role("button", name="Take out").click()
 
     # a squad with no member left is dissolved: beta is a plain chat again
     await expect(_squad(page, "crew")).to_have_count(0)
@@ -518,7 +506,7 @@ async def test_the_main_chat_cannot_be_a_member_and_the_refusal_is_shown(
     app, base_url = live
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
-    await _row(page, "Main").drag_to(_row(page, "alpha"))
+    await drag_onto(page, _row(page, "Main"), _row(page, "alpha"))
 
     toast = page.locator("#toast")
     await expect(toast).to_be_visible()
@@ -568,7 +556,7 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await page.keyboard.press("Escape")
 
     # Joining a squad takes the proxy away, and the page says so.
-    await _row(page, "beta").drag_to(_row(page, "alpha"))
+    await drag_onto(page, _row(page, "beta"), _row(page, "alpha"))
     await expect(page.locator("#toast")).to_contain_text("no longer has a proxy")
     await page.locator("#policy-btn").click()
     await expect(page.locator("#policy")).to_be_visible()

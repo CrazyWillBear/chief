@@ -83,8 +83,19 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #newbuf{display:flex; align-items:center; justify-content:center; gap:.4rem;
   font-weight:700; margin-bottom:1rem;}
 #newbuf svg{width:1.1rem; height:1.1rem; stroke-width:2.4;}
+/* "My order | Latest message": two joined halves, the chosen one filled */
+#view{display:flex; flex:none; min-width:0; margin:0 0 .8rem; padding:0;
+  border:2px solid var(--line); border-radius:12px; overflow:hidden; font-size:.8rem;}
+#view label{position:relative; flex:1 1 auto; padding:.25rem .3rem; text-align:center;
+  white-space:nowrap; cursor:pointer;}
+#view label + label{border-left:2px solid var(--line);}
+#view label:has(:checked){background:var(--ink); color:var(--page);}
+#view:has(:focus-visible){outline:2px solid var(--link); outline-offset:2px;}
+#view input{position:absolute; opacity:0; pointer-events:none;}
 #buflist{list-style:none; flex:1; overflow-y:auto; scrollbar-width:none;
-  margin:-4px; padding:4px;}
+  margin:-4px; padding:4px;
+  /* a held row is dragged: no text selected, no link preview */
+  user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;}
 #buflist li{position:relative; margin-bottom:.15rem;}
 #buffers li .open::after{border-color:transparent;}
 /* a chat's one line: the name gives way to whatever else is on it */
@@ -185,13 +196,31 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 @media (hover:hover){
   #buflist .squad:is(:hover,:has(:focus-visible)) .acts{position:static;}
 }
-.squad .more{display:none;}
 .fold[aria-expanded="false"] svg{rotate:-90deg;}
 .squad .dot{background:var(--link); margin:0; flex:none;}
 .squad.here .squad-name{padding:.1rem .45rem; border-radius:8px; background:var(--ink);
   color:var(--page);}
-/* a drag's drop target: the row, header or take-out zone it is over */
-.over{outline:2px dashed var(--link); outline-offset:-2px;}
+/* the row being moved, and where it would go: a line above or below a row, or a box
+   around one, dashed until the drag has paused on it */
+#buflist .moving .open,#buflist .squad.moving{outline:2px dashed var(--line);
+  outline-offset:-2px; border-radius:12px;}
+/* a row under a drag isn't filled or given buttons, which would make it look chosen */
+#buflist:has(.moving) .open{pointer-events:none;}
+#buflist:has(.moving) .rowbtn:not(.fold,.pinned .pin){visibility:hidden;}
+#buflist [data-drop]::after{content:""; position:absolute; z-index:2; inset:0;
+  border-radius:12px; pointer-events:none;}
+#buflist [data-drop="top"]::after{inset:-3px 0 auto; height:4px; background:var(--link);}
+#buflist [data-drop="bottom"]::after{inset:auto 0 -3px; height:4px;
+  background:var(--link);}
+#buflist [data-drop="waiting"]::after{border:2px dashed var(--link);}
+#buflist [data-drop="ready"]::after{border:3px solid var(--link);}
+#buflist [data-drop="no"]::after{border:2px dashed var(--bad);}
+#draglabel{position:fixed; z-index:20; max-width:min(17rem,calc(100vw - 1rem));
+  padding:.3rem .7rem; border-radius:8px; font-size:.85rem; line-height:1.4;
+  overflow-wrap:anywhere; pointer-events:none; background:var(--ink); color:var(--page);}
+#draglabel.no{background:var(--bad);}
+#movebar{display:flex; flex-wrap:wrap; gap:.3rem; padding:.3rem 0; pointer-events:auto;}
+#movebar button{padding:.2rem .6rem; border:1px solid currentColor; border-radius:8px;}
 #finished{margin-top:.5rem; font-size:.82rem; color:var(--muted);}
 #finished summary{padding:.2rem .3rem;}
 #finished ul{list-style:none; max-height:12rem; overflow-y:auto; padding:4px;}
@@ -200,7 +229,8 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #finished .more{position:absolute; top:.375rem; right:.45rem;}
 #dragout{margin:.5rem .2rem; padding:.6rem .8rem; border:2px dashed var(--line);
   border-radius:12px; font-size:.8rem; color:var(--muted); text-align:center;}
-#dragout.over{color:var(--ink);}
+#dragout[data-drop]{color:var(--ink); border-color:var(--link);}
+#dragout[data-drop="ready"]{border-style:solid;}
 #status{padding:.8rem .2rem 0; font-size:.82rem; color:var(--muted);}
 :is(#status,#finished) summary{cursor:pointer;}
 #monitors ul{padding:.25rem 0 .25rem 1.1rem; max-height:9rem; overflow-y:auto;}
@@ -339,6 +369,8 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
     visibility:hidden; transform:translateX(-100%);
     transition:transform .35s ease-out,visibility .35s;}
   .drawer #buffers{transform:none; visibility:visible;}
+  /* over the drawer, so a move made there can be undone there */
+  .drawer #toast{position:fixed; inset:auto .75rem .75rem; z-index:11; margin:0;}
   .drawer #scrim{position:fixed; inset:0; z-index:9; background:rgb(20 10 14/.45);}
   #dock{padding:0 .75rem .75rem;}
   /* a narrow header words Stopped as a pause mark */
@@ -356,7 +388,6 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   #buflist .squad{padding-right:2.4rem;}
   #buflist .squad .acts{position:absolute;}
   .squad :is(.add,.kill){display:none;}
-  .squad .more{display:grid;}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;
   transition:none !important;}}

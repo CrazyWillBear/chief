@@ -13,7 +13,9 @@ SCRIPT_PARTS = (
     "main.js",  # core helpers, header, slash-command completion, boot
     "buffers.js",  # the chat sidebar: list, delete, new chat, drawer
     "status_icon.js",  # each chat's round icon and the status ring around it
-    "squads.js",  # the sidebar's squad moves: drag and drop, row menu, dialogs
+    "squads.js",  # the sidebar's menus, squad requests and squad dialogs
+    "arrange_pure.js",  # what dropping a sidebar row somewhere does
+    "arrange.js",  # moving a row: by mouse, finger or keyboard, and its undo
     "send_pending.js",
     "send_keys.js",
     "send.js",  # sending: the queued/interrupt pending list and keybinds
