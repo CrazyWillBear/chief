@@ -18,7 +18,13 @@ from chief.provider.model_names import UnknownModelError
 from chief.schedule_text import ending_refusal
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
-from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
+from chief.squads.text import (
+    WEB_PREFIX,
+    SquadError,
+    as_argument,
+    clean_name,
+    short_name,
+)
 from chief.verbs import Parsed, Verb, run_verb
 
 logger = logging.getLogger(__name__)
@@ -234,7 +240,7 @@ class SessionCommand:
         # Schedules end with their chat, so the owner must say so once they are named.
         ending = await self._manager.ending_note([thread])
         if ending and "end-schedules" not in parsed.switches:
-            retry = f"/session delete {short_name(thread)} --end-schedules"
+            retry = f"/session delete {as_argument(short_name(thread))} --end-schedules"
             raise SquadError(ending_refusal(ending, retry))
         try:
             deleted = await self._manager.delete(thread)

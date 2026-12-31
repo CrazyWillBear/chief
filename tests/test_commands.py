@@ -458,6 +458,29 @@ async def test_prune_keeps_a_buffer_with_schedules_until_told_to_end_them(
     assert await store.schedules_of("web:standing") == []
 
 
+async def test_prune_reads_a_phones_long_dash_and_refuses_an_unclosed_quote(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, _, _, cron = make_commands(FakeProvider([]), store, factory)
+    await store.ensure_session("web:standing", "web")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:standing",
+        prompt="p",
+    )
+
+    refused = await commands.run(msg('/prune "'))
+    assert refused == "error: a quote is missing its other half"
+    assert await store.schedules_of("web:standing")
+
+    reply = await commands.run(msg("/prune \N{EM DASH}end-schedules"))
+    assert reply == "pruned 1 web buffer(s)"
+    assert await cron.list_enabled() == []
+
+
 async def test_prune_leaves_a_guarded_buffer_with_schedules_as_guarded(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

@@ -693,3 +693,22 @@ async def test_delete_without_sessions_keeps_their_schedules(
 
     assert await run(command, "delete site") == "squad site deleted; its sessions stay"
     assert len(await store.schedules_of("web:one")) == 1
+
+
+async def test_the_retry_a_refused_delete_suggests_works_for_a_name_with_a_space(
+    command: SquadCommand, manager: SessionManager, cron: CronService
+) -> None:
+    await run(command, 'new "big site" --leader lead --members one')
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:one",
+        prompt="p",
+    )
+
+    refused = await run(command, 'delete "big site" --sessions')
+    reply = await run(command, refused.partition("/squad ")[2])
+
+    assert reply.startswith("squad big site deleted, with the sessions made for it:")
+    assert await manager.channel("web:one") is None

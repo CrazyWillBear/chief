@@ -429,3 +429,22 @@ async def test_a_guarded_chat_with_schedules_still_says_to_unguard_it(
     refused = "error: it is guarded; unguard it first"
     assert await run(command, "delete a") == refused
     assert await run(command, "delete a --end-schedules") == refused
+
+
+async def test_the_retry_a_refused_delete_suggests_works_for_a_name_with_a_space(
+    command: SessionCommand, manager: SessionManager, cron: CronService
+) -> None:
+    await run(command, 'new "big bob"')
+    await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:big bob",
+        prompt="p",
+    )
+
+    refused = await run(command, 'delete "big bob"')
+    retry = refused.partition("/session ")[2]
+
+    assert await run(command, retry) == "session big bob deleted"
+    assert await manager.channel("web:big bob") is None

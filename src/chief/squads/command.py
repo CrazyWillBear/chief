@@ -14,7 +14,13 @@ from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import SquadError, repo_text, short_name, skipped_note
+from chief.squads.text import (
+    SquadError,
+    as_argument,
+    repo_text,
+    short_name,
+    skipped_note,
+)
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
@@ -243,7 +249,7 @@ class SquadCommand:
         if sessions and "end-schedules" not in parsed.switches:
             made = made_by(find(await self._squads.all(), squad))
             if ending := await self._squads.ending_note(made):
-                retry = f"/squad delete {squad} --sessions --end-schedules"
+                retry = f"/squad delete {as_argument(squad)} --sessions --end-schedules"
                 raise SquadError(ending_refusal(ending, retry))
         gone = await self._squads.delete(squad, sessions=sessions)
         if not sessions:
