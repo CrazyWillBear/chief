@@ -15,6 +15,7 @@ def build_order_routes(
     order: SidebarOrder,
     squads: SquadService,
     set_pinned: Callable[[str, bool], Awaitable[bool]],
+    known: Callable[[str], Awaitable[bool]],
     broadcast: Callable[[Frame], None],
 ) -> list[Route]:
     """Build the routes that show and change the sidebar's own order.
@@ -25,6 +26,7 @@ def build_order_routes(
         order: Holds the order.
         squads: Names the leader of a squad that moves, whose pin is the squad's.
         set_pinned: Pins or unpins a chat; False for one that isn't saved yet.
+        known: Tells whether a chat is there to be moved.
         broadcast: Sends a frame to every open page.
 
     Returns:
@@ -55,6 +57,8 @@ def build_order_routes(
                 "shown must list every key once, with key and before", status_code=400
             )
         leader = await leader_of(key)
+        if leader is None and not await known(key):
+            return PlainTextResponse("that chat is gone", status_code=404)
         if not await pin(leader or key, body.get("pinned")):
             return PlainTextResponse("that chat isn't saved yet", status_code=404)
         # The leader's own place goes along, for when the squad is gone.

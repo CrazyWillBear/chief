@@ -122,3 +122,35 @@ async def test_a_bad_move_changes_nothing(tmp_path: Path, sock_path: Path) -> No
         assert unsaved.status_code == 404
         assert (await client.post("/order/undo", json={"was": 1})).status_code == 400
         assert await _order(client) == []
+
+
+async def test_a_chat_deleted_meanwhile_is_neither_moved_nor_made_anew(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _q):
+        await _seed(app)
+        moved = await _move(client, key="web:x", shown=["web:x", *SHOWN])
+        assert (moved.status_code, moved.text) == (404, "that chat is gone")
+        assert await _order(client) == []
+        for body in (
+            {"leader": "web:x", "member": "web:a"},
+            {"leader": "web:a", "member": "web:x"},
+        ):
+            drop = await client.post("/squads/create", json={**body, "existing": True})
+            assert (drop.status_code, "is gone" in drop.text) == (409, True)
+        await client.post("/squads/create", json={"leader": "web:a"})
+        join = {"squad": "squad-1", "session": "web:x", "existing": True}
+        refused = await client.post("/squads/add", json=join)
+        assert (refused.status_code, "is gone" in refused.text) == (409, True)
+        assert "web:x" not in await app.store.channels()
+
+
+async def test_main_can_be_moved_and_lead_before_it_has_a_message(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _q):
+        await _seed(app)
+        shown = ["web:main", *SHOWN]
+        assert (await _move(client, key="web:main", shown=shown)).is_success
+        drop = {"leader": "web:main", "member": "web:a", "existing": True}
+        assert (await client.post("/squads/create", json=drop)).is_success

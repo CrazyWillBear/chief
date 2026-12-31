@@ -309,12 +309,19 @@ def build_squads(
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
 
+    async def known(thread_key: str) -> bool:
+        """Whether the sidebar has this chat; Main is there before it has a row."""
+        return thread_key == "web:main" or (
+            await core.manager.channel(thread_key) is not None
+        )
+
     routes = [
-        *build_squad_routes(service, model_aliases, approvals, carded_less),
+        *build_squad_routes(service, model_aliases, approvals, carded_less, known),
         *build_order_routes(
             SidebarOrder(factory),
             service,
             core.manager.set_pinned,
+            known,
             core.hub.broadcast,
         ),
         *build_squad_page_routes(

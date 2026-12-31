@@ -5,6 +5,8 @@ stood in for. Skipped without node."""
 import json
 from typing import Any
 
+import pytest
+
 from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.web.assets import read
 from tests.node_js import needs_node, run_js
@@ -40,7 +42,8 @@ async function postJSON(url, body){
 }
 """
 _STUBS = """
-fetchSessions = async () => {}; forgetChat = () => {}; threadTitle = (tk) => tk;
+fetchSessions = async () => {}; forgetChat = () => {};
+threadTitle = (tk) => tk.replace("web:gone", "gone");
 askSquad = async () => ({how: "delete", chats: true});
 """
 
@@ -109,3 +112,26 @@ def test_a_dropped_leader_is_asked_again_when_the_schedules_changed() -> None:
         "/order",
     ]
     assert page["sent"][-1]["before"] == "web:x"
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        {"kind": "create", "leader": "web:gone", "member": "web:x"},
+        {"kind": "create", "leader": "web:x", "member": "web:gone"},
+        {"kind": "add", "squad": "crew", "session": "web:gone", "before": None},
+        {"kind": "move", "key": "web:gone", "before": None},
+    ],
+)
+def test_a_drop_naming_a_deleted_chat_says_so_and_sends_nothing(
+    drop: dict[str, Any],
+) -> None:
+    act = f'state.sessions = [{{thread: "web:x"}}]; doDrop({json.dumps(drop)})'
+    page = run(act, "[crew]")
+    assert page["sent"] == []
+    assert page["notices"] == ["gone is gone, so nothing was changed"]
+
+
+def test_move_on_a_chat_deleted_under_its_menu_says_so() -> None:
+    page = run('Promise.resolve(startMove({thread: "web:gone"}, rowOf["web:gone"]))')
+    assert page["notices"] == ["gone is gone, so nothing was changed"]

@@ -14,7 +14,19 @@ const arrangement = () => ({sessions: state.sessions, squads: state.squads,
 const rowTitle = (row) => row.squad ?? threadTitle(row.thread);
 
 /* ---- carrying out a drop ---- */
+const isSquadKey = (key) => /^\d+@\d{4}-/.test(key);
+/* says which of these chats or squads is gone, if one is: another tab may have deleted
+   it since the drop was worked out, and a request naming it would make it anew */
+function goneWords(keys){
+  const key = keys.find((k) => !sessionOf(k) && !state.squads.some((g) => g.key === k));
+  return key && `${isSquadKey(key) ? "That squad" : threadTitle(key)} is gone, `
+    + "so nothing was changed";
+}
+const NAMED = {move: ["key"], create: ["leader", "member"], add: ["session"]};
+
 async function doDrop(drop){
+  const gone = goneWords((NAMED[drop.kind] || []).map((field) => drop[field]));
+  if (gone){ notice(gone, "bad"); return; }
   if (drop.kind === "move") return moveRow(drop);
   if (drop.kind === "place") return placeMember(drop);
   if (drop.kind === "out") return takeOutOf(drop);
@@ -85,6 +97,7 @@ async function joinSquad(drop){
   const had = await getJSON(`/proxy?thread=${encodeURIComponent(who)}`);
   const body = drop.kind === "create" ? {leader: drop.leader, member: who}
     : {squad: drop.squad, session: who, before: drop.before};
+  body.existing = true;  /* these chats are there: the server must not make one */
   let said = "";  /* what the server has to say of it, such as the proxy it dropped */
   if (await sendSquad(`/squads/${drop.kind}`, body, [], (text) => { said = text; }))
     return;
@@ -256,6 +269,7 @@ const say = (text) => { el("movesay").textContent = text; };
 /* "Move…": the arrows go through every place a drag could end, Enter drops there. The
    bar's buttons do the same without a keyboard */
 function startMove(from, li){
+  if (!li){ notice(goneWords([from.thread ?? from.key]), "bad"); return; }
   const places = placesFor(arrangement(), from);
   if (!places.length){ notice(`There is nowhere to move ${rowTitle(from)}.`); return; }
   const below = places.findIndex((p) => p.after);

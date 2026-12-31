@@ -494,7 +494,11 @@ async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
         return True
 
     routes = build_squad_routes(
-        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker(), covered
+        cast(SquadService, _KeepsBusyChat()),
+        frozenset(),
+        ApprovalBroker(),
+        covered,
+        covered,
     )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
