@@ -36,9 +36,9 @@ def fake_messages(
     sent: list[str] = []
 
     async def run_jxa(script: str, argv: tuple[str, ...]) -> str:
-        text = argv[1]
+        to, text = argv
         sent.append(text)
-        store.add_message(OWNER, text, from_me=1, chat=OWNER, guid=f"SENT{len(sent)}")
+        store.add_message(to, text, from_me=1, chat=to, guid=f"SENT{len(sent)}")
         return "sent"
 
     # The adapter is only built on macOS.

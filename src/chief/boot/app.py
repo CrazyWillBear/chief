@@ -37,6 +37,7 @@ from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
+from chief.boot.chats import build_chats
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
@@ -63,6 +64,7 @@ from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface, card_pointer
 from chief.chat_history import ChatHistory
+from chief.chats.card import CHAT_SETUP
 from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
@@ -270,6 +272,7 @@ async def _build_agent_core(
             GROUP_CHAT: lambda: not manager.squads.isolated(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
             REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
+            CHAT_SETUP: lambda: not subagent and not other_people,
         }
         offered = OfferScope(
             registry,
@@ -329,6 +332,7 @@ async def _build_agent_core(
         files=files,
         tool_sets=tool_sets,
         default_model=config.default_model,
+        default_effort=config.default_effort,
         system_prompt=await boot_prompt(
             store, shell_prompt_line() + PENDING_NOTE + desktop_note()
         ),
@@ -573,6 +577,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service,
         made,
     )
+    build_chats(core, config, squads, model_aliases, made)
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)
     sessions = SessionCommand(

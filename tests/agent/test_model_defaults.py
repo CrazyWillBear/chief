@@ -1,0 +1,174 @@
+"""The default effort: which chats take it, and what a refused one does."""
+
+import pytest
+
+from chief.agent.manager import SessionManager
+from chief.agent.model_defaults import ModelDefaults
+from chief.config import AliasSpec
+from chief.persistence.store import MessageStore
+from chief.provider.base import Provider
+from chief.provider.sampling import SamplingPolicy
+from chief.tools import ToolRegistry
+from tests.fakes import FakeProvider, text_turn
+from tests.provider.test_sampling import Backend, refuse_effort_except
+
+DEFAULT_MODEL = "sonnet"
+REFUSED_DEFAULT = (
+    "sonnet rejected xhigh; using medium\n"
+    "config.yaml still has models.default_effort: xhigh, so it is tried again "
+    "after a restart; /effort-global changes it"
+)
+
+
+def _manager(
+    store: MessageStore,
+    provider: Provider,
+    default_effort: str | None,
+) -> SessionManager:
+    return SessionManager(
+        provider=provider,
+        tools_factory=lambda thread, channel: ToolRegistry(),
+        store=store,
+        default_model=DEFAULT_MODEL,
+        default_effort=default_effort,
+        system_prompt="s",
+        max_concurrent=4,
+    )
+
+
+async def _noop_delta(text: str) -> None:
+    pass
+
+
+async def _turn(manager: SessionManager, thread: str = "cli:t") -> str | None:
+    """Run one turn and return the owner's notice, if there is one."""
+    session = await manager.get_or_create(thread, "cli")
+    return (await session.run_turn("hi", _noop_delta, sender="owner")).notice
+
+
+@pytest.mark.parametrize(
+    ("own", "default", "alias", "sent"),
+    [
+        pytest.param("low", "high", "xhigh", "low", id="own-first"),
+        pytest.param(None, "high", "xhigh", "high", id="then-default"),
+        pytest.param(None, None, "xhigh", "xhigh", id="then-alias"),
+        pytest.param(None, None, None, "medium", id="then-medium"),
+        pytest.param(None, "off", "xhigh", None, id="default-off"),
+        pytest.param("low", "high", "off", None, id="alias-off-beats-all"),
+        pytest.param(None, "high", "off", None, id="alias-off-beats-default"),
+    ],
+)
+async def test_what_a_chat_on_the_default_model_sends(
+    store: MessageStore,
+    own: str | None,
+    default: str | None,
+    alias: str | None,
+    sent: str | None,
+) -> None:
+    backend = Backend()
+    aliases = {DEFAULT_MODEL: AliasSpec("proxy", "x", effort=alias)}
+    policy = SamplingPolicy(backend, aliases, lambda *_: True)
+    manager = _manager(store, policy, default)
+    await manager.set_effort("cli:t", "cli", own)
+
+    await _turn(manager)
+
+    assert [s.effort for s in backend.sent] == [sent]
+
+
+@pytest.mark.parametrize(("alias", "sent"), [("low", "low"), (None, "medium")])
+async def test_a_chat_on_another_model_is_not_raised_by_the_default(
+    store: MessageStore, alias: str | None, sent: str
+) -> None:
+    backend = Backend()
+    aliases = {"haiku": AliasSpec("proxy", "x", effort=alias)}
+    policy = SamplingPolicy(backend, aliases, lambda *_: True)
+    manager = _manager(store, policy, "high")
+    await manager.set_model("cli:t", "cli", "haiku")
+
+    await _turn(manager)
+
+    assert [s.effort for s in backend.sent] == [sent]
+
+
+async def test_a_live_change_reaches_a_chats_next_turn(store: MessageStore) -> None:
+    provider = FakeProvider([text_turn("1"), text_turn("2"), text_turn("3")])
+    manager = _manager(store, provider, None)
+    await _turn(manager)
+    manager.defaults.effort = "high"
+    await _turn(manager)
+    manager.set_default_model("opus")  # the effort goes with whatever is the default
+    await _turn(manager)
+
+    assert [s.effort for s in provider.samplings] == [None, "high", "high"]
+
+
+async def test_a_refused_default_effort_becomes_medium_and_the_owner_is_told_once(
+    store: MessageStore,
+) -> None:
+    backend = Backend(refuse_effort_except("medium"))
+    manager = _manager(store, SamplingPolicy(backend, {}, lambda *_: True), "xhigh")
+
+    assert await _turn(manager) == REFUSED_DEFAULT
+    assert await _turn(manager) is None
+
+    assert [s.effort for s in backend.sent] == ["xhigh", "medium", "medium"]
+    assert manager.defaults.effort == "xhigh"  # what is set stays as it is
+
+
+async def test_a_refusal_counts_only_for_the_model_that_refused(
+    store: MessageStore,
+) -> None:
+    refusals = refuse_effort_except("medium")
+    backend = Backend(lambda sent: refusals(sent) if picky[0] else None)
+    picky = [True]
+    aliases = {"opus": AliasSpec("proxy", "x", effort="low")}
+    policy = SamplingPolicy(backend, aliases, lambda *_: True)
+    manager = _manager(store, policy, "xhigh")
+    assert await _turn(manager) == REFUSED_DEFAULT
+
+    picky[0] = False
+    manager.set_default_model("opus")
+    assert await _turn(manager) is None
+    assert backend.sent[-1].effort == "xhigh"  # not medium, which opus never needed
+
+    manager.set_default_model(DEFAULT_MODEL)
+    assert await _turn(manager) is None
+    assert backend.sent[-1].effort == "medium"  # still remembered
+
+
+def test_setting_the_default_effort_forgets_what_was_refused() -> None:
+    defaults = ModelDefaults("sonnet", "xhigh")
+    assert defaults.refused("sonnet", "xhigh")
+    assert not defaults.refused("sonnet", "xhigh")  # a turn beside it said so already
+    assert defaults.effort_for("sonnet") == "medium"
+    defaults.set_effort("xhigh")
+    assert defaults.effort_for("sonnet") == "xhigh"
+
+
+async def test_a_chats_own_refused_level_leaves_the_same_default_to_be_told_later(
+    store: MessageStore,
+) -> None:
+    backend = Backend(refuse_effort_except("medium"))
+    manager = _manager(store, SamplingPolicy(backend, {}, lambda *_: True), "xhigh")
+    await manager.set_effort("cli:t", "cli", "xhigh")
+
+    assert await _turn(manager) == "sonnet rejected xhigh; using medium"
+    assert manager.files.effort("cli:t") is None
+    assert manager.defaults.effort_for(DEFAULT_MODEL) == "xhigh"
+
+    # The next chat to use the default is the one that drops it, and says so.
+    assert await _turn(manager, "cli:next") == REFUSED_DEFAULT
+    assert manager.defaults.effort_for(DEFAULT_MODEL) == "medium"
+    assert await _turn(manager, "cli:next") is None
+    assert await _turn(manager) is None
+    tried = ["xhigh", "medium"]
+    assert [s.effort for s in backend.sent] == [*tried, *tried, "medium", "medium"]
+
+
+def test_a_refusal_leaves_a_default_changed_since() -> None:
+    defaults = ModelDefaults("sonnet", "high")
+    # What the default was as the turn started, then another model's refusal.
+    assert not defaults.refused("sonnet", "xhigh")
+    assert not defaults.refused("haiku", "high")
+    assert defaults.effort == "high"

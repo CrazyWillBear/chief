@@ -181,6 +181,15 @@ _DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
 _PHONE_PUNCTUATION = re.compile(r"[\s().-]")
 
 
+def bare_handle(handle: str) -> str:
+    """Drop the spaces, brackets, dots and dashes a phone number is written with.
+
+    Args:
+        handle: A handle as someone typed it; an email comes back as it is.
+    """
+    return handle if "@" in handle else _PHONE_PUNCTUATION.sub("", handle)
+
+
 def is_address(thread_key: str) -> bool:
     """Tell whether a thread key is a phone number, email, business or group id.
 

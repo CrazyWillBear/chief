@@ -153,6 +153,7 @@ class MonitorService:
         target: str | None,
         default_channel: str,
         default_thread: str,
+        description: str | None = None,
     ) -> tuple[RetargetStatus, str]:
         """Re-point which session a monitor wakes.
 
@@ -161,12 +162,15 @@ class MonitorService:
             target: Thread key of the session to wake; None for the default.
             default_channel: Channel used when ``target`` is None.
             default_thread: Thread used when ``target`` is None.
+            description: What the monitor is for from now on; None keeps it.
 
         Returns:
             The status and the new wake thread (empty unless ``"ok"``).
         """
         async with self._factory() as db:
             row = await db.get(MonitorRow, monitor_id)
+            if row is not None and description is not None:
+                row.description = description  # saved by ``repoint``, or not at all
             result = await repoint(
                 db, self.store, row, target, default_channel, default_thread
             )
