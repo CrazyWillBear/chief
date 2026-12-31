@@ -52,7 +52,7 @@ def without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfil
         lists: Every group by name.
         gone: The one to leave out.
     """
-    return {n: p for n, p in lists.items() if n != gone and p.allow}
+    return {n: p for n, p in lists.items() if n != gone and not p.for_subagents}
 
 
 def moves_from(

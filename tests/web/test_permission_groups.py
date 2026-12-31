@@ -951,6 +951,24 @@ def test_the_owner_is_told_to_untick_a_default_that_is_gone(page: Page) -> None:
     assert "Open the page again" not in str(refused.value)
 
 
+def test_a_group_with_only_permissions_can_be_the_default(tmp_path: Path) -> None:
+    config = (
+        "tool_profiles:\n"
+        "  notes: {allow: [read_file]}\n"
+        "  online: {permissions: {internet: yes}}\n"
+        "  safe: {deny: [shell]}\n"
+    )
+    page = Page(tmp_path, config)
+    page.groups.set_new_members(["notes", "online"])
+    assert page.default() == (["notes", "online"], ("notes", "online"))
+    assert _notices(page) == ""
+
+    page.groups.delete("notes", None, others=[], agreed="")
+    assert page.default() == (["online"], ("online",))
+    with pytest.raises(GroupError, match="safe"):  # only for subagents
+        page.groups.set_new_members(["safe"])
+
+
 def test_a_malformed_default_is_said_and_can_be_saved_over(page: Page) -> None:
     page.config.write_text(CONFIG + "new_member_groups: []\n")
     assert "must be a list" in _notices(page)

@@ -203,8 +203,8 @@ class SquadService(SquadCreation):
             # Under the lock, as a rename or delete of a group holds it too.
             if missing := self._tool_sets.unusable(unique):
                 raise SquadError(
-                    "not usable permission groups, as they are not defined or have no "
-                    f"allow: {', '.join(missing)}"
+                    "not usable permission groups, as they are not defined or give "
+                    f"nothing: {', '.join(missing)}"
                 )
             await self._store.set_permission_groups({found.id: unique})
 

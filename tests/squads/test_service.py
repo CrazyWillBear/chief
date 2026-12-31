@@ -16,6 +16,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF
+from chief.permissions import Permissions
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
@@ -110,7 +111,7 @@ def make_service(
         on_change,
         lambda channel, thread_key: woken.append((channel, thread_key)),
         worktrees,
-        ToolSets(manager.files),
+        manager.tool_sets,
         on_made=on_made,
     )
     manager.set_squads(service)
@@ -1060,6 +1061,47 @@ async def test_an_agent_passes_on_the_default_groups_it_has_or_else_its_own(
     assert disk_settings("web:one") == disk_settings("web:two") == {"tools": member}
 
 
+@pytest.mark.parametrize(
+    ("maker", "cut_off", "member"),
+    [
+        # It has none of the default, so it passes on its own.
+        ("{set: reader}", False, {"tools": {"set": ["reader"]}}),
+        (
+            "{set: reader}",
+            True,
+            {"tools": {"set": ["reader"]}, "permissions": {"chats": "own"}},
+        ),
+        # ``full`` passes on the default, but not the internet it asks for itself.
+        (
+            "{set: full}",
+            False,
+            {"tools": {"set": ["online"]}, "permissions": {"internet": "ask"}},
+        ),
+    ],
+)
+async def test_the_default_groups_never_give_more_than_the_maker_may_reach(
+    squads: SquadService,
+    manager: SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    maker: str,
+    cut_off: bool,
+    member: dict[str, object],
+) -> None:
+    squads._tool_sets.set_profiles(
+        {
+            "online": ToolProfile(permissions=Permissions(internet="yes")),
+            "reader": ToolProfile(permissions=Permissions(chats="all")),
+        }
+    )
+    squads._tool_sets.set_new_members(["online"])
+    session_dir("web:chat").mkdir(parents=True)
+    (session_dir("web:chat") / SETTINGS_FILE).write_text(f"tools: {maker}\n")
+    await squads.create("site", "lead")
+    monkeypatch.setattr(manager.squads, "cut_off", lambda thread: cut_off)
+    await squads.add("site", "newa", origin="web:chat")
+    assert disk_settings("web:newa") == member
+
+
 async def test_an_agent_with_none_of_the_groups_picked_for_a_squad_is_refused(
     squads: SquadService, manager: SessionManager
 ) -> None:
@@ -1094,7 +1136,7 @@ async def test_the_owner_cannot_save_a_group_that_is_not_defined(
     squads: SquadService,
 ) -> None:
     await squads.create("site", "lead")
-    with pytest.raises(SquadError, match="gone"):
+    with pytest.raises(SquadError, match="not defined or give nothing: gone"):
         await squads.set_permission_groups("site", ["basic", "gone"])
     [stored] = await squads.all()
     assert stored.permission_groups == ()
