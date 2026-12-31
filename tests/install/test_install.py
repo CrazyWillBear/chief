@@ -407,7 +407,7 @@ def test_wizard_typesafe_key_is_optional(tmp_path: Path) -> None:
     assert again.screen == "kept"
 
 
-def test_wizard_skipped_typesafe_says_the_fallback(tmp_path: Path) -> None:
+def test_wizard_skipped_typesafe_says_who_answers(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(CONFIG)
     io, said = make_io()
@@ -420,7 +420,7 @@ def test_wizard_skipped_typesafe_says_the_fallback(tmp_path: Path) -> None:
         validate=lambda k: None,
     )
     assert result.screen == "skipped"
-    assert any("screen_fallback" in line for line in said)
+    assert any("models.classifier_backup" in line for line in said)
     headless, _ = make_io()
     result = run_wizard(
         secrets_dir=tmp_path / "s2",

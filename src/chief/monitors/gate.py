@@ -3,16 +3,18 @@
 Regex (``code``) monitors match locally on the event payload. If any matched,
 or any classifier monitor is in scope, the thread's chat log (the event in
 context, see wake.py) goes to the :class:`~chief.screen.Screen` in a single
-call: the injection question plus one ``judge_<id>`` Choice per
-classifier monitor — one TypeSafe request per event, not one per monitor.
-When TypeSafe did not answer the judges (no key, error), each falls back to its
-own classifier model turn. No match and no classifier in scope: zero requests.
+call: the injection question plus one ``judge_<id>`` Choice per classifier
+monitor whose judge is ``jev`` — with the screen on ``jev`` too, one TypeSafe
+request per event, not one per monitor. A judge the screen did not get answered
+(either is on another model, or TypeSafe failed) runs on its own. No match and no
+classifier in scope: zero requests.
 """
 
 import logging
 import re
 from typing import Any
 
+from chief.classifier_models import JEV
 from chief.classifiers import Classifier, _match_label
 from chief.persistence.models import MonitorRow
 from chief.screen import Screen, Verdict
@@ -110,7 +112,7 @@ class MonitorGate:
 
     def _question(self, monitor: MonitorRow) -> dict[str, Any] | None:
         definition = self._classifier.definition(str(monitor.predicate["classifier"]))
-        if definition is None:
+        if definition is None or self._classifier.order(definition)[0] != JEV:
             return None
         instructions = definition.prompt
         if (instruction := monitor.predicate.get("instruction")) is not None:
@@ -133,12 +135,16 @@ class MonitorGate:
         answer = answers.get(f"judge_{monitor.id}")
         definition = self._classifier.definition(name)
         if answer is not None and answer.choice and definition is not None:
-            return _match_label(answer.choice, definition.labels)
+            label = _match_label(answer.choice, definition.labels)
+            if label is not None:
+                self._classifier.record(name, JEV, backup=False)
+                return label
         instruction = monitor.predicate.get("instruction")
         if instruction is not None:
             text = f"{instruction}\n\nConversation:\n{text}"
-        # The screen already asked TypeSafe and it did not answer: skip it.
-        return await self._classifier.classify(name, text, typesafe=verdict is None)
+        # Asked with the screen already, without a usable answer: skip it.
+        asked = answer is not None or (verdict is not None and verdict.jev_failed)
+        return await self._classifier.classify(name, text, typesafe=not asked)
 
 
 def _code_match(monitor: MonitorRow, payload: dict[str, Any]) -> bool:

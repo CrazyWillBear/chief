@@ -209,7 +209,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   shell can't run `chief.registry_apply`), then `restart`.
 - **Chief's own account and service** — `src/chief/install/`: `account.py` +
   `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
-  (ask, show, run), `identity.py` (which account is chief's, and the boot refusal),
+  (ask, show, run), `identity.py` (which account may be chief's, and the boot refusal),
+  `record.py` (the installer's sealed record of it, which uninstall goes by),
   `session.py` (a Mac's desktop login), `window.py` (the window to that desktop at the
   owner's login), `browser.py` (Chrome and its virtual screen),
   `service.py` + `units.py` (systemd, launchd), `src/chief/handover.py` +
@@ -220,8 +221,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the
-  restart), `update_guard.py` (revert a release that fails to boot),
-  `release.py` (`chief release`). Judgment lives in the `self-update` skill.
+  restart), `update_guard.py` (revert a release that fails to boot).
+  `scripts/release.py` cuts the releases. Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
   `src/chief/boot/mcp.py`). The entrypoint

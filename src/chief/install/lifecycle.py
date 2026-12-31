@@ -17,12 +17,12 @@ from chief.home import chief_home, code_dir, instance_id
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
 from chief.install.account_setup import StepRunner, default_step_runner, run_steps
 from chief.install.account_steps import Step, remove_steps
-from chief.install.identity import (
-    UntrustedRecord,
+from chief.install.identity import tree_owner
+from chief.install.record import (
     chief_account,
+    forget_step,
     record_path,
-    recorded_account,
-    tree_owner,
+    removable_account,
 )
 from chief.install.service import ServiceManager
 from chief.install.session import desktop_removal_steps
@@ -147,7 +147,7 @@ def uninstall(
     # `chief` in passwd may be someone else's, and userdel --remove takes the
     # home with it. No record, no question and no steps.
     record = record_path(service.platform)
-    account, refusal = _recorded(record)
+    account, refusal = removable_account(record)
     # An uninstall that stopped halfway: its home and the data went with it.
     gone = account is not None and chief_account(record) is None
     removal: tuple[Step, ...] = ()
@@ -213,29 +213,8 @@ def _leftover_steps(code: Path | None, record: Path) -> tuple[Step, ...]:
             if code
             else ()
         ),
-        Step(
-            "forget the sealed account record",
-            ("rm", "-f", str(record)),
-            run_as="root",
-        ),
+        forget_step(record),
     )
-
-
-def _recorded(record: Path) -> tuple[tuple[str, int] | None, str | None]:
-    """Read the sealed record: the account it names, or why it is refused."""
-    try:
-        account = recorded_account(record, sealed=True)
-    except UntrustedRecord as exc:
-        return None, str(exc)
-    refusal = _refusal(account)
-    return (None if refusal else account), refusal
-
-
-def _refusal(account: tuple[str, int] | None) -> str | None:
-    """Say why a recorded account must never be removed, if it must not."""
-    if account is not None and account[1] in (0, os.getuid()):
-        return f"{account[0]} is root or the account running this"
-    return None
 
 
 def _account_wanted(

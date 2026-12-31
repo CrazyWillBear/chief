@@ -114,8 +114,14 @@ async def test_a_card_open_at_restart_is_told_once_and_numbers_go_on(
     # Nobody answers card #1. The next boot resumes the cut-off turn, then tells
     # the session once: a model call sees the outcome.
     second = FakeProvider([text_turn("resumed"), text_turn("noted")])
-    async with _daemon(second, sock_path, monkeypatch):
+    booted: list[boot_app.App] = []
+    async with _daemon(second, sock_path, monkeypatch, booted):
         await _seen(second, "restarted #1")
+
+        async def turns_over() -> bool:  # one cut off mid-write locks the next boot
+            return not booted[-1].dispatcher._turns
+
+        await eventually(turns_over)
 
     third = FakeProvider([text_turn("told"), tool_turn("restart", {"reason": "b"})])
     async with _daemon(third, sock_path, monkeypatch) as streams:
