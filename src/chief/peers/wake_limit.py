@@ -4,9 +4,9 @@ Each such member may wake its leader ``per_hour`` times in an hour; the wakes pa
 that wait. Mail for a running turn counts too, as it keeps that turn going. Mail that
 waits stays an ordinary unread row, read at the leader's next wake. A timer releases
 it once the oldest wake is an hour old, or its sender is no longer limited, as one
-wake that reads all of it. The counts live in memory, so a restart resets them, and at boot unread
-mail wakes the leader as it always does. Whether mail waits is computed from the mail
-itself: unread, from a limited member, and that member at its limit now.
+wake that reads all of it. The counts live in memory, so a restart resets them, and at
+boot unread mail wakes the leader as it always does. Whether mail waits is computed from
+the mail itself: unread, from a limited member, and that member at its limit now.
 """
 
 import time

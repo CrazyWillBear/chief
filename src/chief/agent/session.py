@@ -254,6 +254,7 @@ class Session:
                 loop reminds a silent turn; None where the turn's text does.
             mail_messages: Builds the user messages the thread's unread mail is
                 read as; one per message by default.
+            on_mail_drained: Called each time a turn has read all of its unread mail.
         """
         self.thread_key = thread_key
         self.model_override = model
