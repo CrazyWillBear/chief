@@ -94,7 +94,7 @@ function switchTo(tk){
   if (open && onScreen(tk) && isCurrent()) seen(tk);
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
-  if (open) toBottom(); else openThread(tk);
+  if (open){ toBottom(); fillOlder(); } else openThread(tk);
   if (!sessionOf(tk)?.draft) loadPolicy(tk);
   if (!input.disabled) input.focus();
 }

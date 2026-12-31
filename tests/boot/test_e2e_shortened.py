@@ -232,3 +232,24 @@ async def test_a_failed_older_step_offers_a_retry_that_loads_it(
     await page.locator("#older .retry").click()
     await expect(page.locator(".shortened")).to_have_count(2)
     await expect(page.locator("#older .retry")).to_have_count(0)
+
+
+async def test_older_rows_load_when_the_chat_comes_back_from_the_squad_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await app.store.ensure_session("web:main", "web")
+    await app.store.append("web:main", talk(0, 300))
+    await app.store.shorten("web:main", [note("summary one"), *talk(298, 2)], 2)
+    page = await signed_in(browser, base_url)
+    await expect(page.get_by_text("m299", exact=True)).to_have_count(1)
+
+    # the squad page hides the chat: its scroller has no height, so nothing loads
+    await page.evaluate(
+        "el('pane').classList.add('on-page'); openThread(state.current)"
+    )
+    await expect(page.locator(".shortened")).to_have_count(1)
+    await expect(page.get_by_text("m297", exact=True)).to_have_count(0)
+
+    await page.evaluate("state.page = 'x'; switchTo(state.current)")
+    await expect(page.get_by_text("m297", exact=True)).to_have_count(1)
