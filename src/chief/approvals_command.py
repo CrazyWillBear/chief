@@ -5,7 +5,7 @@ import time
 from chief.adapters.base import Message
 from chief.approvals import ApprovalBroker
 from chief.commands import CommandHandler
-from chief.gate_policy import SHELL_PREFIX, GatePolicy
+from chief.gate_policy import APPS_PREFIX, SHELL_PREFIX, GatePolicy
 from chief.tools.shell.network import rule_key
 
 
@@ -46,7 +46,8 @@ def approvals_command(broker: ApprovalBroker, policy: GatePolicy) -> CommandHand
 
 
 def _saved_rules(policy: GatePolicy) -> str:
-    saved = sorted(rule for rule in policy.approved if rule.startswith(SHELL_PREFIX))
+    kinds = (SHELL_PREFIX, APPS_PREFIX)
+    saved = sorted(rule for rule in policy.approved if rule.startswith(kinds))
     if not saved:
         return "no saved shell rules"
     return "\n".join(
@@ -62,7 +63,7 @@ def _saved_rules(policy: GatePolicy) -> str:
 
 def _rule_line(rule: str) -> str:
     """A saved shell rule, marked broad when it covers every run of its program."""
-    words = rule.removeprefix(SHELL_PREFIX).split()
+    words = rule.removeprefix(SHELL_PREFIX).removeprefix(APPS_PREFIX).split()
     if len(words) > 1 and rule_key(words) is not None:
         return f"  {rule}"
     return f"  {rule} — broad: covers every `{' '.join(words)}` command"

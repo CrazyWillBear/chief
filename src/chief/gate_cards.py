@@ -8,7 +8,7 @@ rules first, and a hook-scoped call whose value moved carded again instead.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from chief.approvals import Approval, Resolution, Settled
 from chief.gate_held import held_notice, held_text
@@ -72,6 +72,7 @@ class Carded:
         rule: Why the call is owner-only, or once-only as a judged call is; "always"
             then saves nothing.
         network: The directory of a call carded for a network grant.
+        apps: Whether that call wants to make another app act.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.
     """
@@ -80,8 +81,17 @@ class Carded:
     via: str | None = None
     rule: str | None = None
     network: str | None = None
+    apps: bool = False
     scope: str | None = None
     reason: str = ""
+
+
+class RunNetworked(Protocol):
+    """Runs a call that was granted the network."""
+
+    def __call__(self, call: ToolCall, cwd: str, *, apps: bool) -> Awaitable[str]:
+        """Run ``call`` in ``cwd``; ``apps`` lets it make other apps act too."""
+        ...
 
 
 @dataclass
@@ -97,7 +107,8 @@ class CardFlow:
         post_tool: Screens the result of a call that ran after its parked card.
         record: Writes a call's outcome to the audit log.
         run: Runs a call the owner approved.
-        run_networked: Runs one with network, in the given directory.
+        run_networked: Runs one with network, in the given directory, and with other
+            apps in reach only where its card said so.
         scope_value: Reads a hook-scoped call's current value.
         here: The session store "always" saves this chat's rule to; None if the
             chat has none, so such a rule cannot be saved.
@@ -113,7 +124,7 @@ class CardFlow:
     post_tool: PostTool | None
     record: Callable[[ToolCall, str], None]
     run: Callable[[ToolCall], Awaitable[str]]
-    run_networked: Callable[[ToolCall, str], Awaitable[str]]
+    run_networked: RunNetworked
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
     here: SessionFiles | None = None
     here_only: bool = False
@@ -141,7 +152,9 @@ class CardFlow:
         # Only a call a hook stopped: the rest always need the owner.
         notice = ""
         if carded.via is not None:
-            notice = held_notice(carded.call, carded.reason, carded.network)
+            notice = held_notice(
+                carded.call, carded.reason, carded.network, apps=carded.apps
+            )
         return await self._parked(self.park, carded, notice)
 
     async def _parked(self, park: ParkApproval, carded: Carded, notice: str) -> str:
@@ -167,13 +180,14 @@ class CardFlow:
         to = self.context.thread_key if call.name == REPLY else ""
         if carded.network is not None:
             command = call.arguments.get("command", "")
-            saves = tuple(self.policy.shell_rules(command) or ())
+            saves = tuple(self.policy.shell_rules(command, apps=carded.apps) or ())
             if carded.rule is not None:
                 saves = ()  # a once-only card offers no "always"
             return partial(
                 network_card_question,
                 call,
                 carded.network,
+                apps=carded.apps,
                 saves=saves,
                 reason=carded.reason,
                 subagent=subagent,
@@ -245,7 +259,8 @@ class CardFlow:
         notice = "" if self._save(carded, answer) else RULE_UNSAVED
         call = carded.call
         if carded.network is not None:
-            return notice + await self.run_networked(call, carded.network)
+            ran = await self.run_networked(call, carded.network, apps=carded.apps)
+            return notice + ran
         result = await self.run(call)
         # As it is without a notice: joining would drop a sent text's time.
         return notice + result if notice else result
@@ -269,7 +284,8 @@ class CardFlow:
             return []
         call = carded.call
         if carded.network is not None:
-            return self.policy.shell_rules(call.arguments.get("command", "")) or []
+            command = call.arguments.get("command", "")
+            return self.policy.shell_rules(command, apps=carded.apps) or []
         saved = self.policy.rule_for(call, carded.scope)
         return [] if saved is None else [saved]
 

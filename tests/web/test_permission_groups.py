@@ -240,7 +240,11 @@ def test_what_cannot_be_saved_says_what_is_wrong(
 
 
 def test_a_group_changed_in_the_file_meanwhile_is_not_overwritten(page: Page) -> None:
-    seen = {"allow": ["read_file"], "deny": [], "permissions": {"chats": None}}
+    seen = {
+        "allow": ["read_file"],
+        "deny": [],
+        "permissions": {"chats": None, "internet": None},
+    }
     # The pattern was added since.
     with pytest.raises(GroupError, match="changed"):
         page.save("notes", was="notes", before=seen, allow=["shell"])
@@ -611,7 +615,7 @@ def test_a_changed_or_renamed_group_keeps_its_permissions_block(
     assert "\n\n  # the last one\n  last: {allow: [reply]}\n" in text
     assert "\n# the port\nweb_port: 9000\n" in text
     assert page.sets.lists[name].permissions == Permissions("all")
-    assert page.group(name)["permissions"] == {"chats": "all"}
+    assert page.group(name)["permissions"]["chats"] == "all"
 
 
 def test_a_block_written_on_one_line_is_kept_by_a_rename(tmp_path: Path) -> None:
@@ -626,7 +630,7 @@ def test_a_block_written_on_one_line_is_kept_by_a_rename(tmp_path: Path) -> None
 def test_the_page_says_which_groups_read_every_chat(tmp_path: Path) -> None:
     page = Page(tmp_path, READER)
     found = {g["name"]: g["permissions"] for g in page.groups.read({})["groups"]}
-    reads = [name for name, block in found.items() if block == {"chats": "all"}]
+    reads = [name for name, block in found.items() if block["chats"] == "all"]
     assert sorted(reads) == ["full", "reader"]
 
 
@@ -659,8 +663,8 @@ def test_a_replacement_that_reads_every_chat_asks_unless_the_chat_has_its_own_wo
 ) -> None:
     page = Page(tmp_path, READS_ALL)
     page.files.set_tools_list("+1555", ["plain"])
-    page.files.set_chats("+1555", own)
-    before = page.sets.reads_all_chats("+1555", other_people=True)
+    page.files.set_permission("+1555", "chats", own)
+    before = page.sets.permissions("+1555", other_people=True).chats
 
     question = page.groups.delete("plain", "reader", others=["+1555"], agreed="")
 
@@ -668,10 +672,10 @@ def test_a_replacement_that_reads_every_chat_asks_unless_the_chat_has_its_own_wo
     if question is not None:
         assert question.endswith("\n+1555: reading all your chats")
         assert "plain" in page.names()
-        assert not page.sets.reads_all_chats("+1555", other_people=True)
+        assert page.sets.permissions("+1555", other_people=True).chats == "own"
         page.groups.delete("plain", "reader", others=["+1555"], agreed=question)
-        before = True
-    assert page.sets.reads_all_chats("+1555", other_people=True) is before
+        before = "all"
+    assert page.sets.permissions("+1555", other_people=True).chats == before
 
 
 def test_new_tools_and_every_chat_are_asked_about_together(tmp_path: Path) -> None:
@@ -722,7 +726,7 @@ def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
     page.files.set_tools_list("web:a", ["plain"])
 
     def reads() -> bool:
-        return page.sets.reads_all_chats("web:a", other_people=False)
+        return page.sets.permissions("web:a", other_people=False).chats == "all"
 
     assert not reads()
     page.config.write_text(
@@ -738,9 +742,9 @@ def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
 def test_a_new_group_never_reads_every_chat(page: Page) -> None:
     page.save("copy", allow=["*"])  # what full offers
     assert page.profiles()["copy"] == {"allow": ["*"]}
-    assert page.group("copy")["permissions"] == {"chats": None}
+    assert page.group("copy")["permissions"] == {"chats": None, "internet": None}
     page.files.set_tools_list("web:a", ["copy"])
-    assert not page.sets.reads_all_chats("web:a", other_people=False)
+    assert page.sets.permissions("web:a", other_people=False).chats == "own"
 
 
 FUTURE = "\nNew chats with other people: "

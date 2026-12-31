@@ -15,6 +15,7 @@ from chief.tools.shell.network import (
     command_parts,
     is_quiet_builtin,
     part_key,
+    part_names_app,
     rule_key,
 )
 
@@ -22,6 +23,8 @@ from chief.tools.shell.network import (
 ASK_HERE = "here:ask"
 # The start of a shell rule: one per part of a command that wants the network.
 SHELL_PREFIX = "shell: "
+# The same of a part that may make other apps act too, which its text doesn't show.
+APPS_PREFIX = "apps: "
 # Scopes core gives its own tools; ``gate.always_scope`` for the same tool wins.
 # A send's "always" covers exactly the recipients it names, copies included.
 BUILTIN_ALWAYS_SCOPE: Mapping[str, AlwaysScope] = {
@@ -167,8 +170,8 @@ def shell_rule_matches(rule: str, command: str) -> bool:
     return False
 
 
-def _shell_parts(command: str) -> list[tuple[str | None, str]] | None:
-    """Each part that needs a rule, as (its rule or None, its legacy rule).
+def _shell_parts(command: str) -> list[tuple[str | None, str, bool]] | None:
+    """Each part that needs a rule: that or None, its legacy one, if it names an app.
 
     Args:
         command: The command line.
@@ -180,10 +183,27 @@ def _shell_parts(command: str) -> list[tuple[str | None, str]] | None:
     if not parts:
         return None
     return [
-        (_named(words), f"{SHELL_PREFIX}{part_key(words)}")
+        (_named(words), f"{SHELL_PREFIX}{part_key(words)}", part_names_app(words))
         for words in parts
         if not is_quiet_builtin(words)
     ]
+
+
+def says_apps(command: str) -> bool:
+    """Whether every part of a command line shows that it makes another app act.
+
+    One that doesn't may be a script, so a yes to the command as it reads is not a
+    yes to that.
+
+    Args:
+        command: The command line.
+    """
+    parts = _shell_parts(command) or []
+    return bool(parts) and all(names_app for *_, names_app in parts)
+
+
+def _apps_rule(rule: str) -> str:
+    return f"{APPS_PREFIX}{rule.removeprefix(SHELL_PREFIX)}"
 
 
 def _named(words: list[str]) -> str | None:
@@ -297,11 +317,13 @@ class GatePolicy:
         rule = self.rule_for(call, scope)
         return rule if rule in self.approved else None
 
-    def shell_rules(self, command: str) -> list[str] | None:
+    def shell_rules(self, command: str, *, apps: bool = False) -> list[str] | None:
         """Name the rules a networked command needs, one per part.
 
         Args:
             command: The command line.
+            apps: Whether it makes another app act. A part's rule then says so,
+                unless the part itself does.
 
         Returns:
             The rules without repeats; [] when a part can't be named, so no
@@ -310,12 +332,20 @@ class GatePolicy:
         parts = _shell_parts(command)
         if parts is None:
             return None
-        named = [rule for rule, _ in parts if rule is not None]
-        if len(named) < len(parts):
-            return []
-        return list(dict.fromkeys(named))
+        rules = [
+            _apps_rule(rule) if apps and not names_app else rule
+            for rule, _, names_app in parts
+            if rule is not None
+        ]
+        return list(dict.fromkeys(rules)) if len(rules) == len(parts) else []
 
-    def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
+    def shell_allowed(
+        self,
+        command: str,
+        here: frozenset[str] = frozenset(),
+        *,
+        apps: bool = False,
+    ) -> bool:
         """Say whether saved rules give a command the network.
 
         A part is covered by its rule, or by the rule it saved before runners were
@@ -324,18 +354,21 @@ class GatePolicy:
         Args:
             command: The command line.
             here: The chat's own "allow" rules, which count as saved here.
+            apps: Whether it makes another app act. Only a rule saved for that then
+                covers a part that doesn't say so itself.
 
         Returns:
             True when every part is covered, saved or from this chat.
         """
         parts = _shell_parts(command) or []
+        saved = self.approved | here
         return bool(parts) and all(
             any(
-                rule in self.approved or rule in here
+                (rule in saved and (names_app or not apps)) or _apps_rule(rule) in saved
                 for rule in (named, legacy)
                 if rule
             )
-            for named, legacy in parts
+            for named, legacy, names_app in parts
         )
 
     def allow_always(self, rule: str) -> None:

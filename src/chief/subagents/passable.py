@@ -192,10 +192,10 @@ class PassableGroups:
             ]
 
         profile: ToolProfile = self._tool_sets.lists[name]
-        if not profile.allow:
+        if profile.subagent_allow == ("*",):
             text = "every tool"
         else:
-            allowed = told(profile.allow)
+            allowed = told(profile.subagent_allow)
             text = ", ".join(allowed[:_LISTED]) or "nothing a subagent may use"
             if len(allowed) > _LISTED:
                 text += f" and {len(allowed) - _LISTED} more"

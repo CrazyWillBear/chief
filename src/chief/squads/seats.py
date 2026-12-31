@@ -186,14 +186,14 @@ class Seats:
 
         Raises:
             SquadError: If a group the squad starts members with is not defined, or
-                has no allow.
+                gives nothing.
         """
         missing = self._tool_sets.unusable(squad.permission_groups)
         if not missing:
             return
         message = (
             f"no new member of squad {squad.name} can be made: its permission groups "
-            f"{', '.join(missing)} are not defined, or have no allow; change the "
+            f"{', '.join(missing)} are not defined, or give nothing; change the "
             "squad's permission groups on its page's Settings tab"
         )
         if maker is not None:

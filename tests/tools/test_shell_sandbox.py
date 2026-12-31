@@ -1,6 +1,7 @@
 """The shell sandbox: shell commands cannot read secrets/ or blocked paths."""
 
 import asyncio
+import getpass
 import logging
 import os
 import shlex
@@ -196,13 +197,15 @@ def test_macos_offline_denies_apple_events_and_launching_apps(tmp_path: Path) ->
     assert "(deny lsopen)" in profile
 
 
-def test_macos_network_prefix_leaves_apple_events_and_apps_open(
-    tmp_path: Path,
-) -> None:
-    prefix = sandbox_prefix((), platform="darwin", which=_which, network=True)
+@pytest.mark.parametrize("apps", [False, True])
+def test_macos_opens_other_apps_only_where_asked(apps: bool) -> None:
+    prefix = sandbox_prefix(
+        (), platform="darwin", which=_which, network=True, apps=apps
+    )
     profile = prefix[prefix.index("-p") + 1]
-    assert "(deny appleevent-send)" not in profile
-    assert "(deny lsopen)" not in profile
+    assert "(deny network-outbound)" not in profile
+    assert ("(deny appleevent-send)" not in profile) is apps
+    assert ("(deny lsopen)" not in profile) is apps
 
 
 @pytest.mark.parametrize("network", [False, True])
@@ -481,13 +484,16 @@ def _service(
 ) -> ShellService:
     """A shell service in the real sandbox; skips (CI: fails) where none works."""
 
-    def prefix(hidden: tuple[Path, ...], network: bool = False) -> tuple[str, ...]:
+    def prefix(
+        hidden: tuple[Path, ...], network: bool = False, apps: bool = False
+    ) -> tuple[str, ...]:
         return sandbox_prefix(
             hidden,
             (workspace / "chief.sock",),
             ("FAKE_SECRET_ENV",),
             read_only=read_only,
             network=network,
+            apps=apps,
         )
 
     sandbox = build_sandbox(
@@ -496,15 +502,17 @@ def _service(
         blocked,
         enabled=True,
         prefix=prefix,
-        network_prefix=partial(prefix, network=True),
+        network_prefix=partial(prefix, network=True, apps=True),
     )
     require_sandbox(sandbox)
+    online = prefix((workspace / "secrets", *blocked), network=True)
     return ShellService(
         workspace_dir=str(workspace),
         timeout_seconds=2.0,
         output_limit=10_000,
         argv=sandbox.argv,
         network_argv=sandbox.network_argv,
+        internet_argv=(*online, *resolve_shell()),
     )
 
 
@@ -791,8 +799,9 @@ async def test_live_shell_has_no_network(tmp_path: Path) -> None:
         await service.aclose()
 
 
+@pytest.mark.parametrize("apps", [False, True])
 async def test_live_network_run_reaches_out_behind_the_same_walls(
-    tmp_path: Path,
+    tmp_path: Path, apps: bool
 ) -> None:
     inst, service = _walled_instance(tmp_path)
     try:
@@ -802,15 +811,37 @@ async def test_live_network_run_reaches_out_behind_the_same_walls(
             command = f'python3 -c "import socket; {connect}"'
             offline = await service.run("t", command, timeout=10)
             assert offline["exit_code"] not in (0, TIMEOUT_EXIT_CODE)
-            online = await service.run("t", command, 10, network_cwd=str(inst))
+            online = await service.run(
+                "t", command, 10, network_cwd=str(inst), apps=apps
+            )
             assert online["exit_code"] == 0, online["stderr"]
-        wrote = await service.run("t", "echo evil > config.yaml", network_cwd=str(inst))
+        wrote = await service.run(
+            "t", "echo evil > config.yaml", network_cwd=str(inst), apps=apps
+        )
         assert wrote["exit_code"] != 0
-        read = await service.run("t", "cat secrets/key", network_cwd=str(inst))
+        read = await service.run(
+            "t", "cat secrets/key", network_cwd=str(inst), apps=apps
+        )
         assert "original" not in read["stdout"]
     finally:
         await service.aclose()
     assert (inst / "config.yaml").read_text() == "original config.yaml\n"
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or Path("/dev/console").owner() != getpass.getuser(),
+    reason="needs a Mac with this user at its screen; elsewhere no app can be reached",
+)
+async def test_live_the_internet_alone_controls_no_app(tmp_path: Path) -> None:
+    inst, service = _walled_instance(tmp_path)
+    rules, here = NetworkRules(), str(inst)
+    tell = "osascript -e 'tell application \"Finder\" to get name of startup disk'"
+    try:
+        for command in (tell, "open -a Calculator"):
+            ran = await service.run("t", command, 10, network_cwd=here)
+            assert rules.wants_apps(ran), (command, ran)
+    finally:
+        await service.aclose()
 
 
 async def test_live_daemon_rewrite_keeps_the_wall(tmp_path: Path) -> None:

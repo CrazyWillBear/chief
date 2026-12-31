@@ -210,7 +210,7 @@ class PermissionGroups:
             self._check_name(name, was, disk)
         if color not in COLORS:
             raise GroupError(f"The color must be one of {', '.join(COLORS)}.")
-        # Without an allow, a chat can't use it and a subagent gets every tool.
+        # A group without an allow is made by hand (ToolProfile.subagent_allow).
         if not allow and (current is None or current.allow):
             raise GroupError("Pick at least one tool.")
         spec: dict[str, Any] = {"allow": allow, "deny": deny}
@@ -368,11 +368,10 @@ class PermissionGroups:
         return {**weights, **{name: (0, 0) for name in disk.broken}}
 
     def _weight(self, profile: ToolProfile) -> Weight:
-        allow = profile.allow or ("*",)  # as a subagent takes it
         offered = [
             name
             for name in self._tool_names()
-            if matches(name, allow, self._servers)
+            if matches(name, profile.subagent_allow, self._servers)
             and not matches(name, profile.deny, self._servers)
         ]
         return len(POWERFUL.intersection(offered)), len(offered)

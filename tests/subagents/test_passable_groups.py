@@ -11,6 +11,7 @@ import pytest
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.tool_sets import ToolSets
 from chief.config import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolSpec
 from chief.subagents.passable import PassableGroups
@@ -148,6 +149,22 @@ def test_a_summary_names_no_tool_the_chat_is_not_offered(
     assert "- mixed: read_file\n" in f"{described}\n"
     assert "- docs: nothing a subagent may use" in described
     assert "mcp" not in described and "server:" not in described
+
+
+def test_a_group_with_nothing_but_permissions_is_told_as_no_tool(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path / "chats")
+    online = ToolProfile(permissions=Permissions(internet="yes"))
+    groups = PassableGroups(
+        ToolSets(files, {"online": online}),
+        lambda: SPECS,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+    )
+    assert "online" not in groups.names(CONTEXT)
+    files.set_tools_list(THREAD, ["full", "online"])
+    assert "- online: nothing a subagent may use" in groups.describe(CONTEXT)
 
 
 def test_describe_follows_the_chat_live(tmp_path: Path) -> None:

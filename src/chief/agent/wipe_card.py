@@ -44,7 +44,7 @@ def _items(limits: dict[str, Any]) -> set[tuple[str, str]]:
     items = {("ask", rule) for rule in limits.get("ask", ())}
     items |= {("hidden", glob) for glob in limits.get("mcp", {}).get("hidden", ())}
     off = limits.get("tools", {}).get("off", {})
-    items |= {("chats", scope) for scope in limits.get("permissions", {}).values()}
+    items |= set(limits.get("permissions", {}).items())
     return items | {("off", tool) for tool in off if off[tool] == OWNER_HOLDER}
 
 
