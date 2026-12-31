@@ -959,6 +959,17 @@ def test_a_rename_and_a_delete_follow_into_the_default(page: Page) -> None:
     assert page.default() == (["basic"], ("basic",))
 
 
+@pytest.mark.parametrize("name", ["developer", "full"])
+def test_a_built_in_group_put_back_stays_the_default(page: Page, name: str) -> None:
+    page.groups.set_new_members([name])
+    page.save(name, was=name, deny=["server:mail"])
+    assert page.group(name)["changed"]
+
+    assert page.groups.delete(name, None, others=[], agreed="") is None
+    assert not page.group(name)["changed"]
+    assert page.default() == ([name], (name,))
+
+
 def test_a_change_of_another_group_leaves_an_unset_default_unset(page: Page) -> None:
     page.save("papers", was="notes")
     page.groups.delete("papers", None, others=[], agreed="")

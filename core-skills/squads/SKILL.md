@@ -38,7 +38,7 @@ effort for mechanical work, a stronger one for design, debugging and review. Lef
 it gets the default model. Going past 6 members asks the owner, and so does adding a
 chat with other people in it, or an existing one in which the owner turned auto mode off.
 
-A new member starts on the permission groups the owner picked on the squad's page, else on the owner's default for new squad members; a chat that already exists keeps its own. A new member you add gets only the groups you have too or are offered every tool of. If you have none of the default groups, it gets yours; if you have none of those picked for the squad, the add is refused. It is refused too while one of them no longer exists. A refused add makes nothing, so tell the owner.
+A new member starts on the permission groups the owner picked on the squad's page, else on the owner's default for new squad members; a chat that already exists keeps its own. A new member you add gets only the groups you have too or are offered every tool of. If you have none of the default groups, it gets yours (full alone if you are on full); if you have none of those picked for the squad, the add is refused. It is refused too while one of them no longer exists. A refused add makes nothing, so tell the owner.
 
 ## The squad's Instructions.md
 
