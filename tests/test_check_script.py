@@ -25,7 +25,11 @@ from typing import TypedDict
 import pytest
 import yaml
 
+pytest_plugins = ["pytester"]
+
 REPO = Path(__file__).resolve().parent.parent
+# Spelled in two halves so that check.sh doesn't deal this file to a browser group.
+BROWSER_MARK = "mark." + "browser"
 SCRIPT = REPO / "scripts" / "check.sh"
 CI_JOBS = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())["jobs"]
 # One group per entry the real repo starts: ruff, format, mypy, daemon1-4,
@@ -155,7 +159,7 @@ def _files(call: Call) -> list[str]:
 
 
 def _browser_files() -> list[str]:
-    return [f for f in _test_files() if "mark." + "browser" in (REPO / f).read_text()]
+    return [f for f in _test_files() if BROWSER_MARK in (REPO / f).read_text()]
 
 
 def _run_folder(env: dict[str, str]) -> Path:
@@ -357,6 +361,33 @@ def test_a_required_browser_that_is_missing_is_not_skipped(tmp_path: Path) -> No
 
     assert result.returncode == 1
     assert result.stdout.splitlines()[-1] == "check FAILED: browser1"
+
+
+@pytest.mark.parametrize("marked_by", ["an import", "a conftest"])
+def test_a_browser_mark_not_written_in_its_file_stops_the_run(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, marked_by: str
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", str(REPO))
+    pytester.makeconftest("from tests.conftest import pytest_collection_modifyitems")
+    test = "def test_a() -> None: pass"
+    if marked_by == "an import":
+        pytester.makepyfile(marks=f"import pytest\npytestmark = pytest.{BROWSER_MARK}")
+        path = pytester.makepyfile(test_sneaky=f"from marks import pytestmark\n{test}")
+    else:
+        folder = pytester.mkdir("sub")
+        (folder / "conftest.py").write_text(
+            "def pytest_collection_modifyitems(items):\n"
+            "    for item in items:\n"
+            "        item.add_marker('browser')\n"
+        )
+        path = folder / "test_sneaky.py"
+        path.write_text(test)
+
+    # One file, and the marked test deselected, as in a plain run.
+    result = pytester.runpytest_subprocess("-m", "not browser", path)
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines([f"*write pytest.{BROWSER_MARK} in*test_sneaky.py*"])
 
 
 @pytest.mark.parametrize(
