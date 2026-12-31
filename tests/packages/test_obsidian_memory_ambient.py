@@ -87,7 +87,8 @@ def _context(
 def _hook(context: HookContext) -> Any:
     registry = HookRegistry()
     register(context, PackageHookRegistrar(registry, "obsidian-memory"))
-    return registry.pre_turn()[0][1]
+    (recall,) = [e.fn for e in registry.pre_turn() if not e.other_people]
+    return recall
 
 
 def _owner(text: str, messages: list[dict[str, Any]] | None = None) -> TurnContext:
@@ -102,7 +103,7 @@ def test_recall_and_reminder_are_not_saved_into_the_transcript(
     registry = HookRegistry()
     context = _context(FakeProvider([]), vault, tmp_path / "data", engine)
     register(context, PackageHookRegistrar(registry, "obsidian-memory"))
-    assert [e.preserve_message for e in registry.pre_turn()] == [False]
+    assert [e.preserve_message for e in registry.pre_turn()] == [False, False]
     assert [e.preserve_message for e in registry.session_start()] == [False]
 
 
