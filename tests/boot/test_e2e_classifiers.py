@@ -183,6 +183,28 @@ async def test_a_change_lists_in_the_bar_and_undo_drops_it(
         await expect(page.locator("#cl-judge")).to_have_value("")
 
 
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+async def test_the_save_bar_sits_under_the_page_of_its_own_tab(
+    tmp_path: Path, sock_path: Path, browser: Browser, size: ViewportSize
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, size=size) as (_, page):
+        bar = page.locator("#cl-bar")
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(page.locator("#cl-changes")).to_contain_text("Judge model")
+        above = await page.locator("#settingspage").bounding_box()
+        box = await bar.bounding_box()
+        assert above and box
+        assert above["y"] + above["height"] <= box["y"] + 1
+        assert box["y"] + box["height"] <= size["height"]
+        assert await page.evaluate(SPILLING) == []
+        await page.click("#st-tab-general")
+        await expect(bar).to_be_hidden()
+        await page.click("#st-tab-classifiers")
+        await expect(bar).to_be_visible()
+        await page.click("#cl-new")
+        await expect(bar).to_be_hidden()
+
+
 async def test_save_writes_the_change_and_the_page_shows_it(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
@@ -208,6 +230,9 @@ async def test_a_weaker_change_is_saved_only_as_save_anyway(
             "0.90 would now run without asking you."
         )
         await expect(page.locator("#cl-save")).to_have_text("Save anyway")
+        await expect(page.locator("#cl-bar-note")).to_have_css(
+            "color", "rgb(180, 35, 24)"
+        )
         await page.click("#cl-save")
         await expect(page.locator("#cl-bar")).to_be_hidden()
         await expect(number).to_have_value("0.9")

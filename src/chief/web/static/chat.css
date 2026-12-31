@@ -128,7 +128,7 @@ details[open]::details-content{height:auto; opacity:1;}
 :is(#squadpage,#settingspage){flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
   scrollbar-gutter:stable both-edges; overflow-wrap:anywhere;}
 :is(#squadpage,#settingspage) > *{max-width:var(--column); margin:0 auto 1.8rem;}
-:is(#squadpage,#settingspage,.pg-dialog) :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
+:is(#squadpage,#settingspage,.cl-bar,.pg-dialog) :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
 #squadpage .quiet{color:var(--muted);}
 #squadpage .link{background:none; border:0; font:inherit; text-align:left; cursor:pointer;}
 .sp-part > h3{font-size:1rem; margin-bottom:.5rem;}
@@ -250,10 +250,18 @@ details[open]::details-content{height:auto; opacity:1;}
 .cl-delete{justify-self:start; color:var(--bad);}
 .cl-adv > summary{display:flex; align-items:center; gap:.45rem; cursor:pointer;}
 .cl-badge{font-size:.75rem; font-weight:400; margin-left:.5rem; padding:0 .45rem; border:1px solid var(--soft); border-radius:999px;}
-.cl-bar{position:sticky; top:0; z-index:1; display:grid; gap:.4rem; padding:.6rem .8rem;
-  background:var(--page); border:2px solid var(--line); border-radius:12px;}
+/* the classifiers tab's save bar, under the scrolling page and gone with the tab */
+.cl-bar{flex:none; max-height:45vh; overflow-y:auto; padding:.8rem 1.5rem 1rem; border-top:2px solid var(--soft);}
+.cl-bar-in{display:flex; align-items:flex-end; gap:1.2rem; max-width:var(--column); margin:0 auto;}
+.cl-say{flex:1; min-width:0; display:grid; gap:.4rem; overflow-wrap:anywhere;}
 .cl-bar ul{margin:0; padding-left:1.2rem;}
-.cl-bar-buttons{display:flex; justify-content:flex-end; gap:.5rem;}
+.cl-bar-buttons{flex:none; display:flex; gap:.5rem;}
+#settingspage[hidden] ~ .cl-bar, #settingspage:has(#st-classifiers[hidden]) ~ .cl-bar{display:none;}
+@media (max-width:760px){
+  .cl-bar{padding:.7rem 1rem .9rem;}
+  .cl-bar-in{flex-direction:column; align-items:stretch; gap:.7rem;}
+  .cl-bar-buttons{justify-content:flex-end;}
+}
 .cl-slider{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem;}
 .cl-slider > :is(.cl-q,.cl-ends){flex-basis:100%;}
 .cl-slider input[type=range]{flex:1 1 10rem;}

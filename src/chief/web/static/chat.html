@@ -232,14 +232,6 @@
         <ol id="pg-list" class="sp-list"></ol>
       </section>
       <section id="st-classifiers" class="sp-part" role="tabpanel" aria-labelledby="st-tab-classifiers" hidden>
-        <div id="cl-bar" class="cl-bar" hidden>
-          <ul id="cl-changes" class="meta"></ul>
-          <p id="cl-bar-note" class="set-notice" hidden></p>
-          <div class="cl-bar-buttons">
-            <button id="cl-undo" class="box" type="button">Undo</button>
-            <button id="cl-save" class="box on" type="button" disabled>Save</button>
-          </div>
-        </div>
         <div id="cl-home">
         <p class="meta">A classifier answers a yes or no question for chief. Judges, scores,
           wording and your own classifiers' questions save from the bar when you press Save.
@@ -264,6 +256,18 @@
         <div id="cl-page" hidden></div>
       </section>
     </section>
+    <div id="cl-bar" class="cl-bar" role="region" aria-label="Changes not saved" hidden>
+      <div class="cl-bar-in">
+        <div class="cl-say">
+          <ul id="cl-changes" class="meta"></ul>
+          <p id="cl-bar-note" class="set-notice" hidden></p>
+        </div>
+        <div class="cl-bar-buttons">
+          <button id="cl-undo" class="box" type="button">Undo</button>
+          <button id="cl-save" class="box on" type="button" disabled>Save</button>
+        </div>
+      </div>
+    </div>
     <div id="dock">
       <button id="jump" class="box" type="button" hidden>New messages below</button>
       <div id="toast" role="status" aria-live="polite" hidden></div>

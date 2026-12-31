@@ -260,7 +260,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
   overflow-wrap:anywhere;}
 .set-note,.set-fixed{color:var(--muted); font-size:.85rem;}
-:is(#tools-panel,#settingspage,.pg-dialog) .set-notice{color:var(--bad); font-size:.9rem; line-height:1.4;
+:is(#tools-panel,#settingspage,.cl-bar,.pg-dialog) .set-notice{color:var(--bad); font-size:.9rem; line-height:1.4;
   margin:.4rem 0; overflow-wrap:anywhere;}
 .set-states{display:flex; gap:.3rem;}
 /* relative: holds the hidden radio, else focusing it scrolls the dialog around it */

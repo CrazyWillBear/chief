@@ -444,7 +444,7 @@ function clPaint(){ clPaintBar(); clPaintGrey(); }
 /* the bar lists what the preview says the draft changes; a refusal, or the weaker
    sentences, go in its note, and a weaker draft's Save reads "Save anyway" */
 function clPaintBar(){
-  el("cl-bar").hidden = !clDraft;
+  el("cl-bar").hidden = !clDraft || clView === "new";
   el("cl-changes").replaceChildren(...(clReply?.changes ?? []).map((text) => make("li", "", text)));
   const note = clRefusal || (clReply?.weaker ?? []).join("\n");
   el("cl-bar-note").textContent = note;
