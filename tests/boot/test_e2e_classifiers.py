@@ -333,7 +333,9 @@ async def test_an_update_shows_the_diff_and_use_chiefs_version_or_keep_mine(
         page,
     ):
         row = await _open(page, "Auto mode's checks")
-        await expect(row.locator(".cl-badge", has_text="Update")).to_be_visible()
+        await expect(row.locator(".cl-badge")).to_have_text(
+            ["Your wording", "Newer version"]
+        )
         await expect(row.locator("pre.cl-diff")).to_contain_text(OWN_NOTE)
         await expect(
             row.get_by_role("button", name="Use chief's version")
@@ -356,7 +358,7 @@ async def test_use_chiefs_version_asks_first_and_keeps_the_owners_copy(
         assert OWN_NOTE in _copy(Path.cwd())
         await row.get_by_role("button", name="Use chief's version").click()
         await page.click("#ask-ok")
-        await expect(row.locator(".cl-badge", has_text="Update")).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="Newer version")).to_have_count(0)
         await expect(row.locator("pre.cl-diff")).to_have_count(0)
         assert OWN_NOTE not in _copy(Path.cwd())
         assert list((Path.cwd() / "classifiers" / "kept").glob("tool-approval.*.md"))
@@ -373,7 +375,7 @@ async def test_keep_mine_asks_first_and_clears_the_update(
         await row.get_by_role("button", name="Keep mine").click()
         await expect(page.locator("#ask")).to_be_visible()
         await page.click("#ask-ok")
-        await expect(row.locator(".cl-badge", has_text="Update")).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="Newer version")).to_have_count(0)
         assert OWN_NOTE in _copy(Path.cwd())
 
 
@@ -469,6 +471,7 @@ async def test_a_new_classifier_opens_its_page_and_nothing_uses_it_yet(
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
         own = await _new(page, "Is this an escalation?")
         await expect(own).to_contain_text("Nothing uses it yet")
+        await expect(own.locator(".cl-badge")).to_have_text(["Not used"])
         assert (Path.cwd() / "classifiers" / "escalations.md").is_file()
         await _back(page)
         await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED) + 1)
@@ -587,6 +590,9 @@ async def test_a_broken_file_says_why_what_stops_and_offers_a_way_out(
         tmp_path, sock_path, browser, prepare=_break, rows=len(SHIPPED) + 1
     ) as (_, page):
         row = await _open(page, "What to wake for")
+        await expect(row.locator(".cl-badge")).to_have_text(
+            ["Can't be read", "Changed by hand"]
+        )
         state = row.locator(".cl-state")
         await expect(state.first).to_contain_text("frontmatter")
         await expect(state.last).to_have_text(
@@ -601,7 +607,7 @@ async def test_a_broken_file_says_why_what_stops_and_offers_a_way_out(
         row = await _open(page, "What to wake for")
         await row.get_by_role("button", name="Back to chief's wording").click()
         await page.click("#ask-ok")
-        await expect(row.locator(".cl-badge", has_text="Broken")).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="Can't be read")).to_have_count(0)
         await expect(row.locator("details.cl-adv")).to_have_count(1)
 
 

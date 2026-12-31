@@ -141,11 +141,13 @@ function clLast(last){
 
 function clBadges(row){
   return [
-    row.problem && "Broken",
+    row.problem && "Can't be read",
+    row.edited && !row.problem && "Your wording",
     row.by_hand && "Changed by hand",
     row.removed && "Package removed",
+    row.update && "Newer version",
     row.added.length > 0 && "New check",
-    row.update && "Update",
+    row.origin === "yours" && !row.watches.length && "Not used",
     row.last?.model === null && "Nothing answered",
   ].filter(Boolean);
 }
