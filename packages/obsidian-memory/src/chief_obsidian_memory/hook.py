@@ -115,10 +115,8 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # which notes those are, this raises: the turn gets neither.
         keeper = folders.keeper(vault)
 
-        # One gone since it was indexed can't be checked for the stamp, so it is
-        # left out too.
         def skip(rel: str) -> bool:
-            return keeper(rel) is not None or not (vault / rel).is_file()
+            return keeper(rel) is not None
 
         # Each block is its own failure boundary: pinned notes are the standing
         # context, so neither a pinned-read nor a recall failure may cost the

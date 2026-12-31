@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 from chief_obsidian_memory.clip import CHARS_PER_TOKEN
-from chief_obsidian_memory.folders import STAMP_KEY, find_stamp, open_folder
+from chief_obsidian_memory.folders import STAMP_KEY, open_folder, stamp_in
 from chief_obsidian_memory.pinned import capped, joined
 
 Mode = Literal["new", "append", "replace"]
@@ -68,6 +68,12 @@ def write_note(
         raise NoteError(problem)
     if not text.strip():
         raise NoteError("there is no text to write")
+    with suppress(FileNotFoundError):
+        os.stat(_spare(file), dir_fd=folder_fd, follow_symlinks=False)
+        raise NoteError(
+            f"{_spare(file)}, beside {file}, is left from a write that did not finish; "
+            "the owner has to compare the two and remove it first"
+        )
     held = None
     if mode != "new":
         held = _read(folder_fd, file, limit + _STAMP_ROOM, exact=mode == "append")
@@ -83,10 +89,10 @@ def write_note(
         raise NoteError(f"{file} would hold {size} characters, and {limit} is the most")
     # Whether the text is a chat's own words, which may only go behind the stamp.
     chats = stamp is not None
-    if mode == "replace" and not chats and find_stamp(text.splitlines()) is None:
+    if mode == "replace" and not chats and stamp_in(text) is None:
         # Words written over a chat's note can still be that chat's.
-        stamp = find_stamp((held or "").splitlines())
-    if stamp and find_stamp(kept.splitlines()) is None:
+        stamp = stamp_in(held or "")
+    if stamp and stamp_in(kept) is None:
         text = _with_stamp(text, stamp, merge=bool(kept) or not chats)
     if held is None:
         _create(folder_fd, file, text.encode())
@@ -283,7 +289,7 @@ def _overwrite(folder_fd: int, file: str, data: bytes, held: os.stat_result) -> 
 
     Its old bytes are kept in a hidden file beside it until the new ones are whole.
     """
-    spare = f".{file}.{os.getpid()}.old"
+    spare = _spare(file)
     theirs = f"{file} belongs to another user"
     try:
         fd = os.open(file, os.O_RDWR | os.O_NOFOLLOW, dir_fd=folder_fd)
@@ -310,6 +316,11 @@ def _overwrite(folder_fd: int, file: str, data: bytes, held: os.stat_result) -> 
             os.unlink(spare, dir_fd=folder_fd)
             raise
     os.unlink(spare, dir_fd=folder_fd)
+
+
+def _spare(file: str) -> str:
+    """The hidden copy of a note kept while it is written over, one name for all."""
+    return f".{file}.old"
 
 
 def _put(fd: int, data: bytes) -> None:

@@ -84,6 +84,8 @@ def test_a_refused_tie_gives_no_folder_but_still_counts_as_a_chats(
         assert folders.of(BEN, vault) is None
     assert folders.of("15550001", vault) is None
     assert "15550001" in caplog.text
+    (vault / "people").mkdir()
+    (vault / "people/Cyril.md").write_text("x")
     keeper = folders.keeper(vault)
     assert keeper("people/mia/a.md") == "people/Mia"
     assert keeper("people/Cy/a.md") == "people/Cy"
@@ -103,6 +105,8 @@ def test_a_link_does_not_hide_that_a_note_is_a_chats(
     keeper = _folders(tmp_path, ties).keeper(vault)
     assert keeper("mine.md") == "people/Mia"
     assert keeper("real/b.md") == "people/Ben"
+    (vault / "inbox").mkdir()
+    (vault / "inbox/c.md").write_text("x")
     assert keeper("inbox/c.md") is None
 
 
@@ -246,3 +250,10 @@ def test_a_stamped_note_is_a_chats_wherever_it_is(tmp_path: Path, vault: Path) -
     assert keeper("people/Ben/a.md") == "people/Ben"
     assert keeper("quoted.md") is None
     assert keeper("plain.md") is None
+
+
+def test_a_note_that_is_gone_is_not_taken_for_the_owners(
+    tmp_path: Path, vault: Path
+) -> None:
+    # The index may still hold its text, and nothing is left to read the stamp from.
+    assert _folders(tmp_path).keeper(vault)("moved.md") == ""

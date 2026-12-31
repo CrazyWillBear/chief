@@ -317,6 +317,14 @@ def test_a_write_in_place_that_fails_leaves_the_old_text(
     assert spare.name in str(failed.value)
     assert spare.read_text() == "old\n"
 
+    # The next write stops and names it, as after a crash: the name has no process.
+    monkeypatch.setattr(os, "pwrite", pwrite)
+    assert spare.name == ".a.md.old"
+    for mode in ("new", "append", "replace"):
+        with pytest.raises(NoteError, match=r"\.a\.md\.old"):
+            _write(vault, "a.md", "more", mode)
+    assert (note.read_text(), spare.read_text()) == ("old\n", "old\n")
+
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root may write any file")
 def test_another_users_note_that_may_not_be_written_is_left_alone(
@@ -353,3 +361,13 @@ def test_the_owners_replace_keeps_the_stamp_and_a_hand_edit_takes_it_off(
     )
     note.write_text("by hand\n")
     assert owner_replaces("mine") == "mine\n"
+
+
+def test_a_stamp_is_found_in_a_text_as_it_is_in_its_file(vault: Path) -> None:
+    note = vault / MIA / "a.md"
+    line = STAMP.splitlines(keepends=True)[1]
+    # U+2028 ends a line for ``str.splitlines``, and not in a file.
+    note.write_text(f"---\ntags: a\u2028---\n{line}---\nx\n")
+    with open_folder(vault, MIA) as folder_fd:
+        write_note(folder_fd, "a.md", "y", "replace", 100)
+    assert note.read_text() == STAMP + "y\n"

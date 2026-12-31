@@ -8,6 +8,7 @@ note a chat wrote, wherever it is, by the line in its front matter (:data:`STAMP
 """
 
 import errno
+import io
 import logging
 import os
 import unicodedata
@@ -200,6 +201,12 @@ def find_stamp(lines: Iterable[str]) -> str | None:
     return None
 
 
+def stamp_in(text: str) -> str | None:
+    """:func:`find_stamp` in a note's text, split into lines as its file reads."""
+    # Not ``splitlines``, which also splits where reading a file doesn't.
+    return find_stamp(io.StringIO(text, newline=None))
+
+
 def folder_problem(folder: object, others: Iterable[object]) -> str | None:
     """Say why a chat may not have a folder, or None when it may.
 
@@ -347,10 +354,10 @@ def _linked(path: Path) -> bool:
 
 
 def _stamped_file(path: Path) -> bool:
-    """Whether the note at a path is stamped; one that can't be read counts."""
+    """Whether the note at a path is stamped; one gone or unreadable counts."""
     try:
         if not path.is_file():
-            return False
+            return True
         with path.open(encoding="utf-8", errors="replace") as note:
             return find_stamp(note) is not None
     except OSError:
