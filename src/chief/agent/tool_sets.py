@@ -385,7 +385,7 @@ class ToolSets:
         """Name the lists that would let the people of a chat on them steer more.
 
         It is asked for chats whose settings can't be read, so each may have been shown
-        any ``opt_in`` tool.
+        an ``opt_in`` tool or not.
 
         Args:
             lists: Every list by name, as the change would leave them.
@@ -395,7 +395,10 @@ class ToolSets:
         return [
             name
             for name, block in blocks.items()
-            if self._gains(block, block, lists, tool_names, shown=("*",))
+            if any(
+                self._gains(block, block, lists, tool_names, shown)
+                for shown in ((), ("*",))
+            )
         ]
 
     def _gains(

@@ -165,3 +165,12 @@ def test_a_group_counts_as_widened_for_a_chat_that_may_have_been_shown_a_tool(
     after = {**sets.lists, "most": ToolProfile(("*",))}
     assert sets.widened(after, [SEND]) == ["most"]
     assert sets.widened(sets.lists, [SEND]) == []
+
+
+def test_a_group_counts_as_widened_for_a_chat_that_was_not_shown_the_tool(
+    tmp_path: Path,
+) -> None:
+    lists = {"most": ToolProfile(("*",))}
+    sets = ToolSets(SessionFiles(tmp_path), lists, {SEND: "mail"}, opt_in={"mail"})
+    after = {**sets.lists, "most": ToolProfile(("*", SEND))}
+    assert sets.widened(after, [SEND]) == ["most"]
