@@ -967,16 +967,50 @@ def test_set_tools_list_round_trips_and_clears(tmp_path: Path) -> None:
     files.set_tools_list("cli:t", ["texting", "research"])
     assert files.tools("cli:t") == {"set": ["texting", "research"]}
     files.set_tools_list("cli:t", [])
-    assert files.tools("cli:t") is None
+    assert SessionFiles(tmp_path).tools("cli:t") == {"set": []}
 
 
-def test_clearing_the_tool_list_drops_the_tools_added_on_top(tmp_path: Path) -> None:
+def test_a_chat_left_with_no_group_keeps_what_the_owner_set_itself(
+    tmp_path: Path,
+) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_list("cli:t", ["texting"])
     files.set_tool("cli:t", "shell", "on")
     files.set_tool("cli:t", "web_fetch", "off")
     files.set_tools_list("cli:t", [])
-    assert files.tools("cli:t") == {"off": {"web_fetch": OWNER_HOLDER}}
+    assert files.tools("cli:t") == {
+        "set": [],
+        "on": ["shell"],
+        "off": {"web_fetch": OWNER_HOLDER},
+    }
+
+
+def test_set_tool_default_undoes_every_choice_in_one_write(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    for state in ("on", "ask", "off"):
+        files.set_tool("cli:t", "shell", state)
+        files.set_tool("cli:t", "shell", "default")
+        assert files.tools("cli:t") == {"set": "texting"}
+        assert files.rules("cli:t", "ask") == ()
+
+
+def test_a_name_round_trips_clears_and_is_not_copied(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.name("cli:t") is None
+    files.set("cli:t", "name", "Garden plans")
+    assert SessionFiles(tmp_path).name("cli:t") == "Garden plans"
+    assert files.limits_of("cli:t") == {}
+    files.set("cli:t", "name", None)
+    assert files.name("cli:t") is None
+
+
+def test_a_bad_name_is_ignored_with_one_problem(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "name: [a]\n")
+    files = SessionFiles(tmp_path)
+    assert files.name("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'name'" in problem
 
 
 def test_set_tool_writes_an_extra_on_top_of_a_list(tmp_path: Path) -> None:
@@ -1054,8 +1088,8 @@ def test_a_chat_made_by_another_gets_its_narrow_scope_but_never_its_wide_one(
     assert files.limits_of("cli:t") == {}
 
 
-def test_a_tools_set_must_name_a_list(tmp_path: Path) -> None:
-    _write_settings(tmp_path, "tools: {set: []}\n")
+def test_a_tools_set_must_hold_names(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools: {set: ['']}\n")
     assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS
 
 

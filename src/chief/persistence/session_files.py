@@ -21,7 +21,8 @@ auto-mode setting, true or false; absent means it follows the global switch) and
 ``tools`` (which tools the chat is offered; see ``chief.agent.tool_sets``),
 ``permissions`` (what the chat may reach; see ``chief.permissions``) and ``autocompact``
 (the chat's own compaction limit: tokens, a whole number above 0, or a share of the
-model's window, a decimal up to 1.0; set by ``/autocompact``). A settings file that
+model's window, a decimal up to 1.0; set by ``/autocompact``) and ``name`` (what the
+web page calls the chat; display only). A settings file that
 cannot be used (YAML that does not parse, over the cap, not a mapping, unreadable, or in
 a symlinked folder, which is never followed) makes every call in its chat ask the owner,
 turns auto mode off, and refuses writes until it is fixed. A bad single key is kept as
@@ -82,6 +83,8 @@ _UNUSABLE_EFFECT = (
     "and nothing is saved until the file is fixed"
 )
 
+# What the owner may set one tool to in a chat; "default" leaves it to the groups.
+ToolState = Literal["on", "ask", "off", "default"]
 # A file's (mtime_ns, size), or None when it is absent.
 _Stamp = tuple[int, int] | None
 
@@ -118,6 +121,10 @@ class SessionFiles:
     def model(self, thread_key: str) -> str | None:
         """Return the thread's model override, or None."""
         return self._string(thread_key, "model")
+
+    def name(self, thread_key: str) -> str | None:
+        """Return the name the owner gave the chat on the web page, or None."""
+        return self._string(thread_key, "name")
 
     def effort(self, thread_key: str) -> str | None:
         """Return the thread's ``/effort`` level, or None for the model's default."""
@@ -337,7 +344,7 @@ class SessionFiles:
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
         """Set the permission groups a chat is offered from.
 
-        [] clears them, and the tools added on top of them.
+        [] leaves the chat none, which is not the default: that is no ``set`` at all.
 
         Args:
             thread_key: The chat.
@@ -349,12 +356,8 @@ class SessionFiles:
         """
         self._extendable(thread_key, "tools")
         block = dict(self.tools(thread_key) or {})
-        if names:
-            block["set"] = names[0] if len(names) == 1 else list(names)
-        else:
-            block.pop("set", None)
-            block.pop("on", None)
-        self._store(thread_key, "tools", block or None)
+        block["set"] = names[0] if len(names) == 1 else list(names)
+        self._store(thread_key, "tools", block)
 
     def permissions(self, thread_key: str) -> Permissions:
         """Return the chat's own ``permissions``, bad ones as their narrowest value.
@@ -450,18 +453,19 @@ class SessionFiles:
         self,
         thread_key: str,
         tool: str,
-        state: Literal["on", "ask", "off"],
+        state: ToolState,
         *,
         extra: bool = False,
     ) -> None:
-        """Set one tool to On, Ask me each time or Off, in one write.
+        """Set one tool to On, Ask me each time, Off or its default, in one write.
 
-        Off is the owner's ``tools`` entry; Ask is the tool's bare name in ``ask``.
+        Off is the owner's ``tools`` entry; Ask is the tool's bare name in ``ask``;
+        the default is none of these, so the chat's groups decide.
 
         Args:
             thread_key: The chat.
             tool: The tool's name.
-            state: ``"on"``, ``"ask"`` or ``"off"``.
+            state: ``"on"``, ``"ask"``, ``"off"`` or ``"default"``.
             extra: Whether "on" and "ask" add the tool on top of a list even when
                 the chat names none, as a chat with other people's default list needs.
 
@@ -491,7 +495,7 @@ class SessionFiles:
             extras = (
                 [name for name in on if name != tool] if isinstance(on, list) else []
             )
-            if state != "off":
+            if state in ("on", "ask"):
                 extras.append(tool)
             if extras:
                 block["on"] = extras

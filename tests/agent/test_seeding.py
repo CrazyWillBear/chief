@@ -126,8 +126,15 @@ async def test_a_made_session_reads_no_more_chats_than_its_maker(
     assert disk_settings("web:a") == made
 
 
-async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
-    store: MessageStore,
+@pytest.mark.parametrize(
+    ("maker", "tools"),
+    [
+        ("tools: {set: full}\npermissions: {chats: all}", {"set": ["texting"]}),
+        ("tools: {set: [], on: [shell]}", {"set": []}),
+    ],
+)
+async def test_a_chat_with_other_people_gets_no_more_than_texting_or_its_maker(
+    store: MessageStore, maker: str, tools: dict[str, object]
 ) -> None:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -139,8 +146,8 @@ async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
         audience=lambda channel, thread: channel == "web",
     )
     await store.ensure_session("web:maker", "web")
-    write_maker("tools: {set: full}\npermissions: {chats: all}")
+    write_maker(maker)
     assert await create_made(
         manager, ALIASES, "+15550000001", "imessage", "web:maker", None
     )
-    assert disk_settings("+15550000001") == {"tools": {"set": ["texting"]}}
+    assert disk_settings("+15550000001") == {"tools": tools}

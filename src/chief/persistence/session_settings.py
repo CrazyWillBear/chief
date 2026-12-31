@@ -20,6 +20,7 @@ KNOWN_KEYS = frozenset(
         "tools",
         "permissions",
         "autocompact",
+        "name",
     }
 )
 MCP_LISTS = ("shown", "hidden")
@@ -133,9 +134,9 @@ def _text(value: object) -> bool:
 
 
 def _list_names(value: object) -> bool:
-    """Whether ``value`` is one list name, or a non-empty list of them."""
+    """Whether ``value`` is one list name, or a list of them; [] is none at all."""
     if isinstance(value, list):
-        return bool(value) and all(_text(name) for name in value)
+        return all(_text(name) for name in value)
     return _text(value)
 
 
