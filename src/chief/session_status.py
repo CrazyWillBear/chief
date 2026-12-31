@@ -9,7 +9,7 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from chief.approvals import Card
@@ -48,7 +48,7 @@ class Board:
     cards: list[Card]
     busy: frozenset[str]
     subagents: frozenset[str]
-    held: Mapping[str, Sequence[str]]
+    held: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
 
 def cut_line(text: str, limit: int = REASON_MAX) -> str:
