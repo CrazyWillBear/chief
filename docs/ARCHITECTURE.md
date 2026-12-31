@@ -258,7 +258,8 @@ boot, so a package with hooks, an MCP server, gate entries or other config, or o
 named in `typesafe.screen_tools`, waits for a `restart` at install and removal. A
 package that brings only skills needs none: `SkillsPoller` picks its skills up.
 Agents, classifiers and the owner's prompt files are read from disk as they are
-used. A needless restart cuts off subagents and open approval cards.
+used. A needless restart cuts off open approval cards, and running subagents too once
+it has waited `subagents.restart_wait_s` for them.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`
