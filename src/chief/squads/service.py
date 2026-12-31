@@ -5,7 +5,7 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 
 from chief.agent.manager import SessionManager
 from chief.agent.text_owner import IMESSAGE_CHANNEL
@@ -13,6 +13,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.card_surface import Tell
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
+from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.session_files import (
     SESSION_INSTRUCTIONS_MAX_CHARS,
     read_instructions,
@@ -329,6 +330,8 @@ class SquadService(SquadCreation):
         sessions: bool = False,
         keep: Collection[str] = (),
         approved: Squad | None = None,
+        keep_commands: bool = False,
+        shown: Mapping[str, Sequence[str]] | None = None,
     ) -> Deletion:
         """Delete a squad; its sessions stay unless asked, and a guarded one always.
 
@@ -337,13 +340,17 @@ class SquadService(SquadCreation):
             sessions: Also delete the sessions in it that were created for it.
             keep: Sessions to leave alone even if created for the squad.
             approved: The squad as the owner's card showed it, if there was one.
+            keep_commands: With ``sessions``, leave their own commands running.
+            shown: With ``sessions``, the identities of each one's schedules that were
+                listed when the delete was asked for, if they were.
 
         Returns:
             Which sessions went, which could not be deleted, and which are guarded.
 
         Raises:
-            SquadError: If there is no such squad, it is not as approved, or a
-                session to delete is mid-turn; nothing is deleted then.
+            SquadError: If there is no such squad, it is not as approved, a session
+                to delete is mid-turn, or their schedules are not the ones
+                ``shown``; nothing is deleted then.
         """
         async with self.changing(squad, approved) as (_, found):
             made = [key for key in made_by(found) if sessions and key not in keep]
@@ -353,11 +360,17 @@ class SquadService(SquadCreation):
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"
                 )
+            if shown is not None:
+                now = (await self._manager.schedule_notes(made)).ids
+                if any(now.get(key, []) != list(shown.get(key, ())) for key in made):
+                    raise SquadError(SCHEDULES_CHANGED)
             if found.leader in made:
                 # News of a kept worktree would wake the leader about to go.
                 await self._worktrees.hand_over(found.key, self._primary)
             await self._store.delete(found.id)
-        result = await self._seats.delete(made)
+        result = await self._seats.delete(
+            made, keep_commands=keep_commands, shown=shown
+        )
         result.shielded[:0] = shielded
         if found.stopped:
             await self._seats.wake(found.members)

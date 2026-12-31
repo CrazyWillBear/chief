@@ -88,6 +88,13 @@ SQUAD_SPEC = ToolSpec(
                 "type": "boolean",
                 "description": "create: make you the leader instead of a new session",
             },
+            "keep_commands": {
+                "type": "boolean",
+                "description": (
+                    "delete: keep the commands of the sessions it deletes running; "
+                    "schedules that wake them end either way"
+                ),
+            },
             "model": {
                 "type": "string",
                 "description": "create/add: model for a session made here",

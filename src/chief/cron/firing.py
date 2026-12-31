@@ -10,7 +10,8 @@ from typing import Any
 from chief.adapters.base import SYSTEM, HandleMessage, Message
 from chief.agent.wipe import ShieldedError
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import ScheduleRow, SessionRow
+from chief.persistence.models import ScheduleRow
+from chief.persistence.store import MessageStore
 
 logger = logging.getLogger(__name__)
 
@@ -62,27 +63,33 @@ class Firing:
         # wipe is refused while another's turn is running there.
         self._threads: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def run(self, schedule: ScheduleRow) -> None:
+    async def run(self, schedule: ScheduleRow, live: Callable[[], bool]) -> None:
         """Fire a schedule once; a failure is logged and never retried.
 
         Args:
             schedule: The schedule to fire.
+            live: Whether the schedule is still there, asked right before its
+                command runs.
         """
         # The turn may have run and spent before it failed (say, on sending its
         # reply), so a retry could do the same work twice.
         try:
-            await self._fire(schedule)
+            await self._fire(schedule, live)
         except Exception:
             logger.exception(
                 "schedule %s run failed: %s", schedule.id, schedule.description
             )
 
-    async def _fire(self, schedule: ScheduleRow) -> None:
+    async def _fire(self, schedule: ScheduleRow, live: Callable[[], bool]) -> None:
         logger.info("schedule %s fired: %s", schedule.id, schedule.description)
         if schedule.command:
-            await self._run_scheduled_command(
-                await self._chat_of(schedule), schedule.id, schedule.command
-            )
+            # Deleted after it came due, its chat's delete ended it: it must not run.
+            row = await self._reread(schedule)
+            chat = await self._chat_of(schedule)
+            if row is None or not live():  # not live: deleted during those reads
+                logger.info("schedule %s was deleted before its run", schedule.id)
+                return
+            await self._run_scheduled_command(chat, schedule.id, schedule.command)
             return
         # The wait for a thread can outlast the row as it was when it came due:
         # the owner may since have deleted it, or moved it to another thread.
@@ -100,8 +107,7 @@ class Firing:
         """Load the schedule as it is now; None once it is deleted."""
         async with self._factory() as db:
             row = await db.get(ScheduleRow, schedule.id)
-        # sqlite hands a deleted schedule's id out again.
-        if row is None or row.created_at != schedule.created_at:
+        if row is None or row.identity != schedule.identity:
             return None
         return row
 
@@ -168,11 +174,9 @@ class Firing:
 
     async def _chat_of(self, schedule: ScheduleRow) -> str | None:
         """The chat that made the schedule, not a later one by the same name."""
-        async with self._factory() as db:
-            chat = await db.get(SessionRow, schedule.wake_thread)
-        if chat is None or chat.created_at > schedule.created_at:
-            return None
-        return chat.thread_key
+        return await MessageStore(self._factory).chat_behind(
+            schedule.wake_thread, schedule.created_at
+        )
 
     async def _run_scheduled_command(
         self, thread: str | None, schedule_id: int, command: str

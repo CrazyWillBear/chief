@@ -8,20 +8,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.agent.squad_link import NoSquads, SquadLink
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import MonitorRow, ScheduleRow
+from chief.persistence.models import (
+    NO_COMMAND,
+    MonitorRow,
+    ScheduleRow,
+    Stored,
+    WakeRow,
+    stored_words,
+)
 from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
 
 #: How a retarget went; ``"command"`` is a schedule that wakes no session,
 #: ``"fresh-self"`` a fresh schedule aimed at the calling thread, ``"shielded"`` one
-#: aimed at a guarded session.
+#: aimed at a guarded session, ``"changed"`` a row that is not what the owner was shown.
 RetargetStatus = Literal[
-    "ok", "missing", "command", "unknown-target", "fresh-self", "shielded"
+    "ok", "missing", "command", "unknown-target", "fresh-self", "shielded", "changed"
 ]
 
-#: Re-points row ``id`` to ``target`` (or the default channel and thread),
-#: returning the status and the new wake thread (empty unless ``"ok"``).
-Retarget = Callable[[int, str | None, str, str], Awaitable[tuple[RetargetStatus, str]]]
+#: Re-points row ``id`` to ``target`` (or the default channel and thread) if it is still
+#: what the last argument says, returning the status and the new wake thread (empty
+#: unless ``"ok"``).
+Retarget = Callable[
+    [int, str | None, str, str, Stored | None], Awaitable[tuple[RetargetStatus, str]]
+]
 
 COMMAND_TARGET_ERROR = (
     "error: a command schedule wakes no session, so target_session does not apply"
@@ -50,8 +60,6 @@ def shielded_error(thread_key: str | None) -> str:
 #: The squad rules, read per call: the service is attached after the tools exist.
 Squads = Callable[[], SquadLink]
 
-WakeRow = MonitorRow | ScheduleRow
-
 
 def unknown_session(target: str | None) -> str:
     """Reply for a target naming no existing session.
@@ -65,6 +73,20 @@ def unknown_session(target: str | None) -> str:
     return f"error: no such session '{target}'"
 
 
+async def find_row[R: (MonitorRow, ScheduleRow)](
+    factory: SessionFactory, model: type[R], row_id: int
+) -> R | None:
+    """Load one row by id, enabled or not.
+
+    Args:
+        factory: Database session factory.
+        model: The row's table.
+        row_id: The row to load.
+    """
+    async with factory() as db:
+        return await db.get(model, row_id)
+
+
 async def repoint(
     db: AsyncSession,
     store: MessageStore,
@@ -72,6 +94,8 @@ async def repoint(
     target: str | None,
     default_channel: str,
     default_thread: str,
+    stored: Stored | None = None,
+    description: str | None = None,
 ) -> tuple[RetargetStatus, str]:
     """Point ``row``'s wake at ``target`` and commit.
 
@@ -85,6 +109,8 @@ async def repoint(
         target: Thread key of the session to wake; None for the default.
         default_channel: Channel used when ``target`` is None.
         default_thread: Thread used when ``target`` is None.
+        stored: What the owner was shown the row holds; None when no card was needed.
+        description: What the row is for from now on; None keeps it.
 
     Returns:
         The status and the new wake thread (empty unless ``"ok"``).
@@ -94,6 +120,13 @@ async def repoint(
     resolved = await store.resolve_wake_target(target, default_channel, default_thread)
     if resolved is None:
         return "unknown-target", ""
+    if stored is not None:
+        # Read again as late as can be: the row may have changed since it was loaded.
+        there = await db.get(type(row), row.id, populate_existing=True)
+        if there is None or stored != stored_words(row):
+            return "changed", ""
+    if description is not None:
+        row.description = description  # after the re-read, which would drop it
     row.wake_channel, row.wake_thread = resolved
     await db.commit()
     return "ok", resolved[1]
@@ -136,7 +169,7 @@ async def waking(
     """
     query = select(model.id).where(model.wake_thread == thread_key)
     if model is ScheduleRow:
-        query = query.where(ScheduleRow.command.is_(None))
+        query = query.where(NO_COMMAND)
     async with factory() as db:
         return list(await db.scalars(query))
 
@@ -173,10 +206,15 @@ async def retarget_reply(
     ):
         return f"error: {problem}"
     status, wake_thread = await retarget(
-        row_id, target, context.channel, context.thread_key
+        row_id, target, context.channel, context.thread_key, context.stored
     )
     if status == "missing":
         return f"error: no such {noun}"
+    if status == "changed":
+        return (
+            f"error: {noun} #{row_id} changed since the owner was asked, so it was not "
+            "moved"
+        )
     if status == "command":
         return COMMAND_TARGET_ERROR
     if status == "fresh-self":

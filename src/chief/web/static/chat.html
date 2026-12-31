@@ -288,7 +288,10 @@
 </div>
 <dialog id="ask"><form method="dialog">
   <h2 id="ask-title"></h2><p id="ask-body"></p>
+  <div id="ask-schedules" hidden><p id="ask-question"></p>
+    <details id="ask-more"><summary>What runs, and when</summary><p id="ask-list"></p></details></div>
   <div class="row"><button class="box" value="">Cancel</button>
+    <button value="keep" class="box" id="ask-no" hidden>No</button>
     <button value="ok" class="box on" id="ask-ok"></button></div>
 </form></dialog>
 <dialog id="pg-dialog" class="pg-dialog" aria-labelledby="pg-title">
@@ -343,6 +346,7 @@
   <fieldset id="sq-chats">
     <label>Delete the chats made for this squad
       <input type="checkbox" class="switch" name="chats"></label>
+    <p id="sq-ending" hidden></p>
   </fieldset>
   <datalist id="sq-models"></datalist>
   <datalist id="sq-efforts"><option value="low"><option value="medium"><option value="high">
