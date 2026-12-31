@@ -57,7 +57,10 @@ class AuditLog:
             # A line a crash tore, or one without a usable kind and time, is skipped.
             try:
                 entry = json.loads(line)
-                if entry["kind"] == kind and datetime.fromisoformat(entry["ts"]) >= cutoff:
+                if (
+                    entry["kind"] == kind
+                    and datetime.fromisoformat(entry["ts"]) >= cutoff
+                ):
                     found.append(entry)
             except (ValueError, KeyError, TypeError):
                 continue
