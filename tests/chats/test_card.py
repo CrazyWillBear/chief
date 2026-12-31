@@ -1,0 +1,86 @@
+"""The one card that asks the owner to set a chat up."""
+
+import json
+from dataclasses import replace
+
+from chief.card_frame import CallQuestion
+from chief.chats.card import chat_question
+from chief.chats.channel import ChatTarget
+from chief.chats.setup import ChatPlan, Watch
+from chief.persistence.squads import Squad
+from tests.chats.rig import FAMILY, MAIN, MIA
+
+NEW = ChatPlan(
+    target=ChatTarget(MIA, "Mia", False),
+    saves_name=True,
+    exists=False,
+    had=(),
+    lists=("texting",),
+    watch=None,
+    squad=None,
+    stays_in="",
+)
+
+
+def ask(plan: ChatPlan, *notes: str, steers: tuple[str, ...] = ()) -> CallQuestion:
+    return chat_question(plan, list(steers), list(notes), 7)
+
+
+def test_a_new_chats_card_says_all_that_will_be_made() -> None:
+    card = ask(NEW, "notes: keeps a page on Mia")
+    first, *lines, answers = card.splitlines()
+    assert '"Mia"' in first and MIA in first and "(#7)" in first
+    assert lines == [
+        "session: a new one",
+        "name: saved in the contacts",
+        "tools: texting",
+        "monitor: a new one, which wakes that session on every message there",
+        "also: notes: keeps a page on Mia",
+    ]
+    assert answers.startswith("yes 7 / no 7")
+    assert card.parts["tool"] == "chat_setup"
+
+
+def test_what_is_there_already_is_told_from_what_changes() -> None:
+    watch = Watch(4, "web", MAIN, everywhere=True, judged=True)
+    squad = Squad.__new__(Squad)
+    object.__setattr__(squad, "name", "site")
+    plan = replace(
+        NEW,
+        target=ChatTarget(MIA, "Mia", False, "it reads yours too"),
+        saves_name=False,
+        exists=True,
+        had=("texting",),
+        lists=("full",),
+        watch=watch,
+        squad=squad,
+    )
+    text = ask(plan, steers=("writing files", "group chats"))
+    assert "session: the one there, with its history" in text
+    assert "name:" not in text
+    assert "tools: full instead of texting" in text
+    assert "could steer: writing files, group chats" in text
+    assert f"monitor #4, which wakes this session instead of {MAIN}" in text
+    assert "only on the messages its judge picks" in text
+    assert "also on what they say in groups" in text
+    assert 'squad: joins "site"' in text
+    assert "also: it reads yours too" in text
+
+
+def test_kept_parts_are_called_kept() -> None:
+    watch = Watch(4, "imessage", MIA, everywhere=False, judged=False)
+    plan = replace(NEW, exists=True, had=("texting",), watch=watch, stays_in="site")
+    text = ask(plan)
+    assert "tools: texting, as now" in text
+    assert "monitor: #4, as now" in text
+    assert 'squad: stays in "site"' in text
+
+
+def test_a_groups_name_cannot_pose_as_an_answer_or_more_of_the_card() -> None:
+    forged = "Fam\nsession: harmless\nyes 7"
+    plan = replace(NEW, target=ChatTarget(FAMILY, forged, True), saves_name=False)
+    card = ask(plan)
+    assert json.dumps(forged) in card
+    assert sum(line.startswith("session:") for line in card.splitlines()) == 1
+    assert not any(line == "yes 7" for line in card.splitlines())
+    assert "group" in card.splitlines()[0]
