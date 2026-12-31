@@ -149,6 +149,21 @@ def test_a_service_is_none_some_or_all(
     assert call("serviceState", after, "mail") == state
 
 
+@pytest.mark.parametrize(
+    ("given", "let_in"),
+    [
+        (group("*"), True),
+        (group("*", deny=(*MAIL,)), True),  # each by name, so not what comes later
+        (group("*", deny=("server:mail",)), False),
+        (group("*", "mcp_mail_read", deny=("server:mail",)), False),
+        (group("server:mail"), True),
+        (group("mcp_mail_read"), False),
+    ],
+)
+def test_what_a_service_gets_later_is_let_in_or_not(given: Group, let_in: bool) -> None:
+    assert call("letsInLater", given, "mail") is let_in
+
+
 def test_a_service_not_connected_now_is_still_listed() -> None:
     assert call("servicesOf", group("server:cal")) == ["exa", "mail", "cal"]
 

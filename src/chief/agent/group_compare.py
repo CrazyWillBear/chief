@@ -5,7 +5,7 @@ two groups are compared entry by entry, not only by the tools there are now.
 """
 
 import re
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 
 from chief.config.schema import ToolProfile
 from chief.tools.registry import matches
@@ -17,6 +17,29 @@ def patterns(lists: Iterable[ToolProfile]) -> list[str]:
     return ["*", *(pattern for entry in entries for pattern in entry)]
 
 
+def servers_of(
+    name: str, servers: Mapping[str, str], entries: Iterable[str]
+) -> list[Mapping[str, str]]:
+    """Say which server a tool is from, once for each it may turn out to be from.
+
+    One not registered now may be from any server its name starts like, so groups are
+    compared for each: a ``server:`` entry counts for it in some and not in others.
+
+    Args:
+        name: The tool's name.
+        servers: Each registered MCP tool's server name.
+        entries: The groups' entries, which name the servers that matter.
+
+    Returns:
+        Lookups like ``servers``, to match this one tool with.
+    """
+    if name in servers:
+        return [servers]
+    named = {e.removeprefix("server:") for e in entries if e.startswith("server:")}
+    may_be = sorted(s for s in named if name.startswith(f"mcp_{s}_"))
+    return [{}, *({name: server} for server in may_be)]
+
+
 def open_gains(
     offered: ToolProfile,
     held: list[ToolProfile],
@@ -24,10 +47,11 @@ def open_gains(
     say: Callable[[str], str | None],
     opt_in: Collection[str],
 ) -> list[str]:
-    """What a list offers beyond the lists held, of the tools not registered now.
+    """What a list's globs and ``server:`` entries offer beyond the lists held.
 
-    That is its globs, its ``server:`` entries, and a server's tools it names. When in
-    doubt it counts, as one held list must cover an entry alone.
+    That is of the tools not registered now. When in doubt it counts, as one held list
+    must cover an entry alone. A tool's own name is not looked at: it is compared as a
+    tool (:func:`servers_of`).
 
     Args:
         offered: The list.
@@ -38,22 +62,21 @@ def open_gains(
     """
     words: list[str] = []
     for entry in offered.allow:
-        if entry in known or say(entry) is None:
+        if not _is_open(entry) or say(entry) is None:
             continue
-        only = next((s for s in opt_in if of_server((entry,), s)), None)
+        only = [server for server in opt_in if of_server((entry,), server)]
         gains: list[list[str]] = [
             [
                 word
                 for deny in profile.deny
-                if _leaves_out(deny, entry, profile, offered)
+                if _leaves_out(deny, entry, offered)
                 and deny not in known
                 and (word := say(deny))
             ]
             for profile in held
-            if _within(entry, of_server(profile.allow, only) if only else profile.allow)
+            if _within(entry, _of_all(profile.allow, only))
         ]
-        # A tool's own name that no list held lets in is compared already.
-        uncovered = [say(entry) or ""] if only or _is_open(entry) else []
+        uncovered = [say(entry) or ""]
         least = min(gains, key=len, default=uncovered)
         words += least
     return words
@@ -69,28 +92,31 @@ def of_server(entries: tuple[str, ...], server: str | None) -> tuple[str, ...]:
     )
 
 
+def _of_all(entries: tuple[str, ...], servers: Iterable[str]) -> tuple[str, ...]:
+    """The entries that stand for tools of each of these servers alone."""
+    for server in servers:
+        entries = of_server(entries, server)
+    return entries
+
+
 def _literal(entry: str) -> str:
     """An entry's text up to its first wildcard."""
     return re.split(r"[*?[]", entry)[0]
 
 
-def _leaves_out(deny: str, entry: str, held: ToolProfile, offered: ToolProfile) -> bool:
+def _leaves_out(deny: str, entry: str, offered: ToolProfile) -> bool:
     """Whether a held list's ``deny`` may take out later tools that ``entry`` offers."""
-    named = not _is_open(entry)
+    if _within(deny, offered.deny):
+        return False
+    if entry.startswith("server:"):
+        return not deny.startswith("server:") or deny == entry
     if deny.startswith("server:"):
         # A server's tools are named after it, up to the first wildcard here.
         start = f"mcp_{deny.removeprefix('server:')}_"
         text = _literal(entry)
-        if entry.startswith("server:"):
-            touches = entry == deny
-        else:
-            touches = text.startswith(start) or (not named and start.startswith(text))
-        if named:  # its own name in a list's allow beats the server's entry there
-            return touches and entry not in held.allow
-        return touches and not _within(deny, offered.deny)
-    # Beside a glob or a tool's name, a denied tool's own name is compared already.
-    compared = not _is_open(deny) and not entry.startswith("server:")
-    return not named and not compared and not _within(deny, offered.deny)
+        return text.startswith(start) or start.startswith(text)
+    # Beside a glob, a denied tool's own name is compared already.
+    return _is_open(deny)
 
 
 def _is_open(entry: str) -> bool:
