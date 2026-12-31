@@ -36,8 +36,11 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   checkout, and elsewhere), so the approval gate is the only guard; be
   deliberate.
 - `reload`: applies `mcp_servers`, the gate's lists (`gate.never`, `approved`,
-  `always_ask`, `always_scope`) and `typesafe.screen_tools` without a restart, and
-  tries failed MCP servers again. The owner gets a card of exactly what changes; it
+  `always_ask`, `always_scope`), `typesafe.screen_tools` and `screen_threshold`,
+  `budget`, `quiet_hours`, `compaction`, `squads`, `peers`,
+  `subagents.idle_timeout_s`, `shell.timeout_seconds` and `output_limit`,
+  `stream.channel_defaults` and `update.schedule` without a restart, and tries
+  failed MCP servers again. The owner gets a card of exactly what changes; it
   applies after your turn and the result comes as a message. If a new or changed
   server can't start, nothing changes. It names what needs a restart instead. The
   owner can send `/reload` themself.
