@@ -12,7 +12,8 @@ from chief.agent.tool_sets import (
 )
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 
 ALL_TOOLS = (
     "shell",

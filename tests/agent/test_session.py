@@ -32,12 +32,12 @@ from chief.hooks.pretool import CURRENT_TURN
 from chief.peers.envelope import PeerMessage, mail_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
+from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
     SessionFiles,
-    session_dir,
 )
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -1121,7 +1121,8 @@ async def test_a_raising_turn_end_hook_still_returns_the_reply(
 async def test_an_invalid_settings_file_means_defaults_and_one_notice(
     store: MessageStore,
 ) -> None:
-    from chief.persistence.session_files import SETTINGS_FILE, session_dir
+    from chief.persistence.session_dirs import session_dir
+    from chief.persistence.session_files import SETTINGS_FILE
 
     path = session_dir("cli:t")
     path.mkdir(parents=True)
@@ -1138,7 +1139,8 @@ async def test_an_invalid_settings_file_means_defaults_and_one_notice(
 async def test_a_malformed_mcp_block_means_no_opt_ins_and_one_notice(
     store: MessageStore,
 ) -> None:
-    from chief.persistence.session_files import SETTINGS_FILE, session_dir
+    from chief.persistence.session_dirs import session_dir
+    from chief.persistence.session_files import SETTINGS_FILE
 
     path = session_dir("cli:t")
     path.mkdir(parents=True)
@@ -1155,7 +1157,7 @@ async def test_a_malformed_mcp_block_means_no_opt_ins_and_one_notice(
 async def test_deleting_a_session_removes_its_settings_directory(
     store: MessageStore,
 ) -> None:
-    from chief.persistence.session_files import session_dir
+    from chief.persistence.session_dirs import session_dir
 
     manager = make_manager(FakeProvider([]), store)
     await manager.set_model("cli:t", "cli", "opus")

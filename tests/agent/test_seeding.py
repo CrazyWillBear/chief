@@ -4,7 +4,8 @@ import pytest
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made, create_seeded
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError
 from chief.tools import ToolRegistry

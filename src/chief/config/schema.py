@@ -248,6 +248,8 @@ class Config:
     # slot is held only while a subagent turn runs, never while it sits idle.
     subagents_max_concurrent: PositiveInt = 6
     subagents_idle_timeout_s: PositiveInt = 1800
+    # A restart waits this long for running subagents (0: no wait).
+    subagents_restart_wait_s: NonNegativeInt = 600
     # Squads: members per squad (going past it asks the owner); their turns'
     # own cap, apart from max_concurrent_sessions; and the subagents a member
     # may run through the shared pool (one member holds at most 3 of it).

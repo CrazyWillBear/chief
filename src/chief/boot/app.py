@@ -96,7 +96,8 @@ from chief.peers.trust import (
 )
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
-from chief.persistence.session_files import SessionFiles, sweep_orphans
+from chief.persistence.session_dirs import sweep_orphans
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
@@ -472,8 +473,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         on_made=made,
         monitor_service=core.monitors,
         cron_service=core.cron,
-        restart_request=core.restart.request,
-        outside_turn=core.restart.outside_turn,
+        restart=core.restart,
         audit=gate.audit,
         skills=skills,
         shell_service=shell_service,
@@ -605,6 +605,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
             if desktop_closed() and core.inflight
             else None
         ),
+        restart=core.restart,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),

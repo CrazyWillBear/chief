@@ -318,6 +318,22 @@ def test_renamable_ancestors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert not any(p.is_relative_to(code) for p in found)
 
 
+def test_an_ancestor_many_walls_share_is_checked_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each boot builds several sandboxes, each walling dozens of paths.
+    checked: list[Path] = []
+
+    def access(path: Path, mode: int) -> bool:
+        checked.append(path)
+        return True
+
+    monkeypatch.setattr(os, "access", access)
+    found = renamable_ancestors([tmp_path / f"wall{i}" for i in range(40)])
+    assert tmp_path in found
+    assert len(checked) == len(set(checked))
+
+
 def test_no_sandbox_tool_means_no_prefix(tmp_path: Path) -> None:
     assert sandbox_prefix((tmp_path,), which=lambda name: None) == ()
     assert sandbox_prefix((tmp_path,), platform="win32", which=_which) == ()

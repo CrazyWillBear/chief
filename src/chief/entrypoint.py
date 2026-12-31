@@ -331,10 +331,10 @@ async def amain() -> None:
     if app.give_way is not None:
         app.give_way.start()
     await stop.wait()
+    # First: a restart waiting on subagents must not exec while chief goes down.
+    app.begin_stop()
     if app.give_way is not None:
         await app.give_way.stop()
-    # Before anything is cancelled: a card closed by a cancel must keep its row.
-    app.cards.approvals.begin_stop()
     # The notices go first, so neither can follow a resumed turn that stops early.
     # A resumed turn still running is cut off by app.stop like any other; its
     # record survives, and the next boot gives up on it (one retry). A restart

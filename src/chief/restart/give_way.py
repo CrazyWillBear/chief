@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from chief.handover import desktop_wants_chief
@@ -51,25 +52,27 @@ class GiveWay(Periodic):
 
     async def tick(self) -> None:
         """Restart if chief's desktop is ready for it."""
-        if not await asyncio.to_thread(self._due):
+        if not await asyncio.to_thread(desktop_wants_chief, self._instance):
             self._due_since = None
+            self._restart.withdraw()  # a wait only the desktop asked for ends
+            return
+        if await asyncio.to_thread(self._updating):
+            self._due_since = None  # an update holds the move; the desktop still waits
             return
         now = time.monotonic()
         self._due_since = self._due_since or now
+        if self._restart.waiting():
+            return  # the wait for subagents makes the restart due itself
+        # A handover into a config chief cannot start from would leave it down.
+        if not await self._restart.startable():
+            return
         late = now - self._due_since > OUTSIDE_SECONDS
         if self._restart.works_outside() and not late:
             return
         logger.info("chief's desktop is open: handing over to the chief there")
-        self._restart.request(can_wait=not late)
-        cut = now + DRAIN_TIMEOUT_SECONDS
-        # A turn is over before its answer is sent.
-        while (
-            self._restart.requested()
-            and (self._restart.busy() or self._inflight.answering())
-            and time.monotonic() < cut
-        ):
-            await asyncio.sleep(0.1)
-        await self._restart.fire_if_requested(drain=0)
-
-    def _due(self) -> bool:
-        return desktop_wants_chief(self._instance) and not self._updating()
+        desktop = partial(desktop_wants_chief, self._instance)
+        if self._restart.request(can_wait=not late, wanted=desktop):
+            return  # waits for running subagents first
+        await self._restart.fire_once_answered(
+            self._inflight.answering, within=DRAIN_TIMEOUT_SECONDS
+        )

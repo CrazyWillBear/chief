@@ -92,7 +92,7 @@ compaction:
   windows: {opus: 200000}
   message_budget: 11
 stream: {channel_defaults: {cli: {deltas: true}}}
-subagents: {max_concurrent: 3, idle_timeout_s: 60}
+subagents: {max_concurrent: 3, idle_timeout_s: 60, restart_wait_s: 30}
 squads: {max_members: 2, max_concurrent: 3, max_subagents: 4, quiet_minutes: 7}
 peers: {loop_warn_count: 5, loop_window_s: 30}
 update: {autonomy: full, schedule: 0 9 * * *, source: /srv/chief}
@@ -168,6 +168,7 @@ EVERY_FIELD = {
     "stream_channel_defaults": {"cli": StreamPolicy(deltas=True)},
     "subagents_max_concurrent": 3,
     "subagents_idle_timeout_s": 60,
+    "subagents_restart_wait_s": 30,
     "squads_max_members": 2,
     "squads_max_concurrent": 3,
     "squads_max_subagents": 4,
@@ -818,6 +819,7 @@ def test_every_default_is_written_once(
         ("squads.max_subagents", "0"),
         ("subagents.max_concurrent", "0"),
         ("subagents.idle_timeout_s", "-5"),
+        ("subagents.restart_wait_s", "-5"),
         ("peers.loop_warn_count", "lots"),
         ("peers.loop_window_s", "1.5"),
         ("peers.loop_window_s", "true"),

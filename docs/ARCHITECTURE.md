@@ -229,7 +229,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the
-  restart), `update_guard.py` (revert a release that fails to boot).
+  wait for subagents and the restart), `update_guard.py` (revert a release that fails to boot).
   `scripts/release.py` cuts the releases. Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
@@ -245,7 +245,18 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   live `config.yaml` (`src/chief/startcheck.py` builds the same provider, quiet
   hours and shell folders a start would), records the call in the audit log, and
   asks for the exec. No commit, no checks.
-- `controller.py` holds the request and fires the deferred exec.
+- `controller.py` holds the request and fires the deferred exec. With subagents
+  running, a request waits for them, up to `subagents.restart_wait_s`, while turns
+  are still admitted; `SubagentPool.spawn` refuses new subagents meanwhile
+  (`holds_spawns`). `now` ends the wait. `App.begin_stop` cancels it, so a shutdown
+  never execs; the boot revert (`update_guard`) never waits. Every exec waits for an
+  update still moving the code, so a restart due meanwhile holds new turns until it ends.
+  A desktop handover first checks the config (`startable`), as a restart that waited does.
+  A handover's wait ends when its desktop closes (`withdraw`), unless a restart or an
+  update joined it. The `update` tool looks for a newer release first; with one, it waits
+  the same way (`wait_to_update`) before anything on disk moves, then installs and
+  restarts without a second wait, so the old code hardly runs on the new files. The
+  outcome is saved as mail to the chat that asked, read after the restart.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports
@@ -256,7 +267,8 @@ boot, so a package with hooks, an MCP server, gate entries or other config, or o
 named in `typesafe.screen_tools`, waits for a `restart` at install and removal. A
 package that brings only skills needs none: `SkillsPoller` picks its skills up.
 Agents, classifiers and the owner's prompt files are read from disk as they are
-used. A needless restart cuts off subagents and open approval cards.
+used. A needless restart cuts off open approval cards, and running subagents too once
+it has waited `subagents.restart_wait_s` for them.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`

@@ -11,8 +11,7 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 import contextlib
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -38,16 +37,13 @@ from chief.hooks.pretool import SessionMadeHook
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
-from chief.peers.envelope import PeerMessage, new_id
+from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.persistence.session_files import (
-    INSTRUCTIONS_FILE,
-    SETTINGS_FILE,
-    session_dir,
-)
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SETTINGS_FILE
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
-from chief.restart.notice import RestartNotice
+from chief.restart.controller import RestartController
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
@@ -147,8 +143,7 @@ def register_native_tools(
     manager: SessionManager,
     monitor_service: MonitorService,
     cron_service: CronService,
-    restart_request: Callable[[RestartNotice | None], None],
-    outside_turn: Callable[[], AbstractContextManager[None]],
+    restart: RestartController,
     audit: AuditLog,
     skills: SkillLibrary,
     shell_service: ShellService,
@@ -178,9 +173,7 @@ def register_native_tools(
         manager: Session manager the session and model tools drive.
         monitor_service: Backs the ``monitor`` tool.
         cron_service: Backs the ``schedule`` tool.
-        restart_request: Asks for the deferred restart ``restart`` and ``update``
-            want.
-        outside_turn: Keeps a restart that can wait from cutting ``update``.
+        restart: Holds the deferred restart ``restart`` and ``update`` ask for.
         audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
@@ -252,12 +245,18 @@ def register_native_tools(
         reads_all=shell_service.reads_all,
     )
     register_shell_tool(registry, shell_service, network=network)
-    register_restart_tool(registry, restart_request, audit)
+    register_restart_tool(registry, restart.request, audit)
+
+    async def tell_chat(context: ToolContext, text: str, wake: bool) -> None:
+        if router is not None:
+            message = PeerMessage(new_id(), CHIEF, context.thread_key, text)
+            await router.deliver(message, context.channel, text, wake=wake)
+
     register_update_tool(
         registry,
         repo_dir=code_dir(),
-        request=restart_request,
-        outside_turn=outside_turn,
+        restart=restart,
+        tell=tell_chat,
     )
     register_skill_tools(registry, skills)
     if approvals is not None:
