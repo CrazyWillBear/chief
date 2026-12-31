@@ -12,10 +12,11 @@ from chief.boot.app import App
 from chief.config import load_raw
 from chief.contacts import CONTACTS_NAME
 from chief.persistence.session_files import SessionFiles
-from tests.boot.browser import live_config, login, serving
+from tests.boot.browser import live_config, login, serving, wait_for
 from tests.boot.test_e2e_squads import browser
 from tests.boot.test_settings_panel import PHONE
-from tests.fakes import FakeProvider
+from tests.fakes import FakeProvider, text_turn
+from tests.peers.test_peers import owner
 
 __all__ = ["browser"]  # fixture
 
@@ -34,12 +35,16 @@ SPILLING = """() => [...document.querySelectorAll('#settingspage *, dialog[open]
 
 @asynccontextmanager
 async def _settings(
-    tmp_path: Path, sock_path: Path, browser: Browser, size: ViewportSize = DESKTOP
+    tmp_path: Path,
+    sock_path: Path,
+    browser: Browser,
+    size: ViewportSize = DESKTOP,
+    provider: FakeProvider | None = None,
 ) -> AsyncIterator[tuple[App, Page]]:
     """A daemon with two chats, one of them a stranger's, and its settings page."""
     config = live_config(tmp_path, sock_path)
     (config.db_path.parent / CONTACTS_NAME).write_text("+15550001111: Ana Silva\n")
-    async with serving(config, FakeProvider([])) as (app, base):
+    async with serving(config, provider or FakeProvider([])) as (app, base):
         await app.store.ensure_session("web:Research", "web")
         await app.store.ensure_session("+15550001111", "imessage")
         page = await browser.new_page(viewport=size)
@@ -160,6 +165,37 @@ async def test_a_group_is_made_moved_by_keyboard_renamed_and_deleted(
         assert SessionFiles().naming("basic") == {"web:Research": ["basic"]}
 
 
+async def test_a_save_changes_what_a_running_chat_is_offered(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two"), text_turn("three")])
+
+    async def offered(app: App, turn: int) -> set[str]:
+        await app.dispatcher.handle(owner("web", "web:Research", "go"))
+        await wait_for(lambda: len(provider.tool_specs) == turn)
+        return {spec.name for spec in provider.tool_specs[-1]}
+
+    async with _settings(tmp_path, sock_path, browser, provider=provider) as (
+        app,
+        page,
+    ):
+        await _make(page, "mine", "Read files")
+        SessionFiles().set_tools_list("web:Research", ["mine"])
+        first = await offered(app, 1)
+        assert "read_file" in first and "write_file" not in first
+
+        for turn, (add, drop) in enumerate(
+            (("write_file", "read_file"), ("read_file", "write_file")), start=2
+        ):
+            await page.get_by_role("button", name="Change mine").click()
+            await page.locator(f'[data-key="tool {add}"]').check()
+            await page.locator(f'[data-key="tool {drop}"]').uncheck()
+            await page.click("#pg-save")
+            await expect(page.locator("#pg-dialog")).to_be_hidden()
+            now = await offered(app, turn)
+            assert add in now and drop not in now
+
+
 async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_draft(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
@@ -173,6 +209,7 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         await expect(body).to_contain_text(
             "\nAna Silva (+15550001111): terminal commands"
         )
+        await expect(body).to_contain_text("\nNew chats with other people: terminal")
         await page.locator("#ask").get_by_role("button", name="Cancel").click()
         await expect(page.locator("#pg-problem")).to_have_text("Nothing was changed.")
         await expect(shell).to_be_checked()

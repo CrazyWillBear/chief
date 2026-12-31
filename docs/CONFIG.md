@@ -204,8 +204,9 @@ Notes on specific keys:
   `allow`/`deny`/`color`/`permissions`, a pattern in
   both lists, or a `deny` matching `send_msg` fails boot with `ConfigError`.
   An entry named `texting` must have an `allow`. Read at
-  boot; a save on the Permission groups page also applies at once, with any hand edit
-  made to the file since. `color` is one of `ink`, `purple`, `blue`, `teal`, `green`,
+  boot; a save on the Permission groups page also applies at a chat's next model call
+  and a subagent's next spawn, with any hand edit made to the file since. A subagent
+  already running is not promised the change. `color` is one of `ink`, `purple`, `blue`, `teal`, `green`,
   `gold`, `rust` or `berry`; any other value shows as `ink`. A release from before
   `color` refuses to boot on an entry that has one.
 - **`tool_list_order`** is the order the Permission groups page shows, top to bottom.
