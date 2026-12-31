@@ -436,6 +436,24 @@ class Seats:
                 found[key] = told
         return found
 
+    async def warnings(self) -> dict[str, list[str]]:
+        """List the sessions a drop into a squad has something to warn of.
+
+        Returns:
+            ``proxied``: those with a proxy, which joining drops. ``outside``: those
+            whose chats have other people in them, who could learn a squad's
+            Instructions.md.
+        """
+        channels = await self._manager.channels()
+        return {
+            "proxied": sorted(await self._proxies()),
+            "outside": sorted(
+                key
+                for key, channel in channels.items()
+                if not self._audience(channel, key)
+            ),
+        }
+
     def _member_problem(
         self, thread_key: str, channel: str, proxies: Mapping[str, str], *, talks: bool
     ) -> str | None:

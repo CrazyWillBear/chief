@@ -42,6 +42,8 @@ def view(**changes: Any) -> dict[str, Any]:
         "mine": True,
         "problems": {},
         "folded": [],
+        "proxied": [],
+        "outside": [],
         **changes,
     }
 
@@ -67,7 +69,7 @@ def drop(source: str, target: str, at: float = MIDDLE, **changes: Any) -> Any:
         f"{json.dumps(_key(target))}, {at})"
     )
     if found is not None:
-        for extra in ("words", "mark", "slot"):
+        for extra in ("words", "mark", "slot", "label", "sub"):
             found.pop(extra, None)
     return found
 
@@ -208,10 +210,10 @@ def words(source: str, **changes: Any) -> list[str]:
 def test_the_keyboard_goes_through_every_place_once_from_the_top() -> None:
     assert words("y") == [
         "Move above Main and pin",
-        "New squad led by Main",
+        "Make a squad with Main",
         "Move below Main and pin",
         "Move above x",
-        "New squad led by x",
+        "Make a squad with x",
         "Move below x",
         "Join site, last",
         "Join site, first",
@@ -262,3 +264,66 @@ def test_in_latest_message_a_member_is_promised_no_place_and_no_pin() -> None:
     said = words("a", mine=False, problems=taken)
     assert said == ["Take out of site", "Place last in site"]
     assert drop("a", "main", TOP, mine=False) == _out("web:a")
+
+
+def shown(source: str, target: str, at: float = MIDDLE, **changes: Any) -> Any:
+    """What the label says of a drop: its words, and the warning under them."""
+    return call(
+        f"(({{label, words, sub}}) => [label ?? words, sub ?? ''])"
+        f"(dropOn({json.dumps(view(**changes))}, {json.dumps(_key(source))}, "
+        f"{json.dumps(_key(target))}, {at}))"
+    )
+
+
+def test_a_line_says_move_here_and_what_crossing_the_pinned_edge_does() -> None:
+    assert shown("y", "x", TOP) == ["Move here", ""]
+    assert shown("x", "main", BOTTOM) == ["Pin and move here", ""]
+    assert shown("main", "x", TOP) == ["Unpin and move here", ""]
+    assert shown("#shop", "x", TOP) == ["Move squad shop here", ""]
+    assert shown("b", "a", TOP) == ["Move here", "in site"]
+    assert shown("a", "y", BOTTOM) == ["Take out of site", ""]
+
+
+def test_a_line_in_latest_message_says_it_switches_to_my_order() -> None:
+    assert shown("y", "x", TOP, mine=False) == ["Move here", "Switches to My order"]
+    assert shown("a", "y", BOTTOM, mine=False) == ["Take out of site", ""]
+
+
+def test_a_box_warns_of_a_lost_proxy_before_the_drop() -> None:
+    assert shown("x", "y") == ["Make a squad with y", "y leads it"]
+    lost = ["Make a squad with y", "y leads it. x loses its proxy"]
+    assert shown("x", "y", proxied=["web:x"]) == lost
+    joined = shown("x", "#site", proxied=["web:x"])
+    assert joined == ["Join site, last", "x loses its proxy"]
+
+
+def test_a_box_warns_that_others_could_learn_the_squads_instructions() -> None:
+    squads = [{**SITE, "instructions": True}, SHOP]
+    learn = "People in this chat could learn site's instructions"
+    assert shown("x", "#site", squads=squads, outside=["web:x"])[1] == learn
+    both = shown("x", "#site", squads=squads, outside=["web:x"], proxied=["web:x"])
+    assert both[1] == f"{learn}. x loses its proxy"
+    assert shown("x", "#site", squads=squads)[1] == ""
+    assert shown("x", "#site", outside=["web:x"])[1] == ""
+
+
+def test_taking_out_the_last_member_warns_that_the_squad_goes() -> None:
+    squads = [{**SITE, "members": ["web:a"]}, SHOP]
+    warned = shown("a", "out", squads=squads)
+    assert warned == [
+        "Take out of site",
+        "Last member: this deletes the squad (asks first)",
+    ]
+    assert shown("a", "out") == ["Take out of site", ""]
+
+
+def test_a_refusal_names_a_chat_as_its_row_does() -> None:
+    handle = "+15550000000"
+    sessions = [*view()["sessions"], {"thread": handle, "last": "2026-01-01"}]
+    problems = {handle: {"join": f"{handle} has other people in it."}}
+    said = call(
+        f"(chatNames.set({json.dumps(handle)}, 'Marta'), dropOn("
+        f"{json.dumps(view(sessions=sessions, problems=problems))}, "
+        f"{json.dumps({'thread': handle})}, {json.dumps(_key('y'))}, .5).problem)"
+    )
+    assert said == "Marta has other people in it."

@@ -81,6 +81,7 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
                 "stopped": False,
                 "members_talk": True,
                 "waiting": 0,
+                "instructions": False,
             }
         ]
 
@@ -625,3 +626,21 @@ async def test_no_member_is_placed_above_the_leader(
                 "the leader stays first",
             )
         assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
+
+
+async def test_the_list_says_what_a_drop_should_warn_of(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        for leader in ("lead", "boss"):
+            await client.post("/squads/create", json={"leader": leader})
+        squads = app.dispatcher._manager.squads
+        assert isinstance(squads, SquadService)
+        await squads.set_instructions("squad-1", "keep the receipts", "")
+        await app.store.ensure_session("web:x", "web")
+        await app.store.ensure_session("+15550000000", "imessage")
+        await squads.set_proxy("web:x", "web:main")
+        body = (await client.get("/squads")).json()
+        assert [s["instructions"] for s in body["squads"]] == [True, False]
+        assert body["proxied"] == ["web:x"]
+        assert body["outside"] == ["+15550000000"]

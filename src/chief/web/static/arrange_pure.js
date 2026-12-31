@@ -1,7 +1,8 @@
 /* what dropping a sidebar row somewhere does. One answer serves the mouse, a finger
-   and the keyboard. A `view` is {sessions, squads, order, mine, problems, folded}:
-   `mine` says My order is on screen, `problems` are the server's reasons a chat can't
-   lead or join, and `folded` holds the keys of folded squads. A row is {thread} or a
+   and the keyboard. A `view` is {sessions, squads, order, mine, problems, folded,
+   proxied, outside}: `mine` says My order is on screen, `problems` are the server's
+   reasons a chat can't lead or join, `folded` holds the keys of folded squads,
+   `proxied` the chats with a proxy and `outside` those with other people in them. A row is {thread} or a
    squad's header {squad: name}, with its `key` as the row dragged; {out: true} is the take-out box. */
 
 const sameRow = (a, b) => a.thread === b.thread && a.squad === b.squad;
@@ -25,8 +26,9 @@ const LINE = .25;
 
 /* what dropping `from` on the row `to` does, `at` that share of the way down it; null
    for nothing. The drop says what to send ({kind, ...}), what to light up (`mark`: a
-   row, and the side of it a line is on), what to call it (`words`), and, when the
-   server would refuse it, its reason (`problem`). It may be sent much later, so a
+   row, and the side of it a line is on), what to call it (`words`, which a screen
+   reader hears, and `label`, when what is seen is shorter), what to warn of before it
+   is made (`sub`), and, when the server would refuse it, its reason (`problem`). It may be sent much later, so a
    member's drop names its squad by key, to be looked up again then */
 function dropOn(view, from, to, at){
   const units = shownUnits(view);
@@ -74,12 +76,18 @@ function moveUnit(view, units, own, unit, below){
   if (!crossed && (at === here || at === here + 1)) return null;  /* it is there */
   const drop = {kind: "move", key: own.key, before, slot, mark};
   if (crossed) drop.pinned = pinned;
+  const move = !crossed ? "Move" : pinned ? "Pin and move" : "Unpin and move";
+  drop.label = `${move} ${own.squad ? `squad ${own.squad.name} ` : ""}here`;
+  if (!view.mine) drop.sub = "Switches to My order";
   return {...drop, words: `Move ${words}${pinWords(drop.pinned)}`};
 }
 
 function takeOut(view, squad, session, line, mark){
+  const words = `Take out of ${squad.name}`;
   const drop = {kind: "out", squad: squad.key, session,
-    mark: line ? line.mark : mark, words: `Take out of ${squad.name}`};
+    mark: line ? line.mark : mark, label: words, words};
+  if (squad.leader !== session && squad.members.length === 1)
+    drop.sub = "Last member: this deletes the squad (asks first)";
   /* in Latest message it only leaves: no place and no pin to promise */
   if (!line || !view.mine) return drop;
   drop.line = {before: line.before}; drop.slot = line.slot;
@@ -105,6 +113,7 @@ function placeIn(squad, session, to, at){
   if (!others.length || slot === was || slot === was + 1) return null;
   const before = squad.members[slot] ?? null;
   return {kind: "place", squad: squad.key, session, before,
+    label: "Move here", sub: `in ${squad.name}`,
     mark: before ? {thread: before, side: "top"}
       : {thread: squad.members.at(-1), side: "bottom"},
     words: before ? `Place above ${threadTitle(before)} in ${squad.name}`
@@ -118,15 +127,28 @@ function join(view, squad, session, to){
   const place = before === null ? "last" : after < 0 ? "first"
     : `after ${threadTitle(to.thread)}`;
   const role = squad.members_talk ? "join" : "join_closed";
+  const learns = view.outside.includes(session) && squad.instructions
+    && `People in this chat could learn ${squad.name}'s instructions`;
   return refusable({kind: "add", squad: squad.name, session, before,
-    mark: {...to, side: "box"}, words: `Join ${squad.name}, ${place}`},
-  view.problems[session]?.[role]);
+    mark: {...to, side: "box"}, words: `Join ${squad.name}, ${place}`,
+    sub: warnings(learns, losesProxy(view, session))},
+  whyNot(view, session, role));
 }
 
 function create(view, member, to){
+  const leader = threadTitle(to.thread);
   return refusable({kind: "create", leader: to.thread, member,
-    mark: {...to, side: "box"}, words: `New squad led by ${threadTitle(to.thread)}`},
-  view.problems[to.thread]?.lead ?? view.problems[member]?.join);
+    mark: {...to, side: "box"}, words: `Make a squad with ${leader}`,
+    sub: warnings(`${leader} leads it`, losesProxy(view, member))},
+  whyNot(view, to.thread, "lead") ?? whyNot(view, member, "join"));
+}
+const losesProxy = (view, tk) =>
+  view.proxied.includes(tk) && `${threadTitle(tk)} loses its proxy`;
+const warnings = (...said) => said.filter(Boolean).join(". ");
+/* the server's reason, naming the chat as its row does where it starts with its key */
+function whyNot(view, tk, role){
+  const why = view.problems[tk]?.[role];
+  return why?.startsWith(tk) ? threadTitle(tk) + why.slice(tk.length) : why;
 }
 const refusable = (drop, problem) => problem ? {...drop, problem} : drop;
 

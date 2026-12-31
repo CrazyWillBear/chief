@@ -15,6 +15,7 @@ from starlette.routing import Route
 
 from chief.approvals import ApprovalBroker, Card
 from chief.persistence.squads import Squad
+from chief.squads.instructions import has_instructions
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
@@ -73,6 +74,7 @@ def build_squad_routes(
                 "squads": views,
                 "finished": finished,
                 "problems": await squads.drop_problems(),
+                **await squads.drop_warnings(),
             }
         )
 
@@ -264,4 +266,5 @@ def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
         "stopped": squad.stopped,
         "members_talk": squad.members_talk,
         "waiting": waiting,
+        "instructions": has_instructions(squad.key),
     }

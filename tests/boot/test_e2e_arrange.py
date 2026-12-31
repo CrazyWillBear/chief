@@ -214,7 +214,7 @@ async def test_a_box_makes_a_squad_only_after_a_pause_and_undo_unmakes_it(
     await _squads(app).set_proxy("web:a", "web:main")
 
     await hold_over(page, _chat(page, "a"), _chat(page, "c"), 0.5)
-    await expect(page.locator("#draglabel")).to_contain_text("New squad led by c")
+    await expect(page.locator("#draglabel")).to_contain_text("Make a squad with c")
     await page.mouse.up()  # too soon
     await expect(page.locator("#draglabel")).to_be_hidden()
     await _ready(page)
@@ -598,7 +598,7 @@ async def test_by_keyboard_a_chat_moves_and_makes_a_squad(
     await page.emulate_media(reduced_motion="reduce" if motion == "reduce" else None)
     said = await _start_move(page, "c")
     await page.keyboard.press("ArrowUp")
-    await expect(said).to_have_text("New squad led by d")
+    await expect(said).to_have_text("Make a squad with d. d leads it")
     await expect(_chat(page, "d")).to_have_attribute("data-drop", "ready")
     outline = "(li) => getComputedStyle(li, '::after').borderTopStyle"
     assert await _chat(page, "d").evaluate(outline) == "solid"
@@ -610,11 +610,11 @@ async def test_by_keyboard_a_chat_moves_and_makes_a_squad(
 
     said = await _start_move(page, "a")
     await page.keyboard.press("ArrowUp")
-    await expect(said).to_have_text("New squad led by b")
+    await expect(said).to_have_text("Make a squad with b. b leads it")
     await page.keyboard.press("ArrowUp")
     await expect(said).to_have_text("Move below d")
     await page.keyboard.press("ArrowUp")
-    await expect(said).to_have_text("New squad led by d")
+    await expect(said).to_have_text("Make a squad with d. d leads it")
     await page.keyboard.press("Enter")
     await _shows(page, "main", "c", "#squad-1", "d", "a", "b")
 

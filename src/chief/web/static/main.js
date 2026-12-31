@@ -5,6 +5,7 @@ const state = {current: null, sessions: [], squads: [], models: [], finished: []
   commands: [],
   order: [], view: "mine",  /* the owner's order, and whether it or "latest" shows */
   problems: {},  /* why the server would refuse a chat as a squad's leader or member */
+  proxied: [], outside: [],  /* the chats with a proxy, and those with other people */
   page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
   settings: false};  /* whether the settings page is open there instead */
 /* a squad's page or the settings page is open in place of the chat */

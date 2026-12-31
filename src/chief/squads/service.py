@@ -162,6 +162,10 @@ class SquadService(SquadCreation):
         """Say why sessions can't lead or join a squad; see :meth:`Seats.problems`."""
         return await self._seats.problems(await self._store.all())
 
+    async def drop_warnings(self) -> dict[str, list[str]]:
+        """Say what a drop should warn of; see :meth:`Seats.warnings`."""
+        return await self._seats.warnings()
+
     async def rename(self, squad: str, name: str) -> str:
         """Rename a squad.
 

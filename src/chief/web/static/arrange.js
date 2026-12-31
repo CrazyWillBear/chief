@@ -10,7 +10,7 @@ const BOX_MS = 350, HOLD_MS = 400, DRAG_PX = 5, DRIFT_PX = 10, EDGE_PX = 36;
 
 const arrangement = () => ({sessions: state.sessions, squads: state.squads,
   order: state.order, mine: state.view === "mine", problems: state.problems,
-  folded: [...folded]});
+  folded: [...folded], proxied: state.proxied, outside: state.outside});
 const rowTitle = (row) => row.squad ?? threadTitle(row.thread);
 
 /* ---- carrying out a drop ---- */

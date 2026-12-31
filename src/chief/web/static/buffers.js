@@ -325,6 +325,7 @@ async function fetchSessions(){
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished; state.problems = squads.problems;
+    state.proxied = squads.proxied; state.outside = squads.outside;
     const open = state.page && state.squads.find((g) => g.key === state.pageKey);
     if (open && open.name !== state.page){  /* renamed: follow it */
       state.page = open.name; refreshPage();
