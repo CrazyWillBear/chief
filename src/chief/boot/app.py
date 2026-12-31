@@ -545,6 +545,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     mcp_manager, mcp_configs, broker = build_mcp(
         config, core, commands, gate.audit, mcp_servers
     )
+    # The shells last: a turn cut short sees its command die, and must not get far.
+    core.restart.add_closer(mcp_manager.stop)
+    core.restart.add_closer(shell_service.aclose)
     adapters = build_adapters(
         config,
         core,
