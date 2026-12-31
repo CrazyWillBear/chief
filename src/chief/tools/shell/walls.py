@@ -27,6 +27,7 @@ class Walls(NamedTuple):
         shown: The entries of ``closed`` it sees, by their paths through no link
             above them. One that is a link leads only where the shell sees.
         shown_to_all: Shown too in a chat that may read every chat.
+        read_only: More it may not change.
         env: ``NAME=value`` settings the shell starts with.
     """
 
@@ -35,6 +36,7 @@ class Walls(NamedTuple):
     shown: tuple[Path, ...] = ()
     shown_to_all: tuple[Path, ...] = ()
     env: tuple[str, ...] = ()
+    read_only: tuple[Path, ...] = ()
 
 
 def renamable_ancestors(walled: Sequence[Path]) -> list[Path]:

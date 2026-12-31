@@ -831,7 +831,9 @@ The shell and the file tools ask one function (`boot/reach.py`) what the chat re
 `boot/walls.py` (`guest_walls`) turns the answer into walls. The sandbox shows of the
 instance only named entries of its top folder, under an empty read-only one, so what
 turns up there later stays unseen. `secrets/`, `state/`, `config.yaml`, its copies and
-`config-history/` are hidden whatever is set.
+`config-history/` are hidden whatever is set. `skills/` and `agents/`, which the daemon
+loads, are read-only there whatever is set (`classifiers/` is to every shell), and neither
+loader follows a link out of its folder.
 
 - **`own`** sees the chat's own folder, its squad's shared folder, its worktree, and what
   commands run from: `skills/`, `agents/`, `classifiers/`, the package folders
@@ -932,8 +934,9 @@ own folder. The shell and the file tools show them only to a chat with `all`. A 
 that loses `all` gets a new shell with its next command; until then, a program left
 running in the old one can still read them. Not covered by `chats`, which `files`
 decides (above): the notes in `data/memory/`, squads' shared files, other chats'
-settings and instructions, and what an agent saved elsewhere itself. Nor is this: every chat can write skills and scripts in the instance,
-so one held to `own` can change a script that a chat with `all`, or its scheduled
+settings and instructions, and what an agent saved elsewhere itself. Nor is this: the
+shell of an owner's chat, and of a chat with other people and `any`, can write scripts in
+the instance, so one can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
 A package can name folders of its own as private: `private_folder_keys` in its manifest

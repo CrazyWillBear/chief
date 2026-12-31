@@ -29,6 +29,16 @@ def real_path(path: Path) -> Path:
     return Path(os.path.realpath(path))
 
 
+def leads_out(path: Path, folder: Path) -> bool:
+    """Whether a path, its links followed, is outside a folder.
+
+    Args:
+        path: A file or folder; it need not exist.
+        folder: Where it has to stay; it may be a link itself.
+    """
+    return not real_path(path).is_relative_to(real_path(folder))
+
+
 def read_no_link(path: Path) -> bytes:
     """Read a regular file's bytes, refusing a symlink as its last component.
 

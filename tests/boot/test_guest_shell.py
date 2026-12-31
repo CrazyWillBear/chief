@@ -188,26 +188,48 @@ async def test_the_owners_shell_keeps_the_walls_it_boots_with(
 
 
 async def test_no_link_or_dots_or_later_file_gets_past_the_walls(
-    app: App, home: Path
+    app: App, home: Path, tmp_path: Path
 ) -> None:
     _set(GUEST, "own", "own")
     mine, other = session_dir(GUEST), shlex.quote(session_dir(OTHER).name)
+    own = shlex.quote(str(mine))
+    links = shlex.quote(str(tmp_path))
     await _run(app, GUEST, "true")  # the shell is open before these turn up
     _write("data/sessions/web%3Alater/note.md", "LATER\n")
     _write("data/memory/later.md", "LATER\n")
     _write("new-config", "later: LATER\n")
     Path("new-config").replace("config.yaml")
     ways = (
-        f"cat {shlex.quote(str(mine))}/../{other}/note.md",
-        f"ln -s {home}/config.yaml skills/way && cat skills/way",
-        f"ln -s {home}/data/sessions skills/all && cat skills/all/{other}/note.md",
+        f"cat {own}/../{other}/note.md",
+        f"ln -s {home}/config.yaml {links}/way && cat {links}/way",
+        f"ln -s {home}/data/sessions {links}/all && cat {links}/all/{other}/note.md",
         "cat config.yaml data/memory/later.md data/sessions/web%3Alater/note.md",
     )
 
     for way in ways:
         assert await _run(app, GUEST, f"{way} 2>/dev/null") == "", way
     # The same links lead nowhere it may not go, and where it may.
-    assert await _run(app, GUEST, f"cat skills/all/{shlex.quote(mine.name)}/note.md")
+    assert await _run(app, GUEST, f"cat {links}/all/{shlex.quote(mine.name)}/note.md")
+
+
+@pytest.mark.parametrize("files", ["own", "any"])
+async def test_a_shared_chats_shell_only_reads_what_the_daemon_loads(
+    app: App, files: str
+) -> None:
+    _set(GUEST, files, "own")
+    names = _files(GUEST)
+    for path in (names["skill"], names["agent"], "classifiers/mine.md"):
+        folder = shlex.quote(str(Path(path).parent))
+        await _run(
+            app,
+            GUEST,
+            f"echo new > {path}; touch {folder}/added; "
+            f"ln -s /etc/hostname {folder}/link; true",
+        )
+
+        assert not (Path(path).parent / "added").exists(), path
+        assert not (Path(path).parent / "link").is_symlink(), path
+        assert not Path(path).exists() or Path(path).read_text() == "x: 1\n", path
 
 
 async def test_the_file_tools_refuse_config_that_the_shell_hides(app: App) -> None:

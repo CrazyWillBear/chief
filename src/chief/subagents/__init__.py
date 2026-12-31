@@ -35,7 +35,7 @@ from chief.subagents.tool_filter import (
     ToolFilterError,
 )
 from chief.tools import Tool, ToolContext, ToolRegistry
-from chief.tools.nofollow import read_no_link
+from chief.tools.nofollow import leads_out, read_no_link
 
 __all__ = [
     "DEFAULT_AGENT",
@@ -112,7 +112,8 @@ class AgentRegistry:
             The definitions, sorted by file name; a file that cannot be read or
             has no valid frontmatter is skipped with a warning.
         """
-        return [d for f in sorted(self._root.glob("*.md")) if (d := _parse(f))]
+        files = sorted(self._root.glob("*.md"))
+        return [d for f in files if (d := _parse(f, self._root))]
 
     def get(self, name: str) -> AgentDef | None:
         """Look up a definition by name.
@@ -131,7 +132,8 @@ class AgentRegistry:
         Args:
             group: The group's name.
         """
-        parsed = {path: _parse(path) for path in sorted(self._root.glob("*.md"))}
+        files = sorted(self._root.glob("*.md"))
+        parsed = {path: _parse(path, self._root) for path in files}
         return {p: d for p, d in parsed.items() if d and group in d.permission_groups}
 
     def set_groups(self, path: Path, groups: Sequence[str]) -> None:
@@ -186,7 +188,10 @@ def _with_groups(text: str, groups: list[str]) -> str | None:
     return new if same else None
 
 
-def _parse(path: Path) -> AgentDef | None:
+def _parse(path: Path, root: Path) -> AgentDef | None:
+    if leads_out(path, root):
+        logger.warning("subagent %s: skipped: links out of %s", path, root)
+        return None
     # Reading a pipe waits for a writer.
     if not path.is_file():
         logger.warning("subagent %s: skipped: not a file", path)

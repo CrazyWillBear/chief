@@ -355,7 +355,7 @@ async def probe_sandbox(
             hidden,
             sockets,
             strip_env,
-            read_only=read_only,
+            read_only=(*read_only, *walls.read_only),
             network=network,
             apps=apps,
             closed=walls.closed,
