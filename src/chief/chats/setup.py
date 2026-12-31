@@ -55,6 +55,8 @@ class Watch:
         wake_thread: The session it wakes.
         everywhere: Whether it also fires on what the person says in groups.
         judged: Whether a judge picks which messages it wakes on.
+        description: What each wake tells the session it is for.
+        instruction: What its judge is asked; "" for none.
     """
 
     id: int
@@ -62,6 +64,8 @@ class Watch:
     wake_thread: str
     everywhere: bool
     judged: bool
+    description: str
+    instruction: str
 
 
 @dataclass(frozen=True)
@@ -321,7 +325,15 @@ class ChatSetup:
             isinstance(scope, dict) and "sender" in scope
         )
         judged = row.predicate.get("kind") == "classifier"
-        return Watch(row.id, row.wake_channel, row.wake_thread, by_sender, judged)
+        return Watch(
+            row.id,
+            row.wake_channel,
+            row.wake_thread,
+            by_sender,
+            judged,
+            row.description,
+            str(row.predicate.get("instruction", "")),
+        )
 
     async def _make_session(self, caller: str, plan: ChatPlan, undo: _Undo) -> None:
         if plan.exists:
@@ -371,14 +383,15 @@ class ChatSetup:
 
     async def _start_watch(self, plan: ChatPlan, undo: _Undo) -> None:
         key, channel, watch = plan.target.thread_key, self._channel.name, plan.watch
+        # Never a group's name: its people choose it, and a wake shows this text
+        # outside the frame that marks their words as untrusted.
+        words = (
+            f"a new message in this chat ({key}); "
+            f"answer it with {self._channel.answer_with}"
+        )
         if watch is None:
-            # Never a group's name: its people choose it, and a wake shows this text
-            # outside the frame that marks their words as untrusted.
             made = await self._monitors.create(
-                description=(
-                    f"a new message in this chat ({key}); "
-                    f"answer it with {self._channel.answer_with}"
-                ),
+                description=words,
                 watch_channel=channel,
                 wake_channel=channel,
                 wake_thread=key,
@@ -390,15 +403,22 @@ class ChatSetup:
 
             undo.add("its monitor", delete)
         elif watch.wake_thread != key:
-            await self._point(watch.id, channel, key)
+            # The words there were written for another session.
+            await self._point(watch.id, channel, key, words)
             undo.add(
                 "whom its monitor wakes",
-                lambda: self._point(watch.id, watch.wake_channel, watch.wake_thread),
+                lambda: self._point(
+                    watch.id, watch.wake_channel, watch.wake_thread, watch.description
+                ),
             )
 
-    async def _point(self, monitor_id: int, channel: str, thread: str) -> None:
+    async def _point(
+        self, monitor_id: int, channel: str, thread: str, words: str
+    ) -> None:
         # As the default: that one is taken as it is, even if its session is gone.
-        status, _ = await self._monitors.retarget(monitor_id, None, channel, thread)
+        status, _ = await self._monitors.retarget(
+            monitor_id, None, channel, thread, description=words
+        )
         if status != "ok":
             raise ChatError(f"monitor #{monitor_id} can't be re-pointed ({status})")
 

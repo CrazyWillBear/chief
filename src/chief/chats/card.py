@@ -50,14 +50,18 @@ def _monitor(plan: ChatPlan) -> str:
     watch = plan.watch
     if watch is None:
         return "a new one, which wakes that session on every message there"
-    line = f"#{watch.id}, as now"
+    line, says = f"#{watch.id}, as now", quote(watch.description)
     if watch.wake_thread != plan.target.thread_key:
         line = (
             f"the one there, monitor #{watch.id}, which wakes this session instead "
             f"of {quote(watch.wake_thread)}"
         )
+        says = f"the usual words, no longer {says}"
+    line += f"; each wake says {says}"
     if watch.judged:
         line += "; it wakes only on the messages its judge picks"
+        if watch.instruction:
+            line += f", asked {quote(watch.instruction)}"
     if watch.everywhere:
         line += "; it wakes also on what they say in groups"
     return line

@@ -74,6 +74,27 @@ async def test_a_monitor_there_already_is_pointed_at_the_chat(rig: ChatRig) -> N
     plan = await rig.go(NEW_MIA)
     assert plan.watch is not None and plan.watch.everywhere
     assert await rig.watches() == [(1, MIA)]
+    # That was written for another session, and a wake shows it as chief's own word.
+    assert plan.watch.description == "watch"
+    [row] = await rig.monitors.service.list_monitors()
+    assert "watch" not in row.description and "reply" in row.description
+
+
+async def test_a_judges_instruction_is_in_the_plan(rig: ChatRig) -> None:
+    judge = {
+        "kind": "classifier",
+        "classifier": "wake-judge",
+        "fire_label": "YES",
+        "instruction": "is it urgent?",
+        "scope": {"thread_key": MIA},
+    }
+    await rig.monitors.add(judge, thread=MIA)
+    plan = await rig.go(NEW_MIA)
+    assert plan.watch is not None and plan.watch.judged
+    assert plan.watch.instruction == "is it urgent?"
+    # It woke this chat already, so it stays as it is.
+    [row] = await rig.monitors.service.list_monitors()
+    assert row.description == "watch"
 
 
 async def test_a_chat_joins_a_squad_its_caller_leads(rig: ChatRig) -> None:

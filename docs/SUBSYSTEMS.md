@@ -637,7 +637,9 @@ if anything differs from what was approved. Then, in this order:
 3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
    wakes read. A group keeps its Messages name.
 4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat
-   alone (`predicate.watches_only`) is reused, and re-pointed if it woke another session.
+   alone (`predicate.watches_only`) is reused, and re-pointed if it woke another session;
+   its description then becomes the usual one. The card quotes the old description and a
+   judge's instruction.
    Its description never holds a group's name: people in the group choose it, and a wake
    shows the description outside the untrusted frame.
 5. **Squad**, if named: the caller must lead it. Last, since taking a squad's only member
