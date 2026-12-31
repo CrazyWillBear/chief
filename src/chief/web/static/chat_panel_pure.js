@@ -95,3 +95,11 @@ function canDo(page, tools, on){
   if (does.length) return `can ${listed(does)}.`;
   return on.length ? "has no tools but the ones it reports back with." : "has no tools.";
 }
+
+/* what "Own folder" means for the terminal */
+function terminalNote(settings){
+  if (!settings.other_people || settings.permissions.internet.unset)
+    return "Commands in the terminal aren\u2019t held to this.";
+  return "Commands in the terminal see this chat\u2019s own folder, its squad\u2019s shared "
+    + "folder and worktree, and what they need to run.";
+}
