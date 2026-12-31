@@ -29,7 +29,9 @@ from chief.gate import (
     GatedTools,
     LeadRule,
     Outright,
+    OwnerSend,
     ParkApproval,
+    Reveal,
     Settle,
     WipeCard,
     WipeRule,
@@ -180,6 +182,8 @@ def make_gated(
     context: ToolContext = CONTEXT,
     always_scope: dict[str, AlwaysScope] | None = None,
     others: bool = False,
+    owner_send: OwnerSend | None = None,
+    reveal: Reveal | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -250,6 +254,8 @@ def make_gated(
         outright=outright,
         here=here,
         others=others,
+        owner_send=owner_send,
+        reveal=reveal,
     )
     return gated, questions
 

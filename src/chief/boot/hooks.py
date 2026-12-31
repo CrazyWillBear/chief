@@ -10,8 +10,9 @@ from pathlib import Path
 
 from chief.audit import AuditLog
 from chief.budget import Budget
+from chief.classifier_files import instance_registry
 from chief.classifier_models import ClassifierModels
-from chief.classifiers import Classifier, ClassifierRegistry
+from chief.classifiers import Classifier
 from chief.config import Config, load_raw
 from chief.home import chief_home, code_dir
 from chief.hooks.context import NO_SESSIONS, NO_SQUADS, SessionFacts, SquadFacts
@@ -90,7 +91,12 @@ def build_hooks(
     )
     classifier = Classifier(
         provider,
-        ClassifierRegistry(config.classifiers_dir),
+        instance_registry(
+            config.classifiers_dir,
+            config.packages_dir,
+            cloned=CLONED_PACKAGES_DIR,
+            installed=INSTALLED_REGISTRY,
+        ),
         default_model,
         typesafe=typesafe,
         models=ClassifierModels(config.models, config.classifiers),

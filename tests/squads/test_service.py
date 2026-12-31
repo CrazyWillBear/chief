@@ -342,7 +342,7 @@ async def test_a_squad_an_agent_creates_gives_its_sessions_the_agents_limits(
     squads: SquadService, manager: SessionManager
 ) -> None:
     manager.files.add_rule("web:chat", "ask", "web_fetch")
-    ToolSets(manager.files).set_off("web:chat", {"shell": "owner"})
+    manager.files.set_tools_off("web:chat", {"shell": "owner"})
     await squads.create("site", "newlead", member="newa", origin="web:chat")
     for key in ("web:newlead", "web:newa"):
         assert manager.files.rules(key, "ask") == ("web_fetch",)

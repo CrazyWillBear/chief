@@ -504,3 +504,61 @@ async def test_an_edited_classifier_notice_shows_the_diff_and_both_choices(
     assert "-mine" in text and "+shipped v1" in text
     assert "Use chief's version" in text and "Keep mine" in text
     assert "merge by hand" not in text
+
+
+def _copy_of(tmp_path: Path, file: str, name: str) -> None:
+    """An owner's classifier file, under ``file``, declaring the classifier ``name``."""
+    root = tmp_path / "cls"
+    root.mkdir(exist_ok=True)
+    (root / file).write_text(
+        f"---\nname: {name}\ndescription: d\nlabels: [YES, NO]\n---\nbody\n"
+    )
+
+
+def _unused(file: str) -> str:
+    return (
+        f"`classifiers/{file}` is not used: another file has this name. "
+        "`classifiers/wake-judge.md` has the name `wake-judge`. Settings, then "
+        "Classifiers, on the web page lists both; to use this one ask me to give it "
+        "another name, or delete it."
+    )
+
+
+async def test_each_unused_classifier_file_is_told_once(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    _copy_of(tmp_path, "a-copy.md", "wake-judge")
+    _copy_of(tmp_path, "b-copy.md", "wake-judge")
+    for _ in range(2):
+        await _boot(_models_app(store, web, tmp_path), tmp_path)
+    assert [text for _, text in web.sent] == [
+        _unused("a-copy.md"),
+        _unused("b-copy.md"),
+    ]
+
+
+async def test_an_unused_classifier_file_is_told_again_once_its_clash_returns(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    _copy_of(tmp_path, "a-copy.md", "wake-judge")
+    await _boot(_models_app(store, web, tmp_path), tmp_path)
+    (tmp_path / "cls" / "a-copy.md").unlink()
+    await _boot(_models_app(store, web, tmp_path), tmp_path)
+    _copy_of(tmp_path, "a-copy.md", "wake-judge")
+    await _boot(_models_app(store, web, tmp_path), tmp_path)
+    assert [text for _, text in web.sent] == [_unused("a-copy.md")] * 2
+
+
+async def test_the_unused_file_is_named_not_the_shipped_one(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    _copy_of(tmp_path, "a-copy.md", "wake-judge")
+    await _boot(_models_app(store, web, tmp_path), tmp_path)
+    [(_, text)] = web.sent
+    assert text == _unused("a-copy.md")

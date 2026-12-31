@@ -11,7 +11,7 @@ let pgPlaceAsked = 0;   /* the newest question of where a new group goes */
 const SERVICE_CHOICES = [["none", "None"], ["some", "Some"], ["all", "All"]];
 
 function openSettings(){
-  closeDrawer();
+  closeDrawer(); closePanel();
   if (!state.settings){
     closePage();
     state.settings = true;
@@ -33,7 +33,6 @@ function settingsHeader(){
   el("title").textContent = "Settings"; el("title").title = "";
   el("model").textContent = "";
   document.title = "Settings \u2013 Chief";
-  el("policy-btn").hidden = true;
 }
 
 /* ---- the list ---- */

@@ -103,8 +103,8 @@ async def copied_limits(
         lists = manager.tool_sets.chosen(maker, other_people=True)
         tools.setdefault("set", lists)
     elif not owners:
-        # Only the owner gives other people more than this.
-        tools["set"] = [TEXTING]
+        # Only the owner gives other people more than this, or than the maker has.
+        tools["set"] = [] if tools.get("set") == [] else [TEXTING]
         tools.pop("on", None)
     elif "set" not in tools:
         # They do nothing here, but would count once the chat names a list.

@@ -8,6 +8,7 @@ before raising ``ClassifierError``.
 
 import asyncio
 import json
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 
 from chief.audit import AuditLog
 from chief.classifier_checks import Check, match_checks
+from chief.classifier_defs import parse_definition
 from chief.classifier_models import ClassifierModels
 from chief.classifiers import (
     Classifier,
@@ -45,12 +47,17 @@ Pick a letter.
 """
 
 
-def make_classifiers(tmp_path: Path, **files: str) -> ClassifierRegistry:
+MINE = WAKE_JUDGE.replace("Yes/no judgment for a monitor instruction.", "My own judge.")
+
+
+def make_classifiers(
+    tmp_path: Path, *, shipped: Collection[str] = (), **files: str
+) -> ClassifierRegistry:
     root = tmp_path / "classifiers"
     root.mkdir()
     for name, text in files.items():
         (root / f"{name}.md").write_text(text)
-    return ClassifierRegistry(root)
+    return ClassifierRegistry(root, lambda: shipped)
 
 
 def test_registry_parses_frontmatter_and_labels(tmp_path: Path) -> None:
@@ -648,6 +655,82 @@ def test_no_shipped_classifier_names_a_model() -> None:
     shipped = [d for root in roots for d in ClassifierRegistry(root).scan()]
     assert len(shipped) >= 4
     assert [d.name for d in shipped if d.model is not None] == []
+
+
+def test_every_shipped_classifier_is_named_by_its_file() -> None:
+    # An owner's file is told apart from a shipped one by name, so they must agree.
+    repo = Path(__file__).resolve().parents[1]
+    files = [
+        *(repo / "core-classifiers").glob("*.md"),
+        *repo.glob("packages/*/classifiers/*.md"),
+    ]
+    files = [path for path in files if path.name != "README.md"]
+    assert len(files) >= 4
+    for path in files:
+        definition = parse_definition(path, path.read_text())
+        assert definition is not None and definition.name == path.stem, path
+
+
+@pytest.mark.parametrize("owner", ["a-mine", "z-mine"])
+def test_a_shipped_name_beats_an_owner_file_whichever_sorts_first(
+    tmp_path: Path, owner: str
+) -> None:
+    registry = make_classifiers(
+        tmp_path,
+        shipped={"wake-judge.md"},
+        **{"wake-judge": WAKE_JUDGE, owner: MINE},
+    )
+    definition = registry.get("wake-judge")
+    assert definition is not None
+    assert definition.description == "Yes/no judgment for a monitor instruction."
+    assert registry.unused() == {f"{owner}.md": ("wake-judge", "wake-judge.md")}
+
+
+def test_of_two_owner_files_with_one_name_the_first_by_file_name_stays(
+    tmp_path: Path,
+) -> None:
+    registry = make_classifiers(tmp_path, **{"b-mine": WAKE_JUDGE, "a-mine": MINE})
+    definition = registry.get("wake-judge")
+    assert definition is not None and definition.description == "My own judge."
+    assert [d.name for d in registry.scan()] == ["wake-judge"]
+    assert registry.unused() == {"b-mine.md": ("wake-judge", "a-mine.md")}
+
+
+def test_a_shipped_copy_that_does_not_parse_still_holds_its_name(
+    tmp_path: Path,
+) -> None:
+    registry = make_classifiers(
+        tmp_path,
+        shipped={"wake-judge.md"},
+        **{"wake-judge": "no frontmatter\n", "a-mine": MINE},
+    )
+    assert registry.get("wake-judge") is None
+    assert registry.unused() == {"a-mine.md": ("wake-judge", "wake-judge.md")}
+
+
+def test_a_missing_shipped_file_still_holds_its_name(tmp_path: Path) -> None:
+    registry = make_classifiers(
+        tmp_path, shipped={"wake-judge.md"}, **{"a-mine": WAKE_JUDGE}
+    )
+    assert registry.get("wake-judge") is None
+    assert registry.unused() == {"a-mine.md": ("wake-judge", "wake-judge.md")}
+
+
+def test_a_shipped_file_renamed_to_another_shipped_name_does_not_take_it(
+    tmp_path: Path,
+) -> None:
+    renamed = WAKE_JUDGE.replace(
+        "Yes/no judgment for a monitor instruction.", "Renamed."
+    )
+    registry = make_classifiers(
+        tmp_path,
+        shipped={"wake-judge.md", "tool-approval.md"},
+        **{"wake-judge": WAKE_JUDGE, "tool-approval": renamed},
+    )
+    definition = registry.get("wake-judge")
+    assert definition is not None
+    assert definition.description == "Yes/no judgment for a monitor instruction."
+    assert registry.unused() == {"tool-approval.md": ("wake-judge", "wake-judge.md")}
 
 
 @pytest.mark.parametrize(

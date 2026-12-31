@@ -52,7 +52,7 @@ def _format(n: int) -> str:
 
 
 def _percent(share: float) -> str:
-    return f"{share * 100:g}% of the window"
+    return f"{limit_text(share)} of the window"
 
 
 def limit_text(setting: int | float) -> str:
@@ -90,6 +90,51 @@ def _explain(limit: Limit) -> str:
     if max(asked, limit.floor) > limit.safe:
         note += f" {name} is above 80% of the window, so {_format(limit.safe)} is used."
     return note
+
+
+class LimitRefused(ValueError):
+    """A chat's limit that was not saved; the text says why."""
+
+
+async def set_chat_limit(
+    manager: SessionManager, thread_key: str, channel: str, setting: int | float | None
+) -> str:
+    """Set one chat's limit, or with None let it follow the default again.
+
+    Args:
+        manager: Owns the chat's session and its settings.
+        thread_key: The chat.
+        channel: The chat's channel.
+        setting: Tokens, or a share of the window (see :func:`parse_limit`).
+
+    Returns:
+        What the limit is now, for the owner.
+
+    Raises:
+        LimitRefused: If it is too small to work, or could not be saved.
+    """
+    session = await manager.get_or_create(thread_key, channel)
+    measured = await session.usage()
+    if measured is None:
+        raise LimitRefused(NOT_CONFIGURED)
+    if (refusal := _refusal(setting, measured[1])) is not None:
+        raise LimitRefused(refusal)
+    try:
+        await manager.set_autocompact(thread_key, channel, setting)
+    except OSError as error:
+        raise LimitRefused(
+            f"could not save this chat's setting, nothing changed: {error}"
+        ) from error
+    measured = await session.usage()
+    if measured is None:
+        raise LimitRefused(NOT_CONFIGURED)
+    _, limit = measured
+    lead = (
+        "This chat now follows the default."
+        if setting is None
+        else f"This chat is now shortened at {_shown(setting, limit.window)}."
+    )
+    return lead + _explain(limit)
 
 
 class AutocompactCommand:
@@ -138,27 +183,12 @@ class AutocompactCommand:
         """Set this chat's limit, or with None let it follow the default again."""
         if message.sender != OWNER:
             return OWNER_ONLY
-        measured = await self._usage(message)
-        if measured is None:
-            return NOT_CONFIGURED
-        if (refusal := _refusal(setting, measured[1])) is not None:
-            return refusal
         try:
-            await self._manager.set_autocompact(
-                message.thread_key, message.channel, setting
+            return await set_chat_limit(
+                self._manager, message.thread_key, message.channel, setting
             )
-        except OSError as error:
-            return f"could not save this chat's setting, nothing changed: {error}"
-        measured = await self._usage(message)
-        if measured is None:
-            return NOT_CONFIGURED
-        _, limit = measured
-        lead = (
-            "This chat now follows the default."
-            if setting is None
-            else f"This chat is now shortened at {_shown(setting, limit.window)}."
-        )
-        return lead + _explain(limit)
+        except LimitRefused as error:
+            return str(error)
 
     async def _default(self, words: list[str], message: Message) -> str:
         if not words:

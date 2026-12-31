@@ -8,6 +8,8 @@ its body is then the guide every check's question shares.
 
 import logging
 import re
+from collections import Counter
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +19,10 @@ from chief import frontmatter
 from chief.classifier_checks import Check, check_problems, parse_checks
 
 logger = logging.getLogger(__name__)
+
+#: Why a classifier file does not answer; the page and the boot notice both say it.
+NOT_USED = "not used: another file has this name"
+SHIPPED_MISSING = "not used: the shipped file with this name is missing"
 
 
 class LabelSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -70,22 +76,36 @@ class ClassifierError(RuntimeError):
 class ClassifierRegistry:
     """Scans the classifiers dir for definitions."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, shipped: Callable[[], Collection[str]] = lambda: ()
+    ) -> None:
         """Point the registry at a classifiers directory.
 
         Args:
             root: Directory holding the ``*.md`` definitions.
+            shipped: The file names core and the installed packages ship. It is asked
+                only when a file claims a name besides its own or another's.
         """
         self._root = root
+        self._shipped = shipped
 
     def scan(self) -> list[ClassifierDef]:
         """Parse every definition file in the directory.
 
         Returns:
-            The definitions, sorted by file name. A file that cannot be read or
-            parsed is skipped with a warning naming it; ``README.md`` is not read.
+            The definitions in use, sorted by file name. A file that cannot be read or
+            parsed is skipped with a warning naming it; a file whose name another file
+            holds is left out (see :meth:`unused`); ``README.md`` is not read.
         """
-        return [d for f in _definition_files(self._root) if (d := _parse(f))]
+        return self._resolve()[0]
+
+    def unused(self) -> dict[str, tuple[str, str]]:
+        """The files that do not answer, because another file holds their name.
+
+        Returns:
+            ``{file name: (classifier name, file that holds it)}``.
+        """
+        return self._resolve()[1]
 
     def get(self, name: str) -> ClassifierDef | None:
         """Look up a definition by name.
@@ -97,6 +117,32 @@ class ClassifierRegistry:
             The definition, or None when no file declares that name.
         """
         return next((d for d in self.scan() if d.name == name), None)
+
+    def _resolve(self) -> tuple[list[ClassifierDef], dict[str, tuple[str, str]]]:
+        """Work out which file answers each name, and which files do not.
+
+        A shipped file holds its own name, even while its copy is broken, renamed or
+        missing.
+        Of the other files that claim a name, the first by file name answers.
+        """
+        parsed = [(path, _parse(path)) for path in _definition_files(self._root)]
+        claims = Counter(
+            name for path, d in parsed for name in {path.stem, *([d.name] if d else [])}
+        )
+        # Asked only when a file claims a name besides its own or another's, as it
+        # reads every package's manifest.
+        # ponytail: each lookup reads them again while one does; cache if it costs.
+        contested = any(n > 1 for n in claims.values()) or any(
+            d is not None and d.name != path.stem for path, d in parsed
+        )
+        shipped = self._shipped() if contested else ()
+        owners = {Path(file).stem: self._root / file for file in shipped}
+        unused: dict[str, tuple[str, str]] = {}
+        for path, d in sorted(parsed, key=lambda item: item[0].name not in shipped):
+            if d is not None and owners.setdefault(d.name, path) != path:
+                unused[path.name] = (d.name, owners[d.name].name)
+        found = [d for path, d in parsed if d is not None and path.name not in unused]
+        return found, unused
 
 
 def _definition_files(root: Path) -> list[Path]:

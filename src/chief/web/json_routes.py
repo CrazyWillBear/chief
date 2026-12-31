@@ -11,23 +11,35 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
+Body = dict[str, Any]
+
 
 class Refusal(ValueError):
     """A change that can't be made as asked; its text is the reason for the owner."""
 
 
+async def json_object(request: Request) -> Body:
+    """Read a request's JSON object.
+
+    Raises:
+        HTTPException: A 400, if the body is anything else.
+    """
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "send a JSON object")
+    return body
+
+
 def answering(
-    action: Callable[[dict[str, Any]], Awaitable[Response]],
+    action: Callable[[Body], Awaitable[Response]],
 ) -> Callable[[Request], Awaitable[Response]]:
     """Turn an action on a JSON object into a route that answers its refusals."""
 
     async def route(request: Request) -> Response:
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict):
-            raise HTTPException(400, "send a JSON object")
+        body = await json_object(request)
         try:
             return await action(body)
         except Refusal as error:
@@ -36,7 +48,7 @@ def answering(
     return route
 
 
-def string(body: dict[str, Any], key: str) -> str:
+def string(body: Body, key: str) -> str:
     """Read a text field; "" when it is absent."""
     value = body.get(key, "")
     if not isinstance(value, str):
@@ -44,7 +56,7 @@ def string(body: dict[str, Any], key: str) -> str:
     return value
 
 
-def strings(body: dict[str, Any], key: str) -> list[str]:
+def strings(body: Body, key: str) -> list[str]:
     """Read a field that must be a list of texts."""
     value = body.get(key)
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):

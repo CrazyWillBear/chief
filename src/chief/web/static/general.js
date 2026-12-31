@@ -36,9 +36,11 @@ for (const name of GENERAL)
 
 wireTabs(el("st-tabs"), openTab);
 
-el("policy").addEventListener("beforetoggle", async (e) => {
-  if (e.newState !== "open") return;
-  const tk = state.current, line = el("pol-runs"); line.textContent = "";
+/* drawn with the chat's settings panel */
+async function loadRuns(tk){
+  const line = el("pol-runs");
+  if (line.dataset.thread !== tk) line.textContent = "";
+  line.dataset.thread = tk;
   const runs = await getJSON("/general/chat?thread=" + encodeURIComponent(tk));
   if (runs && tk === state.current) line.textContent = chatRuns(runs);
-});
+}

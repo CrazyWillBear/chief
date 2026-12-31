@@ -29,11 +29,21 @@ CSS into `/app.css`, served as separate assets so the HTML stays cacheable.
 
 Routes, assembled in one `Starlette(routes=[...])` block in `app.py` — `/approve`
 and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
-`/settings*` (the Tools and rules panel) by `web/settings_routes.py`,
+`/settings*` (a chat's settings panel) by `web/settings_routes.py` (its reads by
+`web/settings_view.py`),
 `/classifiers*` by `web/classifier_routes.py`,
 `/squads*` and `/proxy` by `web/squad_routes.py`, the squad page's read and writes by
 `web/squad_page_routes.py`, all spliced in (#267, #265, keeps `app.py` under the
 file-length cap):
+
+The chat's settings panel (`static/chat_panel*.js`) opens beside the chat from the
+header's icon. Its first level has the permission groups as chips, each removed by its
+dot and added by a search beside them; what they come to "In total"; what they let
+other people in the chat steer; permissions; instructions; model, asking and what is
+shown; and Delete. Its second level, "Each tool", has each tool On, Ask or Off: chief's
+own by what they are for, then one section per MCP server with a switch for all its
+tools. A change saves at once, and one that must be agreed to is asked where it was
+made.
 
 | Route | Purpose |
 |---|---|
@@ -41,16 +51,14 @@ file-length cap):
 | `POST /login` | sets cookie, 303 to `/` |
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`) |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`), and any chat the owner renamed has that name |
 | `GET /delete` | `?thread=`, repeated for each chat: the schedules a delete of those chats would end, as `{wakes, commands, ids}`: text for the dialog, and every schedule's id by chat, which the delete sends back |
 | `POST /delete` | `{thread, keep_commands?, schedules?}`: buffer deletion; only a true `keep_commands` keeps the chat's commands running, its wakes end either way; `schedules` is the `ids` the owner was shown: 409 when the chat's are no longer those |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
-| `GET /settings` | `?thread=`: the Tools and rules panel's state for a chat: `notices` (why a setting is frozen: a bad settings file, a bad `tools` block, a tool set), `tools` (each `{name, group, state: on\|ask\|off, holder, editable, fixed, note}`: `holder` the session that took an off tool, `owner` for the owner's; `group` is `Built in` or the MCP server; `fixed` marks a reporting tool, always on), `always_here` (the `allow` rules), `ask_rules` (the `ask` rules that are not a tool name), `auto` (true, false or null for the default), `auto_locked` (true when the chat's settings file cannot be used, so auto mode is off and its choices are dimmed; the notice names the file's path); 404 for an unknown chat |
-| `POST /settings/tool` | `{thread, tool, state}` with state `on`, `ask` (an `ask` rule under the tool's name) or `off` (the `tools` block's `off`, held by `owner`); one file write per change (`SessionFiles.set_tool`). 200; 400 for a bad state or a reporting tool (always on); 404 for an unknown chat or tool; 409 with the reason when the chat's settings are frozen (a bad file or `tools` block, a tool set, an MCP tool the chat does not offer) or the write fails. Counts as the owner typing in the chat |
-| `POST /settings/forget` | `{thread, rule, list}`: take a rule out of `list` (`allow` for "Always here" ×, `ask` for an ask rule with args); 200; 400 for any other `list`; 404 for an unknown chat. Counts as the owner typing |
-| `POST /settings/auto` | `{thread, auto}`: the chat's auto mode, true, false, or null for the default; 200/400/404/409. Counts as the owner typing |
+| `GET /settings` | `?thread=`: all a chat's settings panel shows: `notices` (what is wrong in its file and how to fix it), `finished`, `other_people`, `name` (the owner's own, else null), `made_by`, `squad`, `groups` (its permission groups, each `{name, missing}`), `steer` (`{group, words}` for each group that lets other people steer something, `{tool, words}` for each tool set to On here by itself), `tools` (each `{name, group, state: on\|ask\|off, base, holder, editable, fixed, note, groups, packaged, sends, changed}`: `group` is `Built in` or the MCP server, `groups` give it here (`packaged`: none does, and a package does), `base` is its state where the chat says nothing of it, `sends` marks Message another chat where other people write, `changed` was set in this chat, `holder` is the session that took an off tool or `owner`, `fixed` a reporting tool, always on), `services_off` (MCP servers off as a whole, each with who took it), `permissions` (`{chats, internet, files}`, each `{set, now, from}`: the chat's own setting, what counts now, and the groups that widen it; `internet` also has `unset`, why, where `shell.sandbox` is false), `instructions` (`{text, problem}`), `model`, `default_model`, `effort`, `autocompact`, `always_here`, `ask_rules`, `auto`, `locked` (its file can't be used); 404 for an unknown chat |
+| `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
 | `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
 | `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
@@ -72,7 +80,7 @@ file-length cap):
 | `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list clears them. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
-| `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a symlinked folder) |
+| `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a file that can't be read, a symlinked file or folder) |
 | `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
@@ -449,8 +457,8 @@ under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 `gate_surface.approval_asker` before a change. `agent.mcp_globs.McpGlobs` loads
 them when the thread's session is created, reads them live on every model call,
 and writes the file before it changes its live copy (`persistence/session_files.py`).
-Until that session exists, `McpGlobs` answers from the file, so the web chat's Tools
-and rules panel shows what the first turn will be offered.
+Until that session exists, `McpGlobs` answers from the file, so the web chat's settings
+panel shows what the first turn will be offered.
 `SessionFiles` caches each file until its mtime or size changes, so a write
 keeps a hand edit; the live globs pick it up after a restart or `/clear`. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
@@ -483,6 +491,7 @@ block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
 whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
 people, and its permission groups, even the default, are written into the new chat's `set`.
+Its `unasked` is not copied: that clears sends to the owner's chats.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. A member a squad makes under starting permission groups gets its maker's ticked ones as its `set`, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
@@ -726,6 +735,17 @@ Monitors are the canonical consumer.
 `model | None`, `scores`, `checks`, `counts_as_yes | None`. A file that cannot be read or parsed (a non-list
 `labels` included) is skipped with a warning naming it; asking for it by name then
 finds nothing, so the screen and auto mode fail closed.
+
+### Two files, one name
+
+`ClassifierRegistry._resolve` (`classifier_defs.py`) decides which file answers each
+name. A shipped file (core or an installed package ships its file name) holds the name
+that matches its file name, even while its copy is broken or missing. Of the other files
+that claim a name, the first by file name answers. Every other file with that name is
+**not used**: the Classifiers page marks it "not used: another file has this name" (or
+"not used: the shipped file with this name is missing"), offers only Delete
+(a save that touches it is refused), and boot tells the owner once about it
+(`stale_copies.py`; again once the clash clears and returns). `unused()` gives the map.
 
 ### The YES/NO YAML trap
 

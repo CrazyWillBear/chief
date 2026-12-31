@@ -31,64 +31,22 @@
       <button class="magnet" id="menu" type="button" aria-label="Chats">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
       </button>
-      <div class="heading"><h1 id="title"></h1><p id="model"></p>
+      <div class="heading"><h1 id="title"></h1>
+        <div class="under"><button id="rank" type="button" hidden></button><p id="model"></p></div>
         <p id="offline" hidden>Reconnecting…</p></div>
       <button class="magnet" id="theme" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path class="orb"/><g class="rays"
           ><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42"/></g></svg>
       </button>
-      <button class="magnet" id="policy-btn" type="button" popovertarget="policy"
-        aria-label="Chat settings" title="Chat settings">
+      <button class="magnet" id="policy-btn" type="button"
+        aria-controls="chat-panel" aria-expanded="false" hidden>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path
           d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle
           cx="8" cy="14" r="2"/></svg>
+        <span id="unsaved" hidden>Not saved</span>
       </button>
         <button id="sp-stop" class="box" type="button" hidden></button>
     </header>
-    <div id="policy" popover>
-      <h2>Chat settings</h2>
-      <p id="pol-runs"></p>
-      <label>Show replies as they are written
-        <input type="checkbox" class="switch" id="pol-deltas"></label>
-      <label>Show steps while chief works
-        <input type="checkbox" class="switch" id="pol-tools"></label>
-      <label>Step results
-        <select id="pol-results">
-          <option value="off">Hidden while live</option>
-          <option value="lazy">When opened</option>
-          <option value="inline">Sent right away</option>
-        </select></label>
-      <label>Ask before messaging in someone else's chat
-        <input type="checkbox" class="switch" id="pol-guard"></label>
-      <label id="proxy-row" hidden>Reach me through
-        <select id="proxy"></select></label>
-      <p class="pol-foot"><span id="pol-src"></span>
-        <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
-      <p><button id="set-open" class="link" type="button">Tools and rules</button></p>
-    </div>
-    <dialog id="tools-panel" aria-labelledby="tools-title">
-      <h2 id="tools-title">Tools and rules</h2>
-      <div id="set-body">
-        <div id="set-notices"></div>
-        <label class="set-auto-row">Auto mode for this chat
-          <select id="set-auto">
-            <option value="">Follow the default</option>
-            <option value="true">On</option>
-            <option value="false">Off</option>
-          </select></label>
-        <div id="set-always-block" hidden><h3>Always here</h3>
-          <ul id="set-always" class="set-list"></ul></div>
-        <div id="set-ask-block" hidden><h3>Ask before these</h3>
-          <ul id="set-ask-rules" class="set-list"></ul></div>
-        <p class="set-help">What chief may use in this chat. "Ask" asks before every call.</p>
-        <label class="set-list-row">Permission group
-          <select id="set-list"></select>
-        </label>
-        <input id="set-filter" type="search" placeholder="Filter tools" aria-label="Filter tools">
-        <div id="set-tools"></div>
-      </div>
-      <div class="row"><button id="set-close" class="box" type="button">Close</button></div>
-    </dialog>
     <div id="scroll">
       <div id="older"></div>
       <div id="log"></div>
@@ -284,6 +242,125 @@
             d="M10 16V4M5 9l5-5 5 5"/></svg></button>
       </form>
     </div>
+    <aside id="chat-panel" hidden>
+      <div class="cp-head" data-file>
+        <button id="cp-leave" class="link cp-back" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5"/></svg>Back to the chat</button>
+        <button id="cp-back" class="link cp-back" type="button" data-key="back" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5"/></svg>Settings</button>
+        <div id="cp-named"><h2 id="cp-title" tabindex="-1"></h2>
+          <button id="cp-rename" class="link" type="button">Rename</button></div>
+        <form id="cp-name-form" hidden>
+          <input id="cp-name-box" aria-label="The chat's name" autocomplete="off">
+          <button class="cp-btn" type="submit">Save</button></form>
+        <p id="cp-made" class="meta"></p>
+      </div>
+      <div id="cp-body">
+        <p id="cp-none" class="meta" hidden></p>
+        <div id="cp-notices" class="cp-notices"></div>
+        <div id="cp-main">
+          <section aria-labelledby="cp-groups-h" data-file>
+            <h3 id="cp-groups-h" tabindex="-1">Permission groups</h3>
+            <div class="cp-chips-wrap">
+              <ul id="cp-groups" class="cp-chips" aria-label="Permission groups of this chat"></ul>
+              <div id="cp-picker" role="dialog" aria-label="Add a permission group" hidden>
+                <input id="cp-find-group" type="search" placeholder="Find a group"
+                  aria-label="Find a group" role="combobox" aria-expanded="true"
+                  aria-controls="cp-found" autocomplete="off">
+                <ul id="cp-found" role="listbox" aria-label="Permission groups"></ul>
+                <p id="cp-found-none" class="cp-note" hidden></p>
+              </div>
+            </div>
+            <div id="cp-groups-ask"></div>
+            <div id="cp-groups-notes"></div>
+            <p class="cp-total"><strong>In total:</strong> <span id="cp-total"></span>
+              <span id="cp-total-count"></span></p>
+            <div id="cp-steer" class="cp-warn" hidden>
+              <strong>Other people here can steer what these give</strong>
+              <ul id="cp-steers"></ul></div>
+          </section>
+          <section aria-label="Tools">
+            <button id="cp-each" class="cp-next" type="button">
+              <span><strong>Each tool</strong><small id="cp-changed"></small></span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg></button>
+          </section>
+          <section aria-labelledby="cp-permissions-h" data-file>
+            <h3 id="cp-permissions-h">Permissions</h3>
+            <div id="cp-permissions"></div>
+          </section>
+          <section aria-labelledby="cp-instructions-h">
+            <h3 id="cp-instructions-h">Instructions</h3>
+            <form id="cp-instructions-form">
+              <textarea id="cp-instructions" rows="4" autocomplete="off"
+                placeholder="What chief should know in this chat"
+                aria-labelledby="cp-instructions-h" aria-describedby="cp-count"></textarea>
+              <p id="cp-instructions-problem" class="set-notice" hidden></p>
+              <div class="cp-line"><span id="cp-count" class="meta"></span>
+                <span><button id="cp-discard" class="link" type="button" hidden>Discard</button>
+                  <button class="cp-btn" type="submit" id="cp-save">Save</button></span></div>
+            </form>
+          </section>
+          <section aria-labelledby="cp-model-h" data-file>
+            <h3 id="cp-model-h">Model</h3>
+            <p id="pol-runs"></p>
+            <label>Model <select id="cp-model"></select></label>
+            <label>Effort <select id="cp-effort"></select></label>
+            <form id="cp-limit-form"><label>Shorten at
+              <input id="cp-limit" placeholder="The default" autocomplete="off"
+                aria-describedby="cp-limit-note"></label></form>
+            <p id="cp-limit-note" class="meta">How many tokens this chat may hold before chief
+              shortens it, such as 100k, or 40% of what the model can hold.</p>
+          </section>
+          <section aria-labelledby="cp-asking-h" data-file>
+            <h3 id="cp-asking-h">Asking you first</h3>
+            <label>Auto mode
+              <select id="set-auto">
+                <option value="">The default</option>
+                <option value="true">On</option>
+                <option value="false">Off</option>
+              </select></label>
+            <div id="set-always-block" hidden><h4>Always here</h4>
+              <ul id="set-always" class="set-list"></ul></div>
+            <div id="set-ask-block" hidden><h4>Ask before these</h4>
+              <ul id="set-ask-rules" class="set-list"></ul></div>
+            <label>Ask before messaging in someone else's chat
+              <input type="checkbox" class="switch" id="pol-guard"></label>
+          </section>
+          <details id="cp-see">
+            <summary><h3>What you see and where</h3></summary>
+            <label>Show replies as they are written
+              <input type="checkbox" class="switch" id="pol-deltas"></label>
+            <label>Show steps while chief works
+              <input type="checkbox" class="switch" id="pol-tools"></label>
+            <label>Step results
+              <select id="pol-results">
+                <option value="off">Hidden while live</option>
+                <option value="lazy">When opened</option>
+                <option value="inline">Sent right away</option>
+              </select></label>
+            <label id="proxy-row" hidden>Reach me through
+              <select id="proxy"></select></label>
+            <p class="cp-line meta"><span id="pol-src"></span>
+              <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
+          </details>
+          <section id="cp-end" aria-label="Delete this chat">
+            <button id="cp-delete" class="cp-btn bad" type="button" data-key="delete">Delete this chat</button>
+            <div id="cp-delete-ask"></div>
+            <p id="cp-kept" class="meta"></p>
+          </section>
+        </div>
+        <div id="cp-tools" data-file hidden>
+          <div id="cp-find">
+            <input id="set-filter" type="search" placeholder="Find a tool" aria-label="Find a tool"
+              autocomplete="off">
+            <div id="cp-changes"></div>
+          </div>
+          <div id="cp-all-ask"></div>
+          <div id="set-tools"></div>
+          <p id="set-nothing" class="cp-note" hidden></p>
+        </div>
+      </div>
+      <div id="cp-said" role="status"></div>
+      <p id="cp-alert" class="sr" role="status"></p>
+    </aside>
   </section>
 </div>
 <dialog id="ask"><form method="dialog">
