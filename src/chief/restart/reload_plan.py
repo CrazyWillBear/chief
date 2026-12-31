@@ -1,0 +1,265 @@
+"""What a reload of config.yaml would change, and how its card says so.
+
+Only the MCP servers and the gate's lists can change while chief runs. Every other key
+that differs from what runs is named as needing a restart.
+"""
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from chief.agent.mcp_hide import tool_list
+from chief.config import Config
+from chief.config.load import yaml_key
+from chief.gate_rules import EXA_SERVER
+from chief.mcpclient.config import ServerConfig, server_config_from_entry
+
+#: The keys a reload applies; any other changed key waits for a restart.
+APPLIED = (
+    "mcp_servers",
+    "gate_never",
+    "gate_approved",
+    "gate_always_ask",
+    "gate_always_scope",
+    "typesafe_screen_tools",
+)
+# The gate's lists, and what adding a name to each or removing it does.
+_LISTS = (
+    ("gate_never", "can never run", "can be asked for again"),
+    ("gate_approved", "runs without asking", "asks again"),
+    ("gate_always_ask", "always asks you", "no longer always asks you"),
+    ("typesafe_screen_tools", "results are screened", "results are not screened"),
+)
+
+
+class ReloadRefused(Exception):
+    """Why a reload changes nothing at all."""
+
+
+@dataclass
+class Running:
+    """What chief runs on now.
+
+    Attributes:
+        config: The applied config, with what chief has since changed itself.
+        servers: Each configured server's parsed config, a failed one's too.
+        failed: Names of those that did not start.
+        approved: The live "always allow" rules.
+        tools: Gives a server's registered tools.
+        needs_walls: Says whether a server's entry runs code the shell could change
+            until chief restarts and walls it off.
+    """
+
+    config: Config
+    servers: Mapping[str, ServerConfig]
+    failed: Sequence[str]
+    approved: set[str]
+    tools: Callable[[str], list[str]]
+    needs_walls: Callable[[Mapping[str, Any]], bool]
+
+
+@dataclass
+class Plan:
+    """What one reading of config.yaml would change."""
+
+    data: bytes
+    new: Config
+    approved: set[str]
+    #: Connect these and put them in: new and changed servers.
+    servers: dict[str, ServerConfig] = field(default_factory=dict)
+    #: Failed servers with an unchanged entry, to try again.
+    retry: dict[str, ServerConfig] = field(default_factory=dict)
+    removed: list[str] = field(default_factory=list)
+    #: New servers needing the desktop, which is closed.
+    closed: list[str] = field(default_factory=list)
+    #: One line of the card for each change the owner is asked about.
+    changes: list[str] = field(default_factory=list)
+    #: What waits for a restart.
+    restart: list[str] = field(default_factory=list)
+
+
+def compare(
+    running: Running,
+    data: bytes,
+    new: Config,
+    approved: set[str],
+    desktop_closed: bool,
+) -> Plan:
+    """Work out what applying ``new`` would change.
+
+    Args:
+        running: What chief runs on now.
+        data: The bytes ``new`` was read from.
+        new: The config as a start would load it.
+        approved: The "always allow" rules a start would have.
+        desktop_closed: Whether ``needs_desktop`` servers have nothing to run on.
+
+    Returns:
+        The plan.
+
+    Raises:
+        ReloadRefused: If a new or changed server entry can't be read.
+    """
+    plan = Plan(data, new, approved)
+    plan.restart = [
+        yaml_key(f.name)
+        for f in fields(Config)
+        if f.name not in APPLIED
+        and getattr(running.config, f.name) != getattr(new, f.name)
+    ]
+    _servers(plan, running, desktop_closed)
+    _gate(plan, running)
+    return plan
+
+
+def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
+    old_entries, entries = running.config.mcp_servers, plan.new.mcp_servers
+    for name, entry in entries.items():
+        old, server = running.servers.get(name), server_config_from_entry(name, entry)
+        if server is None:
+            if old is None and old_entries.get(name) == entry:
+                continue  # as skipped at boot, still
+            raise ReloadRefused(
+                f"mcp_servers.{_quoted(name)} can't be read; the daemon log says why"
+            )
+        if desktop_closed and server.needs_desktop:
+            if old is None:
+                plan.closed.append(name)
+            else:
+                plan.removed.append(name)
+                plan.changes.append(
+                    f"stop MCP server {_quoted(name)}: it needs chief's desktop, "
+                    "which is closed"
+                )
+        elif server == old:
+            if name in running.failed:
+                plan.retry[name] = server
+        elif running.needs_walls(entry):
+            plan.restart.append(
+                f"mcp_servers.{name} (it runs files of chief's own folder that the "
+                "shell can change until a restart)"
+            )
+        elif old is not None and old.auth == server.auth == "oauth":
+            plan.restart.append(f"mcp_servers.{name} (it signs in)")
+        else:
+            plan.servers[name] = server
+            plan.changes += _server_lines(name, server, entry, old, running)
+    for name in dict.fromkeys([*running.servers, *old_entries]):
+        if name in entries:
+            continue
+        plan.removed.append(name)
+        tools = running.tools(name)
+        offered = f"; its tools go: {tool_list(name, tools)}" if tools else ""
+        plan.changes.append(f"remove MCP server {_quoted(name)}{offered}")
+
+
+def _server_lines(
+    name: str,
+    server: ServerConfig,
+    entry: Mapping[str, Any],
+    old: ServerConfig | None,
+    running: Running,
+) -> list[str]:
+    """Say on the card what one new or changed server is."""
+    title = f"MCP server {_quoted(name)}"
+    if old is None:
+        lines = [f"add {title}, {_target(entry)}; its tools show once it connects"]
+    else:
+        changed = [
+            f.name
+            for f in fields(ServerConfig)
+            if getattr(server, f.name) != getattr(old, f.name)
+        ]
+        lines = [f"change {title} ({', '.join(changed)}), {_target(entry)}"]
+        if tools := running.tools(name):
+            lines.append(f"  it offers now: {tool_list(name, tools)}")
+        if (old.command, old.url) != (server.command, server.url):
+            saved = sorted(
+                rule
+                for rule in running.approved
+                if rule.split("(", 1)[0] in running.tools(name)
+            )
+            if saved:
+                lines.append(
+                    '  an earlier "always" still counts for its tools: '
+                    + ", ".join(map(_quoted, saved))
+                )
+    was = old is not None and old.opt_in
+    if server.opt_in and not was:
+        lines.append(
+            "  it is opt_in: its tools are off everywhere but where a group names it"
+        )
+    elif was and not server.opt_in:
+        lines.append("  it is no longer opt_in: its tools go on where groups allow")
+    if name == EXA_SERVER:
+        lines.append(f"  a server called {EXA_SERVER} runs its tools without asking")
+    return lines
+
+
+def _target(entry: Mapping[str, Any]) -> str:
+    """What a server runs or reaches, as written; never a secret's value."""
+    if command := entry.get("command"):
+        text = f"runs {json.dumps(command)}"
+    else:
+        text = f"at {json.dumps(entry.get('url'))}"
+    if cwd := entry.get("cwd"):
+        text += f" in {json.dumps(cwd)}"
+    for key, label in (("env", "env"), ("headers", "headers")):
+        if names := sorted(map(str, entry.get(key) or ())):
+            text += f", {label}: {', '.join(map(_quoted, names))}"
+    return text
+
+
+def _gate(plan: Plan, running: Running) -> None:
+    old, new = running.config, plan.new
+    for name, added, removed in _LISTS:
+        before = running.approved if name == "gate_approved" else getattr(old, name)
+        after = plan.approved if name == "gate_approved" else getattr(new, name)
+        key = yaml_key(name)
+        plan.changes += [
+            f"{key} adds {_quoted(rule)}: it {added}"
+            for rule in sorted({*after} - {*before})
+        ]
+        plan.changes += [
+            f"{key} removes {_quoted(rule)}: it {removed}"
+            for rule in sorted({*before} - {*after})
+        ]
+    scopes, was = new.gate_always_scope, old.gate_always_scope
+    plan.changes += [
+        f"gate.always_scope changes for {_quoted(tool)}"
+        for tool in sorted({*scopes, *was})
+        if scopes.get(tool) != was.get(tool)
+    ]
+
+
+def _quoted(name: str) -> str:
+    """A name from the file, which can't read as the card's own words."""
+    return json.dumps(name)
+
+
+def read_twice(path: Path, load: Callable[[Path], Config]) -> tuple[bytes, Config]:
+    """Load config.yaml and keep the bytes it was loaded from.
+
+    Args:
+        path: The config file.
+        load: Loads it as a start would.
+
+    Returns:
+        The bytes and the config.
+
+    Raises:
+        ReloadRefused: If it can't be loaded, or changed while being read.
+    """
+    try:
+        data = path.read_bytes()
+        config = load(path)
+        unchanged = path.read_bytes() == data
+    except Exception as exc:
+        raise ReloadRefused(
+            f"config.yaml is invalid: {type(exc).__name__}: {exc}"
+        ) from exc
+    if not unchanged:
+        raise ReloadRefused("config.yaml changed while it was read; try again")
+    return data, config
