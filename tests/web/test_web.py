@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.applications import Starlette
 
 from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
+from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
@@ -32,7 +33,7 @@ from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
 from chief.web.settings_routes import build_settings_routes
-from chief.web.view import render_transcript
+from chief.web.view import SHORTENED_LINE, render_transcript
 from tests.agent.test_loop import echo_registry
 from tests.agent.test_session import noop_delta
 from tests.fakes import (
@@ -722,6 +723,94 @@ async def test_history_without_thread_is_empty(web: WebParts) -> None:
     assert (await client.get("/history")).json() == []
 
 
+NOTE = {"role": "system", "content": NOTE_PREFIX + "the summary"}
+
+
+def talk(count: int, start: int = 0) -> list[dict[str, str]]:
+    """Alternating owner and chief messages, each named by its index."""
+    return [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
+        for i in range(start, start + count)
+    ]
+
+
+def test_a_compaction_note_is_a_line_and_a_legacy_head_note_is_not() -> None:
+    owner = {"role": "user", "content": "hi"}
+    assert render_transcript([NOTE, owner]) == [{"role": "owner", "text": "hi"}]
+    assert render_transcript([NOTE, owner], older=7) == [
+        {"role": "shortened", "text": SHORTENED_LINE, "id": 7},
+        {"role": "owner", "text": "hi"},
+    ]
+    assert render_transcript([owner, NOTE, owner], older=3) == [
+        {"role": "owner", "text": "hi"},
+        {"role": "shortened", "text": SHORTENED_LINE},
+        {"role": "owner", "text": "hi"},
+    ]
+
+
+async def test_history_opens_with_the_shortened_line_when_rows_above_are_folded(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", talk(6))
+    await store.shorten("web:main", [NOTE, *talk(2, start=4)], tail=2)
+    shown = await store.shown("web:main")
+    rows = (await client.get("/history?thread=web:main")).json()
+    assert rows == [
+        {"role": "shortened", "text": SHORTENED_LINE, "id": shown.first_id},
+        {"role": "owner", "text": "m4"},
+        {"role": "chief", "text": "m5"},
+    ]
+
+
+async def test_history_of_a_legacy_shortened_chat_shows_no_line(web: WebParts) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", [NOTE, *talk(2)])
+    rows = (await client.get("/history?thread=web:main")).json()
+    assert rows == [{"role": "owner", "text": "m0"}, {"role": "chief", "text": "m1"}]
+
+
+async def test_history_older_requires_auth(web: WebParts) -> None:
+    client, *_ = web
+    response = await client.get("/history/older?thread=web:main&before=5")
+    assert response.status_code == 401
+
+
+async def test_history_older_steps_back_to_the_first_folded_row(web: WebParts) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", talk(240))
+    await store.shorten("web:main", [NOTE, *talk(10, start=230)], tail=10)
+    rows = (await client.get("/history?thread=web:main")).json()
+    assert rows[0]["role"] == "shortened"
+    steps: list[list[dict[str, str]]] = []
+    before: int | None = rows[0]["id"]
+    while before is not None:
+        page = (
+            await client.get(f"/history/older?thread=web:main&before={before}")
+        ).json()
+        steps.append(page["rows"])
+        before = page["before"]
+    assert [len(step) for step in steps] == [100, 100, 30]
+    older = [row["text"] for step in reversed(steps) for row in step]
+    assert older == [f"m{i}" for i in range(230)]
+
+
+async def test_history_older_rejects_ids_that_are_not_whole_numbers(
+    web: WebParts,
+) -> None:
+    client, *_ = web
+    await login(client)
+    for query in ("", "before=abc", "before=-1", "before=5&since=x"):
+        response = await client.get(f"/history/older?thread=web:main&{query}")
+        assert response.status_code == 400, query
+
+
 def test_history_shows_stored_reasoning_as_a_thinking_row_before_its_step() -> None:
     rows = render_transcript(
         [
@@ -776,6 +865,41 @@ async def test_history_includes_collapsed_tool_rows(web: WebParts) -> None:
         {"role": "tool", "call_id": "c1", "name": "read_file"},
         {"role": "chief", "text": "done"},
     ]
+
+
+async def test_history_tool_loads_a_call_that_was_folded(web: WebParts) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    call = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "read_file", "arguments": '{"path": "/tmp/x"}'},
+            }
+        ],
+    }
+    kept = [{"role": "user", "content": "next"}, {"role": "assistant", "content": "ok"}]
+    await store.append(
+        "web:main",
+        [
+            {"role": "user", "content": "read it"},
+            call,
+            {"role": "tool", "tool_call_id": "c1", "content": "file contents"},
+            *kept,
+        ],
+    )
+    await store.shorten("web:main", [NOTE, *kept], tail=2)
+    response = await client.get("/history/tool?thread=web:main&call_id=c1")
+    assert response.json() == {
+        "status": "ok",
+        "name": "read_file",
+        "args": {"path": "/tmp/x"},
+        "result": "file contents",
+    }
 
 
 async def test_history_tool_requires_auth(web: WebParts) -> None:

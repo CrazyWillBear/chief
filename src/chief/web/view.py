@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from chief.agent.compaction_keep import is_note
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.peers.envelope import mail_view
 from chief.provider.base import EMPTY_TURN
@@ -14,6 +15,9 @@ from chief.provider.images import (
     SYNTHETIC_KEY,
     UNSENT_KEY,
 )
+
+# The line a shortening leaves: the folded rows lie above it, the short version below.
+SHORTENED_LINE = "chief works from a short version of everything above this line"
 
 
 def _content_text(content: Any) -> str:
@@ -29,7 +33,9 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def render_transcript(
+    messages: list[dict[str, Any]], older: int | None = None
+) -> list[dict[str, Any]]:
     """Map stored wire messages to display rows the UI renders, in order.
 
     A user/assistant message with text becomes an ``{role: owner|chief, text}``
@@ -43,8 +49,14 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     saved hook context (marked ``HOOK_KEY``, host-written, not the owner's)
     drop out.
 
+    A compaction note becomes a ``{role: shortened, text}`` line: the folded rows
+    lie above it. The first message carries ``older``, the id of the first row
+    when folded rows sit above the messages, and then it gets an ``id`` too. A
+    note with nothing above it (a legacy one) gives no line.
+
     Args:
         messages: Stored wire messages, oldest first.
+        older: The id of ``messages[0]`` when folded rows sit above it, else None.
 
     Returns:
         The display rows.
@@ -55,7 +67,15 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for m in messages
         if m.get("role") == "tool"
     }
-    for message in messages:
+    for index, message in enumerate(messages):
+        if is_note(message):
+            if index == 0 and older is None:
+                continue
+            line: dict[str, Any] = {"role": "shortened", "text": SHORTENED_LINE}
+            if index == 0:
+                line["id"] = older
+            rows.append(line)
+            continue
         role = message.get("role")
         if role not in ("user", "assistant") or message.get(HOOK_KEY):
             continue

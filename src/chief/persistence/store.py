@@ -40,6 +40,11 @@ class Stretch:
     # Whether folded rows older than this run exist, so the page can load another.
     older: bool
 
+    @property
+    def cursor(self) -> int | None:
+        """The id a line above this run carries, and the next older step loads below."""
+        return self.first_id if self.older else None
+
 
 def _rows(thread_key: str, *where: ColumnElement[bool]) -> Select[tuple[MessageRow]]:
     return (
