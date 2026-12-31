@@ -9,6 +9,8 @@ RunJxa = Callable[[str, tuple[str, ...]], Awaitable[str]]
 
 #: What the script returns when Messages took the text but never said it was sent.
 TIMED_OUT = "timed out"
+#: What the script returns when there is no way to reach the handle: nothing was sent.
+UNREACHABLE = "unreachable"
 
 SEND_TEXT_SCRIPT = (
     "function run(argv) {\n"

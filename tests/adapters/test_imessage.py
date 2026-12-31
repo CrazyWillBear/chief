@@ -20,7 +20,7 @@ from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
 from chief.adapters.imessage_attachments import ImageStash, Labelled
 from chief.adapters.imessage_held import HeldText, HeldTexts
-from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
+from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT, UNREACHABLE
 from chief.adapters.imessage_store import GroupChat, group_chats, open_ro
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
@@ -507,12 +507,8 @@ async def test_a_held_text_goes_only_to_who_is_the_owner_now(tmp_path: Path) -> 
     assert harness.told == []
 
 
-async def test_with_the_desktop_closed_reply_says_it_did_not_send(
-    tmp_path: Path,
-) -> None:
-    """A held text to anyone but the owner would be dropped later, unsaid."""
-    harness = Harness(tmp_path)
-    harness.closed = True
+async def _reply_from_a_stranger(harness: Harness) -> str:
+    """Run chief's reply tool as a stranger's text, through the adapter's send."""
     registry = ToolRegistry()
 
     async def no_imsg(*argv: str) -> str:
@@ -524,13 +520,33 @@ async def test_with_the_desktop_closed_reply_says_it_did_not_send(
         harness.adapter().send,
         no_imsg,
     )
-    result = await registry.dispatch(
+    return await registry.dispatch(
         ToolCall(id="c1", name=REPLY, arguments={"text": "hi"}),
         ToolContext("+15559998888", "imessage"),
     )
+
+
+async def test_with_the_desktop_closed_reply_says_it_did_not_send(
+    tmp_path: Path,
+) -> None:
+    """A held text to anyone but the owner would be dropped later, unsaid."""
+    harness = Harness(tmp_path)
+    harness.closed = True
+    result = await _reply_from_a_stranger(harness)
     assert result.startswith("error: reply did not send: ")
     assert DESKTOP_CLOSED in result
     assert not (tmp_path / "state" / HELD).exists()
+
+
+async def test_a_handle_messages_cannot_reach_is_reported_as_not_sent(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    harness.jxa_result = UNREACHABLE
+    result = await _reply_from_a_stranger(harness)
+    assert result.startswith("error: reply did not send: ")
+    assert "nothing was sent" in result
+    assert len(harness.jxa_calls) == 1
 
 
 async def test_first_boot_starts_at_head_no_replay(tmp_path: Path) -> None:
