@@ -202,8 +202,8 @@ def needs_walls(
 ) -> bool:
     """Say whether a server's entry runs code of the instance the shell can change.
 
-    It does if it starts in a folder of the instance the shell can write, or names a
-    file there that a start would make read-only to the shell. One that is not there
+    It does if it starts in a folder of the instance the shell can write, names one in
+    its ``env``, or names a file there that a start would make read-only to the shell. One that is not there
     yet counts, as the shell could be the one to write it.
 
     Args:
@@ -224,6 +224,14 @@ def needs_walls(
     # so only a start of chief, which walls off what it names, may run it.
     if words and base.is_relative_to(home) and not is_within(base, read_only):
         return True
+    # An env value can point a program at code too (a module path, a tool's home),
+    # whatever the variable is called. The shell can't see into secrets/.
+    env, walled = entry.get("env"), (*read_only, home / "secrets")
+    for value in env.values() if words and isinstance(env, Mapping) else ():
+        for piece in filter(None, str(value).split(os.pathsep)):
+            place = real_path(base / piece)
+            if place.is_relative_to(home) and not is_within(place, walled):
+                return True
     named = []
     for word in arguments(words):
         path = base / word

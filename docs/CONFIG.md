@@ -39,7 +39,9 @@ and `reload` ([OPERATIONS.md](./OPERATIONS.md)). A stdio entry may also declare 
 command names a path there (an argument with a `/` or a script ending), and otherwise in
 chief's code folder, so write `./name` for a file of the instance, or set `cwd`. A bare
 argument or relative `env` value that names a file of the instance is then not found
-there, and the owner is told once. `env` is
+there, and the owner is told once. A server that starts in a folder of the
+instance, or whose command or `env` names a place there that the shell can write, starts
+only with a restart, never through `reload`. `env` is
 opt-in, not inherited: the child process gets the
 MCP SDK's minimal default set (`PATH`, `HOME`, …) plus exactly the keys listed
 here, never the daemon's own environment. Chief can read a key written there, as

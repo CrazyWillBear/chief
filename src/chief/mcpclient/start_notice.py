@@ -74,7 +74,8 @@ class StartNotices:
             text = (
                 f"MCP server {json.dumps(server.name)} starts in chief's code folder, "
                 f"so {', '.join(names)} no longer reads from {self._home}. Give an "
-                "absolute path there, or set the server's cwd."
+                "absolute path there, or set the server's cwd. A server using files in "
+                "the instance starts only with a restart."
             )
             try:
                 await asyncio.wait_for(self._tell(text), NOTICE_TIMEOUT_SECONDS)

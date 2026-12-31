@@ -1,5 +1,6 @@
 """What a reload's card says, and what it leaves to a restart."""
 
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,7 @@ from chief.mcpclient.config import (
 )
 from chief.mcpclient.start_notice import StartNotices, from_instance
 from chief.mcpclient.supervisor import _reason
+from chief.mcpclient.told import ToldNames
 from chief.reload.plan import Plan, ReloadRefused, Running, compare, read_twice
 from chief.reload.reloader import Reloader
 
@@ -360,3 +362,39 @@ async def test_the_owner_is_warned_once_per_server(tmp_path: Path) -> None:
         await StartNotices(tell, tmp_path / "told.json", home).warn([server, server])
     assert len(said) == 1
     assert 'MCP server "a"' in said[0] and "absolute path" in said[0]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["{home}/lib", "/usr/lib{sep}{home}/lib", "{home}/data/npm{sep}"],
+)
+def test_an_env_value_naming_a_place_of_the_instance_only_starts_with_a_restart(
+    value: str, tmp_path: Path
+) -> None:
+    env = {"ANY_NAME": value.format(home=tmp_path, sep=os.pathsep)}
+    assert walled(tmp_path, {"command": ["npx", "thing"], "env": env})
+
+
+def test_an_env_value_of_no_writable_place_of_the_instance_needs_no_restart(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "lib").mkdir()
+    env = {
+        "KEY": "ab/c=",
+        "URL": "https://a.example/b",
+        "COUNT": 1,
+        "SYSTEM": "/usr/lib",
+        "WALLED": str(tmp_path / "lib"),
+        "HIDDEN": str(tmp_path / "secrets/key"),
+    }
+    assert not walled(tmp_path, {"command": ["npx", "thing"], "env": env}, "lib")
+
+
+@pytest.mark.parametrize("content", ["5", '{"a": 1}', '"a"', "[[1]]", "nonsense"])
+def test_a_notice_file_of_the_wrong_shape_reads_as_nobody_told(
+    content: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "told.json"
+    path.write_text(content)
+    assert "a" not in ToldNames(path)
+    assert "unreadable" in caplog.text
