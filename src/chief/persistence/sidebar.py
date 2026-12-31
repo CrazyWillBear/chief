@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Sequence
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from chief.persistence.chat_schedules import ChatScheduleStore
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import SidebarPlaceRow
+from chief.persistence.models import SessionRow, SidebarPlaceRow
 
 
 def moved(order: list[str], keys: Sequence[str], before: str | None) -> list[str]:
@@ -47,7 +48,7 @@ async def save_beside(db: AsyncSession, key: str, leader: str) -> None:
     """Save a new squad's key just above its leader's, without committing.
 
     So the squad keeps that place when its leader changes. A leader with no place
-    gives it none.
+    goes on top with it; while nothing is arranged, neither is saved.
 
     Args:
         db: The session that makes the squad.
@@ -55,11 +56,36 @@ async def save_beside(db: AsyncSession, key: str, leader: str) -> None:
         leader: The leading thread's key.
     """
     place = SidebarPlaceRow.place
+    keys = [key]
     at = await db.scalar(select(place).where(SidebarPlaceRow.key == leader))
     if at is None:
+        keys.append(leader)
+        at = await db.scalar(select(func.min(place)))
+    if at is None:
         return
-    await db.execute(update(SidebarPlaceRow).where(place >= at).values(place=place + 1))
-    db.add(SidebarPlaceRow(key=key, place=at))
+    moved_down = update(SidebarPlaceRow).where(place >= at)
+    await db.execute(moved_down.values(place=place + len(keys)))
+    db.add_all(SidebarPlaceRow(key=k, place=at + n) for n, k in enumerate(keys))
+
+
+async def forget_place(db: AsyncSession, key: str) -> None:
+    """Drop a key's place, without committing, so its name starts afresh.
+
+    Args:
+        db: The session that deletes the chat.
+        key: The chat's thread key.
+    """
+    await db.execute(delete(SidebarPlaceRow).where(SidebarPlaceRow.key == key))
+
+
+class SidebarStore(ChatScheduleStore):
+    """The message store's read for the sidebar."""
+
+    async def channels(self) -> dict[str, str]:
+        """Map every thread's key to its channel."""
+        async with self._factory() as db:
+            rows = await db.execute(select(SessionRow.thread_key, SessionRow.channel))
+            return {thread_key: channel for thread_key, channel in rows}
 
 
 class SidebarOrder:

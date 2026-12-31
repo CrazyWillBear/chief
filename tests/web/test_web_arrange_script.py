@@ -215,10 +215,10 @@ def test_the_keyboard_goes_through_every_place_once_from_the_top() -> None:
         "Move above x",
         "Make a squad with x",
         "Move below x",
-        "Join site, last",
-        "Join site, first",
-        "Join site, after a",
-        "Join shop, last",
+        "Add to site, last",
+        "Add to site, first",
+        "Add to site, after a",
+        "Add to shop, last",
         "Move below shop",
     ]
 
@@ -294,7 +294,7 @@ def test_a_box_warns_of_a_lost_proxy_before_the_drop() -> None:
     lost = ["Make a squad with y", "y leads it. x loses its proxy"]
     assert shown("x", "y", proxied=["web:x"]) == lost
     joined = shown("x", "#site", proxied=["web:x"])
-    assert joined == ["Join site, last", "x loses its proxy"]
+    assert joined == ["Add to site", "x loses its proxy"]
 
 
 def test_a_box_warns_that_others_could_learn_the_squads_instructions() -> None:

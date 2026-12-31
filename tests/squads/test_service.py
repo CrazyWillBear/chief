@@ -197,8 +197,11 @@ async def test_one_squad_per_session_and_the_error_names_it(
             await squads.create("third", taken)
         with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.set_leader("shop", taken)
-    with pytest.raises(SquadError, match="(leads|is in) site"):
-        await squads.add("site", "a")
+    for inside in ("lead", "a"):
+        with pytest.raises(SquadError, match=f"^{inside} is already in site$"):
+            await squads.add("site", inside)
+        with pytest.raises(SquadError, match=f"^{inside} is already in site$"):
+            await squads.check_joining("site", f"web:{inside}", "web")
 
 
 @pytest.mark.parametrize("thread", [STRANGER, GROUP, "cli:t"])
@@ -1092,7 +1095,7 @@ async def test_the_reasons_given_before_a_drop_are_those_it_is_refused_with(
         )
     for key in ("web:lead", STRANGER, GROUP, "cli:t"):
         assert problems[key]["lead"] == await _refused(squads.create(None, key))
-    for key in ("web:main", "web:a", "web:b", HANDLE, "cli:t"):
+    for key in ("web:main", "web:b", HANDLE, "cli:t"):
         assert problems[key]["join_closed"] == await _refused(squads.add("site", key))
     assert "join_closed" not in problems[GROUP]  # it may join while no one talks
     assert "lead" not in problems["web:main"]
@@ -1102,7 +1105,7 @@ async def test_the_reasons_given_before_a_drop_are_those_it_is_refused_with(
     assert problems["web:lead"]["join"] == "lead leads site"
     assert problems[GROUP]["join"] == (
         f"{GROUP} has other people in it. It can join only a squad where members "
-        "can't talk to each other"
+        "can't talk to each other. The owner can turn that off on the squad page"
     )
 
 

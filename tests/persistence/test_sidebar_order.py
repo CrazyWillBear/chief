@@ -92,8 +92,22 @@ async def test_a_new_squad_is_saved_beside_its_leader(
     await order.move(["b"], "a", ["a", "b", "c"])
     crew = await squads.insert("crew", "a", False, ("c", False))
     assert await order.read() == ["b", crew.key, "a", "c"]
-    other = await squads.insert("other", "unplaced", False)
-    assert other.key not in await order.read()
+
+
+async def test_a_new_squad_whose_leader_has_no_place_goes_on_top_with_it(
+    order: SidebarOrder, engine: AsyncEngine
+) -> None:
+    squads = SquadStore(make_session_factory(engine))
+    await order.move(["b"], "a", ["a", "b"])
+    crew = await squads.insert("crew", "new", False)
+    assert await order.read() == [crew.key, "new", "b", "a"]
+
+
+async def test_a_new_squad_saves_no_place_while_nothing_is_arranged(
+    order: SidebarOrder, engine: AsyncEngine
+) -> None:
+    await SquadStore(make_session_factory(engine)).insert("crew", "a", False)
+    assert await order.read() == []
 
 
 def test_adding_many_shown_keys_takes_time_in_proportion_to_them() -> None:

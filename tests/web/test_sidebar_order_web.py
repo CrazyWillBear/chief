@@ -146,6 +146,20 @@ async def test_a_chat_deleted_meanwhile_is_neither_moved_nor_made_anew(
         assert "web:x" not in await app.store.channels()
 
 
+async def test_a_promoted_member_deleted_meanwhile_is_not_made_leader_anew(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _q):
+        await _seed(app)
+        await client.post("/squads/create", json={"leader": "web:a", "member": "web:b"})
+        promoted = {"squad": "squad-1", "session": "web:x", "leaving": True}
+        refused = await client.post(
+            "/squads/leader", json={**promoted, "existing": True}
+        )
+        assert (refused.status_code, "is gone" in refused.text) == (409, True)
+        assert "web:x" not in await app.store.channels()
+
+
 async def test_main_can_be_moved_and_lead_before_it_has_a_message(
     tmp_path: Path, sock_path: Path
 ) -> None:

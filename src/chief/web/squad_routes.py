@@ -91,9 +91,10 @@ def build_squad_routes(
         await squads.set_proxy(text_of(body, "thread"), text_of(body, "proxy") or OFF)
 
     async def must_exist(body: Body, *fields: str) -> None:
-        """Refuse to make anew a chat a sidebar drop names, deleted since.
+        """Refuse to make anew a chat the page names as there, deleted since.
 
-        A drop says ``existing``; other requests may name a chat to be made.
+        A drop and a promotion say ``existing``; other requests may name a chat to
+        be made.
         """
         if body.get("existing") is not True:
             return
@@ -153,6 +154,7 @@ def build_squad_routes(
         await squads.remove(text_of(body, "squad"), text_of(body, "session"))
 
     async def leader(body: Body) -> str:
+        await must_exist(body, "session")
         model, effort = _seat(body)
         return await joining(
             squads.set_leader(

@@ -362,6 +362,7 @@ class Seats:
         talks: bool,
         leader: str | None = None,
         channel: str | None = None,
+        into: Squad | None = None,
     ) -> Seat:
         """Find a session that is to join a squad, or refuse it.
 
@@ -373,6 +374,7 @@ class Seats:
             talks: Whether the squad's members may talk to each other.
             leader: The squad's leader, which may not also join it.
             channel: The channel ``who`` will have, if it is yet to be made.
+            into: The squad it is to join, if that one is made already.
 
         Returns:
             The session's seat; nothing is written.
@@ -381,7 +383,7 @@ class Seats:
             SquadError: If the session can't join, or it is ``leader``.
         """
         seat = await self.find(who, model, effort, channel)
-        check_free(squads, seat.thread_key)
+        check_free(squads, seat.thread_key, into)
         problem = await self.member_problem(seat.thread_key, seat.channel, talks=talks)
         if problem is not None:
             raise SquadError(problem)
@@ -478,7 +480,8 @@ class Seats:
             if talks:
                 return (
                     f"{thread_key} has other people in it. It can join only a squad "
-                    "where members can't talk to each other"
+                    "where members can't talk to each other. The owner can turn that "
+                    "off on the squad page"
                 )
         if served := [key for key, proxy in proxies.items() if proxy == thread_key]:
             return (

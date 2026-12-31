@@ -226,7 +226,7 @@ async function leaderOut(squad, erase, again){
   if (keep === null) return false;
   const refusal = a.how === "delete" ? await deleteSquadNow(squad, a.chats, got.ids, keep)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
-      session: a.how === "create" ? a.name : a.member,
+      session: a.how === "create" ? a.name : a.member, existing: a.how === "promote",
       model: a.model, effort: a.effort});
   if (refusal === SCHEDULES_CHANGED) return again();
   if (!refusal && erase) await eraseChat(squad.leader, got.ids, keep);

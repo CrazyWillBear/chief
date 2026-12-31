@@ -130,7 +130,8 @@ function join(view, squad, session, to){
   const learns = view.outside.includes(session) && squad.instructions
     && `People in this chat could learn ${squad.name}'s instructions`;
   return refusable({kind: "add", squad: squad.name, session, before,
-    mark: {...to, side: "box"}, words: `Join ${squad.name}, ${place}`,
+    mark: {...to, side: "box"}, label: `Add to ${squad.name}`,
+    words: `Add to ${squad.name}, ${place}`,
     sub: warnings(learns, losesProxy(view, session))},
   whyNot(view, session, role));
 }

@@ -17,11 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.chat_schedules import (
-    ChatScheduleStore,
-    SchedulesChangedError,
-    schedules_query,
-)
+from chief.persistence.chat_schedules import SchedulesChangedError, schedules_query
 from chief.persistence.mail import forget_read, mark_read
 from chief.persistence.membership import leave
 from chief.persistence.models import (
@@ -33,8 +29,8 @@ from chief.persistence.models import (
     PeerMessageRow,
     ScheduleRow,
     SessionRow,
-    SidebarPlaceRow,
 )
+from chief.persistence.sidebar import SidebarStore, forget_place
 from chief.provider.base import SENDER_KEY, is_note
 from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
 
@@ -125,7 +121,7 @@ async def _folded_before(db: AsyncSession, thread_key: str, before: int | None) 
     return found is not None
 
 
-class MessageStore(ChatScheduleStore):
+class MessageStore(SidebarStore):
     """Reads and writes session transcripts, one commit per operation."""
 
     async def ensure_session(
@@ -219,12 +215,6 @@ class MessageStore(ChatScheduleStore):
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions
-
-    async def channels(self) -> dict[str, str]:
-        """Map every thread's key to its channel."""
-        async with self._factory() as db:
-            rows = await db.execute(select(SessionRow.thread_key, SessionRow.channel))
-            return {thread_key: channel for thread_key, channel in rows}
 
     async def resolve_wake_target(
         self, target: str | None, default_channel: str, default_thread: str
@@ -427,9 +417,7 @@ class MessageStore(ChatScheduleStore):
                 .values(made_by=None)
             )
             await leave(db, thread_key)
-            await db.execute(
-                delete(SidebarPlaceRow).where(SidebarPlaceRow.key == thread_key)
-            )
+            await forget_place(db, thread_key)
             await db.execute(
                 delete(FinishedSessionRow).where(
                     FinishedSessionRow.thread_key == thread_key

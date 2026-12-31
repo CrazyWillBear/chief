@@ -114,6 +114,19 @@ def test_a_dropped_leader_is_asked_again_when_the_schedules_changed() -> None:
     assert page["sent"][-1]["before"] == "web:x"
 
 
+@pytest.mark.parametrize(("how", "existing"), [("promote", True), ("create", False)])
+def test_a_promoted_member_is_named_as_one_that_is_there(
+    how: str, existing: bool
+) -> None:
+    answer = {"how": how, "member": "web:a", "name": "new"}
+    act = (
+        f"askSquad = async () => ({json.dumps(answer)});"
+        "leaderOut(crew, false, () => false)"
+    )
+    [body] = run(act, "[crew]")["sent"]
+    assert (body["url"], body["existing"]) == ("/squads/leader", existing)
+
+
 @pytest.mark.parametrize(
     "drop",
     [
