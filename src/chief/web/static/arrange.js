@@ -138,6 +138,7 @@ function stopMoving(){
 
 /* ---- by mouse or finger ---- */
 let press = null;  /* a pointer down on a row, which may become a drag */
+let dragId = null;  /* the pointer that dragged, until it lifts: Escape ends only the drag */
 const rowAt = (li) => li.dataset.squad ? {squad: li.dataset.squad}
   : {thread: li.dataset.thread};
 
@@ -155,7 +156,7 @@ navEl.addEventListener("pointerdown", (e) => {
 
 function startDrag(){
   const {li, id, x, y, finger} = press;
-  dropPress(); startMoving(rowAt(li), li, {id, x, y, finger});
+  dropPress(); startMoving(rowAt(li), li, {id, x, y, finger}); dragId = id;
   aimDrag(); moving.frame = requestAnimationFrame(scrollList);
 }
 
@@ -205,19 +206,23 @@ function scrollList(){
   moving.frame = requestAnimationFrame(scrollList);
 }
 
-document.addEventListener("pointerup", (e) => {
-  if (press?.id === e.pointerId) dropPress();
-  if (moving?.id !== e.pointerId) return;
-  /* the click that ends a drag opens nothing */
+/* the click that ends a drag opens nothing */
+function swallowClick(){
   const swallow = (c) => { c.preventDefault(); c.stopPropagation(); };
   document.addEventListener("click", swallow, {capture: true, once: true});
   setTimeout(() => document.removeEventListener("click", swallow, true));
+}
+document.addEventListener("pointerup", (e) => {
+  if (press?.id === e.pointerId) dropPress();
+  if (dragId === e.pointerId){ dragId = null; swallowClick(); }
+  if (moving?.id !== e.pointerId) return;
   const {drop, ready} = stopMoving();
   if (!drop || !ready) return;
   if (drop.problem) notice(drop.problem, "bad"); else doDrop(drop);
 });
 document.addEventListener("pointercancel", (e) => {
   if (press?.id === e.pointerId) dropPress();
+  if (dragId === e.pointerId) dragId = null;
   if (moving?.id === e.pointerId) stopMoving();
 });
 /* once a row is held, the finger moves it and not the list */

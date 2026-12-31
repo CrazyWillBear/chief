@@ -390,6 +390,23 @@ async def test_escape_ends_a_drag_where_it_began(
     assert await _order(page, base_url) == []
 
 
+async def test_escape_then_release_on_the_same_row_opens_nothing(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _open(app, browser, base_url)
+    row = _chat(page, "a")
+    await hold_over(page, row, _chat(page, "main"), 0.1)
+    await page.keyboard.press("Escape")
+    await row.hover()
+    await page.mouse.up()
+    await _ready(page)
+    await expect(page.locator("#title")).to_have_text("Main")
+    assert await _order(page, base_url) == []
+    await row.locator(".open").click()  # the next click counts again
+    await expect(page.locator("#title")).to_have_text("a")
+
+
 class _Finger:
     """One finger on a page: Playwright's own touch can only tap."""
 
