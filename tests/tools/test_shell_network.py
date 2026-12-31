@@ -1,5 +1,6 @@
 """Which shell commands and failures count as needing the network."""
 
+import time
 from typing import Any
 
 import pytest
@@ -81,12 +82,26 @@ def test_known(command: str, expected: bool) -> None:
         ("cat <<'E' | sh\ncurl https://x.dev\nE", True),
         ("cat <<'E'\ncurl https://x.dev", True),  # no end: read as commands
         ("cat <<< E\ncurl https://x.dev\nE", True),
+        ("cat <<'END-X'\ncurl x\nEND-X", False),
+        ("cat <<A <<B\nssh x\nA\nssh x\nB\ncurl x", True),
+        # The shell itself runs what an unquoted one substitutes.
+        ("cat > r.md <<E\n$(curl -s https://x.dev)\nE", True),
+        ("cat > r.md <<E\n`curl https://x.dev`\nE", True),
+        ("cat > r.md <<'E'\n$(curl -s https://x.dev)\nE", False),
     ],
 )
 def test_text_fed_to_a_program_is_not_read_as_commands(
     command: str, expected: bool
 ) -> None:
     assert NetworkRules().known(command) is expected
+
+
+@pytest.mark.parametrize("line", ["cat <<a", "a <<a " * 100, "cout << x;"])
+def test_a_long_command_is_read_quickly(line: str) -> None:
+    command = "\n".join([line] * (100_000 // len(line)))
+    started = time.monotonic()
+    NetworkRules().known(command)
+    assert time.monotonic() - started < 2
 
 
 def test_known_takes_extra_commands() -> None:
