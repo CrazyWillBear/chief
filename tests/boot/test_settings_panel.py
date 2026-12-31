@@ -500,6 +500,41 @@ async def test_a_refused_choice_is_taken_back_when_another_read_overtakes(
         await held[0].continue_()
 
 
+async def test_an_offer_to_undo_stays_with_the_chat_it_was_made_in(
+    cockpit: Open,
+) -> None:
+    async with cockpit() as (_, page):
+        await _panel(page)
+        await page.get_by_role("button", name="Remove full").click()
+        pill = page.locator("#cp-said")
+        await expect(pill).to_contain_text("Removed full")
+        await _go(page, "web:Trip")
+        await expect(pill.get_by_role("button", name="Undo")).to_have_count(0)
+        await expect(pill).not_to_have_class("shown")
+
+
+async def test_a_permission_with_no_tool_to_use_it_says_so(cockpit: Open) -> None:
+    async with cockpit(settings="tools: {set: []}\n") as (_, page):
+        await _panel(page)
+        box = page.locator("#cp-permissions")
+        await expect(box).to_contain_text("Does nothing here: no terminal.")
+        await expect(box).to_contain_text("Does nothing here: no file tools.")
+        files = box.get_by_role("radiogroup", name="Files it can reach")
+        await box.get_by_role("button", name="Show the tool").last.click()
+        await expect(page.locator(".cp-tool")).to_contain_text(["Read files"])
+        for name in ("Read files", "Run commands"):
+            await page.fill("#set-filter", name)
+            await _pick(page.locator(".cp-tool").first, "On")
+            await _saved(page)
+        await page.click("#cp-back")
+        await expect(box).not_to_contain_text("Does nothing here")
+        await _pick(files, "Own folder")
+        await _saved(page)
+        await expect(box).to_contain_text(
+            "Commands in the terminal aren\u2019t held to this."
+        )
+
+
 async def test_a_group_that_is_gone_shows_dashed_and_can_be_removed(
     cockpit: Open,
 ) -> None:

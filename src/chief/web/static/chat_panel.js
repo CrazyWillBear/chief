@@ -121,6 +121,7 @@ async function loadPanel(redraw = false){
   panelStale ||= redraw;
   if (covered() || !thread) return;
   if (panelView?.thread !== thread){
+    unsay();  /* its Undo would change the chat now in view */
     panelView = null; panelFailed = false; showLevel("main"); renderPanelIcon(); drawPanel();
   }
   if (sessionOf(thread)?.draft) return;
@@ -148,6 +149,10 @@ function say(words, undo){
   pill.replaceChildren(span(null, words), ...back ? [back] : []);
   pill.classList.add("shown"); clearTimeout(sayTimer);
   sayTimer = setTimeout(() => pill.classList.remove("shown"), undo ? 8000 : 2500);
+}
+function unsay(){
+  const pill = el("cp-said");
+  clearTimeout(sayTimer); pill.classList.remove("shown"); pill.replaceChildren();
 }
 
 /* saves a change; whether it was saved. What the server wants agreed to first is asked
@@ -318,6 +323,9 @@ const PERMISSIONS = [
   ["chats", "Chats it can read", [["own", "Its own"], ["all", "All", "All chats"]]],
   ["internet", "Internet from the terminal", [["no", "No"], ["ask", "Ask"], ["yes", "Yes"]]],
   ["files", "Files it can reach", [["own", "Own folder"], ["any", "Any file"]]]];
+/* what is missing where a permission does nothing, and the search that finds it */
+const NO_TOOL = {internet: ["no terminal", () => toolTitle("shell")],
+  files: ["no file tools", () => "file"]};
 function drawPermissions(settings, page){
   setItems(el("cp-permissions"), PERMISSIONS.map(([name, title, options]) => {
     const {set, now, from, unset} = settings.permissions[name], where = "may " + name;
@@ -333,12 +341,14 @@ function drawPermissions(settings, page){
       {where, focus: `undo ${name}`, from: `undo ${name}`}), `undo ${name}`,
     `Undo the change to ${title.toLowerCase()}`));
     else meta.append(...from.length ? [span(null, "From")] : [], ...fromGroups(page, from, "Default"));
-    if (name === "internet" && !isOn(settings, NEEDS.internet)){
-      const show = linkButton("Show the tool", () => openTools(toolTitle("shell")), "show shell");
+    if (name in NO_TOOL && !isOn(settings, NEEDS[name])){
+      const [missing, search] = NO_TOOL[name];
+      const show = linkButton("Show the tool", () => openTools(search()), "show " + name);
       show.classList.add("cp-look"); box.classList.add("inert");
-      const note = make("p", "cp-note", "Does nothing here: no terminal. "); note.append(show);
+      const note = make("p", "cp-note", `Does nothing here: ${missing}. `); note.append(show);
       box.append(note);
-    }
+    } else if (name === "files" && now === "own" && isOn(settings, NEEDS.internet))
+      box.append(make("p", "cp-note", "Commands in the terminal aren\u2019t held to this."));
     box.append(...askAt(where)); return box;
   }));
 }

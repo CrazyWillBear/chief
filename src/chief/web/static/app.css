@@ -261,7 +261,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #cp-main > *{padding:.9rem 0 1rem; border-top:2px solid var(--soft);}
 #cp-main > :first-child{border-top:0; padding-top:.3rem;}
 #chat-panel :is(h3,h4){margin:0; font-size:1rem;}
-#cp-main h3{margin-bottom:.5rem;}
+#cp-main h3{margin:1rem 0 .5rem;}
 #cp-main section > div > h4{margin:.5rem 0 0; font-size:.85rem; font-weight:400; color:var(--muted);}
 #chat-panel .meta{color:var(--muted); font-size:.85rem;}
 #chat-panel .bad{color:var(--bad);}
@@ -309,6 +309,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .cp-add svg{width:1rem; height:1rem; stroke-width:2.2;}
 .cp-add[aria-expanded="true"]{background:var(--ink); border-color:var(--ink); color:var(--page);}
 .cp-total{margin-top:.7rem; font-size:.92rem; line-height:1.45;}
+#cp-total-count{color:var(--muted);}
 #cp-picker{position:absolute; left:0; right:0; top:calc(100% + .4rem); z-index:6; padding:.4rem;
   background:var(--page); border:2px solid var(--line); border-radius:12px;
   box-shadow:0 .6rem 1.6rem rgb(0 0 0/.18);}
@@ -325,7 +326,6 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 /* a yes asked in place, and a warning that stays */
 .cp-ask,.cp-warn{margin-top:.6rem; padding:.65rem .75rem; border:2px solid var(--need);
   border-radius:12px; font-size:.88rem; line-height:1.45;}
-.cp-ask p{max-height:9rem; overflow-y:auto;}
 .cp-ask .row{margin-top:.55rem; justify-content:flex-end;}
 #cp-steers li{display:flex; align-items:baseline; gap:.5rem; margin-top:.4rem;}
 #cp-steers .swatch{width:.7rem; height:.7rem;}
@@ -366,7 +366,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .cp-perm{padding:.55rem 0;}
 .cp-perm:first-child{padding-top:0;}
 .cp-perm + .cp-perm{border-top:1px solid var(--soft);}
-#cp-main .cp-perm > h4{margin:0 0 .35rem; font-size:1rem; color:inherit;}
+#cp-main .cp-perm > h4{margin:0 0 .35rem; font-size:1rem; font-weight:400; color:inherit;}
 .cp-perm .cp-meta{margin-top:.3rem;}
 .cp-perm .cp-note{margin-top:.1rem; font-size:.8rem;}
 
