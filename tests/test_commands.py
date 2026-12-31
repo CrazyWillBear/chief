@@ -676,6 +676,20 @@ async def test_package_commands_never_shadow_a_builtin(
     assert "/mine" in commands.palette()
 
 
+async def test_a_setting_sent_as_a_new_chats_first_message_makes_the_chat(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+
+    await commands.run(msg("/model opus"))
+
+    assert await manager.channel("cli:t") == "cli"
+    assert not await manager.create("cli:t", "cli")  # as the next message would
+    assert manager.files.model("cli:t") == "opus"
+
+
 def in_thread(text: str, thread: str) -> Message:
     return replace(msg(text), thread_key=thread)
 
