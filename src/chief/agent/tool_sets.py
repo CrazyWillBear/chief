@@ -276,7 +276,7 @@ class ToolSets:
 
     def newly_steerable(
         self,
-        thread_key: str,
+        thread_key: str | None,
         names: list[str],
         lists: Mapping[str, ToolProfile],
         tool_names: list[str],
@@ -287,29 +287,64 @@ class ToolSets:
         off, and its own ``permissions`` beat its lists, so neither counts.
 
         Args:
-            thread_key: A chat with other people in it.
+            thread_key: A chat with other people in it; None for one made later,
+                which has no settings yet.
             names: The lists it would be offered from.
             lists: Every list by name, as the change would leave them.
             tool_names: Every registered tool's name.
         """
-        block = self._files.tools(thread_key)
+        block = None if thread_key is None else self._files.tools(thread_key)
         after = block if block is LOCKED_TOOLS else {**(block or {}), "set": names}
+        words = self._gains(block, after, lists, tool_names)
+        # Asked of a cut-off squad member too: once it leaves, nothing asks again.
+        if thread_key is not None and self._files.permissions(thread_key).chats:
+            words.pop(READS_ALL_CHATS, None)
+        return list(words)
+
+    def widened(
+        self, lists: Mapping[str, ToolProfile], tool_names: list[str]
+    ) -> list[str]:
+        """Name the lists that would let the people of a chat on them steer more.
+
+        Args:
+            lists: Every list by name, as the change would leave them.
+            tool_names: Every registered tool's name.
+        """
+        blocks = {name: {"set": name} for name in lists}
+        return [
+            name
+            for name, block in blocks.items()
+            if self._gains(block, block, lists, tool_names)
+        ]
+
+    def _gains(
+        self, before: _Block, after: _Block, lists: _Lists, tool_names: list[str]
+    ) -> dict[str, None]:
+        """What a block offers with ``lists`` that the one before does not now.
+
+        In words, each once and in order.
+        """
         candidates = (*tool_names, *_patterns(self._lists), *_patterns(lists))
         words = [
             steer_words(name, self._servers)
             for name in candidates
-            if name not in _off(block)
+            if name not in _off(before)
             and self._block_lists(after, name, other_people=True, lists=lists)
-            and not self._block_lists(block, name, other_people=True)
+            and not self._block_lists(before, name, other_people=True)
         ]
-        # Asked of a cut-off squad member too: once it leaves, nothing asks again.
-        if (
-            self._files.permissions(thread_key).chats is None
-            and self._lists_read_all(after, other_people=True, lists=lists)
-            and not self._lists_read_all(block, other_people=True)
-        ):
+        held, offered = (
+            []
+            if block is LOCKED_TOOLS
+            else self._usable(_set_names(block, other_people=True), table)
+            for block, table in ((before, self._lists), (after, lists))
+        )
+        known = {*tool_names, *_off(before)}
+        words += [word for p in offered for word in _open_gains(p, held, known)]
+        if self._lists_read_all(
+            after, other_people=True, lists=lists
+        ) and not self._lists_read_all(before, other_people=True):
             words.append(READS_ALL_CHATS)
-        return list(dict.fromkeys(filter(None, words)))
+        return dict.fromkeys(filter(None, words))
 
     def steerable(self, names: list[str]) -> list[str]:
         """Say in words what lists together would let a chat's people steer."""
@@ -424,6 +459,55 @@ def _off(block: _Block) -> dict[str, str]:
     """The tools a ``tools`` block takes away, each with who took it."""
     off = (block or {}).get("off")
     return dict(off) if isinstance(off, dict) else {}
+
+
+def _open_gains(
+    offered: ToolProfile, held: list[ToolProfile], known: set[str]
+) -> list[str]:
+    """What a list's globs and ``server:`` entries offer beyond the lists held.
+
+    In words, also for tools not registered now. When in doubt it counts, as one held
+    list must cover an entry alone.
+
+    Args:
+        offered: The list.
+        held: The lists the chat has now.
+        known: Tools that are registered or switched off, which are compared by name.
+    """
+    words: list[str] = []
+    for entry in offered.allow:
+        if not _is_open(entry) or entry == _EXA:
+            continue
+        gains: list[list[str]] = [
+            [
+                word
+                for deny in profile.deny
+                # Beside a glob, a denied tool's own name is compared already.
+                if (_is_open(deny) or not _has_glob((entry,)))
+                and deny not in known
+                and not _within(deny, offered.deny)
+                and (word := steer_words(deny))
+            ]
+            for profile in held
+            if _within(entry, profile.allow)
+        ]
+        least = min(gains, key=len, default=[STEERS_OTHER])
+        words += least
+    return words
+
+
+def _is_open(entry: str) -> bool:
+    """Whether an entry also stands for tools that are not registered yet."""
+    return entry.startswith("server:") or _has_glob((entry,))
+
+
+def _within(entry: str, patterns: tuple[str, ...]) -> bool:
+    """Whether one of the patterns surely matches all that ``entry`` does."""
+    if entry in patterns or "*" in patterns:
+        return True
+    # Only a `*` can take in the entry's own wildcards, and none is a server's name.
+    stars = [pattern for pattern in patterns if not set(pattern) & set("?[")]
+    return not entry.startswith("server:") and matches(entry, tuple(stars))
 
 
 def _has_glob(patterns: tuple[str, ...]) -> bool:
