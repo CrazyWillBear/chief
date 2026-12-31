@@ -341,11 +341,19 @@ async def test_a_member_writing_after_every_text_wakes_its_leader_six_times(
         await router.wake_limit.tick()
         await wakes_done(app)
         assert len(_leader_turns(provider)) == 6  # still an hour from the oldest wake
+        channel = await app.store.channel(LEAD)
+        assert channel is not None
+        # A refused quiet notice re-reads an open squad page, so it shows the mail.
+        page_frames = app.hub.listen()
+        quiet = PeerMessage(new_id(), f"{STRANGER} (quiet)", LEAD, "QUIET")
+        await router.deliver(quiet, channel, "QUIET")
+        sent = [page_frames.get_nowait() for _ in range(page_frames.qsize())]
+        assert {"type": "activity", "thread": LEAD} in sent
+        await wakes_done(app)
+        assert len(_leader_turns(provider)) == 6
         # A held call's notice is never held: it wakes the leader at once, reading
         # the notes that wait.
         gated = PeerMessage(new_id(), f"{STRANGER} (gated call #1)", LEAD, "GATED")
-        channel = await app.store.channel(LEAD)
-        assert channel is not None
         await router.deliver(gated, channel, "GATED")
         await wakes_done(app)
         turns = _leader_turns(provider)

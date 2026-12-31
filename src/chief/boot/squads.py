@@ -173,13 +173,18 @@ def build_squads(
         router.wake_limit,
         core.hub.broadcast,
     )
-    # A refused wake makes its leader's mail wait, so its status is re-checked then.
-    router.wake_limit.set_on_held(statuses.changed)
 
     def seen(thread_key: str, frame: dict[str, str]) -> None:
         # Only a squad's own sessions move its page; any other would flood every client.
         if thread_key in squads.inside:
             core.hub.broadcast(frame)
+
+    def held(reader: str) -> None:
+        # A refused wake leaves its leader's mail waiting: re-check its status and page.
+        statuses.changed(reader)
+        seen(reader, {"type": "activity", "thread": reader})
+
+    router.wake_limit.set_on_held(held)
 
     def wake(channel: str, thread_key: str) -> None:
         router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
