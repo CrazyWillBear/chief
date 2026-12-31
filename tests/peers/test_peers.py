@@ -97,6 +97,9 @@ async def settled(app: App) -> None:
     assert app.peers is not None
     while tasks := app.peers.router._tasks:
         await asyncio.wait_for(asyncio.gather(*tasks), 5)
+        # Gathering tasks that are done already never yields, and the router drops a
+        # done task only when the loop runs.
+        await asyncio.sleep(0)
 
 
 def said(adapter: CapturingAdapter) -> list[tuple[str, str]]:
@@ -519,12 +522,8 @@ async def test_ten_empty_rounds_pause_the_pair_until_the_owner_resumes(
         assert app.peers is not None
         router = app.peers.router
 
-        async def paused() -> None:
-            while router.paused_pairs() != [("cli:a", "cli:b")]:
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(paused(), timeout=10)
-        await settled(app)  # the pair's last turns end
+        await settled(app)  # ends once nothing wakes either of the pair
+        assert router.paused_pairs() == [("cli:a", "cli:b")]
         at_pause = len(provider.calls)
         await asyncio.sleep(0.2)
         assert len(provider.calls) == at_pause  # nothing wakes a paused pair
@@ -557,12 +556,7 @@ async def test_a_pause_notice_resumes_a_session_whose_name_has_spaces(
         await app.store.ensure_session("cli:my b", "cli")
         await app.dispatcher.handle(owner("cli", "cli:a", "KICK"))
 
-        async def paused() -> None:
-            while not router.paused_pairs():
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(paused(), timeout=10)
-        await settled(app)  # the notice is saved after the pause
+        await settled(app)  # the pair pauses and the notice is saved
         [notice] = await paused_notices(app)
         command = notice.rsplit("To let them go on: ", 1)[1]
         assert '"cli:my b"' in command
@@ -590,12 +584,8 @@ async def test_a_third_session_working_does_not_keep_a_chatting_pair_going(
         router = app.peers.router
         await app.dispatcher.handle(owner("cli", "cli:a", "go"))
 
-        async def paused() -> None:
-            while router.paused_pairs() != [("cli:a", "cli:b")]:
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(paused(), timeout=10)
-        await settled(app)  # the pair's last turns end
+        await settled(app)  # ends once nothing wakes either of the pair
+        assert router.paused_pairs() == [("cli:a", "cli:b")]
         at_pause = len(pair_calls())
 
         ticks = Ticks(app)
@@ -725,12 +715,11 @@ async def rebooted(
     """Boot on a dead process's data as ``amain`` does, resumed turns finished."""
     sock = sock_path.with_name("reboot.sock")
     async with running(data, sock, provider, **overrides) as (app, _device, _web):
-        assert app.inflight is not None and app.peers is not None
+        assert app.inflight is not None
         plan = resume_plan(app.inflight.take_interrupted())
         app.dispatcher.hold(list(plan))
         await asyncio.gather(*await resume_messages(app, plan))
-        while app.peers.router._tasks:
-            await asyncio.gather(*app.peers.router._tasks)
+        await settled(app)
         yield app
 
 
@@ -1071,11 +1060,8 @@ async def test_a_send_to_a_paused_session_keeps_its_copy_and_sends_the_rest(
         assert app.peers is not None
         router = app.peers.router
 
-        async def paused() -> None:
-            while router.paused_pairs() != [("cli:a", "cli:b")]:
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(paused(), timeout=10)
+        await settled(app)  # ends once nothing wakes either of the pair
+        assert router.paused_pairs() == [("cli:a", "cli:b")]
         recipients = recipients_of({"to": "cli:b", "cc": ["cli:c"]})
         assert recipients is not None
         result = await router.send("cli:a", recipients, "late")
