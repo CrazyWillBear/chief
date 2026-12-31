@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import cast
 
+from chief.agent.steering import SENDS_UNASKED
 from chief.card_frame import CallQuestion
 from chief.chats.setup import ChatPlan
 from chief.gate_text import NO, YES, numbered_answers
@@ -32,7 +33,7 @@ def parts(plan: ChatPlan) -> dict[str, str]:
     Returns:
         A line for each part, by what the part is.
     """
-    lists, had = ", ".join(plan.lists), ", ".join(plan.had)
+    lists, had = ", ".join(plan.lists) or "no permission group", ", ".join(plan.had)
     if plan.had == plan.lists:
         tools = f"{lists}, as now"
     else:
@@ -100,6 +101,8 @@ def chat_question(
     if plan.namesakes:
         others = ", ".join(map(quote, plan.namesakes))
         said.append(f"the contacts have that name already: {others}")
+    if plan.unasked:
+        steerable = [*steerable, SENDS_UNASKED]
     if steerable:
         said.append(f"people there could steer: {', '.join(steerable)}")
     said += notes

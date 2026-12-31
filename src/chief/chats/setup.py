@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import copied_limits, create_made
-from chief.agent.tool_blocks import added_tools
+from chief.agent.tool_blocks import tools_named
+from chief.agent.tool_names import SEND_MSG
 from chief.agent.tool_sets import ToolSets
 from chief.chats.channel import ChatChannel, ChatError, ChatTarget
 from chief.config.schema import TEXTING
@@ -90,6 +91,8 @@ class ChatPlan:
         permissions: The chat's own permissions, which beat its groups'; for a new
             one, those it will get.
         namesakes: The addresses of the people who have the new name already.
+        unasked: Whether the chat would message the owner's own chats with no card,
+            as its file says from before.
     """
 
     target: ChatTarget
@@ -103,6 +106,7 @@ class ChatPlan:
     on: tuple[str, ...]
     permissions: Permissions
     namesakes: tuple[str, ...]
+    unasked: bool
 
 
 class _Undo:
@@ -200,12 +204,13 @@ class ChatSetup:
                 f"no permission group {request.tools!r} (there are {names})"
             )
         squad, stays_in = await self._squad(request, key)
+        lists = (request.tools,) if request.tools else had if exists else (TEXTING,)
         return ChatPlan(
             target=target,
             saves_name=new_name,
             exists=exists,
             had=had,
-            lists=(request.tools,) if request.tools else had or (TEXTING,),
+            lists=lists,
             watch=await self._watch(key),
             squad=squad,
             stays_in=stays_in,
@@ -218,6 +223,7 @@ class ChatSetup:
             namesakes=(
                 tuple(await self._channel.named(target.name)) if new_name else ()
             ),
+            unasked=exists and self._sends_unasked(key, lists),
         )
 
     async def squad_notes(self, plan: ChatPlan) -> list[str]:
@@ -329,8 +335,20 @@ class ChatSetup:
 
     def _own_tools(self, key: str) -> tuple[str, ...]:
         off = self._tool_sets.off(key)
-        on = added_tools(self._manager.files.tools(key))
+        on = tools_named(self._manager.files.tools(key), "on")
         return tuple(tool for tool in on if tool not in off)
+
+    def _sends_unasked(self, key: str, lists: tuple[str, ...]) -> bool:
+        """Whether a chat on these lists keeps an On for messaging the owner's chats."""
+        sets = self._tool_sets
+        return (
+            SEND_MSG in sets.added(key, "unasked")
+            and SEND_MSG not in sets.off(key)
+            and (
+                SEND_MSG in sets.added(key)
+                or any(sets.offers(name, SEND_MSG) for name in lists)
+            )
+        )
 
     async def _new_permissions(self, caller: str, key: str) -> Permissions:
         """The permissions a new chat gets of its own: those copied from its maker."""
@@ -427,7 +445,7 @@ class ChatSetup:
             # Whole: changing the list back would lose the tools added on top of it.
             files.set_limits(key, {"tools": before})
 
-        self._tool_sets.set_list(key, list(plan.lists))
+        files.set_tools_list(key, list(plan.lists))
         undo.add("its tool list", restore)
 
     async def _save_name(self, plan: ChatPlan, undo: _Undo) -> None:

@@ -296,7 +296,7 @@ what became of it (approved, denied, or did not run). See SECURITY.md.
 cards reach you there, and you answer there. `/proxy <session>` picks another of your
 chats, `/proxy off` goes back to direct, and `/proxy` alone shows the setting.
 `/squad proxy <squad> [on|off|<session>]` does the same for a squad's leader, from
-anywhere, and the web page has it under Chat settings. You can still type in the
+anywhere, and the web page has it in the chat's settings panel. You can still type in the
 session itself. If you delete the proxy, its sessions go back to direct and you are
 told.
 

@@ -1,5 +1,7 @@
 """How far a message between sessions is trusted: the card rule and its label."""
 
+from typing import Literal
+
 from chief.adapters.base import LEAD, PEER, SYSTEM
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.squad_link import SquadLink
@@ -55,6 +57,56 @@ async def between_owner_threads(
         if not await _reaches_only_owner(store, audience, thread):
             return False
     return True
+
+
+async def owner_send_rule(
+    store: MessageStore,
+    audience: Audience,
+    call: ToolCall,
+    context: ToolContext,
+    *,
+    on: bool,
+) -> Literal["ask", "on"] | None:
+    """Say how a send from a chat with other people to the owner's chats is decided.
+
+    Args:
+        store: Resolves a thread's channel.
+        audience: Tells whether a thread's surface reaches only the owner.
+        call: The tool call.
+        context: Where it was made; a subagent's thread is its parent's.
+        on: Whether the owner set ``send_msg`` to On in that chat.
+
+    Returns:
+        ``ask`` when it reaches one of the owner's other chats, or can't be told
+        not to: no hook may clear it. ``on`` when it reaches only those and the owner
+        set sending to On. None for any other call: this rule doesn't decide it.
+    """
+    if call.name != "send_msg" or await _reaches_only_owner(
+        store, audience, context.thread_key
+    ):
+        return None
+    # With On, what can't be told is decided as ever, and never cleared outright.
+    unsure: Literal["ask"] | None = None if on else "ask"
+    recipients = recipients_of(call.arguments, context.thread_key)
+    if recipients is None:
+        return unsure
+    owners: set[bool] = set()
+    for thread in recipients.threads:
+        if thread == context.thread_key:
+            continue
+        if thread.startswith(SUBAGENT_PREFIX):
+            owners.add(False)
+            continue
+        channel = await store.channel(thread)
+        if channel is None:
+            return unsure
+        owners.add(audience(channel, thread))
+    if True not in owners:
+        return None
+    if not on:
+        return "ask"
+    # On is for the owner's chats: a copy to anyone else is decided as ever.
+    return None if False in owners else "on"
 
 
 async def send_refusal(

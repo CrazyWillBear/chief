@@ -15,7 +15,7 @@ system. Three places mint it:
 - `adapters/socket.py` — unconditional. The local Unix socket *is* the trust
   boundary.
 - `web/app.py` — unconditional, gated only by the session cookie check. Its state-changing
-  routes (the chat's Tools and rules panel under `/settings*` included) take JSON bodies,
+  routes (the chat's settings panel under `/settings*` included) take JSON bodies,
   only as `application/json` (`Auth.guard`: else a 415), and are not behind any Origin
   check: the cookie is `SameSite=Strict`, so a cross-site page sends none of them, and a
   browser asks before it sends another origin's JSON. A change through the panel counts as the owner typing in that
@@ -523,6 +523,16 @@ everywhere". A broad approval (`"*"`, or a bare `send_msg` or `reply` in
 chat's own "Always here", a `send_msg` only on a rule naming its recipients, and either
 when a `pre_tool` hook (auto mode's judge) allows it.
 
+A `send_msg` from such a chat to one of the owner's chats always asks: a hook can refuse
+it but not allow it (`peers.trust.owner_send_rule`), so an outsider can't talk its way
+past the judge into a chat with more tools. An "always" for those very recipients clears
+it, and so does setting Message another chat to On there (`tools: {unasked: [send_msg]}`;
+in `on` it is only offered, as in releases before that entry), for a send that reaches only
+the owner's chats. A hook can still refuse such a send, but no longer ask about it. A
+chat it makes doesn't copy that On. The entry stays when the group with the tool goes,
+shown as changed there, and both pages ask before a group brings the tool back. A thread
+chief doesn't know counts as the owner's.
+
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
   an approved `git push` would carry `python3 x.py` onto the network with it.
@@ -730,21 +740,26 @@ queues behind the very turn it would unblock.
 
 A chat whose audience is not the owner has no owner-only floor on its tools. What it is
 offered is the chat's `tools` block: `set` names one or more permission groups (`texting`
-unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them.
-Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
-rule, so each call is carded.
+unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them,
+one tool or a whole MCP server (`server:<name>`) at a time.
+Setting a tool to On or to Ask in the panel puts it in `on` if no group gives it, so a
+group's tool goes with the group; Ask also saves its `ask` rule, so each call is carded.
 
 A group only offers tools, it approves nothing: the gate still judges every call, and
 `gate.never` refuses its calls whatever a group says. Groups add up, so a group's `deny`
 does not hold against another group, but `off` holds against all of them. `send_msg` has
 no path of its own here: the group decides it (`texting` has it), and the gate asks per
-recipient. A bad `tools` block, or no usable group, offers such a chat nothing.
+recipient, always when it goes to one of the owner's chats (Persisting "always", above).
+A bad `tools` block, or groups none of which can be used, offers such a chat nothing. One
+whose last group was taken away (`set: []`) still has the tools in its `on`.
 
 A group may give such a chat any tool, so the panel asks once before it saves a group or a
-tool that could let the other people steer it. The Permission groups page asks too, and
+tool that could let the other people steer more, from Ask to On too. A chat with no group left gets a package's tools
+back with its next one, so that question names them too. The Permission groups page asks too, and
 names the chats, when a change to a group would let them steer more (`newly_steerable`):
 also by a pattern or a server no tool of which is registered now, and also in a chat made
-later, which starts on `texting`. A yes counts only for the question it answered. While a
+later, which starts on `texting`. A yes counts only for the question it answered, and the
+panel's names the chat, the tool or group, and the tools the group newly gives. While a
 chat's `Settings.yaml` can't be used, so its groups can't be told, that page refuses every
 rename, delete and widening save.
 Only the owner's login reaches that page's routes. That is every tool but `reply`,
@@ -752,7 +767,8 @@ Only the owner's login reaches that page's routes. That is every tool but `reply
 `schedule` or `monitor` can wake another of the owner's chats. A few have words of their
 own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
 `load_skill`); the rest share one general warning, as does any group with a pattern
-(`mcp_*`) in it. A chat with several groups shows what they let people steer together.
+(`mcp_*`) in it. For a chat with several groups, the panel says what each one lets people
+steer, and each tool set to On there by itself.
 
 The file tools, a subagent's included, are held to the chat's own folder unless its
 permissions say `files: any` ("Files a chat can reach" below), and refuse a symlinked
@@ -768,7 +784,8 @@ permission groups by name, the default `texting` included, along with its other 
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
 that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
 adds a group to a chat, except `chat_setup`, whose owner card names the group, and what it
-and the chat's own tools and permissions let people there steer. Otherwise the owner does
+and the chat's own tools and permissions let people there steer, an earlier On for
+Message another chat included. Otherwise the owner does
 it in the panel or the file, and an agent's write to that file is always the owner's card.
 
 ### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
@@ -835,8 +852,8 @@ nothing restarts when it changes; a run that has begun isn't stopped.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
 The Permission groups page asks before any group gives `yes`, the owner's own chats
-included. The panel and that page ask before other people's chats get `yes`
-through a group, as they do for `all` below.
+included, and so does the panel before a chat's commands would newly get `yes`. Both ask before a chat with other people gets `yes`, by its
+own setting or through a group, as for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
 

@@ -1073,3 +1073,26 @@ def test_a_yes_for_a_squad_is_none_for_a_chat_named_like_its_line(
     page.files.set_tools_list("New members of squad crew", ["notes"])
     again = page.groups.delete("notes", "net", others=[], agreed=asked, squads=squads)
     assert again is not None and "Chat New members of squad crew" in again
+
+
+def test_a_group_that_gets_send_msg_back_asks_for_who_sends_unasked(
+    tmp_path: Path,
+) -> None:
+    words = "messaging your own chats without asking"
+    page = Page(tmp_path, "tool_profiles:\n  notes: {allow: [reply]}\n")
+    for thread in ("+1555", "+1999"):
+        page.files.set_tools_list(thread, ["notes"])
+    page.files.set_tools("+1555", {"send_msg": ["unasked"]})
+    change = {"allow": ["reply", "send_msg"], "others": ["+1555", "+1999"]}
+
+    question = page.save("notes", was="notes", **change)
+    assert question is not None and f"+1555: {words}" in question
+    assert "+1999" not in question  # there it only offers sending, which asks
+    assert page.group("notes")["allow"] == ["reply"]
+    assert page.save("notes", was="notes", **change, agreed=question) is None
+
+    # While a chat's file can't be read, it may be one that sends unasked.
+    page.save("notes", was="notes", allow=["reply"], others=["+1555"])
+    page.files.settings_path("+1999").write_text("{")
+    with pytest.raises(GroupError, match="can't be used"):
+        page.save("notes", was="notes", **change)

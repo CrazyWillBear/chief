@@ -2,6 +2,8 @@
 run under node; the page wiring is checked as text. Skipped without node."""
 
 import json
+import re
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -137,3 +139,10 @@ def test_older_rows_load_above_the_log_without_following_the_bottom() -> None:
     assert "older.js" in SCRIPT_PARTS
     assert "/history/older?thread=" in read("older.js")
     assert "if (rowBox !== log) return;" in read("stream.js")
+
+
+def test_no_two_script_parts_declare_one_name() -> None:
+    # They share one global scope, where a second function silently replaces the first.
+    declared = re.compile(r"^(?:async )?(?:function|const|let) ([\w$]+)", re.MULTILINE)
+    names = Counter(n for part in SCRIPT_PARTS for n in declared.findall(read(part)))
+    assert [name for name, count in names.items() if count > 1] == []

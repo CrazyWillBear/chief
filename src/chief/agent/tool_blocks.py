@@ -21,14 +21,15 @@ def set_names(block: Block, *, other_people: bool) -> list[str]:
     return [str(name) for name in value] if isinstance(value, list) else [str(value)]
 
 
-def added_tools(block: Block) -> list[str]:
-    """Return the tool names a ``tools`` block adds to its lists.
+def tools_named(block: Block, key: str) -> list[str]:
+    """Return the tool names under one key of a block, such as ``on``.
 
     Args:
         block: The block.
+        key: The key.
     """
-    on = (block or {}).get("on")
-    return list(on) if isinstance(on, list) else []
+    names = (block or {}).get(key)
+    return list(names) if isinstance(names, list) else []
 
 
 def off_tools(block: Block) -> dict[str, str]:
@@ -39,3 +40,17 @@ def off_tools(block: Block) -> dict[str, str]:
     """
     off = (block or {}).get("off")
     return dict(off) if isinstance(off, dict) else {}
+
+
+def taken(block: Block, name: str, servers: Mapping[str, str]) -> bool:
+    """Tell whether a block takes a tool away, by its name or its whole server.
+
+    Args:
+        block: The block.
+        name: The tool's name.
+        servers: Each MCP tool's server name.
+    """
+    off = off_tools(block)
+    if name in off or name not in servers:
+        return name in off
+    return f"server:{servers[name]}" in off and name not in tools_named(block, "on")

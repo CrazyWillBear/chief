@@ -104,7 +104,8 @@ function clRow(row){
   li.dataset.file = row.file;
   what.append(clTitle("h4", row));
   if (row.says) what.append(make("p", "", row.says));
-  if (row.problem) what.append(make("p", "set-notice", `Until it is fixed, ${row.broken}`));
+  if (row.unused) what.append(make("p", "set-notice", row.unused));
+  else if (row.problem) what.append(make("p", "set-notice", `Until it is fixed, ${row.broken}`));
   const meta = make("p", "meta");
   if (row.origin !== "yours") meta.append(make("code", "set-raw", row.name), " \u00b7 ");
   meta.append(clFacts(row).join(" \u00b7 "));
@@ -122,6 +123,7 @@ function clGoneRow(row){
   li.dataset.file = row.file;
   meta.append(make("code", "set-raw", row.name), ` \u00b7 ${clOrigin(row.origin)}, which you removed`);
   what.append(make("h4", "cl-title", row.title), meta);
+  if (row.unused) what.append(make("p", "set-notice", row.unused));
   const remove = clButton("Delete file", () => clDelete(row, "Delete this file?", "Delete"));
   remove.setAttribute("aria-label", `Delete the file for ${row.title}`);
   remove.dataset.key = row.file;
@@ -140,7 +142,7 @@ const clOrigin = (origin) => origin === "yours" ? "Yours"
 /* where a row came from, its own judge, its watches and who last answered */
 function clFacts(row){
   const facts = [clOrigin(row.origin)];
-  if (row.problem) return facts;
+  if (row.problem || row.unused) return facts;
   if (row.model) facts.push(`uses ${clShort(row.model)}, its own`);
   if (row.origin === "yours"){
     const n = row.watches.length;
@@ -164,7 +166,7 @@ function clBadges(row){
     row.removed && "Package removed",
     row.update && "Newer version",
     row.added.length > 0 && "New check",
-    row.origin === "yours" && !row.watches.length && "Not used",
+    row.origin === "yours" && !row.watches.length && !row.unused && "Not used",
     row.last?.model === null && "Nothing answered",
   ].filter(Boolean);
 }
@@ -172,7 +174,7 @@ function clBadges(row){
 /* what is unusual about a classifier, in words: why it is broken and what stops with it,
    and a package that is gone */
 function clStates(row){
-  const bad = [row.problem, row.problem && `Until it is fixed, ${row.broken}`];
+  const bad = [row.unused, row.problem, row.problem && !row.unused && `Until it is fixed, ${row.broken}`];
   const news = [row.removed && "Its package is no longer installed."];
   return [["set-notice", bad], ["meta", news]].flatMap(([look, texts]) =>
     texts.filter(Boolean).map((text) => make("p", `${look} cl-state`, text)));
@@ -181,7 +183,7 @@ function clStates(row){
 /* the checks an update added, pointed out until the owner has seen them; they run either
    way */
 function clAdded(row){
-  if (row.problem || !row.added.length) return [];
+  if (row.problem || row.unused || !row.added.length) return [];
   const part = make("section", "cl-part cl-added"), said = make("p", "");
   const one = row.added.length === 1;
   const who = row.origin === "chief" ? "chief" : "The package";
@@ -201,8 +203,8 @@ async function clSeen(row){
   el("cl-dname")?.focus();
 }
 
-/* one classifier's page. A broken file has only its states, the way out and, for one of
-   the owner's, Delete. */
+/* one classifier's page. A broken or unused file has only its states and, for one of the
+   owner's, Delete. */
 function clDetail(row){
   const mine = row.origin === "yours", name = clTitle("h3", row);
   name.id = "cl-dname"; name.tabIndex = -1;
@@ -211,15 +213,16 @@ function clDetail(row){
   else from.append(make("code", "set-raw", row.name), ` \u00b7 ${clOrigin(row.origin)}`);
   const said = !mine && row.says ? [make("p", "", row.says)] : [];
   const top = [clBack(), name, ...said, from, ...clStates(row), ...clFiles(row), ...clAdded(row)];
-  const editable = mine && !row.problem && !row.has_checks && row.labels.length > 0;
-  const body = row.problem ? [] : [
+  const bare = row.problem || row.unused;
+  const editable = mine && !bare && !row.has_checks && row.labels.length > 0;
+  const body = bare ? [] : [
     ...(editable ? [clUsedBy(row), clOwnFields(row)] : []),
     clJudge(row), ...clStrict(row),
     ...(row.name === "tool-approval" ? [make("p", "meta",
       "Auto mode is turned on or off in each chat\u2019s settings, not here.")] : []),
   ];
   const end = mine || row.removed ? clRemoval(row) : [];
-  return [...top, ...body, ...end, ...(editable || row.problem ? [] : [clAdvanced(row)])];
+  return [...top, ...body, ...end, ...(editable || bare ? [] : [clAdvanced(row)])];
 }
 
 /* who judges this one, who last did, and what happens if nothing can answer */
