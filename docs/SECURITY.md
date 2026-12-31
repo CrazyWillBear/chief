@@ -492,8 +492,8 @@ A `send_msg` from such a chat to one of the owner's chats always asks: a hook ca
 it but not allow it (`peers.trust.owner_send_rule`), so an outsider can't talk its way
 past the judge into a chat with more tools. An "always" for those very recipients clears
 it, and so does setting Send message to On in that chat, for a send that reaches only the
-owner's chats. A chat it makes doesn't copy that On. A thread chief doesn't know counts
-as the owner's.
+owner's chats: a hook can still refuse that one, but no longer ask about it. A chat it
+makes doesn't copy that On. A thread chief doesn't know counts as the owner's.
 
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise

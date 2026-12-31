@@ -681,6 +681,23 @@ async def test_sending_set_to_on_clears_the_send_but_not_an_ask_rule(
         assert len(questions) == cards
 
 
+@pytest.mark.parametrize("verdict", [*Verdict, None])
+async def test_a_hook_can_refuse_a_send_set_to_on_but_never_card_it(
+    tmp_path: Path, verdict: Verdict | None
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        pre_tool=fixed_decider(verdict),
+        others=True,
+        owner_send=_to_owner("on"),
+        settled=[],
+    )
+    sent = await gated.dispatch(_send(to="web:a", text="hi"))
+    assert ("ran:hi" in sent) == (verdict is not Verdict.DENY)
+    assert questions == []
+
+
 async def test_the_send_rule_decides_the_very_call_that_runs(tmp_path: Path) -> None:
     ruled: list[ToolCall] = []
 

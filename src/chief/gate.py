@@ -81,7 +81,8 @@ Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
 Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
 # How a send from a chat with other people to the owner's chats is decided: "ask"
-# whatever a hook says, "on" without a card, or None when it is no such send.
+# whatever a hook says, "on" without a card unless a hook refuses it, or None when it is
+# no such send.
 OwnerSend = Callable[[ToolCall, ToolContext], Awaitable[Literal["ask", "on"] | None]]
 # Says why a call can't succeed, whoever approves it; None when it may.
 Refusal = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
@@ -307,9 +308,12 @@ class GatedTools:
         to_owner = (
             await self._owner_send(call, self._context) if self._owner_send else None
         )
-        if to_owner == "on":
-            return await self._clear(call, "here:on")
         hooked = await self._ask_hooks(call)
+        # The owner's On answers any question of a hook's, but not its refusal.
+        if to_owner == "on" and (
+            hooked is None or hooked[1].verdict is not Verdict.DENY
+        ):
+            return await self._clear(call, "here:on")
         if to_owner and (hooked is None or hooked[1].verdict is Verdict.ALLOW):
             return await self._cards.raise_card(
                 Carded(call, scope=scope, reason=TO_OWNERS_CHAT)
