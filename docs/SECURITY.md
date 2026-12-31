@@ -779,7 +779,7 @@ nothing restarts when it changes; a run that has begun isn't stopped.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
 The Permission groups page asks before any group gives `yes`, the owner's own chats
-included. The panel and that page ask before other people's chats get `yes`
+included, and before the default for new squad members newly does. The panel and that page ask before other people's chats get `yes`
 through a group, as they do for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`

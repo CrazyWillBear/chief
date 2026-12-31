@@ -6,7 +6,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.config import ToolProfile
 from chief.config.schema import TEXTING
 from chief.persistence.session_files import SessionFiles
-from chief.web.group_moves import Squads
+from chief.web.group_moves import NO_SQUADS, Squads
 
 #: What is asked before a group gives the internet, whoever is in its chats.
 ONLINE = (
@@ -90,6 +90,20 @@ class GroupQuestions:
             lines.insert(0, "Other people in these chats could newly steer:")
         lines = [*online, *lines]
         return "\n".join(lines) if {*lines} - {*agreed.split("\n")} else None
+
+    def ask_default(
+        self, names: Sequence[str], lists: Mapping[str, ToolProfile], agreed: str
+    ) -> str | None:
+        """Ask about the internet where a new default for squad members newly gives it.
+
+        Args:
+            names: The new default groups.
+            lists: The groups as the file has them.
+            agreed: As for :meth:`ask`.
+        """
+        online = self.newly_online({}, {}, names, NO_SQUADS, lists, [])
+        # No group changes, so there is nothing else to ask.
+        return self.ask({}, self._sets.lists, [], agreed, online)
 
     def newly_online(
         self,

@@ -376,6 +376,34 @@ async def test_on_a_phone_nothing_spills_and_save_stays_in_reach(
         assert await page.evaluate(SPILLING) == []
 
 
+async def test_a_default_that_gives_the_internet_is_saved_once_the_owner_agrees(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        await page.click("#pg-new")
+        await page.fill("#pg-name", "net")
+        net = page.get_by_role("checkbox", name="Use the internet from the terminal")
+        await net.check()
+        await page.click("#pg-save")
+        await page.click("#ask-ok")
+        await expect(page.locator("#pg-dialog")).to_be_hidden()
+
+        form = page.locator("#pg-default-form")
+        await form.get_by_role("checkbox", name="net", exact=True).check()
+        save = form.get_by_role("button", name="Save default")
+        await save.click()
+        body = page.locator("#ask-body")
+        await expect(body).to_contain_text("New squad members, by default")
+        await page.locator("#ask").get_by_role("button", name="Cancel").click()
+        await expect(page.locator("#toast")).to_contain_text("Nothing was changed")
+        assert "new_member_groups" not in load_raw(Path("config.yaml"))
+
+        await save.click()
+        await page.click("#ask-ok")
+        await expect(page.locator("#toast")).to_contain_text("Saved the default")
+        assert "net" in load_raw(Path("config.yaml"))["new_member_groups"]
+
+
 async def test_the_default_for_new_squad_members_is_ticked_saved_and_refused_empty(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:

@@ -67,6 +67,11 @@ class Page:
         """The default for new squad members: in the file, and as chief runs it."""
         return load_raw(self.config).get("new_member_groups"), self.sets.new_members
 
+    def agree_default(self, names: list[str]) -> None:
+        """Save the default for new squad members, saying yes to what is asked."""
+        if asked := self.groups.set_new_members(names):
+            assert self.groups.set_new_members(names, agreed=asked) is None
+
     def names(self) -> list[str]:
         return [group["name"] for group in self.groups.read({})["groups"]]
 
@@ -437,7 +442,7 @@ def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
 def test_a_group_with_only_permissions_is_not_enough_to_stay_on(tmp_path: Path) -> None:
     page = Page(tmp_path, PERMISSIONS_ONLY)
     page.files.set_tools_list("web:one", ["notes", "online"])
-    page.groups.set_new_members(["notes", "online"])
+    page.agree_default(["notes", "online"])
     squads = {"crew": ("notes", "online")}
     left = "web:one\nsquad crew\nthe default for new squad members"
     before = page.config.read_text()
@@ -1021,7 +1026,7 @@ def test_the_owner_is_told_to_untick_a_default_that_is_gone(page: Page) -> None:
 
 def test_a_group_with_only_permissions_can_be_the_default(tmp_path: Path) -> None:
     page = Page(tmp_path, PERMISSIONS_ONLY)
-    page.groups.set_new_members(["notes", "online"])
+    page.agree_default(["notes", "online"])
     assert page.default() == (["notes", "online"], ("notes", "online"))
     page.groups.set_new_members(["online"])
     assert page.default() == (["online"], ("online",))
@@ -1211,12 +1216,37 @@ def test_a_replacement_that_gives_new_squad_members_the_internet_asks(
     assert page.default() == (["net"], ("net",))
 
 
+def test_a_default_that_gives_the_internet_is_saved_only_once_it_is_agreed(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    before = page.default()
+    asked = page.groups.set_new_members(["basic", "net"])
+    assert asked is not None
+    first, *lines = asked.split("\n")
+    assert "internet" in first and lines == ["New squad members, by default"]
+    assert page.default() == before
+    assert page.groups.set_new_members(["basic", "net"], agreed="yes") == asked
+
+    assert page.groups.set_new_members(["basic", "net"], agreed=asked) is None
+    assert page.default() == (["basic", "net"], ("basic", "net"))
+    # They have it already.
+    assert page.groups.set_new_members(["net"]) is None
+    assert page.default() == (["net"], ("net",))
+
+
+def test_a_default_without_the_internet_is_saved_at_once(tmp_path: Path) -> None:
+    page = Page(tmp_path, ONLINE)
+    assert page.groups.set_new_members(["notes", "basic"]) is None
+    assert page.default() == (["notes", "basic"], ("notes", "basic"))
+
+
 @pytest.mark.parametrize("default", [["basic"], ["notes", "net"], ["notes", "basic"]])
 def test_a_default_that_gets_no_new_internet_is_not_asked_about(
     tmp_path: Path, default: list[str]
 ) -> None:
     page = Page(tmp_path, ONLINE)
-    page.groups.set_new_members(default)
+    page.agree_default(default)
     assert page.groups.delete("notes", "net", others=[], agreed="") is None
 
 

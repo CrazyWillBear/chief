@@ -25,7 +25,7 @@ from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.subagents import AgentRegistry
 from chief.subagents.pool import SubagentPool
 from chief.tools.registry import group_admits, matches
-from chief.web.group_file import COLORS, GroupsFile, read_groups
+from chief.web.group_file import COLORS, GroupsFile, as_shown, read_groups
 from chief.web.group_moves import (
     NO_SQUADS,
     Squads,
@@ -38,7 +38,12 @@ from chief.web.group_moves import (
 )
 from chief.web.group_order import Weight, group_choices, ordered, starting_place
 from chief.web.group_questions import ONLINE, GroupQuestions, gives_net
-from chief.web.new_members import default_groups, default_notices, moved_default
+from chief.web.new_members import (
+    default_groups,
+    default_notices,
+    default_problem,
+    moved_default,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -347,33 +352,31 @@ class PermissionGroups:
             raise GroupError("The groups changed meanwhile. Open the page again.")
         self._write({}, names, disk)
 
-    def set_new_members(self, names: Sequence[str]) -> None:
+    def set_new_members(self, names: Sequence[str], *, agreed: str = "") -> str | None:
         """Save the default groups for new squad members, and use them at once.
 
         Members made before keep what they have.
 
         Args:
             names: The groups; a repeat is dropped.
+            agreed: As for :meth:`save`.
+
+        Returns:
+            As for :meth:`save`.
 
         Raises:
             GroupError: None is given, one can't be used, or the file can't be
                 written; nothing changed.
         """
         disk = read_groups(self._path)
-        if disk.problem:
-            raise GroupError(disk.problem)
         unique = list(dict.fromkeys(names))
-        if not unique:
-            raise GroupError("Pick at least one group. For every tool, pick full.")
-        usable = self._usable(disk)
-        if missing := [name for name in unique if name not in usable]:
-            gone = ", ".join(missing)
-            raise GroupError(
-                f"New squad members can't start on {gone}: no such group can be used "
-                f"now. Untick {gone}, then save again."
-            )
+        if problem := disk.problem or default_problem(unique, self._usable(disk)):
+            raise GroupError(problem)
+        if question := self._questions.ask_default(unique, self._lists(disk), agreed):
+            return question
         self._write({}, self._order(disk), disk, new_members=unique)
         self._sets.set_new_members(unique)
+        return None
 
     @property
     def _shipped(self) -> Mapping[str, ToolProfile]:
@@ -436,9 +439,7 @@ class PermissionGroups:
         return {
             "name": name,
             "color": disk.colors.get(name, COLORS[0]),
-            "allow": list(profile.allow),
-            "deny": list(profile.deny),
-            "permissions": asdict(profile.permissions),
+            **as_shown(profile),
             "shipped": self._comes_with_chief(name),
             # An entry over what comes with chief, which can go again.
             "changed": self._comes_with_chief(name) and name in disk.profiles,
@@ -469,12 +470,7 @@ class PermissionGroups:
         if problem := disk.broken.get(was):
             raise GroupError(f"{problem}. Fix it in config.yaml, or delete it.")
         current = self._lists(disk)[was]
-        now = {
-            "allow": list(current.allow),
-            "deny": list(current.deny),
-            "permissions": asdict(current.permissions),
-        }
-        if before != now:
+        if before != as_shown(current):
             raise GroupError(
                 f"{was} changed since this page showed it. Open it again, so that "
                 "nothing added meanwhile is lost."

@@ -1,8 +1,9 @@
 """The permission groups as config.yaml has them now, for the Permission groups page."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -64,3 +65,16 @@ def read_groups(path: Path) -> GroupsFile:
         except ConfigError as error:
             disk.broken[name] = str(error)
     return disk
+
+
+def as_shown(profile: ToolProfile) -> dict[str, Any]:
+    """Return what the page shows and changes of a group.
+
+    Args:
+        profile: The group.
+    """
+    return {
+        "allow": list(profile.allow),
+        "deny": list(profile.deny),
+        "permissions": asdict(profile.permissions),
+    }

@@ -364,3 +364,21 @@ async def test_a_squads_new_members_get_the_internet_only_once_it_is_agreed(
     assert await _starting(squads) == before
     assert (await _post(web, "delete", {**gone, "agreed": asked})).text == ""
     assert (await _starting(squads))["crew"] == ("net",)
+
+
+async def test_the_default_gives_the_internet_only_once_it_is_agreed(
+    web: WebParts, tmp_path: Path
+) -> None:
+    given = {"chats": None, "internet": "yes", "files": None}
+    body = {**NEW, "name": "net", "permissions": given, "agreed": ""}
+    asked = (await _post(web, "save", body)).text
+    assert (await _post(web, "save", {**body, "agreed": asked})).text == ""
+
+    default = {"groups": ["net"]}
+    question = await _post(web, "new-members", default)
+    assert question.status_code == 200
+    assert question.text.endswith("\nNew squad members, by default")
+    assert "new_member_groups" not in load_raw(tmp_path / "config.yaml")
+    done = await _post(web, "new-members", {**default, "agreed": question.text})
+    assert (done.status_code, done.text) == (200, "")
+    assert load_raw(tmp_path / "config.yaml")["new_member_groups"] == ["net"]

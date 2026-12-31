@@ -111,8 +111,8 @@ async function moveGroup(at, by){
   row?.querySelector(`.pg-${by < 0 ? "up" : "down"}:enabled, .pg-acts .magnet:enabled`)?.focus();
 }
 
-/* saves or deletes, first asking what the server wants agreed to. The reason it did
-   not happen, or null */
+/* saves or deletes a group, or saves the default, first asking what the server wants
+   agreed to. The reason it did not happen, or null */
 async function sendGroup(action, body){
   let question = "";
   const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
@@ -132,8 +132,7 @@ el("pg-default-form").onsubmit = async (e) => {
   e.preventDefault();
   const save = e.submitter, boxes = [...el("pg-default").querySelectorAll("input:checked")];
   save.disabled = true;
-  const reason = await postJSON("/permission-groups/new-members",
-    {groups: boxes.map((box) => box.value)});
+  const reason = await sendGroup("new-members", {groups: boxes.map((box) => box.value)});
   save.disabled = false;
   if (reason) return notice(reason, "bad");
   notice("Saved the default for new squad members."); await loadGroups();

@@ -46,6 +46,24 @@ def default_notices(
     return notices
 
 
+def default_problem(names: Sequence[str], usable: Sequence[str]) -> str | None:
+    """Say why some groups can't be saved as the default, or None if they can.
+
+    Args:
+        names: The groups the owner picked.
+        usable: The groups a chat can be given.
+    """
+    if not names:
+        return "Pick at least one group. For every tool, pick full."
+    if missing := [name for name in names if name not in usable]:
+        gone = ", ".join(missing)
+        return (
+            f"New squad members can't start on {gone}: no such group can be used "
+            f"now. Untick {gone}, then save again."
+        )
+    return None
+
+
 def moved_default(
     default: Sequence[str],
     old: str,
