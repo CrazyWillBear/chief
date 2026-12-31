@@ -95,6 +95,7 @@ class GroupQuestions:
         self,
         chats: Mapping[str, list[str]],
         squads: Mapping[str, list[str]],
+        default: Sequence[str] | None,
         had: Squads,
         lists: Mapping[str, ToolProfile],
         others: Sequence[str],
@@ -104,14 +105,15 @@ class GroupQuestions:
         Args:
             chats: The groups each chat to move is to have.
             squads: Those each squad to move is to start new members on.
+            default: The new default for new squad members, None if it stays.
             had: Those each squad has now.
             lists: The groups as the change leaves them.
             others: The chats with other people, which are asked about one by one.
         """
 
-        def newly(before: object, after: list[str]) -> bool:
+        def newly(before: object, after: Sequence[str]) -> bool:
             now = self._sets.given({"set": before}, other_people=False)
-            then = self._sets.given({"set": after}, other_people=False, lists=lists)
+            then = self._sets.given({"set": [*after]}, other_people=False, lists=lists)
             return then.internet == "yes" != now.internet
 
         # So that no chat's key reads like the line of a squad, which is agreed apart.
@@ -127,4 +129,6 @@ class GroupQuestions:
             for squad, names in squads.items()
             if newly([*had[squad]], names)
         ]
+        if default and newly([*self._sets.new_members], default):
+            found.append("New squad members, by default")
         return [MOVED_ONLINE, *found] if found else []

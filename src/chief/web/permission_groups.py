@@ -320,13 +320,15 @@ class PermissionGroups:
         self._check_files()
         moves = moves_from(self._files.naming(name), name, replacement, lists)
         first = moves_from(squads, name, replacement, lists)
-        online = self._questions.newly_online(moves, first, squads, lists, others)
+        default = moved_default(self._new_members(disk), name, replacement, lists)
+        online = self._questions.newly_online(
+            moves, first, default, squads, lists, others
+        )
         if question := self._questions.ask(moves, lists, others, agreed, online):
             return question
         if first:
             raise SquadsFirstError(first)
         order.remove(name)
-        default = moved_default(self._new_members(disk), name, replacement, lists)
         self._replace(name, {}, moves, replacement or "", order, disk, default)
         return None
 

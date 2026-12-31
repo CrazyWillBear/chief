@@ -1197,6 +1197,29 @@ def test_a_replacement_that_gives_the_internet_asks_for_who_newly_gets_it(
     assert done is None and "notes" not in page.profiles()
 
 
+def test_a_replacement_that_gives_new_squad_members_the_internet_asks(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    page.groups.set_new_members(["notes"])
+
+    asked = page.groups.delete("notes", "net", others=[], agreed="")
+    assert asked is not None
+    assert asked.split("\n")[1:] == ["New squad members, by default"]
+    assert page.default() == (["notes"], ("notes",))
+    assert page.groups.delete("notes", "net", others=[], agreed=asked) is None
+    assert page.default() == (["net"], ("net",))
+
+
+@pytest.mark.parametrize("default", [["basic"], ["notes", "net"], ["notes", "basic"]])
+def test_a_default_that_gets_no_new_internet_is_not_asked_about(
+    tmp_path: Path, default: list[str]
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    page.groups.set_new_members(default)
+    assert page.groups.delete("notes", "net", others=[], agreed="") is None
+
+
 def test_an_agreement_to_less_does_not_cover_more(tmp_path: Path) -> None:
     page = Page(tmp_path, ONLINE)
     page.files.set_tools_list("web:a", ["notes"])
