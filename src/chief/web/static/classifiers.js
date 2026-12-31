@@ -191,7 +191,7 @@ function clJudge(row){
   judge.onchange = () => clChange((d) => clPut(clEntry(d, row), "model", judge.value, row.model));
   pick.append("Model", judge);
   part.append(make("h4", "", "Who judges it"), pick,
-    make("p", "meta", `${clFacts(row).at(-1)}.`),
+    make("p", "meta", `Lately: ${clLast(row.last)}.`),
     make("p", "meta", `If nothing can answer, ${row.unanswered}`));
   return part;
 }
