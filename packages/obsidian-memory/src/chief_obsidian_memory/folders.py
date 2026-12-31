@@ -106,8 +106,11 @@ class ChatFolders:
     def _refresh(self) -> None:
         """Read the ties again if the file changed; log each refused one once."""
         try:
-            stat = self.config.stat()
-            if (at := (stat.st_mtime_ns, stat.st_size)) == self._read_at:
+            at = (0, 0)
+            if self.config.exists():
+                stat = self.config.stat()
+                at = (stat.st_mtime_ns, stat.st_size)
+            if at == self._read_at:
                 return
             block = load_raw(self.config).get("obsidian_memory")
         except Exception as exc:

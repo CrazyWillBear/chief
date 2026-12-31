@@ -1,6 +1,7 @@
 """Pinned notes: fixed vault notes injected on every owner turn."""
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from chief.tools.nofollow import open_resolved
@@ -13,19 +14,26 @@ _HEADER = (
 )
 
 
-def pinned_block(vault: Path, settings: MemorySettings) -> str | None:
+def pinned_block(
+    vault: Path, settings: MemorySettings, skip: Callable[[str], bool]
+) -> str | None:
     """Read the configured pinned notes into one labeled, capped block.
 
     Args:
         vault: The vault root the pinned paths are relative to.
         settings: Supplies ``pinned_notes`` and ``pinned_cap_tokens``.
+        skip: Whether a note is in a chat's own folder, whose notes are never pinned.
 
     Returns:
         The block, or None when no pinned note exists. Missing, unreadable and
         vault-escaping paths are skipped silently. Each note gets an equal share
         of the cap, so one long note cannot push the others out.
     """
-    sections = [s for rel in settings.pinned_notes if (s := _section(vault, rel))]
+    sections = [
+        section
+        for rel in settings.pinned_notes
+        if not skip(rel) and (section := _section(vault, rel))
+    ]
     return capped(_HEADER, sections, settings.pinned_cap_tokens)
 
 

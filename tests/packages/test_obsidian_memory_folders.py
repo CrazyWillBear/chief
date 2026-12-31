@@ -113,6 +113,8 @@ def test_a_changed_config_counts_at_once_and_a_broken_one_raises(
     assert folders.of(MIA) is None
     _folders(tmp_path, {MIA: "people/Mia"})
     assert folders.of(MIA) == "people/Mia"
+    (tmp_path / "config.yaml").unlink()
+    assert folders.of(MIA) is None
     (tmp_path / "config.yaml").write_text("a: [")
     with pytest.raises(FolderError):
         folders.of(MIA)

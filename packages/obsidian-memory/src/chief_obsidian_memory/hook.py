@@ -14,7 +14,8 @@ note bodies are for owner turns alone, and never in a group chat (a turn
 the thread a ``system`` wake lands in. Every monitor or schedule whose wake
 targets a listed thread gets recall, whichever thread its triggering text came
 from (a stranger's chat included), and that text is the recall query. Pinned notes
-(``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence.
+(``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence. A note
+in the folder of a chat with other people (``folders``) is never recalled or pinned.
 
 The relevance gate is core's classifier primitive, reached through
 ``context.classifier`` — the package configures no judge model of its own, so
@@ -28,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -37,6 +39,7 @@ from chief_obsidian_memory.config import (
     first_vault,
     index_home_for,
 )
+from chief_obsidian_memory.folders import ChatFolders
 from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
@@ -64,6 +67,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     """
     settings = MemorySettings.from_config(context.config.get("obsidian_memory"))
     index_home = index_home_for(context.data_dir)
+    folders = ChatFolders()
     counters: dict[str, int] = {}
     # Guards the index build/rebuild once two thread firings genuinely
     # run in parallel; unrelated (non-recall) turns never touch it.
@@ -87,6 +91,13 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # it, because a group's replies are visible to everyone in it. None
         # (the channel cannot tell) keeps the old behaviour, owner => bodies.
         owner = turn.sender == "owner" and turn.is_group is not True
+        # What other people said is kept out of both blocks. With no way to tell
+        # which notes those are, this raises: the turn gets neither.
+        keeper = folders.keeper(vault)
+
+        def skip(rel: str) -> bool:
+            return keeper(rel) is not None
+
         # Each block is its own failure boundary: pinned notes are the standing
         # context, so neither a pinned-read nor a recall failure may cost the
         # owner the other. Broad catch on purpose (an embedding, classifier or
@@ -94,14 +105,14 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         pinned = None
         if owner and settings.pinned_notes:
             try:
-                pinned = await asyncio.to_thread(pinned_block, vault, settings)
+                pinned = await asyncio.to_thread(pinned_block, vault, settings, skip)
             except Exception:
                 logger.exception("obsidian-memory pinned notes failed")
         ambient = None
         if (counters[turn.thread_key] - 1) % settings.ambient_n == 0:
             try:
                 ambient = await _recall(
-                    context, settings, index_home, vault, turn, build_lock, owner
+                    context, settings, index_home, vault, turn, build_lock, owner, skip
                 )
             except Exception:
                 logger.exception("obsidian-memory recall failed on %s", turn.thread_key)
@@ -136,6 +147,7 @@ async def _recall(
     turn: TurnContext,
     build_lock: threading.Lock,
     allow_bodies: bool,
+    skip: Callable[[str], bool],
 ) -> str | None:
     from chief_obsidian_memory.judge import format_transcript, run_judge, turn_header
 
@@ -146,7 +158,13 @@ async def _recall(
     # loop — every other turn, channel, and monitor — is no longer blocked;
     # that is the property this restores. The async judge call stays awaited.
     candidates = await asyncio.to_thread(
-        _fetch_candidates, vault, index_home, settings, turn.user_text, build_lock
+        _fetch_candidates,
+        vault,
+        index_home,
+        settings,
+        turn.user_text,
+        build_lock,
+        skip,
     )
     header = turn_header(turn.sender, turn.thread_key, settings, is_group=turn.is_group)
     transcript = format_transcript(turn.messages, turn.user_text, settings, header)
@@ -166,6 +184,7 @@ def _fetch_candidates(
     settings: MemorySettings,
     query: str,
     build_lock: threading.Lock,
+    skip: Callable[[str], bool],
 ) -> list[SearchHit]:
     # Heavy imports live here: importing this module at boot must not pull in
     # sqlite_vec/model2vec (asserted by the test suite).
@@ -177,4 +196,4 @@ def _fetch_candidates(
     # It may build/self-heal the store, so serialize — two parallel firings
     # must not race a concurrent create/rebuild of the same SQLite file.
     with build_lock:
-        return index.ambient_candidates(query, settings.top_k)
+        return index.ambient_candidates(query, settings.top_k, skip)
