@@ -348,7 +348,7 @@ function drawPermissions(settings, page){
       const note = make("p", "cp-note", `Does nothing here: ${missing}. `); note.append(show);
       box.append(note);
     } else if (name === "files" && now === "own" && isOn(settings, NEEDS.internet))
-      box.append(make("p", "cp-note", "Commands in the terminal aren\u2019t held to this."));
+      box.append(make("p", "cp-note", terminalNote(settings)));
     box.append(...askAt(where)); return box;
   }));
 }

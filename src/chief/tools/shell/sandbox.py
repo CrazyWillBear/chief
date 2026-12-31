@@ -8,8 +8,9 @@ inherits, whatever the gate has been told to allow. The walls:
   auto mode's decision records can't be read, written or moved out; for a chat
   that may not read the others, nor can what else holds their messages
   (macOS keeps names listable; Linux shows an empty read-only dir);
-- for a chat with other people, the folders packages name as private (a vault, say,
-  and its index) are walled off too, and so is the instance's git history; the
+- for a chat with other people, the instance is closed but for what the chat's
+  permissions give, and ``config.yaml``, the folders packages name as private (a
+  vault, say, and its index) and the instance's git history are walled off too; the
   owner's own chats still reach them;
 - no network, DNS included (a call the gate grants one runs in a second argv
   that drops only this wall);
@@ -28,6 +29,7 @@ these walls too (:func:`git_box`).
 
 import asyncio
 import logging
+import os
 import secrets
 import subprocess
 import sys
@@ -39,13 +41,15 @@ from pathlib import Path
 from chief import safebin
 from chief.tools.nofollow import real_path
 from chief.tools.shell.host import resolve_shell
-from chief.tools.shell.walls import linux_args, macos_args
+from chief.tools.shell.walls import Walls, linux_args, macos_args
 
 logger = logging.getLogger("chief.tools.shell.sandbox")
 
 #: Set to ``1`` in every sandboxed shell, so tools can tell a hidden file from a
 #: missing one (bwrap hides even the names under ``secrets/``).
 SANDBOXED_ENV = "CHIEF_SANDBOXED"
+#: Set where the shell can't see config.yaml: the one setting of it ``chief-pkg`` needs.
+PACKAGES_DIR_ENV = "CHIEF_PACKAGES_DIR"
 #: Where common tools keep logins and keys, hidden on every box. ``gh`` and
 #: ``claude`` are left out: agents work through them.
 LOGIN_DIRS = (
@@ -60,6 +64,7 @@ LOGIN_DIRS = (
     "~/.docker",
 )
 _PROBE_TIMEOUT_SECONDS = 5.0
+_NO_MORE = Walls()
 #: The one directory under ``.git`` a restore may write: its throwaway index.
 RESTORE_DIR = "chief-restore"
 
@@ -107,6 +112,9 @@ def sandbox_prefix(
     network: bool = False,
     apps: bool = False,
     writable: Sequence[Path] = (),
+    closed: Path | None = None,
+    shown: Sequence[Path] = (),
+    env_set: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """The argv prefix that runs a command inside the sandbox's walls.
 
@@ -123,6 +131,10 @@ def sandbox_prefix(
         network: Drop the network walls, keeping every other one.
         apps: On a Mac, also let it make other apps act.
         writable: Existing paths inside ``read_only`` to leave writable.
+        closed: A folder of which only ``shown`` is left (see :class:`Walls`).
+        shown: Its entries to leave. One that is missing, is not inside it, or has
+            a link above it is left out.
+        env_set: ``NAME=value`` settings to start with.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
@@ -133,20 +145,47 @@ def sandbox_prefix(
     unset = [arg for name in strip_env for arg in ("-u", name)]
     # UV_NO_SYNC: uv rewrites a project's .venv before running in it, which
     # fails on the read-only code dir.
-    mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1")
+    mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1", *env_set)
     every = {real_path(p) for p in hidden}
     # Hiding a folder hides what is inside, and bwrap can't mount in a hidden one.
     real = sorted(p for p in every if every.isdisjoint(p.parents))
     walls = [real_path(p) for p in read_only]
     reopened = [real_path(p) for p in writable]
+    shut = None if closed is None else real_path(closed)
+    entries = {
+        p
+        for p in shown
+        if shut is not None
+        and p != shut
+        and p.is_relative_to(shut)
+        and os.path.lexists(p)
+        # Through a link above it, it could be any other folder.
+        and real_path(p.parent) == p.parent
+    }
+    view = sorted(p for p in entries if entries.isdisjoint(p.parents))
     if platform == "darwin" and (tool := which("sandbox-exec")):
         owned = [real_path(p) for p in sockets]
         args = macos_args(
-            real, owned, walls, network=network, apps=apps, writable=reopened
+            real,
+            owned,
+            walls,
+            network=network,
+            apps=apps,
+            writable=reopened,
+            closed=shut,
+            shown=view,
         )
         return (*mark, tool, *args)
     if platform.startswith("linux") and (tool := which("bwrap")):
-        args = linux_args(real, sockets, walls, network=network, writable=reopened)
+        args = linux_args(
+            real,
+            sockets,
+            walls,
+            network=network,
+            writable=reopened,
+            closed=shut,
+            shown=view,
+        )
         return (*mark, tool, *args, "--")
     return ()
 
@@ -203,11 +242,11 @@ class Sandbox:
     ``network_argv`` is the same sandbox with a network, and other apps in reach, for
     a call the gate granted them; ``internet_argv`` has the network alone, for a chat
     whose permissions give it. Both are None when unsandboxed. ``git`` is bare then
-    too. ``wrapper`` is the offline prefix alone, for the daemon's own git in an
-    owner's repo; ``()`` when unsandboxed. Those named ``own_`` are for a chat that
-    may not read the others; None when unsandboxed. ``guest_walls`` builds the same
-    set again for a chat with other people, hiding what is private from it at the
-    time of the call; None when nothing is, or when unsandboxed.
+    too. ``wrapper`` is the offline prefix alone, with walls of its own, for the
+    daemon's git in an owner's repo; ``()`` when unsandboxed. Those named ``own_`` are
+    for a chat that may not read the others; None when unsandboxed. ``guest_walls``
+    builds the same set again for a chat with other people, with what it is walled off
+    from added; None when unsandboxed.
     """
 
     argv: tuple[str, ...]
@@ -219,7 +258,7 @@ class Sandbox:
     own_network_argv: tuple[str, ...] | None = None
     internet_argv: tuple[str, ...] | None = None
     own_internet_argv: tuple[str, ...] | None = None
-    guest_walls: "Callable[[], Sandbox] | None" = None
+    guest_walls: "Callable[[Walls], Sandbox] | None" = None
 
 
 def build_sandbox(
@@ -287,7 +326,7 @@ async def probe_sandbox(
     read_only: Sequence[Path] = (),
     instance: Path | None = None,
     private: Sequence[Path] = (),
-    guest_hidden: Callable[[], Sequence[Path]] | None = None,
+    repo_walls: Walls = _NO_MORE,
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -300,19 +339,30 @@ async def probe_sandbox(
         read_only: Paths the shell may not change.
         instance: The instance dir, to box its git in the same walls.
         private: More to hide, from the chats that may not read the others.
-        guest_hidden: Lists more to hide from a chat with other people only, such
-            as a package's private folders; each call of the result's
-            ``guest_walls`` asks it again.
+        repo_walls: More ``wrapper`` is walled off from.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
     """
 
     def prefix(
-        hidden: tuple[Path, ...], network: bool = False, apps: bool = False
+        hidden: tuple[Path, ...],
+        network: bool = False,
+        apps: bool = False,
+        walls: Walls = _NO_MORE,
+        *,
+        every_chat: bool = False,
     ) -> tuple[str, ...]:
         return sandbox_prefix(
-            hidden, sockets, strip_env, read_only=read_only, network=network, apps=apps
+            hidden,
+            sockets,
+            strip_env,
+            read_only=(*read_only, *walls.read_only),
+            network=network,
+            apps=apps,
+            closed=walls.closed,
+            shown=(*walls.shown, *(walls.shown_to_all if every_chat else ())),
+            env_set=walls.env,
         )
 
     sandbox = await asyncio.to_thread(
@@ -329,26 +379,22 @@ async def probe_sandbox(
     hidden = (secrets_dir, *blocked)
     shell = resolve_shell()
 
-    def shells(walled: tuple[Path, ...]) -> Sandbox:
-        more = (*walled, *private)
+    def shells(walls: Walls = _NO_MORE) -> Sandbox:
+        walled = (*hidden, *walls.hidden)
+        wide = partial(prefix, walled, walls=walls, every_chat=True)
+        own = partial(prefix, (*walled, *private), walls=walls)
         return Sandbox(
-            argv=(*prefix(walled), *shell),
+            argv=(*wide(), *shell),
             problem=None,
-            network_argv=(*prefix(walled, network=True, apps=True), *shell),
-            internet_argv=(*prefix(walled, network=True), *shell),
-            own_argv=(*prefix(more), *shell),
-            own_network_argv=(*prefix(more, network=True, apps=True), *shell),
-            own_internet_argv=(*prefix(more, network=True), *shell),
+            network_argv=(*wide(network=True, apps=True), *shell),
+            internet_argv=(*wide(network=True), *shell),
+            own_argv=(*own(), *shell),
+            own_network_argv=(*own(network=True, apps=True), *shell),
+            own_internet_argv=(*own(network=True), *shell),
         )
 
-    def guests(more: Callable[[], Sequence[Path]]) -> Sandbox:
-        return shells((*hidden, *more()))
-
-    sandbox = replace(
-        shells(hidden),
-        wrapper=sandbox.wrapper,
-        guest_walls=None if guest_hidden is None else partial(guests, guest_hidden),
-    )
+    wrapper = prefix(hidden, walls=repo_walls)
+    sandbox = replace(shells(), wrapper=wrapper, guest_walls=shells)
     if instance is None:
         return sandbox
     box = git_box(instance, hidden, sockets, strip_env, read_only)

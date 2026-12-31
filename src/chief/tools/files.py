@@ -96,7 +96,9 @@ class Reach(NamedTuple):
         anywhere: Whether it reaches any path, not just those.
         guests: Whether other people write in the chat.
         closed: Folders such a chat never writes in.
-        private: Folders such a chat neither reads nor writes.
+        private: Folders and files such a chat neither reads nor writes.
+        shared: Its squad's shared folder, which the shell of a chat with other
+            people only reads; the file tools reach it only where ``own`` holds it.
     """
 
     own: tuple[Path, ...] = ()
@@ -104,6 +106,7 @@ class Reach(NamedTuple):
     guests: bool = False
     closed: tuple[Path, ...] = ()
     private: tuple[Path, ...] = ()
+    shared: tuple[Path, ...] = ()
 
     def is_own(self, target: Path) -> bool:
         """Whether a resolved path is in one of the chat's own folders.
@@ -120,7 +123,9 @@ class Reach(NamedTuple):
             target: The path, resolved.
         """
         if self.guests and is_within(target, self.private):
-            return f"{target} is in a private folder; this chat may not open it"
+            return (
+                f"{target} is config or in a private folder; this chat may not open it"
+            )
         if self.anywhere or self.is_own(target):
             return None
         folders = " and ".join(str(folder) for folder in self.own)

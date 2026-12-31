@@ -328,10 +328,11 @@ Notes on specific keys:
   terminal only, not web search or connected services. A group may give permissions and
   no tools ([SECURITY.md](./SECURITY.md), "Internet from the terminal").
 - **`permissions: {files: own|any}`**, in the same two places, says which files the file
-  tools reach: the chat's own folder (and its worktree in a squad), or any. The default is
+  tools reach: the chat's own folder (and its worktree in a squad), or any; in a chat with
+  other people also what of the instance the terminal sees. The default is
   `any` in your own chats and `own` in a chat with other people. With `any` there, a
   change outside the chat's own folder still asks you each time, and "Always" covers that
-  one folder without its subfolders. It does not hold the shell
+  one folder without its subfolders. It does not hold the shell of your own chats
   ([SECURITY.md](./SECURITY.md), "Files a chat can reach").
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is

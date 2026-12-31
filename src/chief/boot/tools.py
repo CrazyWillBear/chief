@@ -11,7 +11,7 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 import contextlib
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence, Set
 from functools import partial
 from pathlib import Path
 
@@ -45,11 +45,13 @@ from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 from chief.restart.controller import RestartController
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
+from chief.squads.worktrees import WORKTREES_DIR
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import Confine, register_file_tools
+from chief.tools.nofollow import real_path
 from chief.tools.shell.network import (
     CORE_NETWORK_COMMANDS,
     CORE_NETWORK_ERRORS,
@@ -57,6 +59,7 @@ from chief.tools.shell.network import (
 )
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
 from chief.tools.shell.service import ShellService, register_shell_tool
+from chief.tools.shell.walls import Walls
 
 
 async def build_shell(
@@ -65,7 +68,6 @@ async def build_shell(
     read_only: Sequence[Path],
     sealed: Sequence[Path],
     private: Sequence[Path] = (),
-    guest_hidden: Callable[[], Sequence[Path]] | None = None,
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
@@ -75,8 +77,6 @@ async def build_shell(
         read_only: What the shell may not change (``boot/walls.py``).
         sealed: Folders hidden from it like the blocked paths.
         private: What is hidden too from a chat that may not read the others.
-        guest_hidden: Lists what is hidden only from a chat with other people
-            (``boot/walls.py``), asked each time such a shell starts.
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -94,6 +94,11 @@ async def build_shell(
     if socket.is_symlink():
         socket.unlink()
     socket.touch()
+    # A squad repo's config can name programs, which the daemon's git there runs:
+    # of the instance they get the worktrees. Made now, as only what is there shows.
+    worktrees = real_path(root) / WORKTREES_DIR
+    with contextlib.suppress(OSError):  # a dangling link is in the way, say
+        worktrees.mkdir(exist_ok=True)
     sandbox = await probe_sandbox(
         root / "secrets",
         (*blocked, *sealed),
@@ -103,7 +108,7 @@ async def build_shell(
         read_only=read_only,
         instance=root,
         private=private,
-        guest_hidden=guest_hidden,
+        repo_walls=Walls(closed=root, shown=(worktrees,)),
     )
     service = ShellService(
         workspace_dir=str(root),

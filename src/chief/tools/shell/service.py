@@ -27,6 +27,7 @@ from chief.tools.shell.line import Answer
 from chief.tools.shell.network import NetworkRules, names_app, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
 from chief.tools.shell.sandbox import Sandbox
+from chief.tools.shell.walls import Walls
 
 
 class ShellKey(NamedTuple):
@@ -71,12 +72,13 @@ class ShellService:
     own_internet_argv: tuple[str, ...] | None = None
     #: Whether a thread may read every chat, asked on every call; None = none may.
     reads_all: ReadsAll | None = None
-    #: Builds the walls of a chat with other people, which also hide what is private
-    #: from it now; asked on every call. None = every chat gets the walls above.
-    guest_walls: Callable[[], Sandbox] | None = None
-    #: Whether a shell has other people behind it, asked with its key on every call;
-    #: None = every shell gets the guest walls.
-    has_guests: Callable[[ShellKey], Awaitable[bool]] | None = None
+    #: Builds the walls of a chat with other people; None = every chat gets the
+    #: walls above.
+    guest_walls: Callable[[Walls], Sandbox] | None = None
+    #: What a shell with other people behind it is walled off from, asked with its
+    #: key on every call; None for the owner's. Unset = no shell sees anything of
+    #: the workspace.
+    walls_of: Callable[[ShellKey], Awaitable[Walls | None]] | None = None
     #: Where a thread's shell starts, asked on every call; None = the workspace.
     start_dir: Callable[[str], Awaitable[Path | None]] | None = None
     #: Answers what a thread's own shell asks over its line; set before the first run.
@@ -121,12 +123,17 @@ class ShellService:
     ) -> tuple[str, ...] | None:
         """Pick the walls a shell runs in now."""
         walls: ShellService | Sandbox = self
-        # A shell we cannot place gets the guest walls: a wrong guess then hides a
-        # folder rather than shows one.
-        if self.guest_walls is not None and (
-            self.has_guests is None or await self.has_guests(key)
-        ):
-            walls = await asyncio.to_thread(self.guest_walls)  # it reads the disk
+        if self.guest_walls is not None:
+            # A shell nobody places sees least: a wrong guess then hides a folder
+            # rather than shows one.
+            found = (
+                Walls(closed=Path(self.workspace_dir))
+                if self.walls_of is None
+                else await self.walls_of(key)
+            )
+            if found is not None:
+                # It reads the disk.
+                walls = await asyncio.to_thread(self.guest_walls, found)
         wide, own = walls.argv, walls.own_argv
         if network:
             wide = (walls.network_argv if apps else walls.internet_argv) or wide

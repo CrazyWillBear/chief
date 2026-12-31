@@ -33,7 +33,7 @@ from chief.pkg.env import PACKAGE_ENVS_DIR, env_missing
 from chief.pkg.sync import PULL_TIMEOUT_SECONDS, CloneError
 from chief.pkg.update import refresh, update_packages
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
-from chief.tools.shell.sandbox import SANDBOXED_ENV
+from chief.tools.shell.sandbox import PACKAGES_DIR_ENV, SANDBOXED_ENV
 
 
 @dataclass(frozen=True)
@@ -102,7 +102,7 @@ def _config_has(config_raw: Mapping[str, object], key: str) -> bool:
 def verify_install(
     package: Package,
     installed: Mapping[str, object],
-    config_raw: Mapping[str, object],
+    config_raw: Mapping[str, object] | None,
     skills_root: Path = Path("skills"),
     secrets_root: Path = Path("secrets"),
     envs_root: Path = PACKAGE_ENVS_DIR,
@@ -112,7 +112,8 @@ def verify_install(
     Args:
         package: The package to check.
         installed: The installed registry, keyed by package name.
-        config_raw: The raw, nested ``config.yaml`` contents.
+        config_raw: The raw, nested ``config.yaml`` contents; None where it can't
+            be read.
         skills_root: Directory installed skills land in.
         secrets_root: Directory secret files land in.
         envs_root: Directory holding the per-package Python environments.
@@ -136,9 +137,16 @@ def verify_install(
         name = Path(skill).name
         if not (skills_root / name / "SKILL.md").exists():
             problems.append(f"skill '{name}' missing at {skills_root / name}")
-    for key in package.config_keys:
-        if not _config_has(config_raw, key):
-            problems.append(f"config key '{key}' absent from config.yaml")
+    if config_raw is None:
+        if package.mcp_servers or package.config_keys:
+            problems.append(
+                "config.yaml: can't be checked from this chat's shell — ask the "
+                "owner to verify it in their own chat"
+            )
+    else:
+        for key in package.config_keys:
+            if not _config_has(config_raw, key):
+                problems.append(f"config key '{key}' absent from config.yaml")
     for secret in package.secrets:
         if (secrets_root / secret).exists():
             continue
@@ -159,9 +167,10 @@ def verify_install(
             f"{code_dir()} python -m chief.pkg.env sync {package.name} "
             f"{package.path}"
         )
-    for server in package.mcp_servers:  # same dotted lookup as config_keys
-        if not _config_has(config_raw, f"mcp_servers.{server.name}"):
-            problems.append(f"mcp server '{server.name}' absent from config.yaml")
+    if config_raw is not None:
+        for server in package.mcp_servers:  # same dotted lookup as config_keys
+            if not _config_has(config_raw, f"mcp_servers.{server.name}"):
+                problems.append(f"mcp server '{server.name}' absent from config.yaml")
     return problems
 
 
@@ -208,12 +217,13 @@ def _run(argv: list[str], rows: list[Row]) -> str:
     return render(rows)
 
 
-def _run_verify(name: str, config: Config) -> None:
+def _run_verify(name: str, config: Config, *, hidden: bool = False) -> None:
     library = PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR))
     package = library.get(name)
     if package is None:
         raise SystemExit(f"no such package: {name}")
-    problems = verify_install(package, load_installed(INSTALLED_REGISTRY), load_raw())
+    raw = None if hidden else load_raw()
+    problems = verify_install(package, load_installed(INSTALLED_REGISTRY), raw)
     if problems:
         print(f"{name}: install INCOMPLETE")
         for problem in problems:
@@ -234,7 +244,9 @@ def main(argv: list[str] | None = None) -> None:
     """
     args = sys.argv[1:] if argv is None else argv
     enter_home()
-    config = load_config()
+    # Set where config.yaml is hidden from this shell, with all that is needed of it.
+    packages = os.environ.get(PACKAGES_DIR_ENV)
+    config = Config(packages_dir=Path(packages)) if packages else load_config()
     sandboxed = bool(os.environ.get(SANDBOXED_ENV))
     if args[:1] == ["update"]:
         if sandboxed:
@@ -255,7 +267,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["verify"]:
         if len(args) != 2:
             raise SystemExit("usage: chief-pkg verify <name>")
-        _run_verify(args[1], config)
+        _run_verify(args[1], config, hidden=bool(packages))
         return
     rows = discover(
         config.packages_dir, CLONED_PACKAGES_DIR, load_installed(INSTALLED_REGISTRY)

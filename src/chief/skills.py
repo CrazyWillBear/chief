@@ -14,6 +14,7 @@ from chief import frontmatter
 from chief.periodic import Periodic
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
+from chief.tools.nofollow import leads_out
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,9 @@ class SkillLibrary:
         """
         skills = []
         for skill_file in _skill_files(self._root):
+            if leads_out(skill_file, self._root):
+                logger.warning("skill %s: links out of %s", skill_file, self._root)
+                continue
             skill = _parse(skill_file)
             if skill is not None:
                 skills.append(skill)

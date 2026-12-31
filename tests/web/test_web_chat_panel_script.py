@@ -225,3 +225,22 @@ def test_in_total_names_each_permission_that_does_something() -> None:
     # Without a sandbox it can't be set, so it says nothing of the internet.
     unset = {"now": "yes", "unset": "Can't be set"}
     assert says(terminal, internet=unset) == chats
+
+
+@pytest.mark.parametrize(
+    ("others", "unset", "said"),
+    [
+        (False, None, "aren\u2019t held to this"),
+        (True, None, "see this chat\u2019s own folder, its squad\u2019s shared folder"),
+        (True, None, "Of chief\u2019s own files,"),
+        (True, None, "Other files on this computer stay open to them."),
+        # With no walls around them, they are held to nothing.
+        (True, "no walls", "aren\u2019t held to this"),
+    ],
+)
+def test_the_files_note_says_what_the_terminal_sees(
+    others: bool, unset: str | None, said: str
+) -> None:
+    permissions = {"internet": {"unset": unset}}
+    settings = {"other_people": others, "permissions": permissions}
+    assert said in call("terminalNote", settings)
