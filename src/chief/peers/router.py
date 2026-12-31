@@ -244,6 +244,9 @@ class PeerRouter:
         rows.extend(
             direct_row(shared, sender, recipients, text, key) for key in squad_keys
         )
+        members = {
+            thread: await self._limit_member(sender, thread) for thread in targets
+        }
         # All or nothing: nothing is recorded or woken unless every row is saved.
         await self._store.save_mails(rows)
         sent: list[str] = []
@@ -252,7 +255,7 @@ class PeerRouter:
             self._record(message)
             self._pauses.sent(sender, message.to)
             if not paused:
-                await self._tell_admitted(channel, sender, message.to, message.row_id)
+                self._tell(channel, message.to, message.row_id, members[message.to])
                 sent.append(message.to)
             else:
                 kept.append(
@@ -322,7 +325,8 @@ class PeerRouter:
                     continue
             channel = await self._store.channel(thread_key)
             if channel is not None:
-                await self._tell_admitted(channel, sender, thread_key, post_id)
+                member = await self._limit_member(sender, thread_key)
+                self._tell(channel, thread_key, post_id, member)
         return kept
 
     async def send_from_subagent(
@@ -376,11 +380,10 @@ class PeerRouter:
             wake: False keeps the message for the receiver's next wake, without
                 telling or waking it now (a paused pair).
         """
+        member = await self._limit_member(message.sender, message.to)
         await self._store.save_mail(mail_row(message, rendered, sender_label))
         if wake:
-            await self._tell_admitted(
-                channel, message.sender, message.to, message.row_id
-            )
+            self._tell(channel, message.to, message.row_id, member)
 
     async def leave_note(self, note: PeerMessage) -> None:
         """Save a note for a leader: read at its next turn, waking nothing.
@@ -414,13 +417,14 @@ class PeerRouter:
         """Every pair paused now, each as its two thread keys in sorted order."""
         return self._pauses.paused_pairs()
 
-    async def _tell_admitted(
-        self, channel: str, sender: str, thread_key: str, mail_id: str
-    ) -> None:
-        """Tell a receiver of a stored message; a member's wakes are limited."""
-        limited = await self._manager.squads.limits_wake(sender, thread_key)
-        member = mail_author(sender) if limited else None
-        self._tell(channel, thread_key, mail_id, member)
+    async def _limit_member(self, sender: str, thread_key: str) -> str | None:
+        """The member whose wakes of a receiver are limited, None when none are.
+
+        Callers resolve it before saving, so no yield falls between a save and a tell.
+        """
+        if not await self._manager.squads.limits_wake(sender, thread_key):
+            return None
+        return mail_author(sender)
 
     def _tell(
         self, channel: str, thread_key: str, mail_id: str, member: str | None = None
