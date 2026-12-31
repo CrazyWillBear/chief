@@ -1,7 +1,8 @@
 """Which tools a session is offered, from its Settings.yaml ``tools`` block.
 
-``set`` names a tool list, or several (a built-in one, or ``tool_profiles``), which
-add up: a tool is offered if any of them admits it, and a list's ``deny`` counts only
+``set`` names a permission group (called a list here), or several (a built-in one, or
+one of config's ``tool_profiles``), which add up: a tool is offered if any of them
+admits it, and a list's ``deny`` counts only
 inside that list. An entry is a tool name, a glob, or ``server:<name>`` for one MCP
 server's tools. ``on`` adds extra names on top of the lists, and ``off`` takes names
 away whatever the lists say, each marked with the session that took it. A chat that
@@ -11,7 +12,8 @@ told once. The owner's own chat always keeps the reporting tools. With no list l
 is offered those and its ``on`` tools, with a bad block those alone; a chat with other
 people is then offered nothing. Only the owner picks a chat's lists, so they may offer
 it anything; ``steer_words`` says what the panel warns about. The block is read live,
-so an edit applies to the next model call.
+so an edit applies to the next model call, and so does a change to the groups
+(``set_profiles``).
 """
 
 from collections.abc import Mapping
@@ -38,8 +40,27 @@ _EXA = f"server:{EXA_SERVER}"
 # Every tool but these lets the people in a chat steer the owner's machine, chats or
 # squads, so the panel warns about it: another MCP tool or one added later too.
 _NOT_STEERABLE = (REPLY, SEND_MSG, _EXA)
+# The tools that change the machine, chief or other chats; the Permission groups page
+# sets them apart, and orders the groups by how many of them each offers.
+POWERFUL = frozenset(
+    {
+        "shell",
+        "spawn_agent",
+        "write_file",
+        "edit_file",
+        "session",
+        "squad",
+        "schedule",
+        "monitor",
+        "switch_model",
+        "restart",
+        "rollback",
+        "update",
+    }
+)
 # A chat's ``tools`` block, None when it has none.
 _Block = Mapping[str, object] | None
+_Lists = Mapping[str, ToolProfile]
 # What the panel warns with, for the tools with words of their own.
 _STEERS = {
     "shell": "terminal commands, which reach past this chat",
@@ -118,13 +139,33 @@ class ToolSets:
         """
         self._files = files
         self._servers = {} if servers is None else servers
-        self._lists = {
-            **(package_lists or {}),
-            **BUILT_IN_LISTS,
-            **(profiles or {}),
-        }
+        self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
+        self._lists = {**self._shipped, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
+
+    @property
+    def lists(self) -> Mapping[str, ToolProfile]:
+        """Every list by name, kept up to date in place."""
+        return self._lists
+
+    def with_profiles(self, profiles: Mapping[str, ToolProfile]) -> _Lists:
+        """Return every list by name as it would be with other ``tool_profiles``.
+
+        Args:
+            profiles: The configured lists, which win over the shipped ones.
+        """
+        return {**self._shipped, **profiles}
+
+    def set_profiles(self, profiles: Mapping[str, ToolProfile]) -> None:
+        """Replace the configured lists, for every chat's next model call.
+
+        Args:
+            profiles: The new ``tool_profiles``.
+        """
+        lists = self.with_profiles(profiles)
+        self._lists.clear()
+        self._lists.update(lists)
 
     def admits(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Tell whether a session is offered a tool now.
@@ -147,11 +188,18 @@ class ToolSets:
             self._files.tools(thread_key), name, other_people=other_people
         )
 
-    def _block_lists(self, block: _Block, name: str, *, other_people: bool) -> bool:
+    def _block_lists(
+        self,
+        block: _Block,
+        name: str,
+        *,
+        other_people: bool,
+        lists: _Lists | None = None,
+    ) -> bool:
         """Whether a ``tools`` block's lists and ``on`` offer a tool."""
         if block is LOCKED_TOOLS:
             return False
-        profiles = self._usable(_set_names(block, other_people=other_people))
+        profiles = self._usable(_set_names(block, other_people=other_people), lists)
         if other_people and not profiles:
             return False
         return name in _on(block) or any(self._admits(p, name) for p in profiles)
@@ -163,8 +211,8 @@ class ToolSets:
                 self._told.add((thread_key, name))
                 self._files.add_problem(
                     thread_key,
-                    f"{self._files.settings_path(thread_key)}: tool list {name!r} "
-                    "is not defined, or has no allow — skipped",
+                    f"{self._files.settings_path(thread_key)}: permission "
+                    f"group {name!r} is not defined, or has no allow — skipped",
                 )
 
     def offers_more(
@@ -180,20 +228,43 @@ class ToolSets:
             tool_names: Every registered tool's name.
             other_people: Whether ``target``'s chat reaches anyone but the owner.
         """
-        # Patterns and `on` names stand for tools no server registers now but may later.
-        patterns = [
-            pattern
-            for profile in self._lists.values()
-            for pattern in (*profile.allow, *profile.deny)
-        ]
         taken = _off(block)
         return any(
             name not in taken
             and self._block_lists(block, name, other_people=other_people)
             and not always_offered(name, other_people=other_people)
             and not self._listed(target, name, other_people=other_people)
-            for name in ("*", *tool_names, *patterns, *_on(block))
+            for name in (*tool_names, *_patterns(self._lists), *_on(block))
         )
+
+    def newly_steerable(
+        self,
+        thread_key: str,
+        names: list[str],
+        lists: Mapping[str, ToolProfile],
+        tool_names: list[str],
+    ) -> list[str]:
+        """Say in words what a change of lists would newly let a chat's people steer.
+
+        A tool switched off in the chat stays off, so it does not count.
+
+        Args:
+            thread_key: A chat with other people in it.
+            names: The lists it would be offered from.
+            lists: Every list by name, as the change would leave them.
+            tool_names: Every registered tool's name.
+        """
+        block = self._files.tools(thread_key)
+        after = block if block is LOCKED_TOOLS else {**(block or {}), "set": names}
+        candidates = (*tool_names, *_patterns(self._lists), *_patterns(lists))
+        words = [
+            steer_words(name, self._servers)
+            for name in candidates
+            if name not in _off(block)
+            and self._block_lists(after, name, other_people=True, lists=lists)
+            and not self._block_lists(block, name, other_people=True)
+        ]
+        return list(dict.fromkeys(filter(None, words)))
 
     def steerable(self, names: list[str]) -> list[str]:
         """Say in words what lists together would let a chat's people steer."""
@@ -267,9 +338,12 @@ class ToolSets:
         """
         self._files.set_tools_list(thread_key, names)
 
-    def _usable(self, names: list[str]) -> list[ToolProfile]:
+    def _usable(
+        self, names: list[str], lists: _Lists | None = None
+    ) -> list[ToolProfile]:
         """Return the named lists, less any that is unknown or has no allow."""
-        found = [self._lists.get(name) for name in names]
+        lists = self._lists if lists is None else lists
+        found = [lists.get(name) for name in names]
         return [profile for profile in found if profile is not None and profile.allow]
 
     def _admits(self, profile: ToolProfile, name: str) -> bool:
@@ -285,6 +359,12 @@ def _set_names(block: _Block, *, other_people: bool) -> list[str]:
         return [TEXTING if other_people else FULL]
     value = block["set"]
     return [str(name) for name in value] if isinstance(value, list) else [str(value)]
+
+
+def _patterns(lists: _Lists) -> list[str]:
+    """Every list's entries: they stand for tools no server registers now but may."""
+    entries = [(*profile.allow, *profile.deny) for profile in lists.values()]
+    return ["*", *(pattern for entry in entries for pattern in entry)]
 
 
 def _on(block: _Block) -> list[str]:
