@@ -160,9 +160,8 @@ class ToolSets:
         """
         if always_offered(name, other_people=other_people):
             return True
-        offered = self._listed(
-            thread_key, name, other_people=other_people
-        ) or self._package_gives(thread_key, name, other_people=other_people)
+        ways = (self._listed, self._package_gives)
+        offered = any(way(thread_key, name, other_people=other_people) for way in ways)
         return offered and name not in self.off(thread_key)
 
     def _package_gives(self, thread_key: str, name: str, *, other_people: bool) -> bool:
