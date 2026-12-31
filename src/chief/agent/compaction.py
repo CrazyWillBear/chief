@@ -218,16 +218,51 @@ class Compactor:
         """
         self._provider = provider
         self._model = model
+        self.default_limit = limit
+        self._budgeted = budgeted
+        self.configure(
+            resolver,
+            ratio=ratio,
+            keep_chat=keep_chat,
+            keep_recent=keep_recent,
+            trim_tool_tokens=trim_tool_tokens,
+            note_max_tokens=note_max_tokens,
+            prompt_file=prompt_file,
+            message_budget=message_budget,
+        )
+
+    def configure(
+        self,
+        resolver: WindowSource,
+        *,
+        ratio: float,
+        keep_chat: int,
+        keep_recent: int,
+        trim_tool_tokens: int,
+        note_max_tokens: int,
+        prompt_file: Path,
+        message_budget: int,
+    ) -> None:
+        """Change how every chat is compacted; the default limit is set apart.
+
+        Args:
+            resolver: As in the constructor, like the rest.
+            ratio: Window share that triggers compaction.
+            keep_chat: Chat messages kept verbatim.
+            keep_recent: Cap on kept messages.
+            trim_tool_tokens: Length a kept tool result is trimmed to.
+            note_max_tokens: Length cap on the note.
+            prompt_file: The instruction for the note.
+            message_budget: Token budget for non-owner threads; 0 is off.
+        """
         self._resolver = resolver
         self._ratio = ratio
-        self.default_limit = limit
         self._keep_chat = keep_chat
         self._keep_recent = keep_recent
         self._trim_tool_tokens = trim_tool_tokens
         self._note_max_tokens = note_max_tokens
         self._prompt_file = prompt_file
         self._message_budget = message_budget
-        self._budgeted = budgeted
 
     @property
     def unset_limit(self) -> int | float:

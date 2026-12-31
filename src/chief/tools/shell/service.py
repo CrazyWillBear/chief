@@ -78,6 +78,18 @@ class ShellService:
     #: and a kept command's run loses its chat.
     _looking: dict[object, ShellKey] = field(default_factory=dict, init=False)
 
+    def set_limits(self, timeout_seconds: float, output_limit: int) -> None:
+        """Change the time and output limits, of the live shells too.
+
+        Args:
+            timeout_seconds: Default seconds a command may run.
+            output_limit: Per-stream cap on captured output.
+        """
+        self.timeout_seconds = timeout_seconds
+        self.output_limit = output_limit
+        if self._host is not None:
+            self._host.set_limits(timeout_seconds, output_limit)
+
     def _ensure_host(self) -> ShellHost:
         if self._host is None:
             self._host = ShellHost(

@@ -1,4 +1,4 @@
-"""Applying config.yaml's MCP servers and gate lists while chief runs.
+"""Applying config.yaml's MCP servers, gate lists and settings while chief runs.
 
 The ``reload`` tool and ``/reload`` take the same path. The file is read once, the owner
 is asked with a card of exactly what would change, new servers connect beside the old
@@ -37,6 +37,7 @@ from chief.reload.plan import (
     compare,
     read_twice,
 )
+from chief.reload.settings import SETTINGS
 from chief.restart.controller import RestartController
 from chief.restart.quiet import NotQuietError, between_turns
 from chief.startcheck import check_startable
@@ -48,11 +49,13 @@ _BUSY = "a reload is already under way; its result comes as a message"
 _SPEC = ToolSpec(
     name="reload",
     description=(
-        "Apply config.yaml's mcp_servers, gate lists and typesafe.screen_tools "
-        "without a restart, after adding, changing or removing them; also tries "
-        "failed MCP servers again. The owner is asked with a card of what changes. "
-        "It applies after this turn and the result comes as a message. Other keys "
-        "need `restart`, and are named."
+        "Apply config.yaml's mcp_servers, gate lists, typesafe.screen_tools and "
+        "screen_threshold, budget, quiet_hours, compaction, squads, peers, "
+        "subagents.idle_timeout_s, shell.timeout_seconds and output_limit, "
+        "stream.channel_defaults and update.schedule without a restart, after "
+        "changing them; also tries failed MCP servers again. The owner is asked "
+        "with a card of what changes. It applies after this turn and the result "
+        "comes as a message. Other keys need `restart`, and are named."
     ),
     parameters={"type": "object", "properties": {}},
 )
@@ -74,6 +77,8 @@ class Reloader:
         policy: The gate's lists.
         approved_file: Where "always" answers were saved once; still read.
         screened: The tool globs the injection screen reads live.
+        apply_settings: Sets the changed settings, waiting for nothing.
+        reschedule: Replaces the update schedule after its key changed.
         cards: Shows the card.
         restart: Counts the turns; a restart or update goes first.
         tell: Says the result.
@@ -92,6 +97,8 @@ class Reloader:
     policy: GatePolicy
     approved_file: Path
     screened: list[str]
+    apply_settings: Callable[[Config, set[str]], None]
+    reschedule: Callable[[Config], Awaitable[None]]
     cards: CardSurface
     restart: RestartController
     tell: Tell
@@ -123,9 +130,7 @@ class Reloader:
         try:
             plan = await self._plan()
             if not (plan.changes or plan.retry or plan.closed):
-                nothing = (
-                    "Nothing to reload: the servers and gate lists are as written."
-                )
+                nothing = "Nothing to reload: what it applies is as written."
                 return "\n".join([nothing, *_restart_note(plan)])
             task = asyncio.create_task(self._run(plan, context, wake))
             self.cards.approvals.follow(task)
@@ -261,12 +266,26 @@ class Reloader:
                 partial(self._swap, plan, prepared, failed),
                 self.cards.approvals.handing_over,
             )
+            if "update_schedule" in plan.settings:
+                said += await self._reschedule(plan.new)
             await self.warn([server.config for server in prepared if server.shown])
             return said
         finally:
             for server in prepared:
                 if not server.shown:
                     await self.manager.discard(server)
+
+    async def _reschedule(self, new: Config) -> str:
+        """Put the new update schedule in the database; say so if that fails."""
+        try:
+            await self.reschedule(new)
+        except Exception as error:  # the rest is applied: don't say it all failed
+            logger.error("could not replace the update schedule", exc_info=True)
+            why = mask(f"{type(error).__name__}: {error}")
+            return f"\nupdate.schedule was not applied, reload again: {why}"
+        # Only now, so that a failed one is asked for again.
+        self.config = replace(self.config, update_schedule=new.update_schedule)
+        return ""
 
     def _swap(self, plan: Plan, prepared: list[Connection], failed: list[str]) -> str:
         """Change everything at once; nothing here waits."""
@@ -288,6 +307,7 @@ class Reloader:
         for name in (*plan.closed, *desktop):
             self.registry.turn_off(tool_prefix(name), DESKTOP_CLOSED)
         self._set_gate(plan)
+        self.apply_settings(plan.new, plan.settings)
         self._remember(plan, up)
         lines = ["Reloaded config.yaml."]
         lines += [f'removed "{name}"' for name in plan.removed]
@@ -343,6 +363,12 @@ class Reloader:
             gate_always_ask=new.gate_always_ask,
             gate_always_scope=new.gate_always_scope,
             typesafe_screen_tools=new.typesafe_screen_tools,
+            # The update schedule's is kept once its row is written.
+            **{
+                name: getattr(new, name)
+                for name in SETTINGS
+                if name != "update_schedule"
+            },
         )
 
     async def _say(self, context: ToolContext, text: str, wake: bool) -> None:

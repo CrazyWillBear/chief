@@ -263,23 +263,25 @@ async def test_the_gates_lists_apply_and_other_keys_wait_for_a_restart(
     box.write(
         {"mail": mail},
         gate={"approved": ["mcp_mail_read"], "never": ["shell"], "always_ask": ["x"]},
-        quiet_hours="22:00-07:00",
+        hooks={"timeout_seconds": 9},
     )
     box.send("/reload")
     card, number = await box.card()
     assert 'gate.approved adds "mcp_mail_read": it runs without asking' in card
     assert 'gate.never adds "shell": it can never run' in card
-    assert "needs a restart: quiet_hours" in card
+    assert "needs a restart: hooks.timeout_seconds" in card
     box.send(f"yes {number}")
     said = await box.read("[chief] Reload:")
-    assert "needs a restart: quiet_hours" in said
+    assert "needs a restart: hooks.timeout_seconds" in said
     box.send("go")
     await box.read("done")  # the read ran with no card, and the shell was refused
     results = str(box.provider.calls[-1])
     assert "'one'" in results and "never" in results
     assert box.app.cards.approvals.open_cards() == []
     box.send("/reload")
-    assert "needs a restart: quiet_hours" in await box.read("Nothing to reload")
+    assert "needs a restart: hooks.timeout_seconds" in await box.read(
+        "Nothing to reload"
+    )
 
 
 async def test_a_call_in_flight_finishes_before_the_change(box: Box) -> None:
