@@ -186,12 +186,13 @@ async def test_controller_without_a_notice_writes_nothing(tmp_path: Path) -> Non
     assert take_restart_notice(tmp_path) is None
 
 
-def test_stale_notice_is_dropped_unread(tmp_path: Path) -> None:
+@pytest.mark.parametrize("age", [NOTICE_TTL_SECONDS + 1, -60, float("nan")])
+def test_stale_notice_is_dropped_unread(tmp_path: Path, age: float) -> None:
     """A reboot that never happened must not congratulate a later one."""
     write_restart_notice(tmp_path, RestartNotice("imessage", "+1555", "old news"))
     path = tmp_path / RESTART_NOTICE
     data = json.loads(path.read_text())
-    data["written_at"] = time.time() - (NOTICE_TTL_SECONDS + 1)
+    data["written_at"] = time.time() - age
     path.write_text(json.dumps(data))
     assert take_restart_notice(tmp_path) is None
     # Dropped, not left to be claimed by the boot after this one either.

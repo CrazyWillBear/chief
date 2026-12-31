@@ -13,8 +13,9 @@ whatever boots next — not necessarily the restart that wrote it:
 * written as late as possible (at the exec, not when the restart is requested
   — those are a whole turn plus the drain apart), so the window in which an
   unrelated crash or ``launchctl kickstart`` could claim it is microseconds;
-* stamped, and dropped unread past :data:`NOTICE_TTL_SECONDS` — a notice whose
-  exec never happened expires instead of congratulating a later reboot.
+* stamped, and dropped unread past :data:`NOTICE_TTL_SECONDS` or when stamped in
+  the future — a notice whose exec never happened expires instead of
+  congratulating a later reboot.
 
 Kept in chief's private folder and consumed on read, so a later crash-restart
 can't resurrect a stale "restart success".
@@ -91,7 +92,8 @@ def take_stamped[T](path: Path, parse: Callable[[dict[str, Any]], T]) -> T | Non
     try:
         data = json.loads(path.read_text())
         age = time.time() - float(data.get("written_at", 0.0))
-        if age > NOTICE_TTL_SECONDS:
+        # A stamp from the future (or NaN) would never expire.
+        if not 0 <= age <= NOTICE_TTL_SECONDS:
             logger.warning("dropping %s written %.0fs ago", path.name, age)
         else:
             notice = parse(data)
