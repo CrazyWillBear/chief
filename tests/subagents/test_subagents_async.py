@@ -730,3 +730,139 @@ async def test_a_run_being_reported_is_not_live_but_kept_for_a_restart(
         assert notice["parent_key"] == "cli:a"
         assert "killed by restart" in notice["text"]
         release.set()
+
+
+def waiting_routes(provider: FakeProvider, hold: asyncio.Event) -> None:
+    """Script a parent that spawns a slow subagent, then asks for a restart.
+
+    Routes are matched in the order given, so each later marker is listed first.
+    """
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")], hold=hold)
+    provider.route("from subagent", [text_turn("noted")])
+    provider.route("SECOND-SPAWN", [spawn(task="second job"), text_turn("refused")])
+    provider.route(
+        "RESTART-IT",
+        [tool_turn("restart", {"reason": "reload"}), text_turn("restart queued")],
+    )
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
+
+
+#: ``restart`` needs approval, as the owner's config grants it.
+RESTART_APPROVED = {
+    "gate_approved": ("send_msg", "read_file", "spawn_agent", "restart")
+}
+
+
+async def test_a_restart_waits_for_a_running_subagent_and_refuses_new_ones(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    waiting_routes(provider, hold)
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (
+        app,
+        _cli,
+        ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "RESTART-IT"))
+        await ticks.wait("cli:a", 2)
+        assert app.restart is not None and app.restart.waiting()
+        await app.dispatcher.handle(owner("cli", "cli:a", "SECOND-SPAWN"))
+        await ticks.wait("cli:a", 3)
+        refusals = [
+            r
+            for call in parent_calls(provider, "SECOND-SPAWN")
+            for r in tool_results(call)
+            if r.startswith("error: a restart is waiting")
+        ]
+        assert refusals and len(pool(app).live()) == 1
+        assert execs == []  # the subagent still runs: nothing restarts yet
+        hold.set()
+        await until(lambda: execs == [True])
+    assert execs == [True]
+
+
+async def test_a_shutdown_while_a_restart_waits_never_restarts(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    provider = FakeProvider([])
+    waiting_routes(provider, asyncio.Event())  # the subagent never finishes
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (
+        app,
+        _cli,
+        ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "RESTART-IT"))
+        await ticks.wait("cli:a", 2)
+        assert app.restart is not None and app.restart.waiting()
+    assert execs == []
+
+
+async def test_a_restart_with_a_broken_config_is_dropped_and_the_owner_told(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("models:\n  default: test-model\n")
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    waiting_routes(provider, hold)
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (
+        app,
+        _cli,
+        ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "RESTART-IT"))
+        await ticks.wait("cli:a", 2)
+        (tmp_path / "config.yaml").write_text("subagents:\n  restart_wait_s: -5\n")
+        hold.set()
+        web = app.dispatcher.adapter("web")  # the owner's primary surface here
+        assert isinstance(web, CapturingAdapter)
+        await until(lambda: any("Not restarted" in t for _, t in web.sent))
+    assert execs == []
+
+
+async def test_a_handover_check_on_a_broken_config_tells_the_owner_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("models:\n  default: test-model\n")
+    async with daemon(
+        tmp_path, sock_path, FakeProvider([]), **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (app, _cli, _ticks):
+        (tmp_path / "config.yaml").write_text("subagents:\n  restart_wait_s: -5\n")
+        assert app.restart is not None
+        # The desktop's handover asks again on every tick; the owner hears once.
+        assert not await app.restart.startable()
+        assert not await app.restart.startable()
+        web = app.dispatcher.adapter("web")
+        assert isinstance(web, CapturingAdapter)
+        assert sum("Not restarted" in t for _, t in web.sent) == 1

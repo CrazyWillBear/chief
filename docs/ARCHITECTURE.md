@@ -237,7 +237,14 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   live `config.yaml` (`src/chief/startcheck.py` builds the same provider, quiet
   hours and shell folders a start would), records the call in the audit log, and
   asks for the exec. No commit, no checks.
-- `controller.py` holds the request and fires the deferred exec.
+- `controller.py` holds the request and fires the deferred exec. With subagents
+  running, a request waits for them, up to `subagents.restart_wait_s`, while turns
+  are still admitted; `SubagentPool.spawn` refuses new subagents meanwhile
+  (`holds_spawns`). `now` ends the wait. `App.begin_stop` cancels it, so a shutdown
+  never execs; the boot revert (`update_guard`) never waits. Every exec waits for an
+  update still moving the code, so a restart due meanwhile holds new turns until it ends.
+  A desktop handover first checks the config (`startable`), as a restart that waited does.
+  A handover's wait ends when its desktop closes (`withdraw`), unless a restart joined it.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports

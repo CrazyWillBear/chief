@@ -46,8 +46,7 @@ from chief.persistence.session_files import (
     session_dir,
 )
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
-from chief.restart.notice import RestartNotice
-from chief.restart.tool import register_restart_tool
+from chief.restart.tool import RequestRestart, register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
@@ -134,7 +133,7 @@ def register_native_tools(
     manager: SessionManager,
     monitor_service: MonitorService,
     cron_service: CronService,
-    restart_request: Callable[[RestartNotice | None], None],
+    restart_request: RequestRestart,
     outside_turn: Callable[[], AbstractContextManager[None]],
     audit: AuditLog,
     skills: SkillLibrary,

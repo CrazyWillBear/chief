@@ -4,7 +4,8 @@ import asyncio
 import logging
 import os
 import sys
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -15,6 +16,12 @@ logger = logging.getLogger(__name__)
 # How long to let in-flight turns commit before restarting anyway. A stuck
 # turn must not wedge the restart forever.
 DRAIN_TIMEOUT_SECONDS = 30.0
+# How often to look whether an update still moves the code. Each look spawns git.
+UPDATE_POLL_SECONDS = 1.0
+
+
+async def _always_ready(_asked: bool) -> bool:
+    return True
 
 
 class RestartController:
@@ -31,6 +38,13 @@ class RestartController:
     turns are held at ``enter_turn`` and the restart waits for the active turns
     to drain (bounded by a timeout) before exec'ing, so their transcripts reach
     disk first.
+
+    A restart asked for while subagents run (see ``set_subagent_wait``) first
+    waits for them, up to a limit, while turns are still admitted. Only then is
+    it due. Until it is, ``holds_spawns`` refuses new subagents. ``now`` ends the
+    wait, and ``close`` (a shutdown) cancels it for good. A wait only a handover
+    asked for (``wanted``) ends once the desktop has closed, unless a restart has
+    joined it.
     """
 
     def __init__(
@@ -52,6 +66,7 @@ class RestartController:
         self._notice: RestartNotice | None = None
         self._requested = False
         self._can_wait = False
+        self._wanted: Callable[[], bool] | None = None
         self._active = 0
         self._outside = 0
         self._admitting = asyncio.Event()
@@ -59,6 +74,40 @@ class RestartController:
         self._idle = asyncio.Event()
         self._idle.set()  # set whenever no turn is active
         self._pre_restart: list[Callable[[], None]] = []
+        self._listing: Callable[[], str] = lambda: ""
+        self._limit = 0.0
+        self._answering: Callable[[], bool] = lambda: False
+        self._updating: Callable[[], bool] = lambda: False
+        self._ready: Callable[[bool], Awaitable[bool]] = _always_ready
+        self._waiting = False
+        self._closed = False
+        self._task: asyncio.Task[None] | None = None
+
+    def set_subagent_wait(
+        self,
+        listing: Callable[[], str],
+        limit: float,
+        *,
+        answering: Callable[[], bool],
+        updating: Callable[[], bool],
+        ready: Callable[[bool], Awaitable[bool]],
+    ) -> None:
+        """Let a restart wait for running subagents.
+
+        Args:
+            listing: Describes the running subagents; empty when none runs.
+            limit: Seconds a restart waits at most; 0 never waits.
+            answering: Says whether an answer is still being sent.
+            updating: Says whether an update is moving the code.
+            ready: Says whether chief can still start from its config, given
+                whether the owner asked for the restart. A restart that cannot is
+                abandoned, and the owner told.
+        """
+        self._listing = listing
+        self._limit = limit
+        self._answering = answering
+        self._updating = updating
+        self._ready = ready
 
     def add_pre_restart(self, callback: Callable[[], None]) -> None:
         """Register a callback to run just before the exec, after the drain.
@@ -73,24 +122,156 @@ class RestartController:
         self._pre_restart.append(callback)
 
     def request(
-        self, notice: RestartNotice | None = None, *, can_wait: bool = False
-    ) -> None:
-        """Mark a restart due and stop admitting new turns (tool side).
+        self,
+        notice: RestartNotice | None = None,
+        *,
+        can_wait: bool = False,
+        now: bool = False,
+        wanted: Callable[[], bool] | None = None,
+    ) -> str:
+        """Ask for a restart (tool side), waiting for running subagents first.
+
+        While subagents run, the restart waits for them (up to the limit) and
+        turns are still admitted; it is not due until then. A request that joins
+        a wait keeps its deadline and the first report.
 
         Args:
             notice: The thread to report back to once the daemon is back up.
             can_wait: Whether work outside a turn that starts before the restart
                 takes the request back. One that can't wait stays, whatever is
                 asked for after it.
+            now: End any wait, and restart once the current turn is over.
+            wanted: Says whether the restart is still wanted, for a handover; it
+                is checked before the exec, and a wait is dropped once it is not.
+                A request that joins the wait without one makes the wait stay.
+
+        Returns:
+            Empty once the restart is due; otherwise what it waits for, for the
+            reply to the owner.
         """
-        self._can_wait = can_wait and (self._can_wait or not self._requested)
+        if self._closed:
+            return ""
+        pending = self._requested or self._waiting
+        self._can_wait = can_wait and (self._can_wait or not pending)
+        self._wanted = wanted if not pending or self._wanted is not None else None
+        # A request without one must not cost an earlier thread its report.
+        self._notice = (
+            (self._notice or notice) if self._waiting else (notice or self._notice)
+        )
+        listing = "" if now or self._requested or not self._limit else self._listing()
+        if listing:
+            if not self._waiting:
+                self._waiting = True
+                self._task = asyncio.create_task(self._after_subagents())
+            return (
+                f"once these subagents finish, or {self._limit / 60:g} minutes after "
+                f"the first request at most:\n{listing}"
+            )
+        self._end_wait()
+        self._mark_due()
+        return ""
+
+    def _end_wait(self) -> None:
+        """Stop a subagent wait, if one is under way."""
+        if self._waiting:
+            self._waiting = False
+            if self._task is not None:
+                self._task.cancel()
+
+    def withdraw(self) -> None:
+        """Drop a wait that only a handover asked for, once the desktop has closed."""
+        if self._wanted is not None:
+            self._end_wait()
+
+    def _mark_due(self) -> None:
         # The notice is held in memory and only written at the exec: the request
         # and the exec are a whole turn plus the drain apart, and a notice on
         # disk in between would be claimed by any unrelated reboot first.
         self._requested = True
-        # A request without one must not cost an earlier thread its report.
-        self._notice = notice or self._notice
         self._admitting.clear()
+
+    async def _after_subagents(self) -> None:
+        """Make a waiting restart due once its subagents are gone, then fire it."""
+        try:
+            try:
+                async with asyncio.timeout(self._limit):
+                    while self._listing():
+                        await asyncio.sleep(0.1)
+            except TimeoutError:
+                logger.warning("restart goes ahead with subagents still running")
+            await self._wait_out_update()
+            if not await self._ready(not self._can_wait):
+                self._waiting = False
+                self._notice = None
+                return
+            # The desktop may have closed during the wait. A restart that joined the
+            # wait since has cleared `_wanted`, and then the wait stays.
+            wanted = self._wanted
+            if wanted is not None and not await asyncio.to_thread(wanted):
+                if self._wanted is not None:
+                    self._waiting = False
+                    return
+            if self._can_wait and self.works_outside():
+                self._waiting = False  # the desktop handover asks again
+                return
+            self._waiting = False
+            self._mark_due()
+            await self.fire_once_answered(self._answering)
+        except Exception:
+            self._waiting = False
+            logger.exception("restart wait failed")
+
+    async def _wait_out_update(self) -> bool:
+        """Hold while an update moves the code; say whether it had to.
+
+        An exec mid-sync leaves a release half installed, so every exec waits here,
+        however its restart was asked for. The probe runs in a thread: it spawns git.
+        """
+        held = False
+        while (self._requested or self._waiting) and await asyncio.to_thread(
+            self._updating
+        ):
+            held = True
+            await asyncio.sleep(UPDATE_POLL_SECONDS)
+        return held
+
+    async def fire_once_answered(
+        self, answering: Callable[[], bool], within: float = DRAIN_TIMEOUT_SECONDS
+    ) -> None:
+        """Fire a due restart once its turns are over and their answers sent.
+
+        Args:
+            answering: Says whether an answer is still being sent.
+            within: Seconds to wait for that, then fire regardless.
+        """
+        cut = time.monotonic() + within
+        # A turn is over before its answer is sent.
+        while (
+            self._requested and (self.busy() or answering()) and time.monotonic() < cut
+        ):
+            await asyncio.sleep(0.1)
+        await self.fire_if_requested(drain=0)
+
+    def waiting(self) -> bool:
+        """Say whether a restart is waiting for running subagents."""
+        return self._waiting
+
+    def holds_spawns(self) -> bool:
+        """Say whether a restart is pending, so no new subagent may start."""
+        return self._waiting or self._requested
+
+    async def startable(self) -> bool:
+        """Say whether chief can still start from its config, before a handover."""
+        return await self._ready(False)
+
+    def close(self) -> None:
+        """Cancel any restart for good: a shutdown never execs."""
+        # Admission stays as it is: a turn held by a pending restart is left for
+        # the next boot to replay, not started while chief goes down.
+        self._closed = True
+        if self._task is not None:
+            self._task.cancel()
+        self._waiting = self._requested = False
 
     async def enter_turn(self) -> None:
         """Hold the caller while a restart is pending, then register it as active.
@@ -144,8 +325,9 @@ class RestartController:
 
         Never returns when it restarts (``os.execv``). The drain is bounded: a
         turn that outlasts the timeout is left behind rather than blocking
-        forever. A request fires once; if the exec fails, its error is raised
-        and new turns are admitted again.
+        forever. An update still moving the code holds the exec, however the
+        restart was asked for. A request fires once; if the exec fails, its error
+        is raised and new turns are admitted again.
 
         Args:
             drain: Seconds to wait for the other turns, instead of the usual.
@@ -157,6 +339,21 @@ class RestartController:
             # Logged before the drain: another turn's exec, or a cancel, can end
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
+        await self._drain(drain)
+        # A turn that ran the update is still committing when the update ends, and
+        # another update can start while it does: hold again until none runs.
+        while await self._wait_out_update():
+            await self._drain(self._drain_timeout)
+        if not self._requested:
+            return  # another turn fired it while this one waited
+        self._requested = False
+        try:
+            self._exec()
+        finally:
+            self._admitting.set()  # only reached when the exec did not happen
+
+    async def _drain(self, drain: float) -> None:
+        """Wait up to ``drain`` seconds for the active turns to end."""
         try:
             if self.busy():
                 await asyncio.wait_for(self._idle.wait(), drain)
@@ -166,13 +363,6 @@ class RestartController:
                 drain,
                 self._active,
             )
-        if not self._requested:
-            return  # another turn fired it while this one waited
-        self._requested = False
-        try:
-            self._exec()
-        finally:
-            self._admitting.set()  # only reached when the exec did not happen
 
     def _exec(self) -> None:
         """Run the hooks, write the notice, then restart."""

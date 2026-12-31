@@ -40,7 +40,10 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   not start from `config.yaml` (it will not load, an alias names an unknown
   backend, or quiet hours or shell folders do not parse) — fix the file and call
   it again. It fires after your turn ends; pass a `reason`, which is posted when
-  you're back.
+  you're back. While subagents run it waits for them, up to
+  `subagents.restart_wait_s` (600 seconds by default), and starts no new subagent
+  meanwhile; its reply says what it waits for, so tell the owner. Pass `now=true`
+  only when the owner asks for an immediate restart: it ends the wait.
 
 Nothing is versioned or rolled back for you. `data/config-history/` holds a copy
 of every `config.yaml` that booted healthy, so a bad config can be restored from

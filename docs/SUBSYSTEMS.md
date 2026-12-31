@@ -753,7 +753,9 @@ delete of the parent (session tool, `/clear`, `/prune`, cockpit) silently
 cancels its runs (audited `subagent_cancelled`). Restart: the pool's
 pre-restart hook writes `data/subagent_notices.json`; the fresh boot
 (`entrypoint.deliver_subagent_notices`) tells each parent `killed by restart`
-with the task and progress. Runs are never resumed.
+with the task and progress. Runs are never resumed. A restart first waits for
+running subagents, up to `subagents.restart_wait_s` (600 seconds); a spawn meanwhile
+returns an error. `restart` with `now=true` ends that wait, and a shutdown drops it.
 
 ### Tools, filtering, the recursion guard
 

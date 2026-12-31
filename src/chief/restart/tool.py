@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from typing import Protocol
 
 from chief.audit import AuditLog
 from chief.provider.base import ToolSpec
@@ -13,16 +14,42 @@ _RESTART_SPEC = ToolSpec(
     name="restart",
     description=(
         "Restart the daemon so config, MCP, package and prompt changes load. "
-        "Fires after your turn ends. Commits nothing and runs no checks; "
-        "refused if chief couldn't start from config.yaml. `reason` is posted "
-        "when you're back."
+        "Fires after your turn ends. It waits a limited time for running "
+        "subagents, and none starts meanwhile. `now` only when the owner asks to "
+        "restart right away; it also ends a wait under way. Commits nothing and "
+        "runs no checks; refused if chief couldn't start from config.yaml. "
+        "`reason` is posted when you're back."
     ),
-    parameters={"type": "object", "properties": {"reason": {"type": "string"}}},
+    parameters={
+        "type": "object",
+        "properties": {"reason": {"type": "string"}, "now": {"type": "boolean"}},
+    },
 )
 
 
-async def _config_error(validate: Callable[[], object]) -> str | None:
-    """Load the live config off the event loop; describe why it fails, if it does."""
+class RequestRestart(Protocol):
+    """Asks for the deferred restart, reporting back per the notice."""
+
+    def __call__(
+        self, notice: RestartNotice | None = None, *, now: bool = False
+    ) -> str:
+        """Ask for the restart; ``now`` ends any wait for subagents.
+
+        Returns:
+            Empty once the restart is due, else what it waits for.
+        """
+        ...
+
+
+async def config_error(validate: Callable[[], object]) -> str | None:
+    """Check that chief can start from its live config; say why not, if it can't.
+
+    Args:
+        validate: Loads the config as a start would; raises if it fails.
+
+    Returns:
+        The error as ``Type: message``, or None when chief can start.
+    """
     # Any load exception must refuse the restart: nothing rolls a boot back, so
     # a bad config.yaml value would crash-loop under the service manager.
     try:
@@ -34,7 +61,7 @@ async def _config_error(validate: Callable[[], object]) -> str | None:
 
 def register_restart_tool(
     registry: ToolRegistry,
-    request: Callable[[RestartNotice | None], None],
+    request: RequestRestart,
     audit: AuditLog,
     validate_config: Callable[[], object] = check_startable,
 ) -> None:
@@ -47,8 +74,10 @@ def register_restart_tool(
         validate_config: Checks the live config would let chief start; raises if not.
     """
 
-    async def restart(reason: str = "", context: ToolContext | None = None) -> str:
-        if error := await _config_error(validate_config):
+    async def restart(
+        reason: str = "", now: bool = False, context: ToolContext | None = None
+    ) -> str:
+        if error := await config_error(validate_config):
             return (
                 "error: config.yaml is invalid; not restarted (it would "
                 f"crash-loop the boot).\n{error}"
@@ -56,11 +85,18 @@ def register_restart_tool(
         audit.record("restart", outcome="restarting", reason=reason)
         # The calling thread is recorded so the rebooted daemon reports back
         # where the restart was asked for.
-        request(
+        waits = request(
             RestartNotice(context.channel, context.thread_key, reason)
             if context
-            else None
+            else None,
+            now=now,
         )
+        if waits:
+            return (
+                f"restart waiting: it goes ahead {waits}\nNo new subagents start "
+                "until then. Tell the owner what it waits for; they can have you "
+                "restart now."
+            )
         return "restarting after this turn; no commit, no checks"
 
     registry.register(Tool(_RESTART_SPEC, restart, wants_context=True))

@@ -133,6 +133,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `stream.channel_defaults.<channel>` | `stream_channel_defaults` | `dict[str,StreamPolicy]` | `{imessage,web: rich}` | — |
 | `subagents.max_concurrent` | `subagents_max_concurrent` | positive `int` | `6` | — |
 | `subagents.idle_timeout_s` | `subagents_idle_timeout_s` | positive `int` | `1800` | — |
+| `subagents.restart_wait_s` | `subagents_restart_wait_s` | `int` ≥ 0 | `600` | — |
 | `squads.max_members` | `squads_max_members` | positive `int` | `6` | — |
 | `squads.max_concurrent` | `squads_max_concurrent` | positive `int` | `6` | — |
 | `squads.max_subagents` | `squads_max_subagents` | positive `int` | `6` | — |
