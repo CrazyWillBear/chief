@@ -142,6 +142,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `squads.quiet_minutes` | `squads_quiet_minutes` | non-negative `int` | `10` | minutes a member may go without output before its leader (or proxy) is told; `0` is off |
 | `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob], color: name, permissions: {chats: own\|all}}` | `{}` | — |
 | `tool_list_order` | — | `list[str]`, read by the Permission groups page only | `[]` | — |
+| `new_member_groups` | `new_member_groups` | non-empty `list[str]` of permission group names | `[developer]` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
 
@@ -214,6 +215,12 @@ Notes on specific keys:
 - **`tool_list_order`** is the order the Permission groups page shows, top to bottom.
   A name that is no group is skipped, and a group it leaves out gets its starting
   place. Nothing that decides what a chat may do reads it.
+- **`new_member_groups`** are the permission groups a new squad member starts on when
+  the owner picked none for its squad. It counts for members made after a change, never
+  for those there are. An empty list or a non-list fails boot; `[full]` gives every tool.
+  A name that is no group is reported on the Permission groups page and the squad pages,
+  and new members are refused until it is fixed. Read at boot; the Permission groups page
+  saves it and applies it at once, and any save there applies a hand edit too.
 - **Permission groups** (`chief.agent.tool_sets`) say which tools a chat is offered. A chat
   names one or more in its `Settings.yaml` (`tools: {set: …}`, below). These are built
   in, and `tool_profiles` or a package may add more:
@@ -230,7 +237,7 @@ Notes on specific keys:
   (`chief.web.permission_groups`). `full` can't be changed; a change to another
   built-in group is saved as a whole entry, so it no longer follows new releases.
   A rename or delete there updates every chat, agent file and squad that names the
-  group. A running subagent keeps a renamed group and loses a deleted one's tools.
+  group, and `new_member_groups`. A running subagent keeps a renamed group and loses a deleted one's tools.
 
   Groups add up: a tool is offered if any of them allows it, and a `deny` counts only
   inside its own group. A tool switched off stays off whatever the groups say. A group
@@ -238,8 +245,8 @@ Notes on specific keys:
   left, an owner's chat keeps only the reporting tools and its `on` tools, and a chat
   with other people is offered nothing. The panel warns before it gives a chat with other people a group
   or tool that lets them steer chief (`load_skill` included).
-  A squad's starting permission groups are these same names: a member an agent adds
-  gets only those its maker has too.
+  A squad's starting permission groups are these same names, `new_member_groups` unless
+  the owner picked some for it: a member an agent adds gets only those its maker has too.
   A chat's prompt lists the skills only while it is offered `load_skill`.
 - **`permissions: {chats: own|all}`** on a permission group says whose
   stored messages a chat with that group may read (the `chat-history` skill): only its

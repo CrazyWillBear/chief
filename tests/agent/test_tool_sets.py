@@ -531,3 +531,10 @@ def test_a_list_that_reads_all_chats_is_named_in_the_warning(tmp_path: Path) -> 
     assert "reading all your chats" in sets.steerable(["reader"])
     assert "reading all your chats" in sets.steerable(["full"])
     assert "reading all your chats" not in sets.steerable(["terminal", "hollow"])
+
+
+def test_the_default_for_new_squad_members_can_change_live(tmp_path: Path) -> None:
+    sets = ToolSets(SessionFiles(tmp_path))
+    assert sets.new_members == ("developer",)
+    sets.set_new_members(["full"])
+    assert sets.new_members == ("full",)

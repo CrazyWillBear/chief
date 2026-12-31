@@ -266,6 +266,33 @@ async def test_a_maker_with_none_of_the_groups_makes_nothing(
     assert not session_dir("web:a").exists()
 
 
+@pytest.mark.parametrize(
+    ("maker", "tools"),
+    [
+        (
+            "tools: {set: [basic], on: [shell], off: {web_fetch: owner}}",
+            {"set": ["basic"], "off": {"web_fetch": "owner"}},
+        ),
+        ("tools: {set: gone, on: [shell]}", {"set": ["gone"]}),  # never every tool
+    ],
+)
+async def test_a_maker_with_none_of_the_default_groups_passes_on_its_own(
+    manager: SessionManager, maker: str, tools: dict[str, object]
+) -> None:
+    write_maker(maker)
+    assert await create_made(
+        manager,
+        ALIASES,
+        "web:a",
+        "web",
+        "web:maker",
+        None,
+        groups=["developer"],
+        or_makers=True,
+    )
+    assert disk_settings("web:a") == {"tools": tools}
+
+
 async def test_a_maker_with_a_bad_tools_block_makes_nothing(
     manager: SessionManager,
 ) -> None:

@@ -397,7 +397,11 @@ async def test_add_creates_a_session_with_its_model_and_effort(
     seat = await squads.add("site", "api", model="opus", effort="high")
     assert (seat.thread_key, seat.created) == ("web:api", True)
     assert await manager.channel("web:api") == "web"
-    assert disk_settings("web:api") == {"model": "opus", "effort": "high"}
+    assert disk_settings("web:api") == {
+        "model": "opus",
+        "effort": "high",
+        "tools": {"set": ["developer"]},
+    }
 
 
 async def test_an_unknown_model_leaves_no_session(
@@ -1018,6 +1022,72 @@ async def test_an_agent_refused_for_a_gone_group_is_told_in_its_own_chat(
     problem = manager.files.take_problem("web:chat")
     assert problem is not None
     assert "gone" in problem
+
+
+async def test_a_new_member_follows_the_default_as_it_is_then(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead", member="one")
+    await squads.add("site", "two")
+    squads._tool_sets.set_new_members(["full"])
+    await squads.add("site", "three")
+    sets = [disk_settings(f"web:{who}").get("tools") for who in ("one", "two", "three")]
+    assert sets == [{"set": ["developer"]}, {"set": ["developer"]}, {"set": ["full"]}]
+    assert disk_settings("web:lead") == {}
+
+
+@pytest.mark.parametrize(
+    ("maker", "member"),
+    [
+        ("set: [basic, file-ops]", {"set": ["basic"]}),
+        (
+            "{set: texting, on: [shell], off: {reply: owner}}",
+            {"set": ["texting"], "off": {"reply": "owner"}},
+        ),
+        ("{off: {shell: owner}}", {"set": ["basic", "x"], "off": {"shell": "owner"}}),
+    ],
+)
+async def test_an_agent_passes_on_the_default_groups_it_has_or_else_its_own(
+    squads: SquadService, maker: str, member: dict[str, object]
+) -> None:
+    squads._tool_sets.set_profiles({"x": ToolProfile(allow=("shell",))})
+    squads._tool_sets.set_new_members(["basic", "x"])
+    session_dir("web:chat").mkdir(parents=True)
+    block = maker if maker.startswith("{") else f"{{{maker}}}"
+    (session_dir("web:chat") / SETTINGS_FILE).write_text(f"tools: {block}\n")
+    await squads.create("site", "lead", member="one", origin="web:chat")
+    await squads.add("site", "two", origin="web:chat")
+    assert disk_settings("web:one") == disk_settings("web:two") == {"tools": member}
+
+
+async def test_an_agent_with_none_of_the_groups_picked_for_a_squad_is_refused(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["developer"])
+    session_dir("web:chat").mkdir(parents=True)
+    (session_dir("web:chat") / SETTINGS_FILE).write_text("tools: {set: basic}\n")
+    with pytest.raises(SquadError, match="has none of"):
+        await squads.add("site", "newa", origin="web:chat")
+    assert await manager.channel("web:newa") is None
+
+
+async def test_a_default_that_is_gone_refuses_new_members_and_makes_nothing(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    squads._tool_sets.set_new_members(["basic", "gone"])
+    with pytest.raises(SquadError, match="default permission groups gone"):
+        await squads.add("site", "newa")
+    with pytest.raises(SquadError, match="default permission groups gone"):
+        await squads.create("shop", "newlead", member="newa", origin="web:chat")
+    assert "gone" in (manager.files.take_problem("web:chat") or "")
+    assert await manager.channel("web:newlead") is None
+    assert await manager.channel("web:newa") is None
+    await squads.add("site", "a")  # a chat that exists keeps its own
+    await squads.set_permission_groups("site", ["basic"])
+    await squads.add("site", "newa")
+    assert await state(squads) == {"site": ("web:lead", ["web:a", "web:newa"])}
 
 
 async def test_the_owner_cannot_save_a_group_that_is_not_defined(

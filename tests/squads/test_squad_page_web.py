@@ -577,7 +577,7 @@ async def test_after_a_save_a_new_member_gets_the_groups_and_the_old_ones_keep_t
         )
         assert added.status_code == 200
         assert disk_settings("web:b") == {"tools": {"set": ["basic"]}}
-        assert disk_settings("web:a") == {}
+        assert disk_settings("web:a") == {"tools": {"set": ["developer"]}}
 
 
 async def test_a_stored_group_that_is_gone_is_marked_missing_and_refuses_a_new_member(

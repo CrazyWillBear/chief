@@ -174,6 +174,7 @@ async def _build_agent_core(
         config.tool_profiles,
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
+        config.new_member_groups,
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)

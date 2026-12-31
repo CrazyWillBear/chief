@@ -23,6 +23,7 @@ from tests.boot.test_app import (
     shutdown,
 )
 from tests.fakes import FakeProvider, text_turn
+from tests.squads.test_service import store_groups
 
 SPAN = re.compile(r"`([^`\n]+)`")
 #: Single-word names a span may hold that are neither a tool, a command nor a property.
@@ -135,6 +136,7 @@ async def test_the_skill_names_only_what_exists(
         squad_reply = await _reply(streams, "/squad")
         session_reply = await _reply(streams, "/session")
         await _reply(streams, "/squad new site --leader lead")
+        await store_groups(app.engine, "site", ["full"])  # so every tool is offered
         await _reply(streams, "/squad add site helper --temporary --message go")
         await _offered_finish(provider)
     finally:
