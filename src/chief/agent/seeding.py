@@ -161,8 +161,9 @@ async def create_made(
         stream_policy: See :func:`create_seeded`.
         groups: The permission group names the new session starts with; empty
             for none.
-        or_makers: A maker that may pass on none of ``groups`` gives the new session
-            its own, or ``full`` alone if it is on that, rather than being refused.
+        or_makers: A maker that lacks some of ``groups`` and may pass on none that
+            gives a tool gives the new session its own, or ``full`` alone if it is on
+            that, rather than being refused.
 
     Returns:
         True when the session is new.
@@ -265,16 +266,20 @@ def _with_groups(
 ) -> dict[str, object]:
     """Replace a made session's permission groups with those its maker may pass on.
 
-    That is one it has, or whose every tool its own groups offer. With none, and
-    ``or_makers``, its own take their place, or ``full`` alone if it is on that.
+    That is one it has, or whose every tool its own groups offer. With ``or_makers``,
+    if none of those gives a tool and it lacks one of ``groups``, its own take their
+    place, or ``full`` alone if it is on that.
 
     Its ``off`` entries stay; its ``on`` tools go, as they are not the groups'.
 
     Raises:
         PermissionError: If its maker has none of ``groups``, unless ``or_makers``.
     """
-    kept = [name for name in groups if manager.tool_sets.all_of(has, name)]
-    if not kept and or_makers:
+    sets = manager.tool_sets
+    kept = [name for name in groups if sets.all_of(has, name)]
+    # A group that even no group at all covers gives no tool: permissions alone.
+    toolless = all(sets.all_of([], name) for name in kept)
+    if or_makers and toolless and not set(groups) <= set(has):
         # What was put on top of ``full`` is for that one chat.
         kept = [FULL] if FULL in has else list(has)
     elif not kept:

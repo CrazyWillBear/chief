@@ -230,7 +230,7 @@ class Seats:
                 session records it as its maker.
             groups: The permission groups a new session starts with; see
                 :func:`create_made`.
-            or_makers: Whether a maker with none of ``groups`` passes on its own.
+            or_makers: Whether a maker may pass on its own; see :func:`create_made`.
 
         Raises:
             SquadError: If the model is unknown, the name was just taken, or the

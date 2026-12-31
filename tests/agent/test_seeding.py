@@ -524,6 +524,14 @@ async def test_a_squad_gets_from_full_only_what_full_offers(
         # A default its groups together offer all of counts as one it has.
         ("{set: [basic, file-ops, terminal]}", ["developer"], ["developer"]),
         ("{set: [basic, terminal]}", ["developer"], ["basic", "terminal"]),
+        # Permissions alone do no work, so they neither count nor come on top.
+        ("{set: basic}", ["developer", "online"], ["basic"]),
+        ("{set: [basic, online]}", ["developer", "online"], ["basic", "online"]),
+        ("{set: full}", ["mail", "online"], ["full"]),
+        ("{set: [full, online]}", ["mail", "online"], ["full"]),
+        # Unless the default is just that, and the maker has all of it.
+        ("{set: [basic, online]}", ["online"], ["online"]),
+        ("{set: basic}", ["online"], ["basic"]),
     ],
 )
 async def test_a_maker_passes_on_the_default_it_is_offered_or_else_its_own(
@@ -532,6 +540,7 @@ async def test_a_maker_passes_on_the_default_it_is_offered_or_else_its_own(
     more = {
         "notes": ToolProfile(("read_file",)),
         "terminal": ToolProfile(("shell", "spawn_agent")),
+        "online": ToolProfile(permissions=Permissions(internet="yes")),
     }
     manager.tool_sets.set_profiles({**LEFT_OUT, **more})
     write_maker(f"tools: {maker}\n")

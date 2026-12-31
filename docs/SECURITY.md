@@ -797,8 +797,9 @@ the owner's card. A chat an agent makes never gets more than its maker, and an e
 `all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
 the ones its maker also has, or is offered every tool of (`ToolSets.all_of`; tools a
 server adds later count, and a doubt is a no). A maker with none
-of them is refused where the owner picked them for that squad, and passes on its own groups
-(`full` alone if it is on that) where the squad follows the default (`new_member_groups`). Only the owner changes that
+of them is refused where the owner picked them for that squad. Where the squad follows the
+default (`new_member_groups`), a maker that lacks some of it and could pass on no group with a
+tool, only permissions, passes on its own groups instead (`full` alone if it is on that). Only the owner changes that
 default: on the Permission groups page, or in `config.yaml`, which no agent can write
 without the owner's card. Its permissions are held to its maker's apart from that. A member made this way is always a web chat, never one with
 other people in it. A bad `permissions` block counts as `own`. The panel warns before
