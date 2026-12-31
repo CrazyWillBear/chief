@@ -713,3 +713,20 @@ def test_counts_as_yes_is_a_declared_label_or_nothing(
     registry = make_classifiers(tmp_path, **{"wake-judge": text})
     definition = registry.get("wake-judge")
     assert definition is not None and definition.counts_as_yes == counts
+
+
+def test_order_under_models_not_yet_saved_is_what_they_would_give(
+    tmp_path: Path,
+) -> None:
+    classifier = Classifier(
+        FakeProvider([]),
+        ClassifierRegistry(tmp_path),
+        "live",
+        models=ClassifierModels({"classifier": "a", "classifier_backup": "z"}),
+    )
+    definition = ClassifierDef("wake-judge", "d", ("YES",), "p", None)
+    unsaved = ClassifierModels({"classifier": "b", "classifier_backup": "z"})
+
+    assert classifier.order(definition) == ("a", "z")
+    assert classifier.order(definition, models=unsaved) == ("b", "z")
+    assert classifier.order(definition) == ("a", "z")

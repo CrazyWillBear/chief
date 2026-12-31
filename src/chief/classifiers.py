@@ -240,7 +240,11 @@ class Classifier:
         return await self.first_answer(definition, scored, named, backup=model)
 
     def order(
-        self, definition: ClassifierDef, backup: str | None = None
+        self,
+        definition: ClassifierDef,
+        backup: str | None = None,
+        *,
+        models: ClassifierModels | None = None,
     ) -> tuple[str, ...]:
         """List the models a classifier is asked with, the first one first.
 
@@ -248,14 +252,17 @@ class Classifier:
             definition: The classifier's definition.
             backup: Backup model for this call; else the configured one, else the
                 default model.
+            models: The models to order by; None is the ones in use now. The
+                settings page previews a save with the models it would write.
 
         Returns:
             One or two model names. With no first model configured that is
             ``jev`` if there is a TypeSafe key, else the backup alone.
         """
-        backup = backup or self._models.backup(definition.name) or self._default_model()
+        models = models or self._models
+        backup = backup or models.backup(definition.name) or self._default_model()
         keyed = self.typesafe is not None
-        first = self._models.first(definition, keyed=keyed) or backup
+        first = models.first(definition, keyed=keyed) or backup
         return (first,) if first == backup else (first, backup)
 
     async def first_answer[T](

@@ -49,9 +49,16 @@ class AuditLog:
             return []
         # ponytail: reads the whole file on every call; a per-kind index or a tail
         # read is the upgrade once the log is big enough for this to show.
-        entries = [json.loads(line) for line in self._path.read_text().splitlines()]
-        return [
-            entry
-            for entry in entries
-            if entry["kind"] == kind and datetime.fromisoformat(entry["ts"]) >= cutoff
-        ]
+        marker = f'"kind": {json.dumps(kind)}'
+        found: list[dict[str, object]] = []
+        for line in self._path.read_text(errors="replace").splitlines():
+            if marker not in line:
+                continue
+            # A line a crash tore, or one without a usable kind and time, is skipped.
+            try:
+                entry = json.loads(line)
+                if entry["kind"] == kind and datetime.fromisoformat(entry["ts"]) >= cutoff:
+                    found.append(entry)
+            except (ValueError, KeyError, TypeError):
+                continue
+        return found

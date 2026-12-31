@@ -35,6 +35,22 @@ def test_since_returns_one_kind_at_or_after_the_cutoff(tmp_path: Path) -> None:
     assert [entry["n"] for entry in found] == [3]
 
 
+def test_since_skips_lines_it_cannot_read(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    path.write_text(
+        '{"ts": "2026-12-30T00:01:00+00:00", "kind": "classifier_save", "n": 1}\n'
+        '{"ts": "2026-12-30T00:0\n'  # torn by a crash mid-write
+        '{"kind": "classifier_save", "n": 2}\n'  # no time
+        '{"ts": "soon", "kind": "classifier_save", "n": 3}\n'  # not a time
+        '[1, "classifier_save"]\n'
+        '{"n": 4, "kind": "classifier_save", "ts": "2026-12-30T00:02:00+00:00"}\n'
+    )
+
+    found = AuditLog(path).since("classifier_save", datetime(2026, 12, 30, tzinfo=UTC))
+
+    assert [entry["n"] for entry in found] == [1, 4]
+
+
 def test_since_is_empty_before_anything_is_recorded(tmp_path: Path) -> None:
     log = AuditLog(tmp_path / "audit.jsonl")
 

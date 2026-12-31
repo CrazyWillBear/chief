@@ -83,8 +83,9 @@ class AliasSpec:
 class ClassifierSettings:
     """One classifier's own settings from ``classifiers``, which beat its file.
 
-    ``threshold`` replaces every check's threshold, and ``thresholds`` the named
-    ones; None or empty leaves the file's. ``model`` beats the file's ``model:``.
+    ``thresholds`` replaces the named checks' thresholds; None or empty leaves the
+    file's. ``threshold`` is only the injection screen's: how sure it must be before
+    it withholds text. ``model`` beats the file's ``model:``.
     """
 
     model: str | None = None
