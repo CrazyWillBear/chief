@@ -1,17 +1,20 @@
 """How a forced compaction ends, and what a message queued behind it is told."""
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from chief.agent.compaction import Compactor
+from chief.agent.compaction_keep import TRIM_MARK
 from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.persistence.store import MessageStore
 from chief.provider.base import ProviderError
 from chief.tools import ToolRegistry
+from chief.web.view import find_tool_call
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, Turn, text_turn
 
@@ -67,6 +70,34 @@ async def test_a_compaction_leaves_the_page_its_folded_rows(
     assert shown.first_id is not None
     folded = await store.shown_before("t", shown.first_id, size=100)
     assert folded.messages == history[:30]
+
+
+async def test_the_page_keeps_a_long_tool_result_in_full_through_two_compactions(
+    store: MessageStore,
+) -> None:
+    said = json.dumps({"text": "a" * 9000 + "middle" + "z" * 9000})
+    call = {"id": "c1", "function": {"name": "text_owner", "arguments": said}}
+    result = "b" * 9000 + "middle" + "y" * 9000
+    long: list[dict[str, Any]] = [
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": result},
+    ]
+    history = [*chat(20), *long]
+    session, _ = await session_over(
+        store, [text_turn("note"), text_turn("note two")], history
+    )
+
+    for compaction in range(2):
+        assert (await session.compact()).status == "compacted"
+        assert await store.load("t") == session._messages
+        assert TRIM_MARK.strip() in str(session._messages)
+        shown = (await store.shown("t")).messages
+        assert [m for m in shown if m in long] == long, compaction
+        assert TRIM_MARK.strip() not in str(shown)
+        for message in chat(3):
+            await session._commit([message])
+    found = find_tool_call(await store.call_messages("t", "c1"), "c1")
+    assert found == ("text_owner", json.loads(said), result)
 
 
 async def test_a_failed_shortening_leaves_memory_as_the_store_has_it(

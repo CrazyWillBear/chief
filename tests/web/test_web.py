@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -820,6 +821,29 @@ async def test_history_opens_with_the_shortened_line_when_rows_above_are_folded(
         {"role": "owner", "text": "m4"},
         {"role": "chief", "text": "m5"},
     ]
+
+
+async def test_a_trimmed_step_loads_in_full_and_shows_once(web: WebParts) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+
+    def step(text: str) -> list[dict[str, Any]]:
+        function = {"name": "shell", "arguments": json.dumps({"command": text})}
+        call = {"id": "c1", "type": "function", "function": function}
+        return [
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "c1", "content": text},
+        ]
+
+    await store.append("web:main", [*talk(2), *step("the whole text")])
+    await store.shorten("web:main", [NOTE, *step("the..text")], tail=2)
+
+    rows = (await client.get("/history?thread=web:main")).json()
+    assert [row["role"] for row in rows] == ["shortened", "tool"]
+    loaded = (await client.get("/history/tool?thread=web:main&call_id=c1")).json()
+    assert loaded["args"] == {"command": "the whole text"}
+    assert loaded["result"] == "the whole text"
 
 
 async def test_history_of_a_legacy_shortened_chat_shows_no_line(web: WebParts) -> None:

@@ -196,6 +196,95 @@ async def test_call_messages_finds_a_folded_call(store: MessageStore) -> None:
     assert await store.call_messages("cli:t", "call-9") == []
 
 
+def step(call_id: str, text: str) -> list[dict[str, Any]]:
+    """A call and its result, both holding ``text``."""
+    call = {"id": call_id, "function": {"name": "x", "arguments": text}}
+    return [
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": call_id, "content": text},
+    ]
+
+
+async def test_a_trimmed_message_stays_in_full_on_the_page_below_the_line(
+    store: MessageStore,
+) -> None:
+    whole, cut = step("c1", "long text"), step("c1", "lo..xt")
+    old = [msg(0), msg(1), *whole, msg(2)]
+    await store.append("cli:t", old)
+    first = note("first")
+
+    await store.shorten("cli:t", [first, *cut, msg(2)], tail=3)
+
+    assert await store.load("cli:t") == [first, *cut, msg(2)]
+    shown = await store.shown("cli:t")
+    assert shown.messages == [first, *whole, msg(2)]
+    assert shown.first_id is not None
+    above = await store.shown_before("cli:t", shown.first_id)
+    assert (above.messages, above.older) == ([msg(0), msg(1)], False)
+    assert await store.call_messages("cli:t", "c1") == whole
+
+
+async def test_a_message_trimmed_again_and_again_stays_once_and_in_full(
+    store: MessageStore,
+) -> None:
+    whole = step("c1", "long text")
+    old = [msg(0), msg(1), *whole, msg(2)]
+    await store.append("cli:t", old)
+    lines = [note("first"), note("second"), note("third"), note("fourth")]
+    cut, shorter = step("c1", "lo..xt"), step("c1", "l..t")
+
+    await store.shorten("cli:t", [lines[0], msg(1), *cut, msg(2)], tail=4)
+    await store.shorten("cli:t", [lines[1], *cut, msg(2)], tail=3)  # kept as it is
+    assert (await store.shown("cli:t")).messages == [lines[1], *whole, msg(2)]
+    await store.shorten("cli:t", [lines[2], *shorter, msg(2)], tail=3)  # cut again
+    assert await store.load("cli:t") == [lines[2], *shorter, msg(2)]
+    assert (await store.shown("cli:t")).messages == [lines[2], *whole, msg(2)]
+    await store.shorten("cli:t", [lines[3], shorter[1], msg(2)], tail=2)  # half folded
+
+    page = [msg(0), lines[0], msg(1), lines[1], lines[2], whole[0], lines[3]]
+    assert await page_view(store, "cli:t") == [*page, whole[1], msg(2)]
+    assert await page_view(store, "cli:t", size=1) == [*page, whole[1], msg(2)]
+    assert await store.load("cli:t") == [lines[3], shorter[1], msg(2)]
+    assert await store.call_messages("cli:t", "c1") == whole
+
+
+async def test_a_pinned_copy_kept_in_the_tail_does_not_reach_the_page(
+    store: MessageStore,
+) -> None:
+    whole, cut = step("c1", "long text"), step("c1", "lo..xt")
+    await store.append("cli:t", [msg(0), msg(1), *whole])
+    first, second = note("first"), note("second")
+    await store.shorten("cli:t", [first, msg(0), *cut], tail=2)
+
+    await store.shorten("cli:t", [second, msg(0), *cut], tail=3)
+
+    assert await store.load("cli:t") == [second, msg(0), *cut]
+    page = await page_view(store, "cli:t")
+    assert page == [msg(0), msg(1), first, second, *whole]
+
+
+async def test_a_trimmed_message_counts_once_and_keeps_its_time(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    await store.ensure_session("cli:t", "cli")
+    whole, cut = step("c1", "long text"), step("c1", "lo..xt")
+    await store.append("cli:t", [msg(0)])
+    for message in whole:
+        await store.append("cli:t", [message])
+    before = [at for at, _ in await store.timed_messages("cli:t")]
+    summary = note("first")
+
+    await store.shorten("cli:t", [summary, *cut], tail=2)
+
+    [session] = await store.list_sessions()
+    assert session["count"] == 3
+    assert (await store.unseen())["cli:t"] == [summary, *cut]
+    timed = await store.timed_messages("cli:t")
+    assert [at for at, _ in timed[1:]] == before[1:]
+    await store.clear("cli:t")
+    assert await row_count(factory) == 0
+
+
 async def test_shortening_to_nothing_keeps_the_rows_for_the_page(
     store: MessageStore, factory: SessionFactory
 ) -> None:

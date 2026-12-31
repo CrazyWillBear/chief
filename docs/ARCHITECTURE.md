@@ -136,7 +136,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
   sets it. A shortening keeps the folded rows as `only_for = 'page'` in the store
   instead of deleting them; the page loads them a step at a time through
-  `web/static/older.js`, above a line that opens to the note.
+  `web/static/older.js`, above a line that opens to the note. A kept message that was
+  trimmed is stored twice: in full for the page, then the copy the model reads
+  (`only_for = 'model'`).
 - **Agent-loop hooks** — `src/chief/hooks/`: `registry.py` (the store),
   `runner.py` (timeout-bounded execution, `<hook>` rendering),
   `context.py` (`HookContext` and the per-turn `TurnContext`), `loader.py` (the

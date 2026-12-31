@@ -201,3 +201,14 @@ async def test_a_shortened_chat_shows_what_its_model_reads(
     read = texts(await ask(filled, False, query="read", chat=ME))
     assert read[-1] == "The café bill is bill.pdf."
     assert not any("Where is the Café bill?" in text for text in read)
+
+
+async def test_a_trimmed_message_reads_as_its_model_has_it(
+    filled: AsyncEngine, store: MessageStore
+) -> None:
+    note = {"role": "system", "content": f"{NOTE_PREFIX}a bill was found"}
+    cut = {"role": "assistant", "content": "The bill."}
+    await store.shorten(ME, [note, cut], tail=1)
+
+    assert texts(await ask(filled, False, query="read", chat=ME)) == ["The bill."]
+    assert not texts(await ask(filled, False, query="search", words="café"))
