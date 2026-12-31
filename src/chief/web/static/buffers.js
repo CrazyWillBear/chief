@@ -270,15 +270,17 @@ async function toggleVerify(tk, verified){
   await loadSessions();
 }
 
+/* what a delete erases, and what becomes of the chat after it */
+const deleteWords = (tk, wakes) => ["Everything said in this chat is erased. This can't be undone.",
+  comesBack(tk), wakes].filter(Boolean).join("\n");
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true, () => delBuf(tk));
   const got = await endingSchedules([tk]);
   if (!got) return;
   const schedules = scheduleQuestion(got, [tk]);
-  const body = ["Everything said in this chat is erased. This can't be undone.",
-    comesBack(tk), schedules ? "" : got.wakes].filter(Boolean).join("\n");
-  const answer = await ask(`Delete \u201c${threadTitle(tk)}\u201d?`, body, "Delete", schedules);
+  const answer = await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
+    deleteWords(tk, schedules ? "" : got.wakes), "Delete", schedules);
   if (answer) await eraseChat(tk, got.ids, answer === "keep");
 }
 
@@ -299,6 +301,7 @@ async function eraseChat(tk, shown, keepCommands){
 /* the page's copy of a chat the server has deleted: its state and its row */
 function forgetChat(tk){
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; forgetStatus(tk);
+  dropDraft(tk);
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk && !clUnsaved()) switchTo("web:main");
 }
@@ -354,7 +357,7 @@ async function fetchSessions(){
   });
   /* a chat gone from behind a page waits there: a switch would close the page */
   if (covered() || sessionOf(state.current) || finishedOf(state.current)){
-    renderHeader(); renderBuffers();
+    renderHeader(); renderBuffers(); loadPanel();
   }  /* Main for a chat that is gone; the newest web chat on first load */
   else switchTo(state.current ? "web:main"
     : (rows.find((s) => s.channel === "web") || rows[0]).thread);
@@ -386,6 +389,7 @@ el("menu").onclick = () => document.body.classList.add("drawer");
 el("scrim").onclick = closeDrawer;
 /* a dialog or menu open over the drawer takes its own Escape; a tip is neither */
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape"
-    && !document.querySelector("dialog[open], :popover-open:not(#tip)")) closeDrawer();
+  if (e.key !== "Escape" || !document.body.classList.contains("drawer")
+    || document.querySelector("dialog[open], :popover-open:not(#tip)")) return;
+  e.preventDefault(); closeDrawer();
 });

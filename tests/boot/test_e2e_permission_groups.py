@@ -17,7 +17,7 @@ from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.squads import SquadStore
 from tests.boot.browser import live_config, login, open_settings, serving, wait_for
-from tests.boot.test_e2e_squads import browser
+from tests.boot.test_e2e_squads import _hold_sessions, browser
 from tests.boot.test_settings_panel import PHONE
 from tests.fakes import FakeProvider, text_turn
 from tests.peers.test_peers import owner
@@ -81,6 +81,18 @@ async def _make(page: Page, name: str, *titles: str) -> None:
     await page.click("#pg-save")
     await expect(page.locator("#pg-dialog")).to_be_hidden()
     await expect(page.locator(_row(page, name))).to_be_visible()
+
+
+async def test_the_page_opens_while_the_chats_are_still_loading(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with serving(live_config(tmp_path, sock_path), FakeProvider([])) as (_, base):
+        page = await browser.new_page(viewport=DESKTOP)
+        _, load = await _hold_sessions(page)
+        await login(page, base)
+        await _open(page)
+        await expect(page.locator("#title")).to_have_text("Settings")
+        load.set()
 
 
 async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(

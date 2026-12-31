@@ -98,7 +98,7 @@ async def test_restart_reboots_without_committing_or_checking(
     code = [a for a in spawned if not _is_git_in(home, a)]
     assert not [a for a in code if {"pytest", "mypy", "commit"} & set(a)]
     assert any("commit" in a for a in spawned if _is_git_in(home, a))
-    notice = json.loads((home / "data/restart_notice.json").read_text())
+    notice = json.loads((home / "data/state/restart_notice.json").read_text())
     assert notice["reason"] == "e2e"
     assert _checkout_state() == before
 

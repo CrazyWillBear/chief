@@ -154,6 +154,24 @@ def test_no_vault_in_config_or_flags_fails_loudly(
     assert "no vault" in str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    ("sandboxed", "folder"),
+    [(False, "data/state/hooks"), (True, "data/hooks")],
+    ids=["private", "sandboxed-shell"],
+)
+def test_where_the_index_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sandboxed: bool, folder: str
+) -> None:
+    # A sandboxed shell can't reach the private folder, so it keeps its own.
+    _write_config(tmp_path, tmp_path)
+    monkeypatch.delenv("CHIEF_DB_PATH", raising=False)
+    monkeypatch.setenv("CHIEF_SANDBOXED", "1" if sandboxed else "")
+
+    found = config.private_data_dir(tmp_path)
+
+    assert found == tmp_path / folder / "obsidian-memory"
+
+
 def test_cli_and_hook_derive_the_same_store_and_index_home(
     vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -173,7 +191,7 @@ def test_cli_and_hook_derive_the_same_store_and_index_home(
     )
     hook_index = VaultIndex(
         vault=vault,
-        index_home=config.index_home_for(config.package_data_dir()),
+        index_home=config.index_home_for(config.private_data_dir(Path("."))),
         settings=hook_settings,
     )
     # The CLI anchors to the repo root (absolute); the hook's path is relative
@@ -205,7 +223,7 @@ def test_cli_resolves_config_and_index_from_a_subdirectory(
 
     assert cli.main(["reindex"]) == 0
     assert "reindexed 5 chunks" in capsys.readouterr().out
-    assert (tmp_path / "data" / "hooks" / "obsidian-memory" / "index").is_dir()
+    assert (tmp_path / "data/state/hooks/obsidian-memory/index").is_dir()
     assert not (sub / "data").exists()
 
 

@@ -10,6 +10,9 @@ CMD="${1:-}"
 case "$CMD" in
   run)
     # The Mac's service names a log. Opened here, as chief: its folder is chief's.
+    # Only a regular file is written: a link leads elsewhere, and a pipe waits.
+    log="${CHIEF_LOG:-}"
+    if [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; then rm -rf -- "$log"; fi
     [ -z "${CHIEF_LOG:-}" ] || exec >>"$CHIEF_LOG" 2>&1
     exec "$UV_BIN" run --frozen python -m chief.entrypoint
     ;;

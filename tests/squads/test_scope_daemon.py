@@ -73,17 +73,23 @@ async def wiped(app: App, thread: str) -> None:
 
 
 async def use(
-    app: App, provider: FakeProvider, thread: str, tool: str, **args: Any
+    app: App,
+    provider: FakeProvider,
+    thread: str,
+    tool: str,
+    last: str = "ok",
+    **args: Any,
 ) -> str:
     """Have a thread's turn, started by a wake, call one tool; its result.
 
     A parked card records its result and the turn's last reply after the wake
     returns, so wait for the turn to finish before the next one takes its script.
+    ``last`` is the reply the thread ends on.
     """
     provider._script[:0] = [tool_turn(tool, args), text_turn("ok")]
     await app.dispatcher.handle(Message("web", "system", thread, "go"))
     async with asyncio.timeout(5):
-        while (await app.store.load(thread))[-1]["content"] != "ok":
+        while (await app.store.load(thread))[-1]["content"] != last:
             await asyncio.sleep(0.01)
     results = [m for m in await app.store.load(thread) if m["role"] == "tool"]
     return str(results[-1]["content"])
@@ -536,7 +542,10 @@ async def test_a_send_across_squads_is_logged_in_each_until_that_squad_goes(
         crew = await manager.squads.seat("web:c")
         assert site is not None and crew is not None
         ticks = Ticks(app)
-        await use(app, provider, LEADER, "send_msg", to="web:c", text="across")
+        # The answer joins the leader's running turn or starts a new one; either way
+        # the leader ends on its reply to it.
+        send = {"to": "web:c", "text": "across"}
+        await use(app, provider, LEADER, "send_msg", last="noted", **send)
         await ticks.wait("web:c")
         [answer] = [
             m["content"] for m in await app.store.load("web:c") if m["role"] == "tool"

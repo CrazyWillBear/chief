@@ -67,8 +67,8 @@ async def test_new_tells_open_pages_after_the_model_is_set(
     assert seen == [{"model": "opus", "effort": "high"}]
 
 
-def write_maker(text: str) -> None:
-    write_settings("web:maker", text)
+def write_maker(text: str, maker: str = "web:maker") -> None:
+    write_settings(maker, text)
 
 
 LEFTOVER = (
@@ -256,10 +256,40 @@ async def test_a_made_session_reads_no_more_chats_than_its_maker(
     assert disk_settings("web:a") == made
 
 
-async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
+@pytest.mark.parametrize(
+    ("maker", "tools"),
+    [
+        ("tools: {set: full}\npermissions: {chats: all}", {"set": ["texting"]}),
+        ("tools: {set: [], on: [shell]}", {"set": []}),
+    ],
+)
+async def test_a_chat_with_other_people_gets_no_more_than_texting_or_its_maker(
+    store: MessageStore, maker: str, tools: dict[str, object]
+) -> None:
+    manager = only_web_is_the_owners(store)
+    await store.ensure_session("web:maker", "web")
+    write_maker(maker)
+    assert await create_made(
+        manager, ALIASES, "+15550000001", "imessage", "web:maker", None
+    )
+    assert disk_settings("+15550000001") == {"tools": tools}
+
+
+async def test_messaging_the_owners_chats_unasked_is_not_copied(
     store: MessageStore,
 ) -> None:
-    manager = SessionManager(
+    manager = only_web_is_the_owners(store)
+    maker, made = "+15550000001", "+15550000002"
+    await store.ensure_session(maker, "imessage")
+    write_maker("tools: {on: [send_msg, shell], unasked: [send_msg]}", maker)
+    assert await create_made(manager, ALIASES, made, "imessage", maker, None)
+    # ``on`` only offers it, as the maker has it.
+    offered = {"set": ["texting"], "on": ["send_msg", "shell"]}
+    assert disk_settings(made) == {"tools": offered}
+
+
+def only_web_is_the_owners(store: MessageStore) -> SessionManager:
+    return SessionManager(
         provider=FakeProvider([]),
         tools_factory=lambda thread, channel: ToolRegistry(),
         store=store,
@@ -268,12 +298,6 @@ async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
         max_concurrent=4,
         audience=lambda channel, thread: channel == "web",
     )
-    await store.ensure_session("web:maker", "web")
-    write_maker("tools: {set: full}\npermissions: {chats: all}")
-    assert await create_made(
-        manager, ALIASES, "+15550000001", "imessage", "web:maker", None
-    )
-    assert disk_settings("+15550000001") == {"tools": {"set": ["texting"]}}
 
 
 @pytest.mark.parametrize(
@@ -479,7 +503,7 @@ async def test_a_maker_with_none_of_the_groups_makes_nothing(
 async def test_a_maker_with_a_bad_tools_block_makes_nothing(
     manager: SessionManager,
 ) -> None:
-    write_maker("tools:\n  set: []\n")
+    write_maker("tools:\n  set: ['']\n")
     with pytest.raises(OSError):
         await create_made(
             manager, ALIASES, "web:a", "web", "web:maker", None, groups=["basic"]
@@ -503,7 +527,7 @@ async def test_a_maker_whose_tools_turn_bad_meanwhile_passes_on_no_more(
 
     async def then_bad(thread_key: str) -> str | None:
         if thread_key == asked:
-            write_maker("tools: {set: []}")
+            write_maker("tools: {set: ['']}")
         return await channel(thread_key)
 
     monkeypatch.setattr(manager, "channel", then_bad)

@@ -2,8 +2,9 @@
 
 Boot keeps an edited copy of a shipped file and says so once per shipped version
 (once, for a core file no longer shipped). It also names, once per install, the
-iMessage chats that now start on ``texting``, and says when the classifiers' models
-are not what they look like. A notice goes into the primary thread's
+iMessage chats that now start on ``texting``, says when the classifiers' models
+are not what they look like, and names each classifier file that another file's name
+keeps out of use. A notice goes into the primary thread's
 history, which outlives a closed browser, and is sent live best effort.
 """
 
@@ -15,10 +16,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from chief.classifier_defs import ClassifierRegistry
-from chief.classifier_files import load_records
+from chief.classifier_defs import NOT_USED, ClassifierRegistry
+from chief.classifier_files import instance_registry, load_records
 from chief.classifier_models import JEV, ClassifierModels
 from chief.config.schema import TEXTING, Config
+from chief.persistence.private_files import STALE_COPIES
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.policy import is_address
 
@@ -27,14 +29,14 @@ if TYPE_CHECKING:  # the runtime import is lazy, as in entrypoint.report_restart
 
 logger = logging.getLogger(__name__)
 
-#: Filename, in the data dir, of the shipped hash each notice was sent at.
-MARKER_FILE = "stale-copies.json"
 #: The marker's entry for the texting notice; no instance path is named so.
 _TEXTING_TOLD = "chats-on-texting"
 #: And those for the classifier notices, each with a hash of what was told.
 _JEV_KEYLESS_TOLD = "jev-without-a-key"
 _FILES_DECIDE_TOLD = "classifier-files-that-decide"
 _NO_FILE_TOLD = "classifiers-without-a-file"
+#: And one per unused classifier file, under this prefix and that file's name.
+_UNUSED_TOLD = "classifier-unused:"
 #: Diff lines a notice shows, which is about a screen.
 # ponytail: a long diff is cut short; the owner opens both files for the rest. Page it
 # in the web page if a real edit keeps running past this.
@@ -67,7 +69,7 @@ async def report_stale_copies(
     """
     if not kept:
         return
-    marker = data_dir / MARKER_FILE
+    marker = data_dir / STALE_COPIES
     told = _read_marker(marker)
     records = load_records(home / "classifiers")
     changed = False
@@ -144,7 +146,7 @@ async def report_texting_chats(app: "App", data_dir: Path) -> None:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
     """
-    marker = data_dir / MARKER_FILE
+    marker = data_dir / STALE_COPIES
     told = _read_marker(marker)
     if _TEXTING_TOLD in told:
         return
@@ -163,7 +165,7 @@ async def report_texting_chats(app: "App", data_dir: Path) -> None:
         "These iMessage chats are not a phone number, an email address or a group, "
         f"so they count as chats with other people and now start on the `{TEXTING}` "
         f"permission group, which has few tools: {names}. To change that, open the "
-        "chat on the web page and pick another group under Tools and rules."
+        "chat on the web page and add or remove groups in its settings panel."
     )
     if await _tell(app, text):
         _write_marker(marker, {**told, _TEXTING_TOLD: "told"})
@@ -173,7 +175,8 @@ async def report_classifier_models(app: "App", data_dir: Path) -> None:
     """Tell the owner where a classifier's model is not what the config suggests.
 
     That is where ``jev`` has no key, where a classifier's file decides over the
-    config, and where the config names a classifier that no file has.
+    config, where the config names a classifier that no file has, and where a
+    classifier file is not used because another file has its name.
 
     Each is told once, again when what it says changes, and again after it stopped
     applying for a start in between. The log says it at every start.
@@ -182,13 +185,21 @@ async def report_classifier_models(app: "App", data_dir: Path) -> None:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
     """
-    marker = data_dir / MARKER_FILE
+    marker = data_dir / STALE_COPIES
     told = _read_marker(marker)
-    now = dict(told)
+    unused = _unused_files(app.config)
+    # An unused file that is in use again, or gone, is forgotten, so it is told again
+    # should its name clash again.
+    now = {
+        key: digest
+        for key, digest in told.items()
+        if not key.startswith(_UNUSED_TOLD) or key.removeprefix(_UNUSED_TOLD) in unused
+    }
     for key, text in (
         (_JEV_KEYLESS_TOLD, _jev_without_a_key(app.config)),
         (_FILES_DECIDE_TOLD, _files_that_decide(app.config)),
         (_NO_FILE_TOLD, _names_without_a_file(app.config)),
+        *((_UNUSED_TOLD + file, text) for file, text in unused.items()),
     ):
         if text is None:
             now.pop(key, None)
@@ -201,12 +212,29 @@ async def report_classifier_models(app: "App", data_dir: Path) -> None:
         _write_marker(marker, now)
 
 
+def _registry(config: Config) -> ClassifierRegistry:
+    """The classifier files in use, with core and installed packages' names kept."""
+    return instance_registry(config.classifiers_dir, config.packages_dir)
+
+
+def _unused_files(config: Config) -> dict[str, str]:
+    """Each classifier file another file's name keeps out of use, with its notice."""
+    return {
+        file: (
+            f"`classifiers/{file}` is {NOT_USED}. `classifiers/{winner}` has the name "
+            f"`{name}`. Settings, then Classifiers, on the web page lists both; to use "
+            "this one ask me to give it another name, or delete it."
+        )
+        for file, (name, winner) in _registry(config).unused().items()
+    }
+
+
 def _jev_without_a_key(config: Config) -> str | None:
     """Name each place that asks for ``jev`` while there is no TypeSafe key."""
     if config.typesafe_api_key:
         return None
     models = ClassifierModels(config.models, config.classifiers)
-    definitions = ClassifierRegistry(config.classifiers_dir).scan()
+    definitions = _registry(config).scan()
     places = [f"`models.{role}`" for role, m in config.models.items() if m == JEV]
     places += [
         f"`classifiers.{n}`" for n, s in config.classifiers.items() if s.model == JEV
@@ -238,7 +266,7 @@ def _files_that_decide(config: Config) -> str | None:
     keyed = bool(config.typesafe_api_key)
     files = [
         f"`{d.name}` ({d.model}, not {other})"
-        for d in ClassifierRegistry(config.classifiers_dir).scan()
+        for d in _registry(config).scan()
         if (other := models.displaced(d, keyed=keyed))
     ]
     if not files:
@@ -252,7 +280,7 @@ def _files_that_decide(config: Config) -> str | None:
 
 def _names_without_a_file(config: Config) -> str | None:
     """Name each entry under ``classifiers:`` that sets anything for no classifier."""
-    known = {d.name for d in ClassifierRegistry(config.classifiers_dir).scan()}
+    known = {d.name for d in _registry(config).scan()}
     names = [f"`{name}`" for name in config.classifiers if name not in known]
     if not names:
         return None

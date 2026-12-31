@@ -1,6 +1,6 @@
 """Create a session with its model and effort already chosen."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from typing import Any
 
 from chief.agent.manager import SessionManager
@@ -14,7 +14,7 @@ from chief.provider.sampling import DEFAULT
 
 async def create_seeded(
     manager: SessionManager,
-    aliases: frozenset[str],
+    aliases: Set[str],
     thread_key: str,
     channel: str,
     *,
@@ -103,8 +103,8 @@ async def copied_limits(
         lists = manager.tool_sets.chosen(maker, other_people=True)
         tools.setdefault("set", lists)
     elif not owners:
-        # Only the owner gives other people more than this.
-        tools["set"] = [TEXTING]
+        # Only the owner gives other people more than this, or than the maker has.
+        tools["set"] = [] if tools.get("set") == [] else [TEXTING]
         tools.pop("on", None)
     elif "set" not in tools:
         # They do nothing here, but would count once the chat names a list.
@@ -129,7 +129,7 @@ async def copied_limits(
 
 async def create_made(
     manager: SessionManager,
-    aliases: frozenset[str],
+    aliases: Set[str],
     thread_key: str,
     channel: str,
     maker: str | None,

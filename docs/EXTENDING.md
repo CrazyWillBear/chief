@@ -313,6 +313,7 @@ A package is a directory with `manifest.yaml`:
 | `description` | str | required by the validator |
 | `skills` | list[str] | package-relative paths |
 | `config_keys` | list[str] | top-level config keys the package owns |
+| `private_folder_keys` | list[str] | dotted config keys whose values are folders to keep private (`obsidian_memory.vault_paths`); those folders and the package's `data/hooks/<name>/` are hidden from the shell and file tools of a chat with other people, installed or not, while the key is set (on Linux, the shell hides only a folder that exists and can be checked when it runs) |
 | `secrets` | list[str] | filenames expected under `secrets/` |
 | `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`); checked in the package's own environment (below) |
 | `hooks` | mapping | `{module, register}` |
@@ -392,7 +393,9 @@ can't be used gets nothing, and a name that is not an MCP tool is ignored. It is
 every model call, so keep it quick. Calls still go through the gate.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
-that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
+that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `private_dir`
+(`data/state/hooks/<name>/`: the shell and file tools can't reach it, so keep there what
+only the daemon writes and reads back; make it yourself), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
 `squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
 `SquadSeat` (`key`, stable for the squad's life; `name`; `leader`; `origin`, the

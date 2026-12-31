@@ -86,7 +86,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         hooks: Registrar the hooks are attached to.
     """
     settings = MemorySettings.from_config(context.config.get("obsidian_memory"))
-    index_home = index_home_for(context.data_dir)
+    index_home = index_home_for(context.private_dir)
     folders = ChatFolders()
     counters: dict[str, int] = {}
     # Guards the index build/rebuild once two thread firings genuinely

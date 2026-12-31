@@ -1,6 +1,9 @@
-"""Write a file whole, and never readable by others on the way."""
+"""Write a file whole and never readable by others, or open one through no link."""
 
+import contextlib
+import errno
 import os
+import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -67,6 +70,82 @@ def write_private(
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+# O_PATH (Linux) needs no read permission on the directories walked through.
+_DIR_FLAGS = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def open_resolved(path: Path, flags: int, *, make_parents: bool = False) -> int:
+    """``os.open`` for an absolute path holding no symlinks.
+
+    Args:
+        path: A resolved, absolute path.
+        flags: ``os.open`` flags for the file itself.
+        make_parents: Create missing directories on the way, and the last one too
+            when ``flags`` ask for a directory.
+
+    Returns:
+        The file descriptor.
+
+    Raises:
+        OSError: A part of the path is a symlink, or the open failed.
+    """
+    folder = os.open(path.anchor, _DIR_FLAGS)
+    try:
+        for part in path.parts[1:-1]:
+            try:
+                inner = os.open(part, _DIR_FLAGS, dir_fd=folder)
+            except FileNotFoundError:
+                if not make_parents:
+                    raise
+                os.mkdir(part, dir_fd=folder)
+                inner = os.open(part, _DIR_FLAGS, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        if make_parents and flags & os.O_DIRECTORY:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(path.name, dir_fd=folder)
+        return os.open(path.name, flags | os.O_NOFOLLOW, 0o666, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def anchored(path: Path) -> Path:
+    """Resolve ``path`` above its two nearest folders alone.
+
+    :func:`open_resolved` then refuses a link at either of them or at the file.
+
+    Args:
+        path: A file in a folder of the data dir that the shell can write.
+
+    Returns:
+        The absolute path to open.
+    """
+    top = path.parent.parent.parent
+    return Path(os.path.realpath(top)) / path.relative_to(top)
+
+
+def read_regular(fd: int, path: Path) -> bytes:
+    """Read the whole of an open regular file, and close it.
+
+    Args:
+        fd: The descriptor, opened with ``O_NONBLOCK`` so a pipe didn't wait.
+        path: What was opened, for the error.
+
+    Returns:
+        Its bytes.
+
+    Raises:
+        OSError: It is not a regular file, or could not be read.
+    """
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            return handle.read()
+    finally:
+        os.close(fd)
 
 
 def _rewrite(path: Path, data: bytes, mode: int) -> None:

@@ -19,11 +19,12 @@ from chief.card_frame import CallQuestion, card_frame
 from chief.config import ToolProfile
 from chief.peers.envelope import CHIEF
 from chief.persistence.chat_schedules import SCHEDULES_CHANGED
+from chief.persistence.instructions_edit import replace_instructions
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
-from chief.squads.instructions import save_instructions
+from chief.squads.instructions import squad_instructions_file
 from chief.squads.service import SquadService
 from chief.squads.tool_spec import SQUAD_SPEC
 from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
@@ -289,7 +290,7 @@ async def test_adding_a_chat_with_others_always_asks_the_owner(
 
         # The text the chat would get is named once there is any.
         [site] = await squads.all()
-        save_instructions(site.key, "Ship on Fridays.")
+        replace_instructions(squad_instructions_file(site.key), "Ship on Fridays.", "")
         answer(app, "web:lead", f"no {second}")
         await going
         refused = await results(app, "web:lead")

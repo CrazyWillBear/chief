@@ -126,7 +126,7 @@ async def test_the_daemon_boots_from_chief_home(
     assert sorted(code_dir().iterdir()) == code_before
     assert not list(elsewhere.iterdir())
     # Git runs in the checkout; its cached verdict belongs to the instance.
-    assert checked == [(code_dir(), home / "data/update_status.json")]
+    assert checked == [(code_dir(), home / "data/state/update_status.json")]
 
 
 #: The real functions, captured before any test patches them: a test may boot twice.
@@ -273,7 +273,7 @@ async def test_an_edited_judge_is_kept_and_the_owner_told_once(
 
     assert told == [1, 1]
     assert (home / JUDGE).read_text() == "the owner's own threshold\n"
-    assert (home / "data/stale-copies.json").is_file()
+    assert (home / "data/state/stale-copies.json").is_file()
 
 
 async def test_an_unedited_swarm_skill_is_removed_at_boot_and_squads_seeded(

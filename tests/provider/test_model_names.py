@@ -2,7 +2,12 @@
 
 import pytest
 
-from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.config import AliasSpec
+from chief.provider.model_names import (
+    ModelNames,
+    UnknownModelError,
+    validate_model_name,
+)
 
 ALIASES = frozenset({"opus", "sonnet"})
 
@@ -55,3 +60,51 @@ def test_a_slash_alone_does_not_make_a_backend_id(name: str) -> None:
 
 def test_a_nested_backend_id_passes() -> None:
     assert check("openrouter/qwen/q3") == "openrouter/qwen/q3"
+
+
+def test_only_a_name_that_was_an_alias_and_no_longer_is_goes_missing() -> None:
+    known: set[str] = set()
+    names = ModelNames(known)
+    live = names.aliases
+    names.update(
+        {
+            "fast": AliasSpec("proxy", "m"),
+            "vendor/own": AliasSpec("default", "vendor/own", effort="off"),
+        }
+    )
+    assert known == {"fast"}  # an entry that only holds settings renames nothing
+    assert live == {"fast", "vendor/own"} and not names.missing("fast")
+    names.update({})
+    assert names.aliases is live and live == set()
+    assert names.missing("fast")
+    assert not names.missing("vendor/own") and not names.missing("vendor/never")
+    assert not names.missing("bare-never-an-alias")
+
+
+def test_jev_never_goes_missing_and_an_explicit_choice_counts_in_its_chat() -> None:
+    chosen: set[str] = set()
+    names = ModelNames(chosen=chosen)
+    spec = AliasSpec("proxy", "m")
+    names.update({"jev": spec, "vendor/x": spec})
+    names.choose("vendor/x", "web:a")  # still an alias: nothing to record
+    names.choose("vendor/never", "web:a")
+    assert chosen == set()
+    names.update({})
+    assert not names.missing("jev", "web:a")
+    assert names.missing("vendor/x", "web:a")
+    names.choose("vendor/x", "web:a")
+    assert not names.missing("vendor/x", "web:a")
+    assert names.missing("vendor/x", "web:b") and names.missing("vendor/x")
+    # An alias again, then gone again: every chat falls back again.
+    names.update({"vendor/x": spec})
+    names.update({})
+    assert names.missing("vendor/x", "web:a") and chosen == set()
+
+
+def test_a_configured_name_is_lost_only_when_no_backend_takes_it_as_it_is() -> None:
+    names = ModelNames()
+    spec = AliasSpec("proxy", "m")
+    names.update({"vendor/x": spec, "fast": spec})
+    names.update({})
+    assert names.lost("fast")
+    assert not names.lost("vendor/x") and not names.lost("jev")

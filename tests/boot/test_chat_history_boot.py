@@ -143,7 +143,15 @@ async def test_only_a_chat_that_reads_all_sees_the_files_that_quote_others(
         for key in narrow:
             assert await readable(key) == [], key
         assert await opened("web:own") == []
-        for key in (ShellKey(OWNER, subagents=True), ShellKey(OWNER, schedule=1)):
+        # A real one: a schedule with no row gets the walls of a chat with others.
+        owned = await app.cron_service.create(
+            description="owner",
+            spec="@every 60",
+            command="ls",
+            wake_channel="web",
+            wake_thread=OWNER,
+        )
+        for key in (ShellKey(OWNER, subagents=True), ShellKey(OWNER, schedule=owned)):
             assert await readable(key) == quoted
         # A run with a network keeps the same walls.
         ran = await app.shell_service.run(

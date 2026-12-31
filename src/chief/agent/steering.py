@@ -3,7 +3,7 @@
 The web page and the panel warn with these before other people get more.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Final
 
 from chief.agent.reply_reminder import GROUP_CHAT
@@ -53,6 +53,8 @@ STEERS = {
 }
 STEERS_OTHER = "running actions on this machine or in your chats"
 READS_ALL_CHATS = "reading all your chats"
+#: What ``send_msg`` lets them steer where the owner set it to On.
+SENDS_UNASKED = "messaging your own chats without asking"
 #: The value of each permission that lets a chat's people steer more, in words.
 PERMISSION_WORDS: Final = {
     "chats": ("all", READS_ALL_CHATS),
@@ -62,6 +64,16 @@ PERMISSION_WORDS: Final = {
         "reading every file chief can, other chats' settings included",
     ),
 }
+
+
+def worst_first(tools: Iterable[str]) -> list[str]:
+    """Order tool names for a warning, the terminal first.
+
+    Args:
+        tools: The names.
+    """
+    order = list(STEERS)
+    return sorted(tools, key=lambda t: order.index(t) if t in order else len(order))
 
 
 def steer_words(tool: str, servers: Mapping[str, str] | None = None) -> str | None:

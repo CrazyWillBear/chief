@@ -1,6 +1,6 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Set
 from functools import partial
 from typing import Any
 
@@ -87,7 +87,7 @@ def register_session_tools(
     *,
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
-    model_aliases: frozenset[str] = frozenset(),
+    model_aliases: Set[str] = frozenset(),
     ask: AskApproval | None = None,
     on_made: SessionMadeHook | None = None,
     tool_sets: ToolSets,
@@ -170,6 +170,13 @@ def register_session_tools(
             problem := manager.squads.new_key_problem(thread_key, channel)
         ):
             return f"error: {problem}"
+        # Replies go to the key, so it has to be someone imessage can text.
+        if not exists and channel == "imessage" and not is_address(thread_key):
+            return (
+                f"error: '{thread_key}' is no address, so its imessage chat could "
+                "text nobody; pass the number with country code, the email or the "
+                "group's chat id, or use chat_setup, which takes a contact's name"
+            )
         if (
             not exists
             and channel in INTERNAL_CHANNELS
@@ -444,7 +451,7 @@ def register_session_tools(
                 return f"error: {'; '.join(refused)}"
             return f"session '{thread_key}' tools: no change"
         try:
-            tool_sets.set_off(thread_key, off)
+            manager.files.set_tools_off(thread_key, off)
         except OSError as error:
             return f"error: {error}"
         if audit is not None:

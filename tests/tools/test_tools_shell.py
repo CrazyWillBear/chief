@@ -8,12 +8,14 @@ timeout-with-kill, output cap, syntax pre-check, and shell-death reporting.
 
 import asyncio
 import shutil
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from chief.handover import JOB_ENVS
+from chief.permissions import ReadsAll
 from chief.provider.base import ToolCall
 from chief.tools import NeedsNetwork, ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
@@ -26,6 +28,7 @@ from chief.tools.shell.host import (
 )
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.prompt import host_label, shell_prompt_line
+from chief.tools.shell.sandbox import Sandbox
 from chief.tools.shell.service import (
     ShellKey,
     ShellService,
@@ -481,6 +484,79 @@ async def test_each_grant_runs_in_its_own_walls(tmp_path: Path, own: bool) -> No
     assert await ran(network_cwd=here) == f"{prefix}internet"
     assert await ran(network_cwd=here, apps=True) == f"{prefix}apps"
     await service.aclose()
+
+
+@pytest.mark.parametrize("guests", [False, True])
+@pytest.mark.parametrize("own", [False, True])
+async def test_a_chat_with_guests_runs_in_the_guest_walls(
+    tmp_path: Path, own: bool, guests: bool
+) -> None:
+    def walls(name: str) -> tuple[str, ...]:
+        return ("env", f"WALLS={name}", *resolve_shell())
+
+    async def reads_all(thread: str) -> bool:
+        return not own
+
+    async def has_guests(key: ShellKey) -> bool:
+        return guests
+
+    service = _guest_service(tmp_path, walls, reads_all, has_guests)
+    where = "guest " if guests else ""
+    prefix = f"{where}own " if own else where
+    here = str(tmp_path)
+    assert await _ran(service) == f"{prefix}offline"
+    assert await _ran(service, network_cwd=here) == f"{prefix}internet"
+    assert await _ran(service, network_cwd=here, apps=True) == f"{prefix}apps"
+    await service.aclose()
+
+
+async def test_a_shell_nobody_can_place_gets_the_guest_own_walls(
+    tmp_path: Path,
+) -> None:
+    service = _guest_service(tmp_path, _walls, None, None)
+    stdout = (await service.run(ShellKey(None), "echo $WALLS"))["stdout"]
+    assert stdout == "guest own offline"
+    await service.aclose()
+
+
+def _walls(name: str) -> tuple[str, ...]:
+    return ("env", f"WALLS={name}", *resolve_shell())
+
+
+def _guest_service(
+    tmp_path: Path,
+    walls: Callable[[str], tuple[str, ...]],
+    reads_all: ReadsAll | None,
+    has_guests: Callable[[ShellKey], Awaitable[bool]] | None,
+) -> ShellService:
+    """A service whose owner and guest walls each name themselves in ``$WALLS``."""
+    guest = Sandbox(
+        argv=walls("guest offline"),
+        problem=None,
+        network_argv=walls("guest apps"),
+        internet_argv=walls("guest internet"),
+        own_argv=walls("guest own offline"),
+        own_network_argv=walls("guest own apps"),
+        own_internet_argv=walls("guest own internet"),
+    )
+    return ShellService(
+        workspace_dir=str(tmp_path),
+        timeout_seconds=5.0,
+        output_limit=10_000,
+        argv=walls("offline"),
+        network_argv=walls("apps"),
+        internet_argv=walls("internet"),
+        own_argv=walls("own offline"),
+        own_network_argv=walls("own apps"),
+        own_internet_argv=walls("own internet"),
+        reads_all=reads_all,
+        guest_walls=lambda: guest,
+        has_guests=has_guests,
+    )
+
+
+async def _ran(service: ShellService, **grant: Any) -> str:
+    return str((await service.run("t", "echo $WALLS", **grant))["stdout"])
 
 
 async def test_an_unsandboxed_failure_is_just_a_result(tmp_path: Path) -> None:

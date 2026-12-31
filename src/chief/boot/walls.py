@@ -20,6 +20,7 @@ from typing import Any
 
 from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
+from chief.boot.hooks import package_private_folders
 from chief.boot.monitors import PHOTOS_DIR
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
@@ -62,7 +63,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         install registry, auto mode's state, the sessions dir, the state dir
         (database and in-flight record), the instance's git repo (only the
         daemon writes it), and the code the daemon runs unsandboxed, each one
-        existing. A symlink at ``squads/`` is removed, its target left as it is.
+        existing. A symlink at ``squads/`` or the "always allow" file is removed,
+        its target left as it is.
     """
     squads = root / SQUADS_DIR
     if squads.is_symlink():
@@ -91,6 +93,9 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     for directory in directories:
         directory.mkdir(parents=True, exist_ok=True)
     approved = root / config.db_path.parent / APPROVED_NAME
+    if approved.is_symlink():
+        logger.warning("%s was a symlink; removed the link", approved)
+        approved.unlink()
     if not approved.exists():
         save_approved(set(), approved)
     audit = root / config.db_path.parent / AUDIT_NAME
@@ -171,6 +176,23 @@ def private_paths(config: Config, root: Path) -> tuple[Path, ...]:
         paths += [Path("/var/log/journal"), Path("/run/log/journal")]
     # A Mac hides by name, so also what is made later; Linux needs it to be there.
     return tuple(p for p in paths if p.exists() or sys.platform == "darwin")
+
+
+def guest_hidden(config: Config, root: Path) -> tuple[Path, ...]:
+    """List what the shell of a chat with other people must not reach, as of now.
+
+    Args:
+        config: Supplies the packages dir.
+        root: The instance dir.
+
+    Returns:
+        The instance's git repo, whose history holds what a private folder inside
+        the instance held, and the packages' private folders.
+    """
+    git = root / ".git"
+    # Linux can't hide what isn't there: bwrap would make it.
+    history = (git,) if git.exists() or sys.platform == "darwin" else ()
+    return (*history, *package_private_folders(config, root))
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

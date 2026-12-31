@@ -1,8 +1,9 @@
-"""The servers the owner has been told something about, kept across restarts."""
+"""A set of names kept across restarts, such as what the owner was told about."""
 
 import json
 import logging
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 
 # The gate's writer of a json list of names, reused for the same shape of data.
@@ -10,7 +11,7 @@ from chief.gate_store import save_approved as save_names
 
 logger = logging.getLogger(__name__)
 
-#: Far more than any list of server names; a bigger file is something else.
+#: Far more than any list of names; a bigger file is something else.
 _MAX_BYTES = 1_000_000
 
 
@@ -37,7 +38,7 @@ def _read(path: Path) -> set[str]:
 
 
 class ToldNames:
-    """A set of server names in a small json file."""
+    """A set of names in a small json file."""
 
     def __init__(self, path: Path) -> None:
         """Load the set from ``path``; treat an unreadable file as empty.
@@ -53,13 +54,18 @@ class ToldNames:
             self._names = set()
 
     def __contains__(self, name: object) -> bool:
-        """Whether the owner was told about ``name``."""
+        """Whether ``name`` is in it."""
         return name in self._names
 
+    def __iter__(self) -> Iterator[str]:
+        """Each name in it, as they were when asked."""
+        return iter(tuple(self._names))
+
     def add(self, name: str) -> None:
-        """Record that the owner was told about ``name``."""
-        self._names.add(name)
-        self._persist()
+        """Take ``name`` in and save it."""
+        if name not in self._names:
+            self._names.add(name)
+            self._persist()
 
     def discard(self, name: str) -> None:
         """Forget it, so the next time is news again."""
@@ -69,12 +75,9 @@ class ToldNames:
 
     def _persist(self) -> None:
         # Best effort: callers are in their own failure and connect handling, where a
-        # write that raised would end them. An unwritable file (another owner, a full
-        # disk) is logged and the set in memory stays what this run goes by; a restart
-        # may then repeat a notice, or skip one.
-        if self._path.exists() and not self._path.is_file():
-            logger.warning("%s is not a file; notices are not saved", self._path)
-            return
+        # write that raised would end them. A file that can't be saved (no right to, a
+        # full disk) is logged and the set in memory stays what this run goes by; a
+        # restart may then repeat a notice, or skip one.
         try:
             save_names(self._names, self._path)
         except OSError:

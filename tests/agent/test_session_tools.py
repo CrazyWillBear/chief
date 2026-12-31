@@ -246,8 +246,7 @@ async def make_shared_maker(
         ("web:new", "web"),
         ("cli:new", "cli"),
         (OWNER, "imessage"),
-        ("web:new", "imessage"),
-        ("cli:main", "imessage"),
+        ("web:new", "signal"),
         ("cli:main", "signal"),
     ],
 )
@@ -321,12 +320,26 @@ async def test_an_address_made_from_the_owners_texts_stays_on_imessage(
 
 
 async def test_a_named_channel_wins_over_the_default_one(store: MessageStore) -> None:
+    await store.ensure_session("web:agent", "web")
     registry, _ = await make_owner_maker(store, "")
-    maker = ToolContext(OWNER, "imessage")
+    maker = ToolContext("web:agent", "web")
     await registry.dispatch(
-        call("create", thread_key="research", channel="imessage"), context=maker
+        call("create", thread_key="+15558888", channel="imessage"), context=maker
     )
-    assert await store.channel("research") == "imessage"
+    assert await store.channel("+15558888") == "imessage"
+
+
+@pytest.mark.parametrize("key", ["research", "AMAZON", "imessage:+15558888"])
+async def test_a_new_imessage_chat_needs_an_address(
+    store: MessageStore, key: str
+) -> None:
+    registry, _ = await make_owner_maker(store, "")
+    refused = await registry.dispatch(
+        call("create", thread_key=key, channel="imessage"),
+        context=ToolContext(OWNER, "imessage"),
+    )
+    assert refused.startswith("error: ") and "chat_setup" in refused
+    assert await store.channel(key) is None
 
 
 @pytest.mark.parametrize(
@@ -1256,7 +1269,7 @@ async def test_a_tool_the_owner_switched_off_stays_off_to_the_leader(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "owner"})
+    manager.files.set_tools_off("cli:member", {"shell": "owner"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
     )
@@ -1352,7 +1365,7 @@ async def test_a_tool_taken_by_someone_else_stays_theirs(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:other"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:other"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", take=["shell"]), context=CTX
     )
@@ -1366,7 +1379,7 @@ async def test_give_back_returns_only_what_the_caller_took(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
     _with_tools(registry, "shell", "web_fetch")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off(
+    manager.files.set_tools_off(
         "cli:member", {"shell": "cli:self", "web_fetch": "owner"}
     )
     result = await registry.dispatch(
@@ -1408,7 +1421,7 @@ async def test_a_maker_whose_chat_joined_another_squad_cannot_give_back(
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
     await manager.set_made_by("cli:member", "cli:self")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:self"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:self"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
     )
@@ -1422,7 +1435,7 @@ async def test_a_new_leader_gives_back_what_the_old_leader_took(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:new"}))
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:old"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:old"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]),
         context=ToolContext(thread_key="cli:new", channel="cli"),
@@ -1437,7 +1450,7 @@ async def test_the_old_leader_cannot_give_back_what_it_took(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:new"}))
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:old"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:old"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]),
         context=ToolContext(thread_key="cli:old", channel="cli"),
@@ -1454,7 +1467,7 @@ async def test_a_maker_cannot_give_back_a_tool_the_current_leader_holds(
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
     await manager.set_made_by("cli:member", "cli:self")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:lead"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:lead"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
     )
@@ -1472,7 +1485,7 @@ async def test_a_new_leader_gives_back_a_tool_held_by_a_maker_that_joined_a_squa
     registry, manager = make_registry(store, squads=squads)
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:maker"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:maker"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]),
         context=ToolContext(thread_key="cli:new", channel="cli"),
@@ -1487,7 +1500,7 @@ async def test_a_new_leader_gives_back_a_tool_held_by_a_deleted_session(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:new"}))
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:gone"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:gone"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]),
         context=ToolContext(thread_key="cli:new", channel="cli"),
@@ -1504,9 +1517,9 @@ async def test_a_session_cannot_give_back_a_tool_it_is_not_offered(
     registry, manager = make_registry(store)
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:self", {"shell": "cli:a"})
+    manager.files.set_tools_off("cli:self", {"shell": "cli:a"})
     await manager.set_made_by("cli:member", "cli:self")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:a"})
+    manager.files.set_tools_off("cli:member", {"shell": "cli:a"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
     )
@@ -1525,7 +1538,7 @@ async def test_a_session_cannot_give_back_a_lapsed_hold_to_its_maker(
     await store.ensure_session("cli:x", "cli")
     await store.ensure_session("cli:z", "cli")
     await manager.set_made_by("cli:z", "cli:x")
-    ToolSets(manager.files).set_off("cli:x", {"shell": "cli:a"})
+    manager.files.set_tools_off("cli:x", {"shell": "cli:a"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:x", give_back=["shell"]),
         context=ToolContext(thread_key="cli:z", channel="cli"),
@@ -1576,7 +1589,7 @@ async def test_a_session_narrowed_past_a_tool_cannot_give_it_back(
     _with_tools(registry, "shell")
     await store.ensure_session("cli:x", "cli")
     await store.ensure_session("cli:z", "cli")
-    ToolSets(manager.files).set_off("cli:x", {"shell": "cli:a"})
+    manager.files.set_tools_off("cli:x", {"shell": "cli:a"})
     write_settings("cli:z", "tools:\n  set: research\n")
     result = await registry.dispatch(
         call("tools", thread_key="cli:x", give_back=["shell"]),

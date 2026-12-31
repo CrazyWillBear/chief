@@ -148,7 +148,7 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
         lambda: "m",
         asyncio.Semaphore(1),
         budget=budget,
-        downgrade_model="cheap",
+        downgrade_model=lambda: "cheap",
     )
     await drive(
         run,
@@ -175,7 +175,7 @@ async def test_a_run_that_spends_the_rest_mid_turn_moves_to_the_downgrade(
         lambda: "m",
         asyncio.Semaphore(1),
         budget=budget,
-        downgrade_model="cheap",
+        downgrade_model=lambda: "cheap",
     )
     await drive(
         run,
@@ -295,3 +295,20 @@ async def test_a_squad_stopped_during_a_tool_ends_the_run_with_no_further_call()
     assert [m["role"] for m in run.messages] == ["user", "assistant", "tool"]
     assert run.messages[-1]["content"] == "done"
     assert reports == [run.ended("stopped with its squad")]
+
+
+async def test_a_run_whose_model_is_missing_runs_on_the_default(
+    engine: AsyncEngine,
+) -> None:
+    provider = FakeProvider([text_turn("done")])
+    reports: list[str] = []
+    run = make_run(agent=replace(AGENT, model="gone"))
+    deps = RunDeps(
+        provider,
+        lambda: "m",
+        asyncio.Semaphore(1),
+        own_model=lambda model: None if model == "gone" else model,
+    )
+    await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
+    assert provider.models == ["m"] and reports == ["done"]
+    assert run.agent.model == "gone"

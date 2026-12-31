@@ -10,8 +10,11 @@ compaction summarizer, hooks) sees a ``[photo]`` stub instead.
 
 import base64
 import logging
+import os
 from pathlib import Path
 from typing import Any
+
+from chief.private_file import anchored, open_resolved, read_regular
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +142,9 @@ def _data_url(path: Path) -> str | None:
     if media is None:
         return None
     try:
-        raw = path.read_bytes()
+        # The folder is one the shell can write, so no link in it is followed.
+        fd = open_resolved(anchored(path), os.O_RDONLY | os.O_NONBLOCK)
+        raw = read_regular(fd, path)
     except OSError:
         logger.warning("transcript image %s unreadable", path)
         return None

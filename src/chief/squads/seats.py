@@ -1,6 +1,6 @@
 """Which sessions may lead or join a squad, and creating one that is missing."""
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
@@ -85,7 +85,7 @@ class Seats:
         manager: SessionManager,
         audience: Audience,
         primary: str,
-        model_aliases: frozenset[str],
+        model_aliases: Set[str],
         wake: Wake,
         proxies: Callable[[], Awaitable[Mapping[str, str]]],
         finished: Callable[[], Awaitable[set[str]]],

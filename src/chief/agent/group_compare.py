@@ -42,6 +42,30 @@ def names_tool(profile: ToolProfile, name: str, servers: Mapping[str, str]) -> b
     )
 
 
+def may_give_later(profile: ToolProfile, server: str, opt_in: bool) -> bool:
+    """Tell whether a group may give a tool its MCP server adds later.
+
+    When in doubt it may.
+
+    Args:
+        profile: The group.
+        server: The server.
+        opt_in: Whether only an entry of the server's own gives its tools.
+    """
+    start = f"mcp_{server}_"
+    if {"*", f"server:{server}", f"{start}*"} & set(profile.deny):
+        return False
+    entries = _of_server(profile.allow, server) if opt_in else profile.allow
+    return any(
+        entry == f"server:{server}"
+        or (
+            has_glob((entry,))
+            and (_literal(entry).startswith(start) or start.startswith(_literal(entry)))
+        )
+        for entry in entries
+    )
+
+
 def servers_of(
     name: str, servers: Mapping[str, str], named: Iterable[str]
 ) -> list[Mapping[str, str]]:
@@ -86,7 +110,7 @@ def open_gains(
     """
     words: list[str] = []
     for entry in offered.allow:
-        if not _is_open(entry) or say(entry) is None:
+        if not is_open(entry) or say(entry) is None:
             continue
         only = [server for server in opt_in if _of_server((entry,), server)]
         gains: list[list[str]] = [
@@ -140,11 +164,15 @@ def _leaves_out(deny: str, entry: str, offered: ToolProfile) -> bool:
         text = _literal(entry)
         return text.startswith(start) or start.startswith(text)
     # Beside a glob, a denied tool's own name is compared already.
-    return _is_open(deny)
+    return is_open(deny)
 
 
-def _is_open(entry: str) -> bool:
-    """Whether an entry also stands for tools that are not registered yet."""
+def is_open(entry: str) -> bool:
+    """Tell whether an entry also stands for tools that are not registered yet.
+
+    Args:
+        entry: A tool's name, a glob or ``server:<name>``, from a group's list.
+    """
     return entry.startswith("server:") or has_glob((entry,))
 
 

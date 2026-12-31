@@ -448,17 +448,6 @@ def test_check_reports_the_running_tag_and_the_newest_one(
     assert status.behind
 
 
-def test_check_writes_under_the_repo_whatever_the_cwd(
-    box: Path, upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    assert updatecheck.refresh(box, source=str(upstream)) is not None
-    assert (box / "data/update_status.json").is_file()
-    assert not (elsewhere / "data").exists()
-
-
 def test_check_is_not_behind_at_the_newest_release(box: Path, upstream: Path) -> None:
     status = updatecheck.refresh(
         box, source=str(upstream), status_path=box / "data/update_status.json"

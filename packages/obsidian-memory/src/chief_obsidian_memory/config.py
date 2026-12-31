@@ -5,10 +5,15 @@ slices that one top-level key and hands its nested mapping to the hook, which
 builds a :class:`MemorySettings` — every sub-key optional, code fills defaults.
 """
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
+
+from chief.config import load_config
+from chief.persistence.state_dir import package_state_root
+from chief.tools.shell.sandbox import SANDBOXED_ENV
 
 _DEFAULT_EXCLUDE = (".obsidian/", "templates/", "attachments/", "*.bak", "*.bak.*")
 _TUPLE_KEYS = (
@@ -26,17 +31,22 @@ _PACKAGE_NAME = "obsidian-memory"
 _DATA_ROOT = Path("data/hooks")
 
 
-def package_data_dir() -> Path:
-    """Locate the package's on-disk data dir.
+def private_data_dir(root: Path) -> Path:
+    """Locate the folder holding the index, for the CLI and the servers.
+
+    It is the ``private_dir`` the hook is given. A sandboxed shell can't reach
+    that one, so a run there keeps an index of its own in the data dir.
+
+    Args:
+        root: The instance dir.
 
     Returns:
-        ``data/hooks/obsidian-memory``.
+        The folder; it may not exist yet.
     """
-    # Mirrors the hook loader's ``data_root / name`` (``chief.boot.app`` wires
-    # ``data_root=data/hooks``). The CLI has no ``HookContext``, so it rebuilds
-    # the same directory from this one place, so it targets the ambient hook's
-    # index rather than a private one of its own.
-    return _DATA_ROOT / _PACKAGE_NAME
+    if os.environ.get(SANDBOXED_ENV):
+        return root / _DATA_ROOT / _PACKAGE_NAME
+    db_path = load_config(root / "config.yaml").db_path
+    return root / package_state_root(db_path) / _PACKAGE_NAME
 
 
 def index_home_for(data_dir: Path) -> Path:

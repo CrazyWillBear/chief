@@ -116,7 +116,7 @@ def test_labels_open_nothing_and_only_the_owners_photo_is_stashed(
     tmp_path: Path,
 ) -> None:
     store, convert = PhotoStore(tmp_path / "chat.db"), CopyConvert()
-    stash = ImageStash(tmp_path / "stash", convert, wait=0)
+    stash = ImageStash(tmp_path / "stash", convert, wait=0, scratch=tmp_path)
     mine = store.add_photo(OWNER, "look", picture(tmp_path))
     theirs = store.add_photo(HENRY, "look", picture(tmp_path))
     labelled = stash.label(store.path, mine, f"{MARK}look", owner=True)
@@ -130,7 +130,7 @@ def test_labels_open_nothing_and_only_the_owners_photo_is_stashed(
 
 def test_a_stashed_photo_is_converted_once(tmp_path: Path) -> None:
     store, convert = PhotoStore(tmp_path / "chat.db"), CopyConvert()
-    stash = ImageStash(tmp_path / "stash", convert, wait=0)
+    stash = ImageStash(tmp_path / "stash", convert, wait=0, scratch=tmp_path)
     rowid = store.add_photo(OWNER, "", picture(tmp_path))
     assert stash.stash(store.path, rowid) == stash.stash(store.path, rowid)
     assert len(convert.calls) == 1
@@ -143,19 +143,21 @@ def test_tilde_paths_resolve_against_the_stores_home(tmp_path: Path) -> None:
     (home / "pics/a.jpg").write_bytes(JPEG)
     store, convert = PhotoStore(home / "Library/Messages/chat.db"), CopyConvert()
     rowid = store.add_photo(OWNER, "", Path("~/pics/a.jpg"))
-    ImageStash(tmp_path / "stash", convert, wait=0).stash(store.path, rowid)
+    ImageStash(tmp_path / "stash", convert, wait=0, scratch=tmp_path).stash(
+        store.path, rowid
+    )
     assert convert.calls == [home / "pics/a.jpg"]
 
 
 def test_a_failed_conversion_carries_nothing(tmp_path: Path) -> None:
     store = PhotoStore(tmp_path / "chat.db")
     rowid = store.add_photo(OWNER, "hi", picture(tmp_path))
-    stash = ImageStash(tmp_path / "s", lambda s, d: False, wait=0)
+    stash = ImageStash(tmp_path / "s", lambda s, d: False, wait=0, scratch=tmp_path)
     assert stash.stash(store.path, rowid) == ()
 
 
 def test_text_without_an_attachment_passes_through(tmp_path: Path) -> None:
-    stash = ImageStash(tmp_path / "s", CopyConvert())
+    stash = ImageStash(tmp_path / "s", CopyConvert(), scratch=tmp_path)
     assert stash.label(tmp_path / "none.db", 1, "plain", True).text == "plain"
 
 
@@ -184,7 +186,7 @@ async def test_owner_photo_reaches_the_turn_and_a_strangers_does_not(
         state=tmp_path / "state",
         tell_owner=_tell_nobody,
         run_jxa=run_jxa,
-        stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
+        stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0, scratch=tmp_path),
     )
     await adapter.poll_once()
     await adapter.drain()
@@ -284,7 +286,7 @@ def test_history_stashes_owner_photos_in_a_shared_chat(tmp_path: Path) -> None:
     history = IMessageHistory(
         [HistoryStore(store.path, "chief")],
         (OWNER,),
-        stash=ImageStash(tmp_path / "stash", convert, wait=0),
+        stash=ImageStash(tmp_path / "stash", convert, wait=0, scratch=tmp_path),
     )
     source, (owner, henry) = history.recent(GC, 10)
     assert owner.text == f"{PHOTO} fit check" and owner.owner_photos
@@ -357,7 +359,7 @@ def test_a_failed_photo_is_never_waited_on_twice(tmp_path: Path) -> None:
     store = PhotoStore(tmp_path / "chat.db")
     rowid = store.add_photo(OWNER, "", tmp_path / "offloaded.heic")
     convert = CopyConvert()
-    stash = ImageStash(tmp_path / "s", convert, wait=0)
+    stash = ImageStash(tmp_path / "s", convert, wait=0, scratch=tmp_path)
     assert stash.stash(store.path, rowid) == ()
     assert stash.stash(store.path, rowid) == ()
     assert convert.calls == [], "a missing file is never handed to sips"
@@ -474,7 +476,7 @@ async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(
         tell_owner=_tell_nobody,
         run_jxa=run_jxa,
         inject=inject,
-        stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
+        stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0, scratch=tmp_path),
     )
     await adapter.poll_once()
     await adapter.drain()
@@ -505,7 +507,7 @@ async def test_two_caption_less_photos_are_two_messages(tmp_path: Path) -> None:
         state=tmp_path / "state",
         tell_owner=_tell_nobody,
         run_jxa=run_jxa,
-        stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
+        stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0, scratch=tmp_path),
     )
     await adapter.poll_once()
     await adapter.drain()
@@ -621,3 +623,63 @@ def test_a_tool_round_keeps_the_photo_loaded(tmp_path: Path) -> None:
     messages.append(tool_message("c1", "ok"))
     assert _loaded(messages)
     assert for_model(messages, images=True)[2]["role"] == "tool"
+
+
+def _stash_in_data(tmp_path: Path) -> tuple[ImageStash, Path, int]:
+    store = PhotoStore(tmp_path / "chat.db")
+    rowid = store.add_photo(OWNER, "", picture(tmp_path))
+    folder = tmp_path / "data" / "attachments" / "imessage"
+    stash = ImageStash(folder, CopyConvert(), wait=0, scratch=tmp_path)
+    return stash, store.path, rowid
+
+
+def test_a_photo_is_not_written_through_a_linked_folder(tmp_path: Path) -> None:
+    stash, db, rowid = _stash_in_data(tmp_path)
+    away = tmp_path / "away"
+    away.mkdir()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "attachments").symlink_to(away)
+
+    assert stash.stash(db, rowid) == ()
+    assert list(away.iterdir()) == []
+
+
+@pytest.mark.parametrize("planted", ["a link", "a file"])
+def test_what_is_at_a_photos_name_is_replaced_not_used(
+    tmp_path: Path, planted: str
+) -> None:
+    stash, db, rowid = _stash_in_data(tmp_path)
+    (path,) = stash.stash(db, rowid)
+    other = tmp_path / "other"
+    other.write_bytes(b"other")
+    Path(path).unlink()
+    if planted == "a link":
+        Path(path).symlink_to(other)
+    else:
+        Path(path).write_bytes(b"planted")
+
+    # A later run of chief, which made nothing at that name yet.
+    again = ImageStash(Path(path).parent, CopyConvert(), wait=0, scratch=tmp_path)
+
+    assert again.stash(db, rowid) == (path,)
+    assert not Path(path).is_symlink() and Path(path).read_bytes() == JPEG
+    assert other.read_bytes() == b"other"
+
+
+@pytest.mark.parametrize("linked", ["photo", "folder"])
+def test_a_photo_is_not_read_through_a_link(tmp_path: Path, linked: str) -> None:
+    away = tmp_path / "away"
+    away.mkdir()
+    (away / "a.jpg").write_bytes(JPEG)
+    folder = tmp_path / "data" / "attachments" / "imessage"
+    if linked == "folder":
+        folder.parent.mkdir(parents=True)
+        folder.symlink_to(away)
+    else:
+        folder.mkdir(parents=True)
+        (folder / "a.jpg").symlink_to(away / "a.jpg")
+    message = user_message("look", images=(str(folder / "a.jpg"),))
+
+    (_, photo) = for_model([message], images=True)[0]["content"]
+
+    assert photo == {"type": "text", "text": MISSING}

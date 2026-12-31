@@ -225,7 +225,8 @@ else
     note "Starting chief in the background, without a service."
     # shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
     sudo -H -u "$CHIEF_USER" sh -c \
-      'exec nohup "$0" run >> "$HOME/.chief/data/chief.log" 2>&1' "$LAUNCHER" < /dev/null &
+      'log="$HOME/.chief/data/chief.log"; [ ! -L "$log" ] || rm -f "$log"
+       exec nohup "$0" run >> "$log" 2>&1' "$LAUNCHER" < /dev/null &
   fi
   note "Waiting for chief's web page:"
   if as_chief await-health --timeout 120; then

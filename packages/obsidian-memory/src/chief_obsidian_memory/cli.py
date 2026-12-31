@@ -9,7 +9,8 @@ source the ambient hook reads via ``HookContext.config`` — so the CLI and the
 hook resolve the identical vault, index home, and embedding model. That keeps
 ``reindex`` writing the very collection recall queries: a divergent
 ``embed_model`` or ``include``/``exclude`` would otherwise build a second,
-silently-different collection. ``--vault`` / ``CHIEF_MEMORY_VAULT`` and
+silently-different collection. Only a run in a sandboxed shell, which can't reach
+the hook's index, keeps one of its own. ``--vault`` / ``CHIEF_MEMORY_VAULT`` and
 ``--index-home`` / ``CHIEF_MEMORY_INDEX_HOME`` override the config block; every
 result line carries its source note path, so recall is always traceable.
 
@@ -32,7 +33,7 @@ from pathlib import Path
 from chief_obsidian_memory.config import (
     MemorySettings,
     index_home_for,
-    package_data_dir,
+    private_data_dir,
 )
 from chief_obsidian_memory.folders import ChatFolders, FolderError, tie, tie_folder
 from chief_obsidian_memory.graph import VaultGraph, related
@@ -303,7 +304,7 @@ def _index_home(args: argparse.Namespace) -> Path:
             f"no config.yaml found from {Path.cwd()} upward — cannot resolve "
             "the index home; run from the chief repo or pass --index-home"
         )
-    return root / index_home_for(package_data_dir())
+    return index_home_for(private_data_dir(root))
 
 
 def _vault(settings: MemorySettings) -> Path:

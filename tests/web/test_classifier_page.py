@@ -239,6 +239,52 @@ def test_an_own_classifier_takes_its_name_and_gets_a_watch_request(
     assert row["labels"] == ["TRIP", "NONE"]
 
 
+def test_a_file_another_holds_the_name_of_is_not_used_and_shows_no_settings(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
+    (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))
+    watch = MonitorRow(
+        id=7,
+        description="when a deploy fails",
+        watch_channel="ch",
+        wake_channel="ch",
+        wake_thread="t",
+        predicate={
+            "kind": "classifier",
+            "classifier": "wake-judge",
+            "fire_label": "YES",
+        },
+    )
+    reply = read(current, [run("wake-judge", DEFAULT, backup=False)], [watch])
+    mine = row_of(reply, "a-mine.md")
+    assert mine["unused"] == "not used: another file has this name"
+    assert mine["last"] is None
+    assert mine["watches"] == []
+    assert mine["request"] == ""
+    holder = row_of(reply, "wake-judge.md")
+    assert holder["unused"] == ""
+    assert holder["last"]["model"] == DEFAULT
+    assert holder["watches"] == ["#7 when a deploy fails"]
+
+
+def test_a_copy_of_a_missing_shipped_file_says_it_is_missing(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))
+    reply = read(current)
+    assert row_of(reply, "a-mine.md")["unused"] == (
+        "not used: the shipped file with this name is missing"
+    )
+    assert row_of(reply, "wake-judge.md")["unused"] == ""
+
+
+def test_a_run_of_a_shared_name_is_noticed_once(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
+    (current.folder / "a-mine.md").write_text(YOURS.replace("my-check", "wake-judge"))
+    reply = read(current, [run("wake-judge", None, backup=True)])
+    assert sum("got no answer" in notice for notice in reply["notices"]) == 1
+
+
 def test_edited_update_and_by_hand_follow_the_record(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
     shipped = (REPO / "core-classifiers/wake-judge.md").read_text()
@@ -364,7 +410,7 @@ def test_notice_when_saved_models_differ_from_the_ones_in_use(tmp_path: Path) ->
     current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",))
     current.config_path.write_text("models:\n  classifier: other/judge\n")
     notices = read(current)["notices"]
-    assert any("next save here or restart" in notice for notice in notices)
+    assert any("next save here, reload or restart" in notice for notice in notices)
 
 
 def test_the_added_checks_come_from_the_record(tmp_path: Path) -> None:

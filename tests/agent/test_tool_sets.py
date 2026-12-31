@@ -10,7 +10,7 @@ from chief.agent.tool_sets import (
     ToolSets,
 )
 from chief.config.schema import ToolProfile
-from chief.permissions import Permissions
+from chief.permissions import Permissions, defaults
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 
@@ -84,7 +84,7 @@ def test_a_session_with_no_tools_setting_is_offered_every_tool(tmp_path: Path) -
 
 def test_an_off_tool_is_refused_and_the_rest_are_not(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {"shell": "cli:lead"})
+    SessionFiles(tmp_path).set_tools_off("cli:t", {"shell": "cli:lead"})
     assert not sets.admits("cli:t", "shell", other_people=False)
     assert sets.admits("cli:t", "web_fetch", other_people=False)
     assert sets.off("cli:t") == {"shell": "cli:lead"}
@@ -110,6 +110,14 @@ def test_several_named_lists_add_up(tmp_path: Path) -> None:
 def test_a_deny_counts_only_inside_its_own_list(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {set: [all-but-shell, terminal]}\n")
     assert sets.admits("cli:t", "shell", other_people=False)
+
+
+def test_offers_tells_what_one_list_has_whatever_the_chat_says(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: bare, off: {web_fetch: owner}}\n")
+    lists = ["research", "all-but-shell", "bare", "gone"]
+    having = [name for name in lists if sets.offers(name, "web_fetch")]
+    assert having == ["research", "all-but-shell"]
+    assert not any(sets.offers(name, "shell") for name in lists)
 
 
 def test_off_wins_over_every_list(tmp_path: Path) -> None:
@@ -204,6 +212,18 @@ def test_an_on_tool_counts_with_no_usable_list_only_in_an_owners_chat(
     assert _offered(sets, other_people=True) == set()
 
 
+def test_a_chat_with_no_group_left_has_only_the_tools_switched_on_in_it(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "tools: {set: [], on: [web_fetch]}\n")
+    for other_people in (False, True):
+        assert sets.chosen("cli:t", other_people=other_people) == []
+        reach = sets.permissions("cli:t", other_people=other_people)
+        assert reach == defaults(other_people=other_people)
+    assert _offered(sets, other_people=False) == {*REPORTING_TOOLS, "web_fetch"}
+    assert _offered(sets, other_people=True) == {"web_fetch"}
+
+
 def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {set: bare}\n")
     assert _offered(sets, other_people=False) == REPORTING_TOOLS
@@ -211,7 +231,7 @@ def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:
 
 def test_a_reporting_tool_is_offered_even_when_it_is_off(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {"send_msg": "owner"})
+    SessionFiles(tmp_path).set_tools_off("cli:t", {"send_msg": "owner"})
     assert sets.admits("cli:t", "send_msg", other_people=False)
 
 
@@ -319,6 +339,14 @@ def test_the_warning_covers_what_all_the_lists_give_together(tmp_path: Path) -> 
     ]
 
 
+def test_the_warning_names_the_terminal_before_what_else_a_list_gives(
+    tmp_path: Path,
+) -> None:
+    lists = {"dev": ToolProfile(allow=("load_skill", "read_file", "shell"))}
+    words = ToolSets(SessionFiles(tmp_path), lists).steerable(["dev"])
+    assert words[0] == "terminal commands, which reach past this chat"
+
+
 def test_a_chats_own_tools_and_permissions_count_in_the_warning(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     wide = Permissions(chats="all", files="any")
@@ -378,7 +406,7 @@ def test_a_chat_with_other_people_refuses_a_tool_once_it_is_off(
     tmp_path: Path, tool: str
 ) -> None:
     sets = _sets(tmp_path)
-    sets.set_off("cli:t", {tool: "owner"})
+    SessionFiles(tmp_path).set_tools_off("cli:t", {tool: "owner"})
     assert not sets.admits("cli:t", tool, other_people=True)
 
 
@@ -794,6 +822,46 @@ def test_every_tool_does_not_cover_an_opt_in_server(
     # What a chat with other people would newly get is asked about, too.
     asked = sets.newly_steerable("cli:t", [group], sets.lists, tools)
     assert bool(asked) is not covered
+
+
+def test_offers_leaves_an_opt_in_tool_to_the_lists_that_name_it(tmp_path: Path) -> None:
+    lists = {"docs": ToolProfile(("server:docs",))}
+    servers = {"mcp_docs_read": "docs"}
+    sets = ToolSets(SessionFiles(tmp_path), lists, servers, opt_in=["docs"])
+    assert sets.offers("docs", "mcp_docs_read")
+    assert not sets.offers("full", "mcp_docs_read")
+
+
+@pytest.mark.parametrize(
+    ("tools", "offered"),
+    [
+        ("{set: full, off: {server:mail: owner}}", False),
+        ("{off: {server:mail: owner}, on: [mcp_mail_send]}", True),
+        (
+            "{off: {server:mail: owner, mcp_mail_send: owner}, on: [mcp_mail_send]}",
+            False,
+        ),
+        ("{off: {server:exa: owner}}", True),
+        ("{off: {server:None: owner}}", True),
+    ],
+    ids=["service", "on-beats-it", "off-beats-on", "another", "no-service"],
+)
+def test_a_service_that_is_off_takes_its_tools_but_those_set_to_on(
+    tmp_path: Path, tools: str, offered: bool
+) -> None:
+    sets = _sets(tmp_path, f"tools: {tools}\n")
+    assert sets.admits("cli:t", "mcp_mail_send", other_people=False) is offered
+    assert sets.admits("cli:t", "shell", other_people=False)
+
+
+def test_a_group_gives_nothing_new_of_a_service_that_is_off(tmp_path: Path) -> None:
+    lists = {**LISTS, "mail": ToolProfile(("server:mail",))}
+    text = "tools: {set: texting, off: {server:mail: owner}}\n"
+    sets = _sets(tmp_path, text)
+    after = ["texting", "mail"]
+    assert sets.newly_steerable("cli:t", after, lists, ["mcp_mail_send"]) == []
+    sets = _sets(tmp_path, "tools: {set: texting}\n")
+    assert sets.newly_steerable("cli:t", after, lists, ["mcp_mail_send"])
 
 
 @pytest.mark.parametrize(
