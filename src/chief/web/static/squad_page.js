@@ -75,7 +75,7 @@ function closePage(){
 /* the top bar while the page is open: the squad, and who leads it */
 function pageHeader(){
   const squad = state.squads.find((g) => g.name === state.page);
-  el("title").textContent = "Squad " + state.page;
+  el("title").textContent = "Squad " + state.page; el("title").title = "";
   document.title = "Squad " + state.page + " \u2013 Chief";
   el("model").textContent = squad
     ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
@@ -152,7 +152,7 @@ function paintPage(view){
 function paintMembers(){
   if (!pageView) return;
   const rows = pageView.members.map(({thread, name, role}) =>
-    ({thread, name, role, words: statusLine(statusOf[thread])}));
+    ({thread, name: chatNames.get(thread) ?? name, role, words: statusLine(statusOf[thread])}));
   if (sectionChanged("members", rows)) setItems(el("sp-members"), rows.map(memberRow));
 }
 
@@ -172,6 +172,7 @@ function setItems(box, items){
 function memberRow(m){
   const li = make("li"), open = make("button", "link", m.name);
   open.type = "button"; open.dataset.key = m.thread;
+  open.title = chatNames.has(m.thread) ? m.thread : "";  /* the id, behind its label */
   open.onclick = () => switchTo(m.thread);
   li.append(open, span("sp-role", m.role === "leader" ? "Leader" : "Member"),
     span("sp-state", m.words));

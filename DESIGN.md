@@ -107,10 +107,11 @@ its first call.
   prompt) live in the classifiers dir; the agent authors them in its instance
   exactly like subagents. A `classify` call maps text to exactly one declared
   label — case/whitespace tolerant, retrying twice more before raising. The model
-  resolves frontmatter → the `default_classifier` role → the default model. There is
+  is the config's for that classifier → frontmatter → the `classifier` role → `jev` with a
+  TypeSafe key, and a backup model steps in when it fails (docs/CONFIG.md). There is
   **no** agent-facing tool: it is an internal seam core services (e.g. monitors) call.
-  With a TypeSafe key, `classify` asks TypeSafe (typed Choice, raw httpx — not the
-  Provider seam) first and drops to the model turn on any failure. The same client
+  `jev` is TypeSafe (typed Choice, raw httpx — not the Provider seam), a model name
+  like any other. The same order
   backs the core **injection screen** on monitor events and external tool results
   (docs/SECURITY.md).
 - **Owner commands.** A tiny core slash-command set (/tasks, /cancel, /model, …) is

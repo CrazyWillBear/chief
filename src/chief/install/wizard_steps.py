@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from chief.config.write import find_block_key
+from chief.install.look import entry, heading, ok, warn
 from chief.install.wizard_io import MIN_PASSWORD_LENGTH, KeyValidator, WizardIO
 
 #: What the wizard offers when the owner accepts scheduled updates: every day
@@ -49,32 +50,41 @@ def password_step(
         ``"set"``, ``"kept"`` or ``"skipped"``.
     """
     if (secrets_dir / "web_password").exists():
-        io.say("owner password: already set — keeping it.")
+        io.say(ok("Web password: already set, kept"))
         return "kept"
     from_env = env.get("CHIEF_OWNER_PASSWORD", "")
     if from_env:
         if len(from_env) < MIN_PASSWORD_LENGTH:
-            io.say("owner password: CHIEF_OWNER_PASSWORD too short — skipped.")
+            io.say(warn("Web password: CHIEF_OWNER_PASSWORD is too short, so not set"))
             return "skipped"
         _write_secret(secrets_dir, "web_password", from_env)
+        io.say(ok("Web password: set (from CHIEF_OWNER_PASSWORD)"))
         return "set"
     if not interactive:
         io.say(
-            "owner password: not set — the web UI stays locked (fail closed) "
-            "until you re-run `chief wizard`."
+            warn(
+                "Web password: not set. Nobody can log in to the web page until you "
+                "run `chief wizard`"
+            )
         )
         return "skipped"
-    io.say("Choose the owner password — it is the web UI login.")
+    io.say(
+        heading(
+            "Choose a password for chief's web page",
+            "You log in with it in the browser. At least "
+            f"{MIN_PASSWORD_LENGTH} characters. Nothing shows as you type.",
+        )
+    )
     while True:
-        password = io.prompt_secret(f"  password (min {MIN_PASSWORD_LENGTH} chars): ")
+        password = io.prompt_secret(entry("new web password"))
         if len(password) < MIN_PASSWORD_LENGTH:
-            io.say(f"  must be at least {MIN_PASSWORD_LENGTH} characters.")
+            io.say(warn(f"It must be at least {MIN_PASSWORD_LENGTH} characters."))
             continue
-        if password != io.prompt_secret("  confirm: "):
-            io.say("  passwords do not match — try again.")
+        if password != io.prompt_secret(entry("the same again")):
+            io.say(warn("Those two are not the same. Try again."))
             continue
         _write_secret(secrets_dir, "web_password", password)
-        io.say("owner password: set.")
+        io.say(ok("Web password: set"))
         return "set"
 
 
@@ -99,43 +109,48 @@ def key_step(
         ``"set"``, ``"kept"`` or ``"skipped"``.
     """
     if (secrets_dir / "openrouter_api_key").exists() or env.get("OPENROUTER_API_KEY"):
-        io.say("model auth: OpenRouter key found — keeping it.")
+        io.say(ok("OpenRouter key: already set, kept"))
         return "kept"
     env_key = env.get("CHIEF_OPENROUTER_KEY", "").strip()
     if env_key:
         error = validate(env_key)
         if error is None:
             _write_secret(secrets_dir, "openrouter_api_key", env_key)
-            io.say("model auth: OpenRouter key (from env) validated and saved.")
+            io.say(ok("OpenRouter key: it works, saved (from CHIEF_OPENROUTER_KEY)"))
             return "set"
-        io.say(f"model auth: CHIEF_OPENROUTER_KEY rejected — {error}")
+        io.say(warn(f"OpenRouter key: CHIEF_OPENROUTER_KEY rejected: {error}"))
         return "skipped"
     if not interactive:
         io.say(
-            "model auth: none — chatting needs an OpenRouter key; re-run "
-            "`chief wizard`."
+            warn(
+                "OpenRouter key: none. Chief can't chat without one: run `chief wizard`"
+            )
         )
         return "skipped"
     io.say(
-        "chief needs an OpenRouter API key to chat "
-        "(https://openrouter.ai/settings/keys)."
+        heading(
+            "What is your OpenRouter API key?",
+            "Chief needs one to chat. Nothing shows as you type or paste. You make one "
+            "at https://openrouter.ai/settings/keys",
+        )
     )
     while True:
-        key = io.prompt_secret("  OpenRouter API key (empty to skip): ").strip()
+        key = io.prompt_secret(entry("OpenRouter API key", "skip")).strip()
         if not key:
+            io.say(warn("OpenRouter key: skipped. Chief can't chat without one"))
             return "skipped"
         error = validate(key)
         if error is None:
             _write_secret(secrets_dir, "openrouter_api_key", key)
-            io.say("model auth: OpenRouter key validated and saved.")
+            io.say(ok("OpenRouter key: it works, saved"))
             return "set"
-        io.say(f"  {error} — check the key and try again.")
+        io.say(warn(f"{error}. Check the key and try again."))
 
 
 def typesafe_step(
     secrets_dir: Path, io: WizardIO, *, interactive: bool, env: Mapping[str, str]
 ) -> str:
-    """Set the optional TypeSafe key for the classifier and injection screen.
+    """Set the optional TypeSafe key, which lets ``jev`` answer the classifiers.
 
     Args:
         secrets_dir: Directory holding secrets.
@@ -147,24 +162,35 @@ def typesafe_step(
         ``"set"``, ``"kept"`` or ``"skipped"``.
     """
     if (secrets_dir / "typesafe_api_key").exists() or env.get("TYPESAFE_API_KEY"):
-        io.say("injection screen: TypeSafe key found — keeping it.")
+        io.say(ok("TypeSafe key: already set, kept"))
         return "kept"
     key = env.get("CHIEF_TYPESAFE_KEY", "").strip()
     if not key and interactive:
         io.say(
-            "Optional: a TypeSafe key (https://typesafe.ai) screens inbound "
-            "messages and tool output for prompt injection."
+            heading(
+                "Do you have a TypeSafe key? (optional)",
+                "With one (https://typesafe.ai), the model `jev` judges for chief: it "
+                "screens inbound messages and tool output for prompt injection (text "
+                "that tries to give chief orders), and answers the other classifiers.",
+            )
         )
-        key = io.prompt_secret("  TypeSafe API key (empty to skip): ").strip()
+        key = io.prompt_secret(entry("TypeSafe API key", "skip")).strip()
     if not key:
-        # Skipping is first-class, but say so: the fallback is the weaker screen.
+        # Skipping is first-class, but say so: another model screens less well.
         io.say(
-            "injection screen: no TypeSafe key — screening falls back to the "
-            "models.screen_fallback model (weaker)."
+            warn(
+                "TypeSafe key: none. models.classifier_backup, else the default model, "
+                "screens instead, which is weaker"
+            )
         )
         return "skipped"
     _write_secret(secrets_dir, "typesafe_api_key", key)
-    io.say("injection screen: TypeSafe key saved.")
+    io.say(
+        ok(
+            "TypeSafe key: saved. `jev` answers the classifiers (models.classifier in "
+            "config.yaml picks another model)"
+        )
+    )
     return "set"
 
 
@@ -185,22 +211,27 @@ def budget_step(
     text = config_path.read_text() if config_path.exists() else ""
     match = re.search(r"^(\s*)cap_usd:\s*([\d.]+)\s*$", text, re.M)
     if match is None:
-        io.say("budget cap: no cap_usd line in config.yaml — skipped.")
+        io.say(warn("Monthly limit: no cap_usd line in config.yaml, so not set"))
         return "skipped"
     if float(match.group(2)) > 0:
-        io.say(f"budget cap: already ${match.group(2)}/month — keeping it.")
+        io.say(ok(f"Monthly limit: already ${match.group(2)}, kept"))
         return "kept"
     raw = env.get("CHIEF_BUDGET_CAP", "").strip()
     if not raw and interactive:
-        io.say("Set a monthly OpenRouter spend cap (crossing 80% notifies you).")
-        raw = io.prompt("  cap in dollars per month (empty = unlimited): ").strip()
+        io.say(
+            heading(
+                "How much may chief spend on OpenRouter each month?",
+                "Chief tells you when it passes 80% of that.",
+            )
+        )
+        raw = io.prompt(entry("dollars per month", "no limit")).strip()
     if not raw:
-        io.say("budget cap: unlimited (edit budget.cap_usd in config.yaml).")
+        io.say(ok("Monthly limit: none (budget.cap_usd in config.yaml sets one)"))
         return "skipped"
     try:
         cap = float(raw)
     except ValueError:
-        io.say(f"budget cap: {raw!r} is not a number — skipped.")
+        io.say(warn(f"Monthly limit: {raw!r} is not a number, so not set"))
         return "skipped"
     updated = (
         text[: match.start()]
@@ -208,7 +239,7 @@ def budget_step(
         + text[match.end() :]
     )
     config_path.write_text(updated)
-    io.say(f"budget cap: ${cap:g}/month.")
+    io.say(ok(f"Monthly limit: ${cap:g}"))
     return "set"
 
 
@@ -231,21 +262,24 @@ def update_step(
     text = config_path.read_text() if config_path.exists() else ""
     match = find_block_key(text, "update", "schedule")
     if match is None:
-        io.say("auto-update: no update.schedule line in config.yaml — skipped.")
+        io.say(warn("Updates: no update.schedule line in config.yaml, so not set"))
         return "skipped"
     if match.group(2).strip() not in ("", '""', "''"):
-        io.say(f"auto-update: already scheduled ({match.group(2).strip()}).")
+        io.say(ok(f"Updates: already scheduled ({match.group(2).strip()}), kept"))
         return "kept"
     spec = env.get("CHIEF_UPDATE_SCHEDULE", "").strip()
     if not spec and interactive:
         io.say(
-            "chief can pick up new core releases itself, switching to "
-            "them and restarting."
+            heading(
+                "Should chief update itself?",
+                "It then looks for a new release every day at 09:00 UTC, switches to "
+                "it and restarts.",
+            )
         )
-        answer = io.prompt("  check daily at 09:00 UTC? [Y/n]: ").strip().lower()
+        answer = io.prompt(entry("daily updates, y or n", "y")).strip().lower()
         spec = DEFAULT_UPDATE_SPEC if answer in ("", "y", "yes") else ""
     if not spec:
-        io.say("auto-update: off (set update.schedule in config.yaml to enable).")
+        io.say(ok("Updates: only when you ask (update.schedule in config.yaml)"))
         return "skipped"
     updated = (
         text[: match.start()]
@@ -253,5 +287,5 @@ def update_step(
         + text[match.end() :]
     )
     config_path.write_text(updated)
-    io.say(f"auto-update: scheduled ({spec}, UTC).")
+    io.say(ok(f"Updates: scheduled ({spec}, UTC)"))
     return "set"

@@ -69,14 +69,14 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
 5. **Writable paths.** Ask whether chief may *save* notes and, if so, into which
    vault-relative folder(s) (e.g. `inbox/`, `chief/`). Empty means **read-only**
    recall — chief recalls but never writes. Capability follows this config.
-6. **Gate model.** Ask which model runs the ambient relevance gate — a scored
+6. **Gate model.** Which model runs the ambient relevance gate — a scored
    (0-1) relevance judgement made once per candidate, several times per
-   firing. The default is **`openai/gpt-4.1-nano`** (fast, cheap, via
-   OpenRouter — the router sends any non-aliased model there). Recommend the
-   default; a small model is right for a scored gate, and pinning it keeps the
-   gate off the agent's big `default_classifier` model (which can route over a
-   serializing proxy and blow the hook timeout). Record the owner's choice and
-   pass it as `GATE_MODEL` in the next step.
+   firing. By default it is the same as for the other classifiers: `jev` with a
+   TypeSafe key, which is fast and gives real scores, so then leave it. Without a
+   key that is the agent's default model, which can be slow or dear enough to blow
+   the hook timeout, so recommend a small one: **`openai/gpt-4.1-nano`** (fast,
+   cheap, via OpenRouter — the router sends any non-aliased model there). Pass the
+   owner's choice as `GATE_MODEL` in the next step.
 7. **Install the Python dependencies.** The running daemon imports the hook from
    the `chief-obsidian-memory` subpackage, which the code checkout already
    declares (an editable path source in the dev group, which a sync installs by
@@ -85,12 +85,13 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    stack.
 8. **Write the config, deterministically.** Run
    `VAULT_PATH="<abs vault path>" WRITABLE_PATHS="<comma-sep dirs or empty>"
-   GATE_MODEL="<model from step 6, or omit for the default>"
+   GATE_MODEL="<model from step 6, or omit>"
    bash <pkg>/install.sh` with the `shell` tool. It copies
    the skill and sets `obsidian_memory.vault_paths` + `.writable_paths` via
    `chief.config_apply`, seeds the `memory-relevance` classifier definition
-   into `classifiers/` (never overwriting an existing one) with its `model:`
-   pinned to `GATE_MODEL`, and records the install in `data/installed.yaml` via
+   into `classifiers/` (never overwriting an existing one), saves
+   `GATE_MODEL`, if given, as `classifiers.memory-relevance.model` in
+   `config.yaml`, and records the install in `data/installed.yaml` via
    `chief.registry_apply`. It aborts before any of that if this Python cannot
    load `sqlite-vec` (see the trade-offs above). Tune
    `obsidian_memory.ambient_n` (recall cadence), `.top_k` (candidates fetched,
@@ -112,11 +113,12 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    the notes), on every **owner** turn, ahead of the recall block and
    regardless of `.ambient_n`; a missing file is skipped. Typical use: one "current
    activity" note kept fresh by the memory sweep (see the skill). Scores come
-   from TypeSafe when a key is configured; without it the LLM fallback maps
+   from TypeSafe when `jev` runs the gate; any other model maps
    RELEVANT to the definition's `scores` value (0.7, a pointer), so bodies are
    only injected on TypeSafe scores.
    The gate's *prompt* is not config: edit `classifiers/memory-relevance.md`
-   directly (and its `model:` line to change the gate model after install).
+   directly. To change the gate model after install, set
+   `classifiers.memory-relevance.model` with `chief.config_apply`.
 9. **Port an existing memory store (best-effort, if present).** If a `memory`
    (or similar markdown-notes) package is installed, offer to copy its notes
    into the vault so nothing is lost. The competing package stays installed and
@@ -146,7 +148,7 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
 
 `install.sh` never overwrites `classifiers/memory-relevance.md`, so an existing
 install keeps the old yes/no prompt and has no `scores:` line. Copy the shipped
-file over it (re-applying any owner edits and the `model:` line) or, at minimum,
+file over it (re-applying any owner edits) or, at minimum,
 add `scores: {RELEVANT: 0.7, IRRELEVANT: 0.0}` to its frontmatter. A definition
 that declares no `scores:` is treated as not opted in to bodies: every
 candidate at or above `pointer_threshold` becomes a pointer, even a TypeSafe 1.0.
@@ -221,5 +223,5 @@ lands (run from the instance dir, `~/.chief`). The update re-syncs dependencies 
      -name '????????-????-????-????-????????????' -exec rm -r {} +
    ```
 
-5. `restart`, so the skill list carries the new description. (The gate prompt
-   is read on every call and needs nothing.)
+No restart: the skill list carries the new description within about five seconds,
+and the gate prompt is read on every call.

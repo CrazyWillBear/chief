@@ -111,6 +111,15 @@ def test_every_bundled_package_declares_an_empty_mcp_servers_block() -> None:
         assert package.mcp_servers == (), package.name
 
 
+def test_only_a_package_that_needs_a_restart_asks_for_one() -> None:
+    # A restart cuts off subagents and open approval cards; a skill goes live alone.
+    for package in PackageLibrary((REPO_PACKAGES,)).scan():
+        needed = bool(package.hooks or package.mcp_servers or package.config_keys)
+        for guide in ("INSTALL.md", "UNINSTALL.md"):
+            asks = "`restart`" in (REPO_PACKAGES / package.name / guide).read_text()
+            assert asks == needed, f"{package.name}/{guide}"
+
+
 # --- installer static checks ------------------------------------------------
 #
 # Package installers are the one executable surface the done-check never runs:

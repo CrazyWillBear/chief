@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Message
 from chief.agent.timestamps import user_message
 from chief.budget import Budget
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry, validate
 from chief.hooks import (
     HookContext,
@@ -79,10 +80,15 @@ def wire(
     root = tmp_path / "sessions"
     files = SessionFiles(root) if files is None else files
     provider = FakeProvider([text_turn(r) for r in replies])
-    classifier = Classifier(provider, ClassifierRegistry(classifiers), "judge-model")
+    classifier = Classifier(
+        provider,
+        ClassifierRegistry(classifiers),
+        "judge-model",
+        models=ClassifierModels({"approval": "approval-model"}),
+    )
     context = HookContext(
         provider=provider,
-        models={"approval": "approval-model"},
+        models={},
         config={},
         data_dir=tmp_path,
         logger=logging.getLogger("ata"),

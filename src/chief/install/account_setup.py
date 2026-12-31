@@ -10,11 +10,13 @@ import os
 import pwd
 import shlex
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from chief.install import look
 from chief.install.account import (
     DEFAULT_GROUP,
     DEFAULT_TREE,
@@ -40,6 +42,7 @@ from chief.install.identity import (
     sudo_reason,
     tree_owner,
 )
+from chief.install.look import bullet, command, entry, error, heading, note, ok, warn
 from chief.install.old_install import old_command_steps, old_service_steps
 from chief.install.record import (
     chief_account,
@@ -65,7 +68,20 @@ from chief.install.wizard_io import WizardIO
 #: Runs one step for real, letting sudo talk to the terminal.
 StepRunner = Callable[[Step], "subprocess.CompletedProcess[str]"]
 
-__all__ = ["Setup", "StepRunner", "run_steps", "setup_account"]
+__all__ = ["Setup", "StepFailed", "StepRunner", "run_steps", "setup_account"]
+
+
+class StepFailed(RuntimeError):
+    """A step the rest can't go on without failed.
+
+    Attributes:
+        shown: The failure as a terminal shows it, with the command as in the plan.
+    """
+
+    def __init__(self, reason: str, shown: str) -> None:
+        """Keep both; the reason alone is what ``str()`` gives."""
+        super().__init__(reason)
+        self.shown = shown
 
 
 def default_step_runner(step: Step) -> "subprocess.CompletedProcess[str]":
@@ -110,26 +126,44 @@ class Setup:
         )
 
 
-def run_steps(steps: tuple[Step, ...], io: WizardIO, execute: StepRunner) -> None:
+def run_steps(
+    steps: tuple[Step, ...],
+    io: WizardIO,
+    execute: StepRunner,
+    *,
+    before: int = 0,
+    total: int | None = None,
+) -> None:
     """Run steps in order, stopping at the first that fails with no fallback.
 
     Args:
         steps: The steps to run.
         io: Where progress goes.
         execute: Runs each step.
+        before: How many steps of the same plan ran already.
+        total: How many the whole plan has; these ones when not given.
 
     Raises:
-        RuntimeError: A step without a fallback failed.
+        StepFailed: A step without a fallback failed.
     """
-    for step in steps:
-        io.say(f"  {step.description}")
+    total = total or len(steps)
+    for number, step in enumerate(steps, before + 1):
+        count = f"{number:>{len(str(total))}} of {total}"
+        io.say(look.step(count, step.description))
         result = execute(step)
         if result.returncode == 0:
             continue
-        failed = f"{shlex.join(step.command())} failed ({result.returncode})"
         if step.fallback is None:
-            raise RuntimeError(failed)
-        io.say(f"  {failed}. Instead: {step.fallback}.")
+            told = error(
+                f"step {number} of {total} failed ({result.returncode}), and the ones "
+                f"after it did not run: {step.description}"
+            )
+            raise StepFailed(
+                f"{shlex.join(step.command())} failed ({result.returncode})",
+                f"{told}\n{command(step.command(), sys.stderr)}",
+            )
+        io.say(warn(f"That failed ({result.returncode}). Instead: {step.fallback}."))
+        io.say(command(step.command()))
 
 
 def setup_account(
@@ -178,6 +212,15 @@ def setup_account(
         )
     else:
         answers = _scripted_answers(platform, recorded)
+    if interactive and answers.choice == EXISTING and os.getuid() != 0:
+        io.say("")
+        io.say(
+            note(
+                "sudo may ask for your own password now, the one you log in to this "
+                f"computer with. It is only to look up what {answers.user} may do: "
+                "nothing is changed before you have seen every step."
+            )
+        )
     if answers.choice == EXISTING and (reason := sudo_reason(answers.user, probe)):
         raise RuntimeError(f"chief can't have that account: {reason}")
     old_service = old_service_steps(platform, home, os.getuid())
@@ -303,7 +346,8 @@ def _build(
         *(window_steps(scratch, home) if port is not None else ()),
         *old,
     )
-    _show((*plan.account, *seal, *rest), io)
+    every = (*plan.account, *seal, *rest)
+    _show(every, io)
     changes = [
         *(
             (
@@ -324,15 +368,27 @@ def _build(
         ),
     ]
     if changes:
-        io.say("Before you say yes, know that this also means:")
+        io.say(f"\n{warn('Before you say yes, know that this also means:')}")
     for change in changes:
-        io.say(f"  - {change}")
-    if confirm and io.prompt("  run them? [Y/n]: ").strip().lower() in ("n", "no"):
+        io.say(bullet(change))
+    if confirm:
+        io.say(
+            heading(
+                f"Run these {len(every)} steps?",
+                "With a no, nothing is changed. With a yes, sudo may ask for your own "
+                "password, the one you log in to this computer with.",
+            )
+        )
+    if confirm and io.prompt(entry("run them, y or n", "y")).strip().lower() in (
+        "n",
+        "no",
+    ):
         raise RuntimeError(
             "stopped, and nothing was changed. Chief always runs as its own account, "
             "so it can't be installed without one"
         )
-    run_steps(plan.account, io, execute)
+    io.say("")
+    run_steps(plan.account, io, execute, total=len(every))
     # Sealed before anything else runs: a failure further on leaves a record that
     # a second run, or an uninstall, can go by.
     record.write_text(
@@ -343,8 +399,10 @@ def _build(
             auto_login if port is not None else None,
         )
     )
-    run_steps(seal, io, execute)
-    run_steps(rest, io, execute)
+    done = len(plan.account)
+    run_steps(seal, io, execute, before=done, total=len(every))
+    run_steps(rest, io, execute, before=done + len(seal), total=len(every))
+    io.say(ok(f"All {len(every)} steps are done"))
     setup = Setup(
         user=plan.user,
         desktop=port is not None,
@@ -391,11 +449,18 @@ def _reach_checks(user: str, granted: tuple[Path, ...]) -> tuple[Step, ...]:
 
 
 def _show(steps: tuple[Step, ...], io: WizardIO) -> None:
-    io.say(f"About to run {len(steps)} steps, most of them with sudo:")
-    for step in steps:
-        io.say(f"    {shlex.join(step.command())}")
+    io.say(
+        heading(
+            f"What the installer will do: {len(steps)} steps",
+            "Under each step is the exact command it runs. The ones that begin with "
+            "sudo run as root, or as another account where it says -u.",
+        )
+    )
+    for number, step in enumerate(steps, 1):
+        io.say("\n" + look.step(f"{number:>2}", step.description))
+        io.say(command(step.command()))
         if step.stdin:
-            io.say("      (a password is passed on stdin, not shown)")
+            io.say(note("    (a password is passed on stdin, not shown)"))
 
 
 def _uid(user: str) -> int:

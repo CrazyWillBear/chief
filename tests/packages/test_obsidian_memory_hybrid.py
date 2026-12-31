@@ -607,9 +607,9 @@ def test_install_aborts_loudly_without_sqlite_extension_loading(
     assert list(work.iterdir()) == []  # failed before touching anything
 
 
-def test_writable_paths_keep_the_spaces_inside_a_path(tmp_path: Path) -> None:
-    # The shim records what install.sh hands chief.config_apply, and runs
-    # everything else for real.
+def _applied(tmp_path: Path, **env: str) -> list[str]:
+    """Run install.sh; the settings it hands chief.config_apply, in order."""
+    # The shim records those and runs everything else for real.
     log = tmp_path / "args.txt"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -618,14 +618,13 @@ def test_writable_paths_keep_the_spaces_inside_a_path(tmp_path: Path) -> None:
         "#!/bin/sh\n"
         "shift 2\n"
         'case "$*" in\n'
-        f'  *chief.config_apply*) printf "%s\\n" "$@" > "{log}"; exit 0 ;;\n'
+        f'  *chief.config_apply*) shift 2; printf "%s\\n" "$@" >> "{log}"; exit 0 ;;\n'
         "esac\n"
         f'exec "{sys.executable}" "$@"\n'
     )
     shim.chmod(0o755)
     work = tmp_path / "repo"
     work.mkdir()
-
     subprocess.run(
         ["bash", str(_INSTALL_SH)],
         cwd=work,
@@ -633,16 +632,32 @@ def test_writable_paths_keep_the_spaces_inside_a_path(tmp_path: Path) -> None:
             **os.environ,
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "VAULT_PATH": str(tmp_path),
-            "WRITABLE_PATHS": " /vault/Notes , /vault/My Notes ",
+            **env,
         },
         capture_output=True,
         text=True,
         timeout=60,
     )
+    return log.read_text().splitlines()
 
-    assert log.read_text().splitlines()[-1] == (
+
+def test_writable_paths_keep_the_spaces_inside_a_path(tmp_path: Path) -> None:
+    applied = _applied(tmp_path, WRITABLE_PATHS=" /vault/Notes , /vault/My Notes ")
+    assert applied[-1] == (
         'obsidian_memory.writable_paths=["/vault/Notes","/vault/My Notes",]'
     )
+
+
+@pytest.mark.parametrize("model", ["", "openai/gpt-4.1-nano"])
+def test_a_chosen_gate_model_goes_to_the_config_not_the_file(
+    tmp_path: Path, model: str
+) -> None:
+    applied = _applied(tmp_path, GATE_MODEL=model)
+    chosen = [line for line in applied if line.startswith("classifiers.")]
+    assert chosen == ([f"classifiers.memory-relevance.model={model}"] if model else [])
+    seeded = tmp_path / "repo" / "classifiers" / "memory-relevance.md"
+    shipped = _INSTALL_SH.parent / "classifiers" / "memory-relevance.md"
+    assert seeded.read_bytes() == shipped.read_bytes()
 
 
 def _aligned(index: VaultIndex) -> bool:

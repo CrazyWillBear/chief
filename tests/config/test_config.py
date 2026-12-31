@@ -47,6 +47,7 @@ packages_repo: file:///pkgs
 quiet_hours: 22-7
 mcp_servers: {hound: {url: http://h}}
 models: {default: test/model, default_classifier: test/cheap, temperature: 0.7}
+classifiers: {wake-judge: {model: jev}}
 provider_backends: {proxy: {base_url: http://b}}
 provider_aliases: {opus: {backend: proxy, model: m, effort: xhigh}}
 tool_profiles:
@@ -118,6 +119,7 @@ EVERY_FIELD = {
     # ``temperature`` sits in the block but is no role.
     "models": {"default": "test/model", "default_classifier": "test/cheap"},
     "temperature": 0.7,
+    "classifiers": {"wake-judge": "jev"},
     "provider_backends": {"proxy": BackendSpec(base_url="http://b", api_key="")},
     "provider_aliases": {"opus": AliasSpec("proxy", "m", effort="xhigh")},
     "tool_profiles": {
@@ -766,6 +768,10 @@ def test_every_default_is_written_once(
         ("gate.always_scope.t", "3"),
         ("shell.timeout_seconds", "fast"),
         ("models.temperature", "warm"),
+        ("classifiers", "[a]"),
+        ("classifiers.x", "haiku"),
+        ("classifiers.x", "{modle: haiku}"),
+        ("classifiers.x.model", "5"),
         ("provider_backends", "[a]"),
         ("provider_backends.x.kind", "gemini"),
         ("provider_backends.x", "{}"),
@@ -870,6 +876,15 @@ def test_a_blank_model_role_reads_as_unset(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("models:\n  default: x\n  downgrade:\n")
     assert load_config(path).models == {"default": "x"}
+
+
+@pytest.mark.parametrize(
+    "block", ["", " {x: }", " {x: {model: }}", " {x: {model: ''}}"]
+)
+def test_a_blank_classifier_model_reads_as_unset(tmp_path: Path, block: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"classifiers:{block}\n")
+    assert load_config(path).classifiers == {}
 
 
 def test_an_unreadable_secret_loads_as_absent(
