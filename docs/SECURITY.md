@@ -714,8 +714,9 @@ channel opens it. A chat it does make gets its
 permission groups by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
 that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
-adds a group to a chat: the owner does it in the panel or the file, and an agent's write
-to that file is always the owner's card.
+adds a group to a chat, except `chat_setup`, whose owner card names the group, and what it
+and the chat's own tools and permissions let people there steer. Otherwise the owner does
+it in the panel or the file, and an agent's write to that file is always the owner's card.
 
 ### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
 
