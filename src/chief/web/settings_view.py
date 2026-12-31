@@ -14,6 +14,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
 from chief.agent.tool_sets import SEND_MSG, ToolSets, always_offered
 from chief.autocompact_command import shown_setting
+from chief.permissions import DEFAULTS
 from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
 from chief.policy import Audience
 
@@ -74,7 +75,7 @@ class SettingsView:
             "groups": self._groups(thread, others),
             "steer": self._steer(thread, others),
             "tools": self.tools(thread, others),
-            "permissions": {"chats": self._chats(thread, others)},
+            "permissions": self._permissions(thread, others),
             "instructions": {"text": text, "problem": problem},
             "model": files.model(thread),
             "default_model": self._manager.default_model,
@@ -183,26 +184,35 @@ class SettingsView:
         ]
         return [entry for entry in steered if entry["words"]]
 
-    def _chats(self, thread: str, others: bool) -> dict[str, Any]:
-        """Whose messages the chat may read: its own setting, and what counts now."""
+    def _permissions(self, thread: str, others: bool) -> dict[str, dict[str, Any]]:
+        """Each permission: the chat's own setting, what counts now, and its groups."""
         cut_off = self._manager.squads.cut_off(thread)
+        now = self._sets.permissions(thread, other_people=others, cut_off=cut_off)
         bad = self._files.blocked(thread) or self._files.permissions_problem(thread)
+        # A file that can't be used narrows the chat, which nobody chose.
+        own = {} if bad else self._files.permissions(thread).entries()
+        # Where members' talk is off, or the file is bad, no group widens the chat.
+        groups = [] if cut_off or bad else self._groups(thread, others)
+        gives = {
+            group["name"]: self._sets.given(
+                {"set": [group["name"]]}, other_people=others
+            ).entries()
+            for group in groups
+        }
+        widest = self._sets.given(
+            self._files.tools(thread), other_people=others
+        ).entries()
         return {
-            # A file that can't be used narrows the chat, which nobody chose.
-            "set": None if bad else self._files.permissions(thread).chats,
-            "all": self._sets.permissions(
-                thread, other_people=others, cut_off=cut_off
-            ).chats
-            == "all",
-            # Where members' talk is off, a group gives no more than the own chat.
-            "from": []
-            if cut_off
-            else [
-                group["name"]
-                for group in self._groups(thread, others)
-                if self._sets.given({"set": [group["name"]]}, other_people=others).chats
-                == "all"
-            ],
+            name: {
+                "set": own.get(name),
+                "now": value,
+                "from": [
+                    group
+                    for group, given in gives.items()
+                    if given[name] == widest[name] != DEFAULTS.entries()[name]
+                ],
+            }
+            for name, value in now.entries().items()
         }
 
     def _notices(self, thread: str, others: bool) -> list[str]:

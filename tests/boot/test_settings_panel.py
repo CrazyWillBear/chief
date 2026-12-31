@@ -347,6 +347,15 @@ async def test_a_permission_shows_where_it_comes_from_and_can_be_undone(
         await expect(box).to_contain_text("from full")
         await expect(box.get_by_role("radio", name="All chats")).to_be_checked()
 
+        internet = box.get_by_role("group", name="Internet from the terminal")
+        await expect(internet.get_by_role("radio", name="Ask")).to_be_checked()
+        await internet.get_by_role("radio", name="Yes").check(force=True)
+        await _saved(page)
+        await expect(internet).to_contain_text("Changed here")
+        await internet.get_by_role("button", name="Undo").click()
+        await _saved(page)
+        await expect(internet.get_by_role("radio", name="Ask")).to_be_checked()
+
 
 async def test_unsaved_instructions_stay_with_their_chat(cockpit: Open) -> None:
     async with cockpit() as (_, page):

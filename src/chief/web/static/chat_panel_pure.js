@@ -4,13 +4,15 @@
    buffers_pure.js, tools_pure.js, settings_pure.js and permission_groups_pure.js. */
 
 /* what a group gives a chat, as names two groups can be compared by: its tools, each
-   service it takes whole that is not connected now, and reading every chat */
+   service it takes whole that is not connected now, and each permission it widens */
 function grantsOf(page, group){
-  if (!group.allow.length) return [];  /* only for subagents */
+  if (forSubagents(group)) return [];
+  const {chats, internet} = group.permissions ?? {};
   const away = group.allow.filter((entry) => entry.startsWith("server:")
     && !page.tools.some((t) => serverEntry(t.server) === entry));
   return [...page.tools.filter((t) => admitted(page, group, t)).map((t) => t.name),
-    ...away, ...(group.permissions?.chats === "all" ? ["all chats"] : [])];
+    ...away, ...(chats === "all" ? ["all chats"] : []),
+    ...(internet === "yes" ? ["the internet"] : [])];
 }
 
 /* the chat's groups that are there, highest first, each with whether it adds something
@@ -46,7 +48,7 @@ function rankWords(page, groups){
 function inTotal(page, settings){
   const on = new Set(settings.tools.filter((t) => t.state !== "off").map((t) => t.name));
   const has = page.tools.filter((t) => on.has(t.name));
-  const chats = {chats: settings.permissions.chats.all ? "all" : "own"};
+  const chats = {chats: settings.permissions.chats.now};
   if (!has.length)
     return "Can\u2019t use any tool." + (chats.chats === "all" ? ALL_CHATS : "");
   const names = settings.groups.map((g) => g.name);
@@ -60,9 +62,6 @@ function inTotal(page, settings){
     permissions: chats});
 }
 
-/* where a chat's right to read chats comes from: {words, changed} */
-function chatsFrom({set, all, from}){
-  if (set) return {changed: true, words: "Changed here"
-    + (set === "all" && !all ? ". Its squad keeps members apart, so it reads only its own." : "")};
-  return {changed: false, words: all && from.length ? `from ${listed(from)}` : "the default"};
-}
+/* where one of a chat's permissions comes from: {words, changed} */
+const permissionFrom = ({set, from}) => set ? {changed: true, words: "Changed here"}
+  : {changed: false, words: from.length ? `from ${listed(from)}` : "the default"};

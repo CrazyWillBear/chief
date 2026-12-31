@@ -17,9 +17,9 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_sets import READS_ALL_CHATS, ToolSets, steer_words
+from chief.agent.tool_sets import PERMISSION_WORDS, ToolSets, steer_words
 from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
-from chief.permissions import ChatScope
+from chief.permissions import CHOICES
 from chief.persistence.instructions_edit import (
     InstructionsError,
     replace_instructions,
@@ -159,20 +159,25 @@ def build_settings_routes(
         files.set_tool(chat.thread, named, states[state], extra=chat.other_people)
 
     async def permissions(chat: _Chat, body: Body) -> None:
-        chats = text_field(body, "chats")
-        scopes: dict[str, ChatScope | None] = {"own": "own", "all": "all", "": None}
-        if chats not in scopes:
-            raise HTTPException(400, "chats must be own, all or empty")
-        if chat.other_people and chats != "own":
-            reads = tool_sets.permissions(
+        named = [name for name in CHOICES if name in body]
+        if len(named) != 1:
+            raise HTTPException(400, f"name one permission: {' or '.join(CHOICES)}")
+        name = named[0]
+        value = text_field(body, name)
+        if value and value not in CHOICES[name]:
+            raise HTTPException(400, f"{name} must be {', '.join(CHOICES[name])}")
+        if chat.other_people:
+            # Asked of a cut-off squad member too: once it leaves, nothing asks again.
+            given = tool_sets.given(files.tools(chat.thread), other_people=True)
+            now = tool_sets.permissions(
                 chat.thread,
                 other_people=True,
                 cut_off=manager.squads.cut_off(chat.thread),
-            ).chats
-            given = tool_sets.given(files.tools(chat.thread), other_people=True).chats
-            if reads != "all" and "all" in (chats, given):
-                _ask_first([READS_ALL_CHATS], body)
-        files.set_permission(chat.thread, "chats", scopes[chats])
+            )
+            wide, words = PERMISSION_WORDS[name]
+            if (value or given.entries()[name]) == wide != now.entries()[name]:
+                _ask_first([words], body)
+        files.set_permission(chat.thread, name, value or None)
 
     async def instructions(chat: _Chat, body: Body) -> None:
         replace_instructions(

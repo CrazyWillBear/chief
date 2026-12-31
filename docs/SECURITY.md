@@ -745,8 +745,8 @@ nothing restarts when it changes; a run that has begun isn't stopped.
   internet as before, and a scheduled command stays offline.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
-The panel and the Permission groups page ask before other people's chats get `yes`
-through a group, as they do for `all` below.
+The panel asks before a chat with other people gets `yes`, by its own setting or through
+a group, and the Permission groups page before a group gives it, as for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
 

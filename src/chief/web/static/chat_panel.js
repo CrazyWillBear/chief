@@ -237,7 +237,7 @@ function drawGroupChips(settings, page){
 /* the groups the chat could still get, each with its color and what it gives */
 function drawPicker(settings, page){
   const has = settings.groups.map((g) => g.name);
-  const others = page.groups.filter((g) => g.allow.length && !g.problem && !has.includes(g.name));
+  const others = page.groups.filter((g) => !forSubagents(g) && !g.problem && !has.includes(g.name));
   setItems(el("cp-picker"), others.length ? others.map((group) => {
     const li = make("li"), pick = make("button", "cp-pick"), words = span("set-words");
     pick.type = "button"; pick.dataset.key = "add " + group.name;
@@ -260,15 +260,19 @@ function changedHere(words, undo, key, label){
   if (undo) line.append(" ", linkButton("Undo", undo, key, label));
   return line;
 }
-function drawPermissions({permissions: {chats}}){
-  const box = make("fieldset"), from = chatsFrom(chats);
-  const save = (value) => saveSetting("permissions", {chats: value});
-  box.append(make("legend", null, "Chats it can read"),
-    choices("cp-chats", [["own", "Its own"], ["all", "All chats"]],
-      chats.all ? "all" : "own", save),
-    changedHere(from.words, from.changed && (() => save("")), "undo chats",
-      "Undo the change to the chats it can read"));
-  setItems(el("cp-permissions"), [box]);
+const PERMISSIONS = [
+  ["chats", "Chats it can read", [["own", "Its own"], ["all", "All chats"]]],
+  ["internet", "Internet from the terminal", [["no", "No"], ["ask", "Ask"], ["yes", "Yes"]]]];
+function drawPermissions({permissions}){
+  setItems(el("cp-permissions"), PERMISSIONS.map(([name, title, options]) => {
+    const box = make("fieldset"), from = permissionFrom(permissions[name]);
+    const save = (value) => saveSetting("permissions", {[name]: value});
+    box.append(make("legend", null, title),
+      choices("cp-" + name, options, permissions[name].now, save),
+      changedHere(from.words, from.changed && (() => save("")), "undo " + name,
+        `Undo the change to ${title.toLowerCase()}`));
+    return box;
+  }));
 }
 
 function drawModel(settings){

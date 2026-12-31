@@ -79,6 +79,18 @@ def test_a_group_that_reads_all_chats_or_an_absent_service_adds_something() -> N
     assert marks(groups, every) == ("files", ["calendar", "reader"], 0)
 
 
+def test_a_group_of_permissions_alone_adds_them() -> None:
+    online = {"chats": None, "internet": "yes"}
+    groups = [
+        group("files", "read_file"),
+        group("online", permissions=online),
+        group("again", "read_file", permissions=online),
+        group("subagents", deny=["read_file"], permissions=online),
+    ]
+    every = [g["name"] for g in groups]
+    assert marks(groups, every) == ("files", ["online"], 0)
+
+
 def test_past_six_marks_the_rest_are_counted() -> None:
     groups = [group(f"g{n}", f"server:s{n}") for n in range(9)]
     names = [g["name"] for g in groups]
@@ -133,21 +145,21 @@ def test_in_total_counts_the_groups_and_what_was_changed_here(
             {"name": t["name"], "state": "ask" if t["name"] in on else "off"}
             for t in TOOLS
         ],
-        "permissions": {"chats": {"all": reads}},
+        "permissions": {"chats": {"now": "all" if reads else "own"}},
     }
     shown = page(group("full", "*"), group("mail", "server:mail"))
     assert call("inTotal", shown, settings) == words
 
 
 @pytest.mark.parametrize(
-    ("chats", "words", "changed"),
+    ("entry", "words", "changed"),
     [
-        ({"set": None, "all": False, "from": []}, "the default", False),
-        ({"set": None, "all": True, "from": ["full"]}, "from full", False),
-        ({"set": "own", "all": False, "from": ["full"]}, "Changed here", True),
+        ({"set": None, "now": "own", "from": []}, "the default", False),
+        ({"set": None, "now": "all", "from": ["full"]}, "from full", False),
+        ({"set": "own", "now": "own", "from": ["full"]}, "Changed here", True),
     ],
 )
 def test_a_permission_says_where_it_comes_from(
-    chats: dict[str, Any], words: str, changed: bool
+    entry: dict[str, Any], words: str, changed: bool
 ) -> None:
-    assert call("chatsFrom", chats) == {"words": words, "changed": changed}
+    assert call("permissionFrom", entry) == {"words": words, "changed": changed}

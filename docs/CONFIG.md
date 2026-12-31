@@ -252,9 +252,9 @@ Notes on specific keys:
   page shows which groups have `all` and keeps the block as written, but can't change it.
   On a Mac, `imsg` reads Messages' own files, so in the shell it needs `all`
   ([SECURITY.md](./SECURITY.md), "Reading chats").
-- **`permissions: {internet: no|ask|yes}`**, in the same two places, says whether the
-  chat's terminal commands get the internet: never, after your approval (the default),
-  or without asking. A group with `yes` gives it, and `no` in a group takes nothing
+- **`permissions: {internet: no|ask|yes}`**, in the same two places and the same panel, says
+  whether the chat's terminal commands get the internet: never, after your approval (the
+  default), or without asking. A group with `yes` gives it, and `no` in a group takes nothing
   away; in a chat's own `Settings.yaml` each of the three beats its groups. A bad entry
   counts as `no`. The chat's `ask` rules still ask under `yes`, and a command that makes
   another app act (`osascript`, `imsg send`) always does. Scheduled commands stay

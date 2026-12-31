@@ -30,6 +30,7 @@ async def others(engine: AsyncEngine, tmp_path: Path) -> WebParts:
         profiles={
             "files": ToolProfile(allow=("read_file",)),
             "reader": ToolProfile(allow=("reply",), permissions=Permissions("all")),
+            "online": ToolProfile(permissions=Permissions(internet="yes")),
         },
     )[1]
     await _signed_in(parts)
@@ -477,14 +478,36 @@ async def _set_chats(parts: WebParts, value: object, thread: str = "web:a") -> i
 async def test_the_owner_sets_whose_messages_a_chat_may_read(panel: WebParts) -> None:
     await _signed_in(panel)
     assert (await _panel(panel))["permissions"] == {
-        "chats": {"set": None, "all": True, "from": ["full"]}
+        "chats": {"set": None, "now": "all", "from": ["full"]},
+        "internet": {"set": None, "now": "ask", "from": []},
     }
-    for value, reads_all in (("own", False), ("all", True)):
+    for value in ("own", "all"):
         assert await _set_chats(panel, value) == 200
         shown = (await _panel(panel))["permissions"]["chats"]
-        assert shown == {"set": value, "all": reads_all, "from": ["full"]}
+        assert shown == {"set": value, "now": value, "from": ["full"]}
     assert await _set_chats(panel, "") == 200
     assert (await _panel(panel))["permissions"]["chats"]["set"] is None
+
+
+async def test_the_owner_sets_a_chats_internet_and_keeps_what_it_reads(
+    panel: WebParts,
+) -> None:
+    await _signed_in(panel)
+    files = panel[4].files
+    assert await _set_chats(panel, "own") == 200
+    for value in ("no", "ask", "yes"):
+        assert (await _change(panel, "permissions", internet=value)).text == ""
+        assert files.permissions("web:a") == Permissions("own", value)
+        shown = (await _panel(panel))["permissions"]["internet"]
+        assert shown == {"set": value, "now": value, "from": []}
+    await _change(panel, "permissions", internet="")
+    assert files.permissions("web:a") == Permissions("own")
+
+
+async def test_a_permissions_change_names_one_known_permission(panel: WebParts) -> None:
+    await _signed_in(panel)
+    for body in ({}, {"internet": "maybe"}, {"chats": "own", "internet": "no"}):
+        assert (await _change(panel, "permissions", **body)).status_code == 400
 
 
 async def test_a_bad_scope_or_chat_is_refused(panel: WebParts) -> None:
@@ -502,7 +525,7 @@ async def test_a_bad_permissions_entry_is_named_and_not_overwritten(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("permissions: {chats: ALL}\n")
     body = await _panel(panel)
-    assert body["permissions"]["chats"]["all"] is False
+    assert body["permissions"]["chats"]["now"] == "own"
     assert any("own or all" in notice for notice in body["notices"])
     assert await _set_chats(panel, "all") == 409
 
@@ -697,12 +720,38 @@ async def test_reading_all_chats_waits_for_a_yes_where_there_are_other_people(
     # The chat's own setting beats its groups, until it is undone.
     assert body["permissions"]["chats"] == {
         "set": "own",
-        "all": False,
+        "now": "own",
         "from": ["reader"],
     }
     undo = await _change(others, "permissions", STRANGER, chats="")
     assert "reading all your chats" in undo.text
     assert files.permissions(STRANGER).chats == "own"
+
+
+async def test_the_internet_without_asking_waits_for_a_yes_with_other_people(
+    others: WebParts,
+) -> None:
+    files, words = others[4].files, "using the internet from the terminal"
+    for narrow in ("no", "ask"):
+        assert (
+            await _change(others, "permissions", STRANGER, internet=narrow)
+        ).text == ""
+    asked = await _change(others, "permissions", STRANGER, internet="yes")
+    assert words in asked.text
+    assert files.permissions(STRANGER).internet == "ask"
+    assert await _agreeing(others, "permissions", internet="yes") == ""
+    assert files.permissions(STRANGER).internet == "yes"
+
+    # A group that holds only permissions is one a chat can be given, after a yes.
+    await _change(others, "permissions", STRANGER, internet="")
+    assert words in (await _change(others, "groups", STRANGER, add="online")).text
+    assert await _agreeing(others, "groups", add="online") == ""
+    body = (await _get(others, STRANGER)).json()
+    assert body["permissions"]["internet"] == {
+        "set": None,
+        "now": "yes",
+        "from": ["online"],
+    }
 
 
 async def test_a_chat_is_renamed_in_the_chat_list_and_named_back(

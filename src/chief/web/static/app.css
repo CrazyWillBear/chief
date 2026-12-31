@@ -265,6 +265,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #cp-add{margin-left:-.3rem;}
 #cp-delete{margin-left:-.3rem;}
 #cp-permissions .cp-from{margin-top:.3rem;}
+#cp-permissions fieldset + fieldset{margin-top:.8rem;}
 #cp-name{font-weight:700;}
 #cp-name-box{flex:1;}
 #chat-panel ul{list-style:none;}
