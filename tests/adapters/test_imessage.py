@@ -1968,3 +1968,18 @@ def test_a_one_to_one_chat_and_no_identifiers_are_not_groups(tmp_path: Path) -> 
     store.add_message(OWNER, "hi", chat=OWNER)
     assert group_chats(store.path, [OWNER]) == {}
     assert group_chats(store.path, []) == {}
+
+
+def test_a_name_with_bad_bytes_does_not_lose_the_other_groups(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_group("chat555", "Family", [OWNER])
+    store.add_group("chat666", "Crew", [OWNER])
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            "UPDATE chat SET display_name = CAST(x'4372ff77' AS TEXT) "
+            "WHERE chat_identifier = 'chat666'"
+        )
+    assert group_chats(store.path, ["chat555", "chat666"]) == {
+        "chat555": GroupChat("Family", (OWNER,)),
+        "chat666": GroupChat("Cr\ufffdw", (OWNER,)),
+    }

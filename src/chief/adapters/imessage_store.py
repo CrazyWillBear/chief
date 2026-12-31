@@ -342,7 +342,8 @@ def group_chats(db_path: Path, identifiers: Sequence[str]) -> dict[str, GroupCha
 
     A group can have one chat row per service, so one identifier may come back
     from several rows: the first non-empty display name wins, and the people are
-    the handles of all of them, each listed once.
+    the handles of all of them, each listed once. Bytes that are not UTF-8 read as
+    replacement characters.
 
     Args:
         db_path: The ``chat.db`` to read.
@@ -359,6 +360,7 @@ def group_chats(db_path: Path, identifiers: Sequence[str]) -> dict[str, GroupCha
         return {}
     query = GROUPS_QUERY.format(marks=",".join("?" * len(identifiers)))
     with open_ro(db_path, GROUPS_TIMEOUT) as conn:
+        conn.text_factory = lambda raw: raw.decode("utf-8", "replace")
         rows = conn.execute(query, list(identifiers)).fetchall()
     names: dict[str, str] = {}
     people: dict[str, list[str]] = {}
