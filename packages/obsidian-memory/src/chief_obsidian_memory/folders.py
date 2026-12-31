@@ -3,7 +3,8 @@
 The ties are ``obsidian_memory.chat_folders`` in config.yaml, a vault folder by
 thread key, read live: a chat set up a moment ago has its folder on its next turn.
 A tie that can't be kept apart from every other is refused, so its chat has no
-notes, but its folder still counts as a chat's (:meth:`ChatFolders.keeper`).
+notes, but its folder still counts as a chat's (:meth:`ChatFolders.keeper`). So does a
+note a chat wrote, wherever it is, by the line in its front matter (:data:`STAMP_KEY`).
 """
 
 import errno
@@ -23,6 +24,8 @@ from chief.tools.nofollow import open_resolved, real_path
 logger = logging.getLogger(__name__)
 
 PEOPLE = "people"
+# The front-matter key that marks a note a chat with other people wrote.
+STAMP_KEY = "from_chat_with_someone_else"
 _NAME_CHARS = 50
 # Not allowed in a file name somewhere, or part of an Obsidian link.
 _NOT_IN_NAMES = frozenset('/\\:*?"<>|#^[]')
@@ -95,8 +98,9 @@ class ChatFolders:
     def keeper(self, vault: Path) -> Callable[[str], str | None]:
         """Return a lookup of the chat's folder that a note of the vault is in.
 
-        It takes a vault-relative path and gives the folder, or None for a note of
-        the owner's own. A link in the vault does not hide where a note is.
+        It takes a vault-relative path and gives the folder, "" for a stamped note in
+        no chat's folder, or None for a note of the owner's own. A link in the vault
+        does not hide where a note is.
 
         Args:
             vault: The vault root.
@@ -120,7 +124,7 @@ class ChatFolders:
             note = real_path(root / rel)
             inside = note.relative_to(root).parts if note.is_relative_to(root) else ()
             spots = (_folded(Path(rel).parts), _folded(inside))
-            return next(
+            tied = next(
                 (
                     folder
                     for place, folder in places
@@ -128,6 +132,11 @@ class ChatFolders:
                 ),
                 None,
             )
+            if tied is not None:
+                return tied
+            # ponytail: reads each note's head once a lookup; index the stamp with
+            # the chunks (a schema change) if a big vault makes recall slow.
+            return "" if _stamped_file(note) else None
 
         return keeper
 
@@ -172,6 +181,23 @@ class ChatFolders:
                 )
         self._usable = usable
         self._named = [folder for folder in ties.values() if isinstance(folder, str)]
+
+
+def is_stamped(lines: Iterable[str]) -> bool:
+    """Whether a note's front matter says a chat with other people wrote it.
+
+    Args:
+        lines: The note's lines.
+    """
+    lines = iter(lines)
+    if next(lines, "").lstrip("\ufeff").rstrip() != "---":
+        return False
+    for line in lines:
+        if line.rstrip() == "---":
+            return False
+        if line.startswith(f"{STAMP_KEY}:"):
+            return True
+    return False
 
 
 def folder_problem(folder: object, others: Iterable[object]) -> str | None:
@@ -318,6 +344,17 @@ def tie_folder(vault: Path, folders: ChatFolders, thread_key: str, folder: str) 
 def _linked(path: Path) -> bool:
     """Whether a link is on the way to a path under a resolved root."""
     return real_path(path) != path
+
+
+def _stamped_file(path: Path) -> bool:
+    """Whether the note at a path is stamped; one that can't be read counts."""
+    try:
+        if not path.is_file():
+            return False
+        with path.open(encoding="utf-8", errors="replace") as note:
+            return is_stamped(note)
+    except OSError:
+        return True
 
 
 def _folded(parts: Iterable[str]) -> tuple[str, ...]:

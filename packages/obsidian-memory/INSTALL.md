@@ -176,6 +176,10 @@ offer folders for the chats there already are (step 11).
    that does: the chat sees all that is in it, can replace the notes there without a
    card, and those notes leave ambient recall and pinned notes. Run it yourself only if your shell can write `config.yaml`.
 
+   Each note a chat writes has a `from_chat_with_someone_else` line in its front matter,
+   which keeps it marked, and out of recall, wherever it is moved. Removing that line by
+   hand makes it the owner's own note once it is in no chat's folder.
+
    The ties are `obsidian_memory.chat_folders` in `config.yaml`,
    read live: no restart. A folder that is outside the vault, behind a link, or the
    same as, inside or around another chat's is refused, and that chat has no notes.
@@ -188,9 +192,10 @@ and `WRITABLE_PATHS` as in `config.yaml` (it writes both), `restart`, then do st
 This also gives the vault tools to chats with other people already on `full`, or on a
 permission group that takes them in (`*`, `mcp_*`, `server:vault`). Find those among the
 chats `session action=list` gives (each one's Tools and rules panel shows its group, and
-warns) and name them to the owner. A search or a save there asks the owner with a card,
-unless auto mode or a rule of theirs clears it; they can switch either tool Off in that
-panel. A save there goes only into the chat's own notes folder.
+warns) and name them to the owner. A search there asks the owner with a card, auto mode
+or not, until they answer "always" for that chat. A save there asks too, unless auto
+mode or a rule of theirs clears it, and goes only into the chat's own notes folder. They
+can switch either tool Off in that panel.
 
 ## Upgrading to tiered recall
 

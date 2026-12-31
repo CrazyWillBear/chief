@@ -225,3 +225,24 @@ def test_the_owner_can_tie_a_folder_that_is_there_unless_it_is_another_chats(
     assert folders.of(MIA, vault) == "people/Mia Lee"
     with pytest.raises(FolderError):
         tie_folder(vault, folders, BEN, "people/mia lee")
+
+
+def test_a_stamped_note_is_a_chats_wherever_it_is(tmp_path: Path, vault: Path) -> None:
+    stamp = 'from_chat_with_someone_else: "Mia"'
+    (vault / "people/Ben").mkdir(parents=True)
+    for rel, text in (
+        ("moved.md", f"---\n{stamp}\n---\nx\n"),
+        ("edited.md", f"\ufeff---\r\ntags: [a]\r\n{stamp}\r\n---\r\nx\r\n"),
+        ("people/Ben/a.md", f"---\n{stamp}\n---\nx\n"),
+        ("quoted.md", f"---\ntags: [a]\n---\n{stamp}\n"),
+        ("plain.md", f"{stamp}\n"),
+    ):
+        (vault / rel).write_bytes(text.encode())
+    keeper = _folders(tmp_path, {BEN: "people/Ben"}).keeper(vault)
+    # No chat's folder, so no chat's to read; and not the owner's own.
+    assert keeper("moved.md") == ""
+    assert keeper("edited.md") == ""
+    # The tie still says who may read it.
+    assert keeper("people/Ben/a.md") == "people/Ben"
+    assert keeper("quoted.md") is None
+    assert keeper("plain.md") is None

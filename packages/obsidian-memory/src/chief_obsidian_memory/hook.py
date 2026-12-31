@@ -15,7 +15,8 @@ the thread a ``system`` wake lands in. Every monitor or schedule whose wake
 targets a listed thread gets recall, whichever thread its triggering text came
 from (a stranger's chat included), and that text is the recall query. Pinned notes
 (``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence. A note
-in the folder of a chat with other people (``folders``) is never recalled or pinned.
+of a chat with other people, by its folder or its stamp (``folders``), is never
+recalled or pinned.
 
 A chat with other people gets the notes of its own folder instead, every turn, and
 nothing else of the vault. It is tied to a new folder when it is set up.
@@ -37,7 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chief.config import load_config
-from chief.hooks import Verdict
+from chief.hooks import Ruling, Verdict
 from chief.policy import owner_audience
 from chief_obsidian_memory.config import (
     WAKE_SENDERS,
@@ -114,8 +115,10 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # which notes those are, this raises: the turn gets neither.
         keeper = folders.keeper(vault)
 
+        # One gone since it was indexed can't be checked for the stamp, so it is
+        # left out too.
         def skip(rel: str) -> bool:
-            return keeper(rel) is not None
+            return keeper(rel) is not None or not (vault / rel).is_file()
 
         # Each block is its own failure boundary: pinned notes are the standing
         # context, so neither a pinned-read nor a recall failure may cost the
@@ -151,12 +154,15 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     @hooks.pre_tool
     async def own_search(
         call: ToolCall, tool: ToolContext, _turn: Turn
-    ) -> Verdict | None:
+    ) -> Verdict | Ruling | None:
         if call.name != SEARCH_TOOL:
             return None
         handles = load_config(Path("config.yaml")).imessage_owner_handles
-        owners = owner_audience(tool.channel, tool.thread_key, handles)
-        return Verdict.ALLOW if owners else None
+        if owner_audience(tool.channel, tool.thread_key, handles):
+            return Verdict.ALLOW
+        # Asks outright, so that auto mode can't clear it. The owner's own "always"
+        # for the chat comes before any hook.
+        return Ruling(Verdict.ASK, "It searches your vault, from a chat with others.")
 
     hooks.tool_list("memory", allow=(SEARCH_TOOL, SAVE_TOOL))
     _register_chat_notes(hooks, settings, folders)

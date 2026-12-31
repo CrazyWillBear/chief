@@ -13,11 +13,13 @@ from chief_obsidian_memory.hook import (
     STANDING_REMINDER,
     register,
 )
+from chief_obsidian_memory.notes import write_chat_note
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.hooks import (
     HookRegistry,
     PackageHookRegistrar,
+    Ruling,
     TurnContext,
     Verdict,
     chat_card_lines,
@@ -27,8 +29,8 @@ from chief.hooks import (
 from chief.hooks.pretool import Turn
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
-from tests.fakes import FakeProvider
-from tests.packages.test_obsidian_memory_ambient import _context
+from tests.fakes import FakeProvider, text_turn
+from tests.packages.test_obsidian_memory_ambient import _context, _hook
 
 MIA, GROUP, BEN = "+15550003333", "chat123;+;456", "+15550004444"
 OWNER = "+15550009999"
@@ -169,5 +171,46 @@ async def test_only_the_owners_own_chats_search_without_a_card(make: MakeRig) ->
     for thread, channel in (("cli:t", "cli"), ("web:a", "web"), (OWNER, "imessage")):
         assert await said(SEARCH_TOOL, thread, channel) is Verdict.ALLOW
         assert await said(SAVE_TOOL, thread, channel) is None
+    # Elsewhere it asks, so auto mode can't clear it either.
     for thread in (MIA, GROUP):
-        assert await said(SEARCH_TOOL, thread, "imessage") is None
+        ruling = await said(SEARCH_TOOL, thread, "imessage")
+        assert isinstance(ruling, Ruling) and ruling.verdict is Verdict.ASK
+        assert "vault" in ruling.reason
+        assert await said(SAVE_TOOL, thread, "imessage") is None
+
+
+@pytest.mark.parametrize("swept", [0, 3600])
+async def test_a_chats_note_moved_out_of_its_folder_is_still_not_recalled(
+    vault: Path,
+    tmp_path: Path,
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    swept: int,
+) -> None:
+    note = "# Roof\n\nMIA SAYS the roof leaks in the rain"
+    write_chat_note(vault, "people/Mia", "talk.md", note, "new", 2000)
+    judge = FakeProvider([text_turn("RELEVANT") for _ in range(16)])
+    context = _context(
+        judge,
+        vault,
+        tmp_path / "data",
+        engine,
+        ambient_n=1,
+        pinned_notes=["moved.md"],
+        refresh_min_interval_s=swept,
+    )
+    (tmp_path / "config.yaml").write_text(
+        "obsidian_memory: {chat_folders: {'+15550003333': people/Mia}}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    recall = _hook(context)
+    turn = TurnContext("the roof leaks in the rain", [], "owner", "cli:t", "cli")
+    await recall(turn)
+    # Moved and untied at once, so an index not swept since still has the old path.
+    (vault / "people/Mia/talk.md").rename(vault / "moved.md")
+    (tmp_path / "config.yaml").write_text("obsidian_memory: {}\n")
+    out = str(await recall(turn))
+    assert "roof.md" in out
+    assert "talk.md" not in out
+    assert "moved.md" not in out
+    assert "MIA SAYS" not in str(judge.calls)

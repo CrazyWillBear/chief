@@ -882,14 +882,17 @@ owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds
   no notes. A folder that exists already is never tied unless the owner names it.
 - **The owner's own chats never get these notes unasked.** Ambient recall and pinned
   notes leave them out, and recall nothing while `config.yaml` can't be read. A search
-  shows them marked as other people's words (`folders.py`, `server.py`).
+  shows them marked as other people's words (`folders.py`, `server.py`). A note counts
+  by its folder's tie and by the `from_chat_with_someone_else` line that every write of
+  a chat's puts in its front matter, so it stays one when it is moved or the tie goes.
 - **Nothing else in the vault reaches such a chat** unless the owner gives it a group
   with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
   chat is on already). Even then its searches leave out every other chat's folder, and
   `mcp_vault_save` writes only right in its own, whatever its groups or approvals say,
   so what its people said stays marked as theirs.
 - `mcp_vault_search` runs with no card in the owner's own chats alone: the package's
-  `pre_tool` hook clears it there, and it is not on `gate.approved`.
+  `pre_tool` hook clears it there, and it is not on `gate.approved`. Elsewhere the hook
+  asks, so auto mode does not clear it; the owner's "always" for that chat does.
 - In the owner's chats `mcp_vault_save` writes only `.md` files in `writable_paths`,
   through no link, and asks unless the owner allowed it.
 
@@ -901,8 +904,9 @@ What does not hold:
 - Whatever the owner, or a chat of theirs, puts in a chat's folder, that chat is shown.
 - The notes are what other people said, so they can hold instructions aimed at the model.
   They come in a hook block or a frame that says they are data, which is advice to it.
-- Remove a tie by hand and its folder counts as the owner's own notes again, recall
-  included. A copy of such a note elsewhere in the vault does too.
+- Only the line travels with a note. Take it out by hand, or copy the text without it,
+  and outside a chat's folder it counts as the owner's own, recall included. So does a
+  note the owner put in such a folder, once the tie is gone.
 
 ## Strangers — `strangers.py`
 

@@ -81,7 +81,9 @@ async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them
         ticks = Ticks(app)
         store.add_message(MIA, "no nuts please", chat=MIA)
         await ticks.wait(MIA)
-        assert (vault / "people/Mia/about.md").read_text() == "ALLERGIC to nuts\n"
+        held = (vault / "people/Mia/about.md").read_text()
+        stamp = '---\nfrom_chat_with_someone_else: "Mia"\n---\n'
+        assert held == stamp + "ALLERGIC to nuts\n"
         # On the texting list, which has no MCP tool, and with no card.
         tools = offered(provider, WAKE)
         assert WRITE in tools

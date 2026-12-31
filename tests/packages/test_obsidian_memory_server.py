@@ -68,8 +68,9 @@ async def rig(vault: Path, tmp_path: Path, embedder: Any) -> AsyncIterator[Rig]:
 async def test_a_chat_writes_only_in_its_own_folder(rig: Rig) -> None:
     assert "Saved b.md" in await rig.write(MIA, "b.md", "Likes tea")
     assert "Saved b.md" in await rig.write(GROUP, "b.md", "Climbs on Mondays")
-    assert (rig.vault / "people/Mia/b.md").read_text() == "Likes tea\n"
-    assert (rig.vault / "people/Climbers/b.md").read_text() == "Climbs on Mondays\n"
+    for folder, said in (("Mia", "Likes tea"), ("Climbers", "Climbs on Mondays")):
+        held = (rig.vault / f"people/{folder}/b.md").read_text()
+        assert held == f'---\nfrom_chat_with_someone_else: "{folder}"\n---\n{said}\n'
     before = {p: p.read_text() for p in rig.vault.rglob("*.md")}
     names = ["../Ben/a.md", str(rig.vault / "people/Ben/a.md"), "people/Ben/a.md"]
     for name in names:
@@ -132,6 +133,17 @@ async def test_a_chat_with_other_people_saves_only_in_its_own_folder(
     found = await rig.call(OWNER, "mcp_vault_search", query="mia said so", k=20)
     [hit] = [part for part in found.split("\n\n[untrusted") if "MIA SAID SO" in part]
     assert "a note about a chat with other people" in hit
+
+
+async def test_a_chats_note_stays_marked_in_a_renamed_folder(rig: Rig) -> None:
+    await rig.write(MIA, "b.md", "MIA SAID SO")
+    (rig.vault / "people/Mia").rename(rig.vault / "inbox-mia")
+    found = await rig.call(OWNER, "mcp_vault_search", query="mia said so", k=20)
+    [hit] = [part for part in found.split("\n\n[untrusted") if "MIA SAID SO" in part]
+    assert "a note about a chat with other people" in hit
+    for chat in (MIA, BEN):
+        found = await rig.call(chat, "mcp_vault_search", query="mia said so", k=20)
+        assert "MIA SAID SO" not in found
 
 
 async def test_saving_follows_writable_paths(rig: Rig, tmp_path: Path) -> None:

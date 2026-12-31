@@ -14,8 +14,9 @@ people (`people/<name>/`) stay too. Those chats just stop seeing and writing the
    `mcp_servers.vault`, the `mcp_chatnotes_write`, `mcp_vault_search` and
    `mcp_vault_save` entries of `gate.approved`, and the `obsidian_memory:` key
    (`edit_file` them out). Ask first whether a reinstall is likely: if so, keep
-   `obsidian_memory.chat_folders`, which says whose folder is whose. Without it a
-   reinstall treats those folders as the owner's own notes, and recalls them.
+   `obsidian_memory.chat_folders`, which says whose folder is whose. Without it the
+   chats lose their folders, and a reinstall recalls what is there as the owner's own,
+   but for the notes a chat wrote, which say so in their front matter.
 3. Remove the Python dependencies you added at install (reverse of INSTALL step
    6): drop `chief-obsidian-memory` from `[project.dependencies]` if you added
    it there, and run `uv sync --project "$CHIEF_CODE"` with the `shell` tool. Leaving it dev-only is
