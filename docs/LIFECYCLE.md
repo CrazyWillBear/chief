@@ -54,7 +54,11 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
    (`is_from_me = 0`) qualify, so chief's own sends never poll back.
 4. Per row, **the cursor is saved BEFORE the turn runs**. This is the
    at-most-once invariant: a hard crash mid-turn drops that row rather than
-   answering it twice. Graceful restarts drain instead (§6).
+   answering it twice. Graceful restarts drain instead (§6). A `stop()` lets the
+   row in hand reach its queue first, for at most `STOP_LIMIT` seconds (twice that
+   if a database call hangs), and takes no further row. The owner's texts queued by
+   then are replayed at the next boot; other people's are not recorded, so they are
+   lost.
 5. The row becomes a `Message`; one with no text is skipped. The `Message`'s
    `at` is the row's `date`, when it was *sent*, so a backlog polled after
    downtime keeps its real times (the stamp's source, `sent_at` in
@@ -501,7 +505,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    chief took it) apart from when chief recorded it (`recorded`: all
    that age counts from, so a restart right after such a backlog still replays
    it). Not covered: a message lost before chief records it (an iMessage row between
-   cursor save and enqueue, a web request before `handle` runs), peer
+   cursor save and enqueue at an exec or a crash, or at a stop that its step outlasts,
+   a web request before `handle` runs), peer
    messages and group chat posts (their own saved rows cover them: boot wakes every
    session with unread mail or an unread post that was to wake it), and a
    reply whose send the exec cuts short (the thread is woken instead).

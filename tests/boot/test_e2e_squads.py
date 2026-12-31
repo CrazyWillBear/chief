@@ -804,7 +804,8 @@ async def test_a_card_waiting_on_the_owner_marks_its_chat_until_answered(
         "LEAD-WRITE",
         [
             tool_turn("write_file", {"path": "probe.txt", "content": "hi"}),
-            text_turn("wrote"),
+            text_turn("asked"),
+            text_turn("left it"),  # the refusal runs a turn of its own
         ],
     )
     page = await signed_in(browser, base_url)
@@ -817,6 +818,7 @@ async def test_a_card_waiting_on_the_owner_marks_its_chat_until_answered(
     await (
         page.locator(".approval").get_by_role("button", name="Don\u2019t allow").click()
     )
+    await expect(page.locator("#log")).to_contain_text("left it")
     await expect(icon).to_have_attribute("data-status", "idle")
 
 
