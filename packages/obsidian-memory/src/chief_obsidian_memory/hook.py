@@ -1,4 +1,4 @@
-"""The obsidian-memory agent-loop hooks: ambient recall + a standing reminder.
+"""The obsidian-memory hooks: ambient recall, a standing reminder, and chats' notes.
 
 ``register`` is the package entry point the boot loader calls. It stays light —
 config only — and defers every heavy import (the index, the gate, and through
@@ -14,7 +14,11 @@ note bodies are for owner turns alone, and never in a group chat (a turn
 the thread a ``system`` wake lands in. Every monitor or schedule whose wake
 targets a listed thread gets recall, whichever thread its triggering text came
 from (a stranger's chat included), and that text is the recall query. Pinned notes
-(``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence.
+(``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence. A note
+in the folder of a chat with other people (``folders``) is never recalled or pinned.
+
+A chat with other people gets the notes of its own folder instead, every turn, and
+nothing else of the vault. It is tied to a new folder when it is set up.
 
 The relevance gate is core's classifier primitive, reached through
 ``context.classifier`` — the package configures no judge model of its own, so
@@ -28,10 +32,23 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chief_obsidian_memory.config import WAKE_SENDERS, MemorySettings, index_home_for
+from chief_obsidian_memory.config import (
+    WAKE_SENDERS,
+    MemorySettings,
+    first_vault,
+    index_home_for,
+)
+from chief_obsidian_memory.folders import (
+    ChatFolders,
+    FolderError,
+    planned_folder,
+    tie,
+)
+from chief_obsidian_memory.notes import notes_block
 from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
@@ -40,13 +57,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# As install.sh names the two servers of ``server.py`` in config.yaml.
+CHAT_NOTES_TOOL = "mcp_chatnotes_write"
+SEARCH_TOOL = "mcp_vault_search"
+SAVE_TOOL = "mcp_vault_save"
+
 STANDING_REMINDER = (
-    "You keep an Obsidian memory vault. To recall, call the `shell` tool with "
-    '`uv run --project "$CHIEF_CODE" chief-memory search "<query>"` — it is a '
-    "shell command, NOT a native tool; there is no `obsidian-memory`/`memory_search` "
-    "tool to call. "
-    "See the obsidian-memory skill. Save durable facts the owner shares as vault "
-    "notes when your writable paths allow it."
+    f"You keep an Obsidian memory vault. To recall, call `{SEARCH_TOOL}`; to save a "
+    f"durable fact the owner shares, call `{SAVE_TOOL}` (it writes only in the "
+    "folders the owner opened for you). If you have no such tools but a `shell`, "
+    '`uv run --project "$CHIEF_CODE" chief-memory search "<query>"` recalls too. '
+    "See the obsidian-memory skill."
 )
 
 
@@ -59,6 +80,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     """
     settings = MemorySettings.from_config(context.config.get("obsidian_memory"))
     index_home = index_home_for(context.data_dir)
+    folders = ChatFolders()
     counters: dict[str, int] = {}
     # Guards the index build/rebuild once two thread firings genuinely
     # run in parallel; unrelated (non-recall) turns never touch it.
@@ -74,7 +96,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         if not _recall_allowed(turn, settings):
             return None
         counters[turn.thread_key] = counters.get(turn.thread_key, 0) + 1
-        vault = _vault(settings)
+        vault = first_vault(settings)
         if vault is None:
             return None
         # Bodies and pinned notes: an owner turn in a direct chat only. A group
@@ -82,6 +104,13 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # it, because a group's replies are visible to everyone in it. None
         # (the channel cannot tell) keeps the old behaviour, owner => bodies.
         owner = turn.sender == "owner" and turn.is_group is not True
+        # What other people said is kept out of both blocks. With no way to tell
+        # which notes those are, this raises: the turn gets neither.
+        keeper = folders.keeper(vault)
+
+        def skip(rel: str) -> bool:
+            return keeper(rel) is not None
+
         # Each block is its own failure boundary: pinned notes are the standing
         # context, so neither a pinned-read nor a recall failure may cost the
         # owner the other. Broad catch on purpose (an embedding, classifier or
@@ -89,14 +118,14 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         pinned = None
         if owner and settings.pinned_notes:
             try:
-                pinned = await asyncio.to_thread(pinned_block, vault, settings)
+                pinned = await asyncio.to_thread(pinned_block, vault, settings, skip)
             except Exception:
                 logger.exception("obsidian-memory pinned notes failed")
         ambient = None
         if (counters[turn.thread_key] - 1) % settings.ambient_n == 0:
             try:
                 ambient = await _recall(
-                    context, settings, index_home, vault, turn, build_lock, owner
+                    context, settings, index_home, vault, turn, build_lock, owner, skip
                 )
             except Exception:
                 logger.exception("obsidian-memory recall failed on %s", turn.thread_key)
@@ -110,6 +139,51 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # No vault data, so no owner-gate needed — just a standing capability
         # note the agent sees on a thread's first turn of each process.
         return STANDING_REMINDER
+
+    hooks.tool_list("memory", allow=(SEARCH_TOOL, SAVE_TOOL))
+    _register_chat_notes(hooks, settings, folders)
+
+
+def _register_chat_notes(
+    hooks: PackageHookRegistrar, settings: MemorySettings, folders: ChatFolders
+) -> None:
+    """Wire what gives a chat with other people notes in a folder of its own."""
+
+    @hooks.pre_turn(other_people=True)
+    async def chat_notes(turn: TurnContext) -> str | None:
+        vault, folder = first_vault(settings), folders.of(turn.thread_key)
+        if vault is None or folder is None:
+            return None
+        cap = settings.chat_notes_cap_tokens
+        return await asyncio.to_thread(notes_block, vault, folder, cap)
+
+    @hooks.chat_tools
+    def chat_tools(thread_key: str) -> tuple[str, ...]:
+        try:
+            tied = folders.of(thread_key) is not None
+        except FolderError:
+            return ()  # Asked at every call; the turn's own hook logs it.
+        return (CHAT_NOTES_TOOL,) if tied and first_vault(settings) else ()
+
+    @hooks.chat_card
+    async def chat_card(
+        thread_key: str, name: str, _is_group: bool, _maker: str | None
+    ) -> str | None:
+        vault = first_vault(settings)
+        if vault is None:
+            return None
+        does = "it reads it every turn and writes there without asking"
+        if (held := folders.of(thread_key)) is not None:
+            return f"keeps its notes in {held} of your vault; {does}"
+        folder, taken = planned_folder(vault, folders, name)
+        line = f"gets a new notes folder, {folder}, in your vault; {does}"
+        return f"{line}. {taken} is there already and is left alone" if taken else line
+
+    @hooks.chat_ready
+    async def chat_ready(thread_key: str, name: str, _is_group: bool) -> None:
+        # Not in a thread: another change to config.yaml could be lost.
+        if (vault := first_vault(settings)) is not None:
+            tie(vault, folders, thread_key, name)
 
 
 def _recall_allowed(turn: TurnContext, settings: MemorySettings) -> bool:
@@ -131,6 +205,7 @@ async def _recall(
     turn: TurnContext,
     build_lock: threading.Lock,
     allow_bodies: bool,
+    skip: Callable[[str], bool],
 ) -> str | None:
     from chief_obsidian_memory.judge import format_transcript, run_judge, turn_header
 
@@ -141,7 +216,13 @@ async def _recall(
     # loop — every other turn, channel, and monitor — is no longer blocked;
     # that is the property this restores. The async judge call stays awaited.
     candidates = await asyncio.to_thread(
-        _fetch_candidates, vault, index_home, settings, turn.user_text, build_lock
+        _fetch_candidates,
+        vault,
+        index_home,
+        settings,
+        turn.user_text,
+        build_lock,
+        skip,
     )
     header = turn_header(turn.sender, turn.thread_key, settings, is_group=turn.is_group)
     transcript = format_transcript(turn.messages, turn.user_text, settings, header)
@@ -161,6 +242,7 @@ def _fetch_candidates(
     settings: MemorySettings,
     query: str,
     build_lock: threading.Lock,
+    skip: Callable[[str], bool],
 ) -> list[SearchHit]:
     # Heavy imports live here: importing this module at boot must not pull in
     # sqlite_vec/model2vec (asserted by the test suite).
@@ -172,13 +254,4 @@ def _fetch_candidates(
     # It may build/self-heal the store, so serialize — two parallel firings
     # must not race a concurrent create/rebuild of the same SQLite file.
     with build_lock:
-        return index.ambient_candidates(query, settings.top_k)
-
-
-def _vault(settings: MemorySettings) -> Path | None:
-    """The first configured vault path that exists, or None (recall no-ops)."""
-    for candidate in settings.vault_paths:
-        path = Path(candidate)
-        if path.is_dir():
-            return path
-    return None
+        return index.ambient_candidates(query, settings.top_k, skip)

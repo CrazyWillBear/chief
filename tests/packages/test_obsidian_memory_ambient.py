@@ -87,7 +87,8 @@ def _context(
 def _hook(context: HookContext) -> Any:
     registry = HookRegistry()
     register(context, PackageHookRegistrar(registry, "obsidian-memory"))
-    return registry.pre_turn()[0][1]
+    (recall,) = [e.fn for e in registry.pre_turn() if not e.other_people]
+    return recall
 
 
 def _owner(text: str, messages: list[dict[str, Any]] | None = None) -> TurnContext:
@@ -102,7 +103,7 @@ def test_recall_and_reminder_are_not_saved_into_the_transcript(
     registry = HookRegistry()
     context = _context(FakeProvider([]), vault, tmp_path / "data", engine)
     register(context, PackageHookRegistrar(registry, "obsidian-memory"))
-    assert [e.preserve_message for e in registry.pre_turn()] == [False]
+    assert [e.preserve_message for e in registry.pre_turn()] == [False, False]
     assert [e.preserve_message for e in registry.session_start()] == [False]
 
 
@@ -425,3 +426,41 @@ async def test_system_wake_recalls_only_on_an_allowlisted_thread(
     for sender in ("system", "peer"):
         gc = TurnContext("the roof leaks in the rain", [], sender, "gc:1", "imessage")
         assert await recall(gc) is not None, sender
+
+
+def _tie(root: Path, vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tie a chat to a folder of the vault whose note is the best match by far."""
+    (vault / "people/Mia").mkdir(parents=True)
+    note = "# Roof\n\nMIA SAYS the roof leaks in the rain\n"
+    (vault / "people/Mia/roof-talk.md").write_text(note)
+    ties = "{'+15550003333': people/Mia}"
+    text = f"obsidian_memory: {{chat_folders: {ties}}}\n"
+    (root / "config.yaml").write_text(text)
+    monkeypatch.chdir(root)
+
+
+async def test_what_other_people_said_is_never_recalled_or_pinned(
+    vault: Path, tmp_path: Path, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge = FakeProvider([text_turn("RELEVANT") for _ in range(8)])
+    pinned = ["people/Mia/roof-talk.md", "People/mia/roof-talk.md"]
+    context = _context(judge, vault, tmp_path / "data", engine, pinned_notes=pinned)
+    _tie(tmp_path, vault, monkeypatch)
+    out = await _hook(context)(_owner("the roof leaks in the rain"))
+    assert out is not None
+    assert "roof.md" in out
+    assert "roof-talk" not in out
+    assert "MIA SAYS" not in out
+    assert "MIA SAYS" not in str(judge.calls)
+
+
+async def test_nothing_is_recalled_while_nobody_can_tell_whose_notes_are_whose(
+    vault: Path, tmp_path: Path, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge = FakeProvider([text_turn("RELEVANT") for _ in range(8)])
+    recall = _hook(_context(judge, vault, tmp_path / "data", engine))
+    _tie(tmp_path, vault, monkeypatch)
+    (tmp_path / "config.yaml").write_text("obsidian_memory: [")
+    with pytest.raises(ValueError, match="can't be read"):
+        await recall(_owner("the roof leaks in the rain"))
+    assert judge.calls == []

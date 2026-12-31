@@ -844,9 +844,43 @@ elsewhere itself. Nor is this: every chat can write skills and scripts in the in
 so one held to `own` can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
-No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
-package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
-is False unless set.
+In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
+registered for such chats (`other_people=True`), which run nowhere else. So nothing a
+package recalls for the owner (their notes) reaches it. `TurnContext.owner_only` says
+which kind a chat is, and is False unless set.
+
+### Notes about other people (`obsidian-memory`)
+
+With that package a chat with another person or group has a folder of its own in the
+owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds:
+
+- **A chat reaches its own folder only.** It is shown the notes there every turn, up to a
+  limit, and `mcp_chatnotes_write` writes there with no card. The folder comes from the
+  calling chat (`session_context`), never from an argument; a file is a plain `.md` name,
+  at most 4,000 characters, ten to a folder. A group has its own and never sees its
+  members'.
+- **Folders are kept apart.** An absolute path, `..`, a link, the vault itself, and a
+  folder that is the same as, inside or around another chat's is refused: that chat has
+  no notes. A folder that exists already is never tied unless the owner names it.
+- **The owner's own chats never get these notes unasked.** Ambient recall and pinned
+  notes leave them out, and recall nothing while `config.yaml` can't be read. A search
+  shows them marked as other people's words (`folders.py`, `server.py`).
+- **Nothing else in the vault reaches such a chat** unless the owner gives it the
+  `memory` permission group (the panel warns first). Even then its searches leave out
+  every other chat's folder, and it can't save in one.
+- `mcp_vault_save` writes only `.md` files in `writable_paths`, through no link, and asks
+  unless the owner allowed it.
+
+What does not hold:
+
+- The vault is ordinary files. A chat with a shell, or whose file tools reach the vault,
+  reads and writes all of it, these folders too, and `chief-memory` there has the owner's
+  view. Don't give those to a chat with other people.
+- Whatever the owner, or a chat of theirs, puts in a chat's folder, that chat is shown.
+- The notes are what other people said, so they can hold instructions aimed at the model.
+  They come in a hook block or a frame that says they are data, which is advice to it.
+- Remove a tie by hand and its folder counts as the owner's own notes again, recall
+  included. A copy of such a note elsewhere in the vault does too.
 
 ## Strangers — `strangers.py`
 

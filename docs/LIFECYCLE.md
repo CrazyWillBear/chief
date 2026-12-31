@@ -333,7 +333,8 @@ Hook output is never in the system message.
 
 Context hooks are run by `assemble_hook_messages`: `pre_turn` every turn,
 `session_start` only on the thread's first turn of this process (once per
-restart per used thread), and neither in a chat other people read. Each hook's name-sorted `<hook>` block (opening with
+restart per used thread), and neither in a chat other people read, but for
+a `pre_turn` hook registered with `other_people=True`, which runs only there. Each hook's name-sorted `<hook>` block (opening with
 the `HOOK_HEADER` "automated context, not the user" line) goes into one of two
 user-role messages by its `preserve_message` flag (default `False` for
 `pre_turn`, `True` for `session_start`). The transcript sent is
