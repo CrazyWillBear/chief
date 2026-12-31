@@ -41,7 +41,7 @@ file-length cap):
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
 | `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`) |
-| `GET /delete` | `?thread=`: the schedules a delete of that chat would end, as `{wakes, commands}` (text for the dialog) |
+| `GET /delete` | `?thread=`, repeated for each chat: the schedules a delete of those chats would end, as `{wakes, commands}` (text for the dialog) |
 | `POST /delete` | `{thread, keep_commands?}`: buffer deletion; only a true `keep_commands` keeps the chat's commands running, its wakes end either way |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
