@@ -70,6 +70,8 @@ async def test_a_change_counts_at_the_next_command(
             assert "reached" == await ran(*chat, "tools: {set: online}\n")
             taken = "tools: {set: online}\npermissions: {internet: no}\n"
             assert NO_INTERNET in await ran(*chat, taken)
+            bad = "tools: {set: online}\npermissions: {internet: often}\n"
+            assert NO_INTERNET in await ran(*chat, bad)
             asks = "tools: {set: online}\npermissions: {internet: ask}\n"
             assert WAITING in await ran(*chat, asks)
             given = "tools: {set: developer}\npermissions: {internet: yes}\n"

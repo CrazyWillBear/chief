@@ -704,7 +704,7 @@ Whether a chat's `shell` commands get the network is a permission: `no`, `ask` (
 default) or `yes`. The chat's own `permissions: {internet: …}` decides, else the widest
 of `ask` and what its groups give, so `no` in a group takes nothing away. A member of a
 squad with members' talk off gets `yes` only from its own setting. A bad entry counts as
-`no`. Who may change it, and what a chat an agent makes copies, is as for reading chats
+`no`, and so does a settings file that can't be read. Who may change it, and what a chat an agent makes copies, is as for reading chats
 (below); a maker's own `no` or `ask` is copied.
 
 It is asked for at step 9, at each command that needs the network, and again just before

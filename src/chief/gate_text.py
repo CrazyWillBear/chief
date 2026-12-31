@@ -259,9 +259,9 @@ def card_question(
 
 #: What a command that needs the network gets in a chat that may have none.
 NO_INTERNET = (
-    "error: the owner took the internet away from this chat's terminal, so no command "
-    "here gets it and no approval is asked for. Do not retry it, and do not reach the "
-    "internet another way: tell the owner what you needed it for."
+    "error: this chat's terminal may not use the internet, and no approval is asked "
+    "for: its permissions say no, or its settings can't be read. Do not retry it, and "
+    "do not reach the internet another way: tell the owner what you needed it for."
 )
 
 
