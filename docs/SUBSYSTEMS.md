@@ -1364,7 +1364,8 @@ mail its change causes.
   Nobody claims a task, and the leader cannot be assigned. Assigning a member whose chat
   has other people in it an existing task shows its name and description (the description
   cut at 2,000 characters, with a digest of the whole) on the approval card and to the
-  judge, and the assignment is refused if either changed before it ran.
+  judge, and the assignment is refused if either changed before it ran. A task not there
+  yet shows an empty name, so one made while its card waits is refused the same way.
 - **Notes.** A note has an author, a time and up to 300 characters; a task keeps its
   newest 100. A note alone wakes nobody and sends no mail, the owner's included.
 - **Finishing.** The note sent with `done` is the completion note, of up to 2,000
