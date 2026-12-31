@@ -8,6 +8,9 @@ its own deny, and ``readonly`` admits the specs flagged ``read_only``. With no g
 named, the allow globs narrow to what they match (empty meaning all). The predicate
 reads a ``ToolSpec`` when the filter runs, so tools registered late (MCP) are
 classified too; they carry no ``read_only`` flag, so ``readonly`` leaves them out.
+It reads the groups at each call as well, so a changed group counts at once, and one
+that was deleted admits nothing. ``FilteredTools`` holds a subagent to the tools it
+started with, so such a change only takes tools away.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -48,7 +51,8 @@ class FilteredTools(FilteredDispatcher):
     always allowed (else a filtered agent could never reach its parent) and
     ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
     a squad belongs to its sessions, and only a session's own turn texts the owner
-    or replies in its chat.
+    or replies in its chat. It also never gets a tool it did not have when this was
+    made, whatever its chat or its groups offer later.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"
@@ -65,12 +69,16 @@ class FilteredTools(FilteredDispatcher):
             inner: The dispatcher being filtered.
             admits: The filter layers; none admits every tool.
             subagent: True for a detached subagent, which always gets
-                ``send_msg`` and never a tool in ``SUBAGENT_NEVER``.
+                ``send_msg`` and never a tool in ``SUBAGENT_NEVER``, nor one it
+                does not have now.
         """
         super().__init__(inner)
         self._admits = tuple(admits)
         self._always = frozenset({"send_msg"}) if subagent else frozenset()
         self._never = SUBAGENT_NEVER if subagent else frozenset({"spawn_agent"})
+        self._had: frozenset[str] | None = None
+        if subagent:
+            self._had = frozenset(spec.name for spec in self.specs())
 
     def allowed(self, name: str) -> bool:
         """Whether every filter layer admits a tool.
@@ -79,15 +87,18 @@ class FilteredTools(FilteredDispatcher):
             name: The tool's name.
 
         Returns:
-            False for a never-tool or one a layer refuses. A name with no
-            registered spec passes, for the inner dispatcher to refuse.
+            False for a never-tool, one a layer refuses or one a subagent did not
+            start with. A name with no registered spec passes, for the inner
+            dispatcher to refuse.
         """
         if name in self._never:
             return False
-        if name in self._always:
-            return True
         spec = next((s for s in self._inner.specs() if s.name == name), None)
-        return spec is None or all(admits(spec) for admits in self._admits)
+        if spec is None:
+            return True
+        if self._had is not None and name not in self._had:
+            return False
+        return name in self._always or all(admits(spec) for admits in self._admits)
 
 
 def resolve_tool_filter(
@@ -104,7 +115,8 @@ def resolve_tool_filter(
         allow: Globs. With groups, they add single tools to them; without, they
             narrow to the tools they match (empty matches all).
         deny: Globs that take tools away, whatever the groups admit.
-        lists: The permission groups by name, validated (``readonly`` is built in).
+        lists: The permission groups by name (live), validated (``readonly`` is
+            built in).
         servers: Each MCP tool's server name (live), for ``server:`` entries.
 
     Returns:
@@ -144,7 +156,9 @@ def _in_group(
     """Whether one permission group admits a spec, its own deny counted."""
     if group == READONLY:
         return spec.read_only
-    named = lists[group]
+    named = lists.get(group)
+    if named is None:  # deleted since the filter was made
+        return False
     return (
         not named.allow or matches(spec.name, named.allow, servers)
     ) and not matches(spec.name, named.deny, servers)
