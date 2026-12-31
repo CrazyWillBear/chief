@@ -44,6 +44,7 @@ def macos_args(
     read_only: Sequence[Path],
     *,
     network: bool = False,
+    apps: bool = False,
     writable: Sequence[Path] = (),
 ) -> list[str]:
     """sandbox-exec params and profile.
@@ -53,6 +54,7 @@ def macos_args(
         sockets: Unix sockets to deny connecting to.
         read_only: Paths to make unwritable.
         network: Leave the network open; the sockets stay denied.
+        apps: Let it make other apps act.
         writable: Paths inside ``read_only`` to make writable again.
 
     Returns:
@@ -103,15 +105,15 @@ def macos_args(
     for i in range(len(ancestors)):
         profile += f'(deny file-write* (literal (param "A{i}")))'
     # DNS is answered by a system service, so denying sockets isn't enough.
-    # Apple events and LaunchServices opens make another app act (send a text,
-    # run a script, open a window) outside the wall, so they are denied too.
     if not network:
         profile += (
             "(deny network-outbound)"
             '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
-            "(deny appleevent-send)"
-            "(deny lsopen)"
         )
+    # Apple events and LaunchServices opens make another app act (send a text,
+    # run a script, open a window) outside the wall.
+    if not apps:
+        profile += "(deny appleevent-send)(deny lsopen)"
     for i in range(len(sockets)):
         profile += (
             "(deny network-outbound "

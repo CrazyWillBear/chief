@@ -1,11 +1,13 @@
 """Create a session with its model and effort already chosen."""
 
+from dataclasses import replace
 from typing import Any
 
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import ToolSets
 from chief.config.schema import TEXTING
 from chief.hooks.pretool import SessionMadeHook
+from chief.permissions import DEFAULTS, kept_by_copy
 from chief.policy import INTERNAL_PREFIXES
 from chief.provider.model_names import validate_model_name
 from chief.provider.sampling import DEFAULT
@@ -95,8 +97,9 @@ async def copied_limits(
         tools.pop("on", None)
     rest = {key: value for key, value in limits.items() if key != "tools"}
     # Its squad holds the maker to its own chat, which is in no file either.
-    if manager.squads.cut_off(maker) and not manager.files.permissions(maker).chats:
-        rest["permissions"] = {"chats": "own"}
+    if manager.squads.cut_off(maker):
+        own: dict[str, Any] = dict(manager.files.permissions(maker).entries())
+        rest["permissions"] = kept_by_copy(replace(DEFAULTS, **own)) or None
     return {**rest, "tools": tools} if tools else rest
 
 

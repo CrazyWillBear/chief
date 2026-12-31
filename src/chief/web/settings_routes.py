@@ -147,11 +147,12 @@ def build_settings_routes(
         """The chat's own entry, and what counts now, for each permission."""
         chats: dict[str, object] = {
             "set": files.permissions(thread).chats,
-            "all": tool_sets.reads_all_chats(
+            "all": tool_sets.permissions(
                 thread,
                 other_people=other_people,
                 cut_off=manager.squads.cut_off(thread),
-            ),
+            ).chats
+            == "all",
         }
         if other_people:
             chats["warn"] = [READS_ALL_CHATS]  # before it is set to all
@@ -281,7 +282,9 @@ def build_settings_routes(
         scopes: dict[str, ChatScope | None] = {"own": "own", "all": "all", "": None}
         if not isinstance(chats, str) or chats not in scopes:
             return PlainTextResponse("chats must be own, all or empty", status_code=400)
-        return await saved(thread, lambda: files.set_chats(thread, scopes[chats]))
+        return await saved(
+            thread, lambda: files.set_permission(thread, "chats", scopes[chats])
+        )
 
     async def forget(request: Request) -> Response:
         body = await request.json()

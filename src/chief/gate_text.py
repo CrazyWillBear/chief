@@ -257,11 +257,20 @@ def card_question(
     )
 
 
+#: What a command that needs the network gets in a chat that may have none.
+NO_INTERNET = (
+    "error: the owner took the internet away from this chat's terminal, so no command "
+    "here gets it and no approval is asked for. Do not retry it, and do not reach the "
+    "internet another way: tell the owner what you needed it for."
+)
+
+
 def network_card_question(
     call: ToolCall,
     cwd: str,
     card_id: int | None = None,
     *,
+    apps: bool = False,
     saves: tuple[str, ...] = (),
     reason: str = "",
     subagent: bool = False,
@@ -273,6 +282,7 @@ def network_card_question(
         call: The shell call awaiting approval.
         cwd: The directory it would run in.
         card_id: The card's number; None leaves it and the answers unnumbered.
+        apps: Whether the command wants to make another app act; the grant lets it.
         saves: The rules "always" records; none leaves it off the answers.
         reason: Why a hook asked for the card, if it said.
         subagent: Whether a subagent of this chat made the call.
@@ -281,6 +291,7 @@ def network_card_question(
     Returns:
         The question for the owner.
     """
+    wants = "control of other apps, with network access," if apps else "network access"
     command = call.arguments.get("command", "")
     number = "" if card_id is None else f" (#{card_id})"
     where = SUBAGENT_WHERE if subagent else ""
@@ -297,7 +308,7 @@ def network_card_question(
     if saves:
         answers = f"{answers} ({TAPBACK_NOTE})"
     text, note = _with_reason(
-        f"approve network access for shell command {command!r} in {cwd}"
+        f"approve {wants} for shell command {command!r} in {cwd}"
         f"{number}{where}? "
         f"{answers}",
         f"{_covering(here_only)} {rules}." if saves else "",
@@ -306,7 +317,7 @@ def network_card_question(
     return CallQuestion(
         text,
         tool=call.name,
-        title="Allow network access?",
+        title="Allow control of other apps?" if apps else "Allow network access?",
         args={"command": command, "folder": cwd},
         note=note,
         always=bool(saves),

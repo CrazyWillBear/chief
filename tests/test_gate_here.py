@@ -284,7 +284,7 @@ async def test_an_allow_here_network_part_gets_the_network_without_a_card(
     tmp_path: Path,
 ) -> None:
     net = _Net(tmp_path, here=_here(tmp_path, allow=("shell: git push",)))
-    assert await net.gate.dispatch(_PUSH) == "net:/w"
+    assert await net.gate.dispatch(_PUSH) == "apps:/w"
     assert net.questions == []
 
 

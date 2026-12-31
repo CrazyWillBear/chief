@@ -108,9 +108,14 @@ async def test_a_made_session_never_writes_into_an_existing_session(
     [
         ("", False, {}),
         ("permissions: {chats: own}", False, {"permissions": {"chats": "own"}}),
-        ("permissions: {chats: all}", False, {}),
-        ("", True, {"permissions": {"chats": "own"}}),
-        ("permissions: {chats: all}", True, {}),
+        ("permissions: {chats: all, internet: yes}", False, {}),
+        (
+            "permissions: {chats: all, internet: no}",
+            False,
+            {"permissions": {"internet": "no"}},
+        ),
+        ("", True, {"permissions": {"chats": "own", "internet": "ask"}}),
+        ("permissions: {chats: all}", True, {"permissions": {"internet": "ask"}}),
     ],
 )
 async def test_a_made_session_reads_no_more_chats_than_its_maker(

@@ -72,6 +72,7 @@ class Carded:
         rule: Why the call is owner-only, or once-only as a judged call is; "always"
             then saves nothing.
         network: The directory of a call carded for a network grant.
+        apps: Whether that call wants to make another app act.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.
     """
@@ -80,6 +81,7 @@ class Carded:
     via: str | None = None
     rule: str | None = None
     network: str | None = None
+    apps: bool = False
     scope: str | None = None
     reason: str = ""
 
@@ -141,7 +143,9 @@ class CardFlow:
         # Only a call a hook stopped: the rest always need the owner.
         notice = ""
         if carded.via is not None:
-            notice = held_notice(carded.call, carded.reason, carded.network)
+            notice = held_notice(
+                carded.call, carded.reason, carded.network, apps=carded.apps
+            )
         return await self._parked(self.park, carded, notice)
 
     async def _parked(self, park: ParkApproval, carded: Carded, notice: str) -> str:
@@ -174,6 +178,7 @@ class CardFlow:
                 network_card_question,
                 call,
                 carded.network,
+                apps=carded.apps,
                 saves=saves,
                 reason=carded.reason,
                 subagent=subagent,
