@@ -176,6 +176,20 @@ def _identity(folder: str) -> tuple[int, int] | None:
     return found.st_dev, found.st_ino
 
 
+def _pid_reused(proc: asyncio.subprocess.Process) -> bool:
+    """Tell whether another process has an ended one's pid, so also its group id.
+
+    The system gives neither away while the group still has a member.
+    """
+    if proc.returncode is None:
+        return False
+    try:
+        os.getpgid(proc.pid)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class _Shell:
     """One thread's persistent shell subprocess, driven over its stdin pipe."""
 
@@ -199,7 +213,7 @@ class _Shell:
 
     async def _ensure(self) -> asyncio.subprocess.Process:
         if self._proc is None or self._proc.returncode is not None:
-            await self._hang_up()  # a shell that ended by itself left its line
+            await self._terminate()  # what a shell that ended by itself left behind
             self._started_in = _identity(self._workdir)
             # Env inheritance is deliberate (host-native, owner-accepted), minus
             # chief's own venv: a command's uv or python must not land in it. Nor is
@@ -350,11 +364,12 @@ class _Shell:
             return
         # macOS says "not permitted" of a group that has only just ended.
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            pgid = os.getpgid(proc.pid)
-            os.killpg(pgid, signal.SIGINT)
-            await asyncio.sleep(0.1)
-            # Also when the shell itself has ended: its background jobs ignore SIGINT.
-            os.killpg(pgid, signal.SIGKILL)
+            # The shell started the group, which its background jobs keep alive when it
+            # has ended. They also ignore SIGINT.
+            if not _pid_reused(proc):
+                os.killpg(proc.pid, signal.SIGINT)
+                await asyncio.sleep(0.1)
+                os.killpg(proc.pid, signal.SIGKILL)
         with contextlib.suppress(Exception):
             await proc.wait()
         self._proc = None  # forces a fresh shell on the next command

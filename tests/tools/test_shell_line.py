@@ -214,6 +214,46 @@ async def test_a_program_left_in_a_gone_chats_shell_ends_and_hears_nothing_more(
     assert len(await lines_of(tmp_path / "kept")) > others
 
 
+@pytest.mark.parametrize("ended_by", ["the chat's delete", "its next command"])
+async def test_what_a_shell_left_when_it_ended_by_itself_is_ended_too(
+    shells: ShellService, tmp_path: Path, ended_by: str
+) -> None:
+    beat = tmp_path / "beat"
+    loop = f"while :; do echo x >> {beat}; sleep 0.05; done"
+    await shells.run("web:a", f"({loop}) & (sleep 0.3; kill -9 $$) &")
+    await asyncio.sleep(0.8)
+    before = len(await lines_of(beat))
+    await asyncio.sleep(0.3)
+    assert len(await lines_of(beat)) > before  # it outlived its shell
+    if ended_by == "its next command":
+        await shells.run("web:a", "true")
+    else:
+        shells.forget_chat("web:a")
+    await asyncio.sleep(0.4)
+    left = await lines_of(beat)
+    await asyncio.sleep(0.3)
+    assert await lines_of(beat) == left
+
+
+async def test_another_program_with_an_ended_shells_number_is_left_alone(
+    shells: ShellService,
+) -> None:
+    await shells.run("web:a", "(sleep 0.2; kill -9 $$) &")
+    await asyncio.sleep(0.6)
+    other = await asyncio.create_subprocess_exec("sleep", "30", start_new_session=True)
+    try:
+        assert shells._host is not None
+        shell = shells._host._shells[ShellKey("web:a")]
+        assert shell._proc is not None and shell._proc.returncode is not None
+        shell._proc.pid = other.pid
+        await shell.close()
+        await asyncio.sleep(0.2)
+        assert other.returncode is None
+    finally:
+        other.kill()
+        await other.wait()
+
+
 async def test_no_answer_is_given_from_the_moment_a_chat_is_gone(
     tmp_path: Path,
 ) -> None:
