@@ -7,6 +7,7 @@ import signal
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -130,8 +131,9 @@ async def tell_after_resumes(
 ) -> None:
     """Tell the owner what this release left to settle once the resumes are done.
 
-    That is the edited copies of shipped files, the chats now on ``texting``, and
-    classifier models that are not what they look like.
+    That is the edited copies of shipped files, the chats now on ``texting``,
+    classifier models that are not what they look like, and the schedules that still
+    run for a deleted chat.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a
@@ -139,12 +141,14 @@ async def tell_after_resumes(
 
     Args:
         app: The running daemon.
-        data_dir: Directory holding the marker of what was told.
+        data_dir: Directory holding the markers of what was told.
         kept: ``(instance-relative path, shipped copy)`` for each edited copy, and
             ``(instance-relative path, None)`` for each edited core file no longer
             shipped.
         resuming: The resume tasks from ``resume_messages``.
     """
+    from chief.ended_schedules import LEFT_BEHIND_TOLD, name_left_behind
+    from chief.owner import primary_target
     from chief.stale_copies import (
         report_classifier_models,
         report_stale_copies,
@@ -165,6 +169,11 @@ async def tell_after_resumes(
         await report_classifier_models(app, data_dir)
     except Exception:
         logger.exception("could not report the classifiers' models")
+    try:
+        post = partial(app.dispatcher.post_notice, *primary_target(app.config))
+        await name_left_behind(data_dir / LEFT_BEHIND_TOLD, app.store, post)
+    except Exception:
+        logger.exception("could not report the schedules left behind")
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:

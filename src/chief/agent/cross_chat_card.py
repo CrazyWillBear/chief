@@ -42,8 +42,8 @@ async def moved_row(find_row: FindRow, call: ToolCall) -> WakeRow | None:
 def timer_refusal(call: ToolCall) -> str | None:
     """Say why a schedule or monitor call is refused before any card is raised.
 
-    Only the gate adds ``stored``, to a call the owner approved. A retarget's card shows
-    every argument, so one that the tool would ignore could pass for what the row holds.
+    Only the gate puts ``stored`` on a card. A retarget's card shows every argument,
+    so one that the tool would ignore could pass for what the row holds.
 
     Args:
         call: The call as the model made it.

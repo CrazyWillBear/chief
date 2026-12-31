@@ -26,7 +26,6 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 
 from chief.audit import AuditLog
@@ -87,10 +86,12 @@ class WipeCard:
     Attributes:
         rule: The rule the card is recorded under.
         reason: Why the owner is asked, shown on the card; empty for none.
+        schedules: The identities of the schedules the reason names, in id order.
     """
 
     rule: str
     reason: str = ""
+    schedules: tuple[str, ...] = ()
 
 
 # The card a call needs, or None; the card is never skipped.
@@ -206,7 +207,7 @@ class GatedTools:
             on_always=on_always or (lambda _rule: None),
             post_tool=post_tool,
             record=self._record,
-            run=partial(self._run, owner=True),
+            run=self._run_carded,
             run_networked=self._run_granted,
             scope_value=self._scope_value,
             named=self._named,
@@ -327,7 +328,9 @@ class GatedTools:
         card = await self._wipe_rule(call, self._context)
         if card is None:
             return None
-        return Carded(call, rule=card.rule, reason=card.reason)
+        return Carded(
+            call, rule=card.rule, reason=card.reason, schedules=card.schedules
+        )
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:
         """Card a write outside the chat's own folders, where other people write.
@@ -399,16 +402,28 @@ class GatedTools:
         await self._announce_call(call, denied=False)
         return await self._run(call)
 
-    async def _run(self, call: ToolCall, *, owner: bool = False) -> str:
-        """Run a cleared call; one that turns out to need network is gated for it.
-
-        ``owner`` says the owner approved this very call on its card, which
-        covers the network too, and other apps if the command shows it (``says_apps``).
-        """
+    async def _run(self, call: ToolCall) -> str:
+        """Run a cleared call; one that turns out to need network is gated for it."""
         result = await self._registry.dispatch(call, self._context)
+        if isinstance(result, NeedsNetwork):
+            return await self._gate_network(call, result)
+        return result
+
+    async def _run_carded(self, carded: Carded) -> str:
+        """Run the very call the owner approved on its card.
+
+        That covers the network too, and other apps if the command shows it
+        (``says_apps``), but no schedule the card did not name, and no row that
+        no longer holds what the card showed.
+        """
+        call = carded.call
+        context = replace(
+            self._context, schedules=carded.schedules, stored=carded.stored
+        )
+        result = await self._registry.dispatch(call, context)
         if not isinstance(result, NeedsNetwork):
             return result
-        if owner and (not result.apps or says_apps(call.arguments.get("command", ""))):
+        if not result.apps or says_apps(call.arguments.get("command", "")):
             self._record(call, "network:owner-card")
             return await self._run_granted(call, result.cwd, apps=result.apps)
         return await self._gate_network(call, result)

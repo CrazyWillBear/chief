@@ -13,7 +13,12 @@ from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import SquadError, repo_text, short_name, skipped_note
+from chief.squads.text import (
+    SquadError,
+    repo_text,
+    short_name,
+    skipped_note,
+)
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
@@ -92,10 +97,10 @@ class SquadCommand:
             ),
             "delete": Verb(
                 self._delete,
-                "delete <squad> [--sessions]",
+                "delete <squad> [--sessions] [--keep-commands]",
                 1,
                 1,
-                {"sessions": False},
+                {"sessions": False, "keep-commands": False},
             ),
             "stop": Verb(self._stop, "stop [squad]", 0, 1),
             "resume": Verb(self._resume, "resume [squad]", 0, 1),
@@ -239,7 +244,11 @@ class SquadCommand:
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words
         sessions = "sessions" in parsed.switches
-        gone = await self._squads.delete(squad, sessions=sessions)
+        gone = await self._squads.delete(
+            squad,
+            sessions=sessions,
+            keep_commands="keep-commands" in parsed.switches,
+        )
         if not sessions:
             return f"squad {squad} deleted; its sessions stay"
         names = ", ".join(map(short_name, gone.sessions)) or "none"
@@ -247,4 +256,4 @@ class SquadCommand:
         if gone.kept:
             kept = ", ".join(map(short_name, gone.kept))
             reply += f"; could not delete {kept}, now busy or leading another squad"
-        return reply + skipped_note(gone.shielded)
+        return "\n".join([reply + skipped_note(gone.shielded), *gone.schedules])

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chief.agent.squad_link import NoSquads, SquadLink
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import (
+    NO_COMMAND,
     MonitorRow,
     ScheduleRow,
     Stored,
@@ -168,7 +169,7 @@ async def waking(
     """
     query = select(model.id).where(model.wake_thread == thread_key)
     if model is ScheduleRow:
-        query = query.where(ScheduleRow.command.is_(None))
+        query = query.where(NO_COMMAND)
     async with factory() as db:
         return list(await db.scalars(query))
 
@@ -181,7 +182,6 @@ async def retarget_reply(
     retarget: Retarget,
     squads: Squads = NoSquads,
     wipes: bool = False,
-    stored: Stored | None = None,
 ) -> str:
     """Run a tool's retarget action and phrase the result.
 
@@ -193,7 +193,6 @@ async def retarget_reply(
         retarget: The service's retarget.
         squads: The squad rules on who may wake whom.
         wipes: Whether the row erases its target's transcript when it fires.
-        stored: What the owner's card showed the row holds, if there was one.
 
     Returns:
         The tool's reply.
@@ -207,7 +206,7 @@ async def retarget_reply(
     ):
         return f"error: {problem}"
     status, wake_thread = await retarget(
-        row_id, target, context.channel, context.thread_key, stored
+        row_id, target, context.channel, context.thread_key, context.stored
     )
     if status == "missing":
         return f"error: no such {noun}"

@@ -85,6 +85,8 @@ class Carded:
         reason: Why the card was asked, if its hook or rule said.
         stored: What the call acts on held when the card was raised. The owner sees it;
             the chat that called is not told.
+        schedules: The identities of the schedules the reason names, in id order; a
+            delete the card approves takes no other.
     """
 
     call: ToolCall
@@ -96,9 +98,10 @@ class Carded:
     scope: str | None = None
     reason: str = ""
     stored: Mapping[str, object] | None = None
+    schedules: tuple[str, ...] = ()
 
     def with_stored(self) -> ToolCall:
-        """The call as the owner sees it and as it runs once approved."""
+        """The call as the owner sees it."""
         if self.stored is None:
             return self.call
         arguments = {**self.call.arguments, "stored": dict(self.stored)}
@@ -146,7 +149,7 @@ class CardFlow:
     on_always: AllowAlways
     post_tool: PostTool | None
     record: Callable[[ToolCall, str], None]
-    run: Callable[[ToolCall], Awaitable[str]]
+    run: Callable[[Carded], Awaitable[str]]
     run_networked: RunNetworked
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
     named: Callable[[ToolCall], Awaitable[Carded | None]]
@@ -303,7 +306,7 @@ class CardFlow:
         if carded.network is not None:
             ran = await self.run_networked(call, carded.network, apps=carded.apps)
             return notice + ran
-        result = await self.run(carded.with_stored())
+        result = await self.run(carded)
         # As it is without a notice: joining would drop a sent text's time.
         return notice + result if notice else result
 

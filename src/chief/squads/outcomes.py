@@ -23,3 +23,4 @@ class Deletion:
     sessions: list[str]
     kept: list[str]
     shielded: list[str] = field(default_factory=list)
+    schedules: list[str] = field(default_factory=list)

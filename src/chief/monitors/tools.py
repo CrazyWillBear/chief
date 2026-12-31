@@ -192,7 +192,6 @@ def register_monitor_tools(
         target_session: str | None = None,
         scope_sender: str | None = None,
         scope_thread: str | None = None,
-        stored: dict[str, Any] | None = None,
     ) -> str:
         if action == "create":
             return await _create(
@@ -220,7 +219,6 @@ def register_monitor_tools(
                 target_session,
                 service.retarget,
                 squads,
-                stored=stored,
             )
         if action == "list":
             return await _list(context)

@@ -230,7 +230,8 @@ stopping, a turn's error counts as a cancel: no error reply, no stored error,
 and the record stays. Whoever cancels a task at a stop waits for it to end,
 because a second cancel during a database call hangs the exit.
 
-Everything else a stop cancels goes through `end_tasks` too. Once the adapters are
+Everything else a stop cancels goes through `end_tasks` too, and so does the running
+command of a schedule that a chat's delete ended (`CronService.forget`). Once the adapters are
 closed, `Dispatcher.finish` ends the messages still short of a turn and lets the
 refusal notices finish, and `ApprovalBroker.aclose` ends what waits on an open card,
 all before `engine.dispose()`.

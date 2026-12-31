@@ -30,8 +30,12 @@ SESSION_SPEC = ToolSpec(
         "row. delete/clear refuse your own thread and any thread mid-turn; "
         "delete refuses Main (web:main), and a squad's leader while the squad "
         "has members, and only a squad's leader may delete or clear its "
-        "sessions. Neither works on a guarded session: only the owner can "
-        "remove or unguard it. "
+        "sessions. A delete also ends the schedules that wake the chat, and "
+        "the commands it made, unless `keep_commands` is true (those then run "
+        "on with no chat). The owner is carded first, the card says which "
+        "schedules end and which stay, and the result names what ended. "
+        "Neither works on a guarded session: only the owner can remove or "
+        "unguard it. "
         "action=mcp sets which tools of `opt_in` MCP servers (hidden from "
         "every thread by default) a thread sees besides those its permission "
         "groups give: `mcp` is a list of globs over "
@@ -115,6 +119,10 @@ SESSION_SPEC = ToolSpec(
             "proxy": {
                 "type": "string",
                 "description": "proxy-only: on, off or a session's thread_key",
+            },
+            "keep_commands": {
+                "type": "boolean",
+                "description": "delete-only: keep the chat's commands running",
             },
         },
         "required": ["action"],

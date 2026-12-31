@@ -10,8 +10,8 @@ from chief.cron.service import CronService
 from chief.cron.timing import validate_spec
 from chief.gate import AskApproval
 from chief.gate_text import NO, YES, numbered_answers
-from chief.persistence.models import ScheduleRow
 from chief.provider.base import ToolSpec
+from chief.schedule_text import schedule_line
 from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.wake_target import (
     COMMAND_TARGET_ERROR,
@@ -85,13 +85,6 @@ _SPEC = ToolSpec(
         "required": ["action"],
     },
 )
-
-
-def _row_line(row: ScheduleRow) -> str:
-    target = f"runs `{row.command}`" if row.command else f"wakes {row.wake_thread}"
-    if row.fresh and not row.command:
-        target += " (fresh)"
-    return f"#{row.id} [{row.spec}] {row.description} -> {target}"
 
 
 async def _approve_command(
@@ -180,6 +173,7 @@ async def _create(
         prompt=prompt or "",
         command=command,
         fresh=fresh,
+        made_by=context.thread_key,
     )
     return f"schedule #{schedule_id} created"
 
@@ -210,7 +204,6 @@ def register_cron_tools(
         schedule_id: Any = None,
         target_session: str | None = None,
         fresh: bool = False,
-        stored: dict[str, Any] | None = None,
     ) -> str:
         if action == "create":
             create_args = (description, spec, prompt, command, target_session)
@@ -230,11 +223,10 @@ def register_cron_tools(
                 service.retarget,
                 squads,
                 wipes=await service.is_fresh(schedule_id),
-                stored=stored,
             )
         if action == "list":
             rows = own_rows(await service.list_enabled(), context, squads)
-            return "\n".join(_row_line(r) for r in rows) if rows else "no schedules"
+            return "\n".join(schedule_line(r) for r in rows) if rows else "no schedules"
         if action == "delete":
             return await delete_reply("schedule", schedule_id, service.delete)
         return f"error: unknown action '{action}'"
