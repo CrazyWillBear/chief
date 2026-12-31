@@ -27,13 +27,19 @@ from chief.tools import ToolContext, ToolRegistry
 class RestartSpy:
     """Stands in for RestartController.request (which takes the notice)."""
 
-    def __init__(self) -> None:
+    def __init__(self, waits: str = "") -> None:
         self.called = False
         self.notice: RestartNotice | None = None
+        self.now = False
+        self.waits = waits
 
-    def __call__(self, notice: RestartNotice | None = None) -> None:
+    def __call__(
+        self, notice: RestartNotice | None = None, *, now: bool = False
+    ) -> str:
         self.called = True
         self.notice = notice
+        self.now = now
+        return self.waits
 
 
 # --- the restart tool -------------------------------------------------------
@@ -55,6 +61,25 @@ async def test_restart_tool_requests_a_restart_for_the_calling_thread(
         json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()
     ]
     assert [e["kind"] for e in entries] == ["restart"]
+
+
+async def test_restart_tool_says_what_a_restart_waits_for(tmp_path: Path) -> None:
+    waits = (
+        "once these subagents finish, or 10 minutes after the first request"
+        " at most:\nsub:web:main:1: busy"
+    )
+    registry, spy = ToolRegistry(), RestartSpy(waits)
+    register_restart_tool(
+        registry, spy, AuditLog(tmp_path / "audit.jsonl"), validate_config=lambda: None
+    )
+    result = await registry.dispatch(
+        ToolCall(id="1", name="restart", arguments={"now": True}),
+        ToolContext(thread_key="web:main", channel="web"),
+    )
+    assert spy.now is True
+    assert result.startswith("restart waiting: it goes ahead once these subagents")
+    assert "sub:web:main:1: busy" in result
+    assert "No new subagents start until then" in result
 
 
 async def test_restart_tool_refuses_when_the_live_config_fails_to_load(

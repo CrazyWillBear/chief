@@ -1,5 +1,6 @@
 """The ``update`` tool, against real git: switch to a tag and ask for a restart."""
 
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -16,6 +17,18 @@ from tests.install.test_update import SyncSpy, _head, _release, box, upstream
 __all__ = ["box", "upstream"]  # fixtures, borrowed from the update tests
 
 
+def _record(
+    requests: list[RestartNotice | None],
+) -> Callable[[RestartNotice | None], str]:
+    """A restart request that notes each asked for, and waits for nothing."""
+
+    def request(notice: RestartNotice | None) -> str:
+        requests.append(notice)
+        return ""
+
+    return request
+
+
 async def _call_update(
     box: Path, upstream: Path, requests: list[RestartNotice | None]
 ) -> str:
@@ -23,7 +36,7 @@ async def _call_update(
     register_update_tool(
         registry,
         repo_dir=box,
-        request=requests.append,
+        request=_record(requests),
         outside_turn=nullcontext,
         load_source=lambda: str(upstream),
         sync=SyncSpy(),
@@ -32,6 +45,32 @@ async def _call_update(
         ToolCall(id="1", name="update", arguments={}),
         ToolContext(thread_key="web:1", channel="web"),
     )
+
+
+async def test_update_tool_says_what_its_restart_waits_for(
+    box: Path, upstream: Path
+) -> None:
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    waits = (
+        "once these subagents finish, or 10 minutes after the first request"
+        " at most:\nsub:web:1: busy"
+    )
+    registry = ToolRegistry()
+    register_update_tool(
+        registry,
+        repo_dir=box,
+        request=lambda notice: waits,
+        outside_turn=nullcontext,
+        load_source=lambda: str(upstream),
+        sync=SyncSpy(),
+    )
+    result = await registry.dispatch(
+        ToolCall(id="1", name="update", arguments={}),
+        ToolContext(thread_key="web:1", channel="web"),
+    )
+    assert "restarting into it once these subagents finish" in result
+    assert "sub:web:1: busy" in result
+    assert "Tell the owner what it waits for" in result
 
 
 async def test_update_tool_switches_and_requests_a_restart(
@@ -95,7 +134,7 @@ async def test_update_tool_reports_a_bad_config_and_moves_nothing(
     register_update_tool(
         registry,
         repo_dir=box,
-        request=requests.append,
+        request=_record(requests),
         outside_turn=nullcontext,
         load_source=broken,
     )
@@ -121,7 +160,7 @@ async def test_update_tool_refuses_a_config_chief_could_not_start_from(
     register_update_tool(
         registry,
         repo_dir=box,
-        request=requests.append,
+        request=_record(requests),
         outside_turn=nullcontext,
         sync=SyncSpy(),
     )

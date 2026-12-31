@@ -31,7 +31,7 @@ def register_update_tool(
     registry: ToolRegistry,
     *,
     repo_dir: Path,
-    request: Callable[[RestartNotice | None], None],
+    request: Callable[[RestartNotice | None], str],
     outside_turn: Callable[[], AbstractContextManager[None]],
     load_source: Callable[[], str] = _configured_source,
     sync: Callable[[Path], str | None] = sync_deps,
@@ -41,7 +41,8 @@ def register_update_tool(
     Args:
         registry: The tool registry to add it to.
         repo_dir: The box's git checkout.
-        request: Asks for the deferred restart, reporting back per the notice.
+        request: Asks for the deferred restart, reporting back per the notice;
+            returns what it waits for, or empty when it is due.
         outside_turn: Keeps a restart that can wait from cutting the update.
         load_source: Reads the release source; may raise on a bad config.
         sync: Installs the dependencies; returns an error message or ``None``.
@@ -68,12 +69,17 @@ def register_update_tool(
             )
         if switched:
             reason = f"update to {switched[0]}"
-            request(
+            waits = request(
                 RestartNotice(context.channel, context.thread_key, reason)
                 if context
                 else None
             )
-            said.append("restarting into it after this turn")
+            if waits:
+                said.append(
+                    f"restarting into it {waits}\nTell the owner what it waits for."
+                )
+            else:
+                said.append("restarting into it after this turn")
         return "\n".join(said)
 
     registry.register(Tool(_UPDATE_SPEC, run, wants_context=True))
