@@ -476,3 +476,38 @@ async def test_task_text_too_long_for_the_judge_is_carded_whole(
         [card] = cards(box.app)
         assert text in card.question
         assert await mail_between(box.app, LEAD, STRANGER) == []
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("words", [{"description": "new"}, {"note": "new"}])
+async def test_new_words_on_its_closed_task_are_carded_while_it_is_out_of_the_squad(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: dict[str, str],
+    deleted: bool,
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        await use(box.app, LEAD, "squad_task", **TASK, assignees=[STRANGER])
+        approve(box.app, LEAD, "yes 1")
+        await go_mail(box.app)
+        await wakes_done(box.app)
+        update = {"action": "update", "number": 1}
+        await use(box.app, LEAD, "squad_task", **update, status="cancelled")
+        removed = await use(box.app, LEAD, "squad", action="remove", session=STRANGER)
+        assert "removed" in removed and cards(box.app) == []
+        if deleted:  # it comes back under the same key once someone writes there
+            async with asyncio.timeout(5):  # refused until its turn is over
+                while not await box.app.dispatcher._manager.delete(STRANGER):
+                    await asyncio.sleep(0.01)
+
+        parked = await use(box.app, LEAD, "squad_task", **update, **words)
+        assert "waiting for owner approval (#2)" in parked
+
+        await box.app.store.ensure_session(STRANGER, "imessage")
+        back = {"squad": "site", "session": STRANGER}
+        assert (await box.client.post("/squads/add", json=back)).status_code == 200
+        await use(box.app, LEAD, "squad_task", **update, status="todo")
+        shown = await box.app.dispatcher._manager.squads.open_tasks(STRANGER)
+        assert "is she free?" in shown and "new" not in shown

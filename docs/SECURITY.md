@@ -63,7 +63,8 @@ A leader's post in the group chat is `lead` only for the members it mentions
   brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
   `update` that puts a name, description, note or assignee on a task of a member whose
   chat has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode
-  off cards the owner each time, as a `send_msg` there does.
+  off cards the owner each time, as a `send_msg` there does. So are new words on a closed
+  task of such a chat that has left the squad, which reads them if it is added back.
   Assigning such a member an existing task also puts its name, description and notes on
   the card and in the judge's input, whole; text too long for the judge cards the owner,
   and the call is refused if any of it changed before it ran. A tripped call of a leader or

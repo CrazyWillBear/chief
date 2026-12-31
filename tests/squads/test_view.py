@@ -564,6 +564,22 @@ async def test_a_description_the_call_replaces_is_not_shown(
     assert arguments.items() <= shown.arguments.items()
 
 
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_task_shows_its_text_for_a_stranger_who_may_join_while_the_call_waits(
+    two: SquadService, stranger_site: str, long_task: SquadTask, deleted: bool
+) -> None:
+    await two.remove("site", STRANGER)
+    if deleted:
+        await two._manager.delete(STRANGER)
+    arguments = {"action": "update", "number": 1, "assignees": [STRANGER]}
+    call = ToolCall("1", "squad_task", arguments)
+
+    shown = await two.with_task_text("web:lead", call)
+    assert shown.arguments["task_description"] == long_task.description
+    # The tool refuses it at once otherwise, so it asks nobody.
+    assert not await two.briefs_outside("web:lead", call)
+
+
 @pytest.mark.parametrize(
     "call",
     [
