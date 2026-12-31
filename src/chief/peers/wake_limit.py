@@ -116,13 +116,14 @@ class WakeLimit(Periodic):
         for reader, member in sorted(self._refused):
             if self._full(member) or self._paused(member, reader) or reader in busy:
                 continue
-            self._refused.discard((reader, member))
             mine = [
                 row
                 for row in await self._limited_mail(reader)
                 if mail_author(row.sender) == member
             ]
             channel = await self._store.channel(reader)
+            # Dropped only once read: a failed read leaves the pair for the next tick.
+            self._refused.discard((reader, member))
             if not mine or channel is None or reader in woken:
                 continue
             woken.add(reader)
