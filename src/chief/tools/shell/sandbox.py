@@ -8,8 +8,9 @@ inherits, whatever the gate has been told to allow. The walls:
   auto mode's decision records can't be read, written or moved out; for a chat
   that may not read the others, nor can what else holds their messages
   (macOS keeps names listable; Linux shows an empty read-only dir);
-- for a chat with other people, the folders packages name as private (a vault, say,
-  and its index) are walled off too, and so is the instance's git history; the
+- for a chat with other people, the instance is closed but for what the chat's
+  permissions give, and ``config.yaml``, the folders packages name as private (a
+  vault, say, and its index) and the instance's git history are walled off too; the
   owner's own chats still reach them;
 - no network, DNS included (a call the gate grants one runs in a second argv
   that drops only this wall);
