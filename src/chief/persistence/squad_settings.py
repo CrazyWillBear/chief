@@ -1,4 +1,6 @@
-"""Single-column changes to a squad's row, one commit each."""
+"""Single-column changes to squads' rows, one commit each."""
+
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy import update
 
@@ -9,7 +11,7 @@ from chief.persistence.proxies import ProxyStore
 
 
 class SquadSettings(ProxyStore):
-    """Sets a squad's name, repo, spend limit, members' talk and stopped flag."""
+    """Sets a squad's name, repo, limit, talk, permission groups and stopped flag."""
 
     async def rename(self, squad_id: int, name: str) -> None:
         """Rename a squad.
@@ -77,6 +79,23 @@ class SquadSettings(ProxyStore):
             if not talk:
                 await skip_unread(db, squad_id)
                 await drop_between(db, squad_id)
+            await db.commit()
+        self._changed()
+
+    async def set_permission_groups(self, groups: Mapping[int, Sequence[str]]) -> None:
+        """Set the permission groups squads' new members start with, in one commit.
+
+        Args:
+            groups: Each squad's group names; empty clears them. Only new members
+                get them.
+        """
+        async with self._factory() as db:
+            for squad_id, names in groups.items():
+                await db.execute(
+                    update(SquadRow)
+                    .where(SquadRow.id == squad_id)
+                    .values(permission_groups=list(names) or None)
+                )
             await db.commit()
         self._changed()
 

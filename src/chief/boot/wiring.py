@@ -55,6 +55,7 @@ from chief.restart.inflight import InflightLog
 from chief.screen_outage import ScreenOutage
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
+from chief.squads.changes import HeldSquads
 from chief.subagents import AgentRegistry
 from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
@@ -225,6 +226,7 @@ def build_adapters(
     commands: CommandSet,
     approvals: ApprovalBroker,
     broker: OAuthBroker,
+    squads: HeldSquads,
     squad_routes: list[Route],
     statuses: SessionStatuses,
     tool_servers: Mapping[str, str],
@@ -240,6 +242,7 @@ def build_adapters(
         commands: Command set whose palette feeds the web UI.
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
+        squads: The squads, which follow a renamed or deleted permission group.
         squad_routes: The web sidebar's squad routes.
         statuses: Each chat's status, for the sidebar.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
@@ -329,6 +332,7 @@ def build_adapters(
                     ),
                     core.manager,
                     audience,
+                    squads,
                 ),
             ],
             chat_names=chat_names,

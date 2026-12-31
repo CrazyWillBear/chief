@@ -1,9 +1,10 @@
 """Create a session with its model and effort already chosen."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from chief.agent.manager import SessionManager
-from chief.config.schema import TEXTING
+from chief.config.schema import FULL, TEXTING
 from chief.hooks.pretool import SessionMadeHook
 from chief.permissions import narrower
 from chief.policy import INTERNAL_PREFIXES
@@ -53,12 +54,19 @@ async def create_seeded(
     return True
 
 
+async def _owners_alone(manager: SessionManager, thread_key: str) -> bool:
+    """Tell whether a thread's chat reaches only the owner."""
+    return manager.owner_only(await manager.channel(thread_key) or "", thread_key)
+
+
 async def copied_limits(
     manager: SessionManager,
     limits: dict[str, object],
     maker: str,
     thread_key: str,
     channel: str,
+    groups: Sequence[str] = (),
+    has: Sequence[str] = (),
 ) -> dict[str, object]:
     """Return what a chat ``maker`` makes gets of ``maker``'s limits.
 
@@ -68,16 +76,19 @@ async def copied_limits(
         maker: The session making the chat.
         thread_key: The chat it makes.
         channel: That chat's channel.
+        groups: The permission groups it starts with, if its squad names any.
+        has: The maker's own, read with ``limits``.
 
     Raises:
         PermissionError: If a maker with other people in its chat makes an owner's,
-            or one keyed ``web:`` or ``cli:`` on any channel.
+            or one keyed ``web:`` or ``cli:`` on any channel, or has none of
+            ``groups``.
     """
     block = limits.get("tools")
     tools = dict(block) if isinstance(block, dict) else {}
     owners = manager.owner_only(channel, thread_key)
     # An unknown maker has no channel, which counts as a chat with other people.
-    guests = not manager.owner_only(await manager.channel(maker) or "", maker)
+    guests = not await _owners_alone(manager, maker)
     if guests:
         if owners or thread_key.startswith(INTERNAL_PREFIXES):
             raise PermissionError(
@@ -94,6 +105,8 @@ async def copied_limits(
     elif "set" not in tools:
         # They do nothing here, but would count once the chat names a list.
         tools.pop("on", None)
+    if groups:
+        tools = _with_groups(tools, groups, has, maker)
     rest = {key: value for key, value in limits.items() if key != "tools"}
     # What the maker has may be in no file: its squad holds it, or no group gives it.
     held = manager.tool_sets.permissions(
@@ -117,6 +130,7 @@ async def create_made(
     model: str | None = None,
     effort: str | None = None,
     stream_policy: dict[str, Any] | None = None,
+    groups: Sequence[str] = (),
 ) -> bool:
     """Create a session a session makes, copying the maker's limits to it.
 
@@ -124,7 +138,9 @@ async def create_made(
     is recorded and the ``session_made`` hooks run. Without a maker, it is only
     created. A maker with other people in its chat makes only chats with other
     people, each held to the permission groups the maker is held to. An owner's chat
-    makes one with other people on ``texting`` alone.
+    makes one with other people on ``texting`` alone. With ``groups``, the new session
+    is offered only those its maker has too (:func:`_with_groups`); without a maker,
+    all of them.
 
     Args:
         manager: Creates the session.
@@ -136,6 +152,8 @@ async def create_made(
         model: See :func:`create_seeded`.
         effort: See :func:`create_seeded`.
         stream_policy: See :func:`create_seeded`.
+        groups: The permission group names the new session starts with; empty
+            for none.
 
     Returns:
         True when the session is new.
@@ -145,8 +163,15 @@ async def create_made(
         OSError: If the maker's limits cannot be read or saved, or it may not make
             this chat (``PermissionError``); nothing is created.
     """
-    limits = {} if maker is None else manager.files.limits_of(maker)
-    if maker is None or await manager.channel(thread_key) is not None:
+    limits: dict[str, object] = {}
+    has: list[str] = []
+    if maker is not None:
+        guests = not await _owners_alone(manager, maker)
+        # No await between, and in this order: a bad block counts as ``full`` here, and
+        # ``limits_of`` then refuses it.
+        has = manager.tool_sets.chosen(maker, other_people=guests)
+        limits = manager.files.limits_of(maker)
+    if (maker is None and not groups) or await manager.channel(thread_key) is not None:
         return await create_seeded(
             manager,
             aliases,
@@ -156,7 +181,12 @@ async def create_made(
             effort=effort,
             stream_policy=stream_policy,
         )
-    limits = await copied_limits(manager, limits, maker, thread_key, channel)
+    if maker is None:
+        limits = {"tools": {"set": list(groups)}}
+    else:
+        limits = await copied_limits(
+            manager, limits, maker, thread_key, channel, groups, has
+        )
     # The limits go in before the row, so a chat that exists always has them.
     try:
         manager.files.set_limits(thread_key, limits)
@@ -175,7 +205,31 @@ async def create_made(
         raise
     if not created:
         return False
-    await manager.set_made_by(thread_key, maker)
-    if on_made is not None:
-        await on_made(thread_key, maker)
+    if maker is not None:
+        await manager.set_made_by(thread_key, maker)
+        if on_made is not None:
+            await on_made(thread_key, maker)
     return True
+
+
+def _with_groups(
+    tools: dict[str, object],
+    groups: Sequence[str],
+    has: Sequence[str],
+    maker: str,
+) -> dict[str, object]:
+    """Replace a made session's permission groups with those its maker has too.
+
+    Its ``off`` entries stay; its ``on`` tools go, as they are not the groups'.
+
+    Raises:
+        PermissionError: If its maker has none of ``groups``.
+    """
+    kept = [name for name in groups if FULL in has or name in has]
+    if not kept:
+        raise PermissionError(
+            f"{maker} has none of the squad's starting permission groups "
+            f"({', '.join(groups)})"
+        )
+    off = tools.get("off")
+    return {"set": kept, "off": off} if off else {"set": kept}

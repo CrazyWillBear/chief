@@ -110,8 +110,9 @@ The two halves live in different places on purpose:
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.
   The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under
-  `mcp: {shown: [...]}`. A hand edit to that file applies after a restart, since
-  the session reads the lists when it is created. A malformed `mcp` block gives no
+  `mcp: {shown: [...]}`. The session reads the lists when it is created, on the
+  thread's first turn after a start, so a hand edit made before that turn counts at
+  once, and a later one after a restart or `/clear`. A malformed `mcp` block gives no
   globs for either list, and the owner is told once. The daemon rereads the file
   when its mtime or size changes, so a later change to that thread's settings
   keeps a hand edit rather than overwrite it.

@@ -58,8 +58,9 @@ const handWritten = (page, group) => [["allow", "Lets in"], ["deny", "Leaves out
     .filter((e) => !e.startsWith("server:") && !page.tools.some((t) => t.name === e))
     .map((entry) => ({entry, words})));
 
-/* who uses a group: loose chats, then each squad with its chats, then subagents. Each
-   is its pieces in a row: words, or a chat as {name, key} */
+/* who uses a group: loose chats, then each squad with its chats, then the squads that
+   start new members on it, then subagents. Each is its pieces in a row: words, or a chat
+   as {name, key} */
 function usersOf(squads, group){
   const chat = (key) => ({name: threadTitle(key), key});
   const loose = group.chats.filter((tk) => !squadOf(squads, tk)).map((tk) => [chat(tk)]);
@@ -69,6 +70,7 @@ function usersOf(squads, group){
       ? [`squad ${squad.name} (`, ...withCommas(chats.map((tk) => [chat(tk)])), ")"] : [];
   });
   return [...loose, ...teams.filter((t) => t.length),
+    ...group.squads.map((name) => [`new members of squad ${name}`]),
     ...group.agents.map((a) => [`subagent ${a}`])];
 }
 const withCommas = (users) => users.flatMap((pieces, at) => at ? [", ", ...pieces] : pieces);
