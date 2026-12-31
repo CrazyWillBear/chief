@@ -1,0 +1,547 @@
+"""The classifier settings page's write side: the only code that changes a classifier.
+
+Every save is planned whole first (``_plan``): each value is checked and each new
+file text is built before anything is written. ``preview`` returns that plan;
+``save`` writes it, once the owner has agreed to any weaker wording.
+"""
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from chief import classifier_files as cf
+from chief.audit import AuditLog
+from chief.classifier_defs import ClassifierDef
+from chief.classifier_models import JEV, SCREEN_CLASSIFIER, ClassifierModels
+from chief.classifiers import Classifier
+from chief.config import ClassifierSettings, Config, ConfigError, load_config
+from chief.config.write import edit_classifiers
+from chief.persistence.models import MonitorRow
+from chief.web.classifier_edits import (
+    breaks,
+    effective,
+    in_range,
+    reword,
+    sentences,
+    set_meta,
+    valid,
+    wording_of,
+)
+from chief.web.classifier_view import ClassifierView, Loaded
+from chief.web.json_routes import Refusal
+
+_NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+_STALE = (
+    "{} changed since you started editing. Press Undo, then make your change again."
+)
+_ROLES = {"classifier": "Judge", "classifier_backup": "Backup"}
+_RESERVED = {"readme"}
+_OWN_ONLY = "{} is core's or a package's; only yours can be edited or deleted."
+# One sentence per kind of weakening; each names the titles it touches.
+_WEAKER = {
+    "score": "Raises the score that flags in {}, so less gets flagged.",
+    "scoring": "Stops scoring in {}, so the thresholds there no longer apply.",
+    "models": "Leaves {} with one model, so no backup answers if it fails.",
+    "wording": "Changes the wording of {}.",
+}
+
+
+class RowDraft(BaseModel):
+    """One file's changes. None leaves a field as it is; "" unsets a model."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    version: str
+    model: str | None = None
+    threshold: float | None = None
+    thresholds: dict[str, float] = Field(default_factory=dict)
+    body: str | None = None
+    questions: dict[str, str] = Field(default_factory=dict)
+
+
+class Draft(BaseModel):
+    """A save: the versions it starts from, and what it changes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    config_version: str
+    judge: str | None = None
+    backup: str | None = None
+    classifiers: dict[str, RowDraft] = Field(default_factory=dict)
+    agreed: str = ""
+
+
+@dataclass
+class _Plan:
+    """What a draft would change, checked and built before anything is written.
+
+    Attributes:
+        roles: The ``models`` roles to set; None removes one.
+        own: The ``classifiers`` entries to set; None removes one.
+        texts: Each changed file's new text, with the text core shipped for it.
+        defs: Each changed file's new definition, once it has checked out.
+        changes: One sentence per change.
+        kinds: The titles each kind of weakening touches, by kind.
+        weaker: One sentence per kind of weakening.
+        rows: The first model and whether it is scored, per file the draft names.
+        audited: What each changed classifier's save is audited with, by name.
+    """
+
+    roles: dict[str, str | None] = field(default_factory=dict)
+    own: dict[str, ClassifierSettings | None] = field(default_factory=dict)
+    texts: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    defs: dict[str, ClassifierDef] = field(default_factory=dict)
+    changes: list[str] = field(default_factory=list)
+    kinds: dict[str, list[str]] = field(default_factory=dict)
+    weaker: list[str] = field(default_factory=list)
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    audited: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+class ClassifierPage:
+    """Checks, audits and applies the changes the settings page asks for."""
+
+    def __init__(
+        self, view: ClassifierView, classifier: Classifier, audit: AuditLog
+    ) -> None:
+        """Set up the writer.
+
+        Args:
+            view: The read side; its folder and config path are the ones written.
+            classifier: The running classifier; a saved model change is set on it.
+            audit: The audit log each change is recorded in.
+        """
+        self._view = view
+        self._classifier = classifier
+        self._audit = audit
+
+    def preview(self, draft: Draft) -> dict[str, Any]:
+        """Say what a save would change and weaken. Writes nothing."""
+        plan = self._plan(draft)
+        return {"changes": plan.changes, "weaker": plan.weaker, "rows": plan.rows}
+
+    def save(self, draft: Draft) -> str:
+        """Apply a draft.
+
+        Returns:
+            The weaker sentences, joined by newlines, when the owner has not agreed
+            to them yet; nothing is written then. "" once the draft is saved.
+
+        Raises:
+            Refusal: When a change can't be made as asked. If the models and scores
+                were saved and a file then fails, the refusal says so.
+        """
+        plan = self._plan(draft)
+        if plan.weaker and "\n".join(plan.weaker) != draft.agreed:
+            return "\n".join(plan.weaker)
+        if plan.roles:
+            self._record("save", "models", models=plan.roles)
+        for name, fields in plan.audited.items():
+            self._record("save", name, **fields)
+        if plan.roles or plan.own:
+            self._write_config(plan.roles, plan.own)
+        for file, (text, shipped) in plan.texts.items():
+            try:
+                cf.save_text(
+                    self._view.folder,
+                    file,
+                    text,
+                    version=draft.classifiers[file].version,
+                    shipped=shipped,
+                )
+            except (ValueError, OSError) as exc:
+                said = (
+                    "The models and scores were saved, but "
+                    if plan.roles or plan.own
+                    else ""
+                )
+                raise Refusal(f"{said}{file} wasn't saved: {exc}") from exc
+        return ""
+
+    def restore(self, file: str, version: str) -> None:
+        """Lay down core's text for a file, keeping the owner's copy first."""
+        loaded = self._current(file, version)
+        if loaded.entry.shipped is None:
+            raise Refusal(f"Core doesn't ship {file}, so there is nothing to restore.")
+        self._record("restore", _name(file, loaded), wording=True)
+        try:
+            cf.restore(self._view.folder, file, loaded.entry.shipped)
+        except (OSError, ValueError) as exc:
+            raise Refusal(f"{file} wasn't restored: {exc}") from exc
+
+    def keep(self, file: str, version: str) -> None:
+        """Keep the owner's copy of a file that core has updated."""
+        loaded = self._current(file, version)
+        row = self._row(file)
+        if loaded.entry.shipped is None or row["problem"] or not row["update"]:
+            raise Refusal(f"There is no update from core to keep for {file}.")
+        self._record("keep", _name(file, loaded), wording=False)
+        try:
+            cf.keep_mine(self._view.folder, file, loaded.entry.shipped)
+        except (OSError, ValueError) as exc:
+            raise Refusal(f"{file} wasn't kept: {exc}") from exc
+
+    def create(
+        self,
+        name: str,
+        question: str,
+        answers: list[str],
+        yes: str,
+        model: str | None,
+    ) -> None:
+        """Make a new classifier of the owner's, with its answers and model."""
+        if not _NAME.match(name):
+            raise Refusal(
+                "A name is lower-case letters, digits and dashes, starting with a "
+                "letter, up to 40 characters."
+            )
+        if self._taken(name):
+            raise Refusal(f"{name} is already taken by a classifier.")
+        body, labels, yes = wording_of(question, answers, yes)
+        if model:
+            _model(model, self._allowed())
+        meta = {
+            "name": name,
+            "description": "Made on the Settings page.",
+            "labels": labels,
+            "counts_as_yes": yes,
+        }
+        try:
+            cf.create_text(self._view.folder, f"{name}.md", cf.custom_text(meta, body))
+        except (ValueError, OSError) as exc:
+            raise Refusal(f"{name} wasn't created: {exc}") from exc
+        self._record("create", name, models=model, wording=True)
+        if model:
+            try:
+                self._write_config({}, {name: ClassifierSettings(model=model)})
+            except Refusal:
+                cf.remove(self._view.folder, f"{name}.md")
+                raise
+
+    def edit(
+        self,
+        file: str,
+        version: str,
+        question: str,
+        answers: list[str],
+        yes: str,
+        model: str | None,
+        watches: list[MonitorRow],
+    ) -> None:
+        """Change an owner's classifier's question, answers, yes answer and model."""
+        loaded = self._current(file, version)
+        _only_own(file, loaded)
+        usable = loaded.usable
+        if usable is None or usable.checks or not usable.labels or loaded.text is None:
+            raise Refusal(
+                f"{file} has checks, or it doesn't read, so it can't be edited here."
+            )
+        name = _name(file, loaded)
+        body, labels, yes = wording_of(question, answers, yes)
+        broken = [
+            w for w in _watches_on(name, watches) if breaks(w, usable, labels, yes)
+        ]
+        if broken:
+            ids = ", ".join(f"#{w.id}" for w in broken)
+            raise Refusal(
+                f"Watch {ids} would fire on something else after this edit; "
+                "delete the watch first, or keep its answer."
+            )
+        if model:
+            _model(model, self._allowed())
+        text = cf.rewrite(loaded.text, lambda doc: set_meta(doc, labels, yes))
+        text = cf.with_body(text, body)
+        valid(self._view.folder, file, text)
+        try:
+            cf.save_text(self._view.folder, file, text, version=version)
+        except (ValueError, OSError) as exc:
+            raise Refusal(f"{file} wasn't saved: {exc}") from exc
+        self._record("edit", name, models=model, wording=True)
+        now = self._config().classifiers.get(name, ClassifierSettings())
+        if (model or None) != now.model:
+            own = ClassifierSettings(
+                model=model or None, threshold=now.threshold, thresholds=now.thresholds
+            )
+            self._write_config({}, {name: own})
+
+    def watches_on(self, file: str, watches: list[MonitorRow]) -> list[MonitorRow]:
+        """The watches that fire on this file's classifier."""
+        return _watches_on(_name(file, self._lookup(file)), watches)
+
+    def delete_question(self, file: str, watches: list[MonitorRow]) -> str:
+        """Say what deleting the file does, for the owner to agree to."""
+        loaded = self._lookup(file)
+        _own_or_removed(file, loaded)
+        kept = f"A copy of {file} is kept under kept/."
+        mine = _watches_on(_name(file, loaded), watches)
+        if not mine:
+            return f"Delete {file}? {kept}"
+        ids = ", ".join(f"#{w.id} {w.description}" for w in mine)
+        return f"Deleting {file} also deletes {ids}. {kept}"
+
+    def check(self, file: str, version: str) -> None:
+        """Refuse unless the file is still the version the owner began from."""
+        self._current(file, version)
+
+    def delete(self, file: str, version: str, watches: list[MonitorRow]) -> None:
+        """Delete a file, keeping a copy, and drop its config entry if it has one."""
+        loaded = self._current(file, version)
+        _own_or_removed(file, loaded)
+        name = _name(file, loaded)
+        ids = [w.id for w in _watches_on(name, watches)]
+        self._record("delete", name, watches=ids, wording=True)
+        try:
+            cf.remove(self._view.folder, file)
+        except (OSError, ValueError) as exc:
+            raise Refusal(f"{file} wasn't deleted: {exc}") from exc
+        if name in self._config().classifiers:
+            self._write_config({}, {name: None})
+
+    def _plan(self, draft: Draft) -> _Plan:
+        snap = self._view.snapshot()
+        if snap.problem:
+            raise Refusal(
+                f"config.yaml won't load, so nothing can be saved: {snap.problem}"
+            )
+        if draft.config_version != snap.version:
+            raise Refusal(_STALE.format("config.yaml"))
+        cfg = snap.config
+        state = self._state()
+        allowed = set(state["models"])
+        rows = {row["file"]: row for row in state["classifiers"]}
+        loaded = {file: self._view.load(snap, file) for file in rows}
+        plan = _Plan()
+        for role, value in (
+            ("classifier", draft.judge),
+            ("classifier_backup", draft.backup),
+        ):
+            if value is None:
+                continue
+            current = cfg.models.get(role) or None
+            new = _model(value, allowed)
+            if new != current:
+                plan.roles[role] = new
+                plan.changes.append(
+                    f"{_ROLES[role]} model: {current or 'unset'} → {new or 'unset'}."
+                )
+        settled: dict[str, ClassifierSettings] = {}
+        for file, change in draft.classifiers.items():
+            row, now_loaded = rows.get(file), loaded.get(file)
+            if row is None or now_loaded is None:
+                raise Refusal(f"{file} isn't one the page lists.")
+            if change.version != row["version"]:
+                raise Refusal(_STALE.format(file))
+            settled[file] = self._settle(plan, cfg, row, now_loaded, change, allowed)
+        after = ClassifierModels(
+            {
+                key: value
+                for key, value in {**cfg.models, **plan.roles}.items()
+                if value
+            },
+            {**cfg.classifiers, **settled},
+        )
+        keyed = self._classifier.typesafe is not None
+        for file, row in rows.items():
+            current_file = loaded[file]
+            if current_file is None or current_file.base is None:
+                continue
+            later_def = plan.defs.get(file, current_file.base)
+            before = self._classifier.order(current_file.base)
+            later = self._classifier.order(later_def, models=after)
+            if file in draft.classifiers:
+                plan.rows[file] = {
+                    "first": later[0],
+                    "scored": keyed and later[0] == JEV,
+                }
+            if len(before) == 2 and len(later) == 1:
+                _note(plan, "models", row["title"])
+            if keyed and before[0] == JEV and later[0] != JEV:
+                _note(plan, "scoring", row["title"])
+        plan.weaker = [
+            sentence.format(" and ".join(plan.kinds[kind]))
+            for kind, sentence in _WEAKER.items()
+            if kind in plan.kinds
+        ]
+        return plan
+
+    def _settle(
+        self,
+        plan: _Plan,
+        cfg: Config,
+        row: dict[str, Any],
+        loaded: Loaded,
+        change: RowDraft,
+        allowed: set[str],
+    ) -> ClassifierSettings:
+        """Work out one drafted file's settings and text, adding them to the plan."""
+        file, name, title = row["file"], row["name"], row["title"]
+        now = cfg.classifiers.get(name, ClassifierSettings())
+        model = now.model if change.model is None else _model(change.model, allowed)
+        threshold = _threshold(cfg, name, now, change)
+        checks = {c.name: c for c in loaded.usable.checks} if loaded.usable else {}
+        thresholds = dict(now.thresholds)
+        for check, value in change.thresholds.items():
+            if check not in checks:
+                raise Refusal(f"{check} isn't a check of {name}.")
+            in_range(value)
+            thresholds[check] = value
+        # A score equal to the file's own is no override: drop it.
+        thresholds = {
+            k: v
+            for k, v in thresholds.items()
+            if not (k in checks and v == checks[k].threshold)
+        }
+        settled = ClassifierSettings(
+            model=model, threshold=threshold, thresholds=thresholds
+        )
+
+        text = loaded.text
+        if change.body is not None or change.questions:
+            if text is None or loaded.problem:
+                raise Refusal(f"{file} doesn't read, so its wording can't change.")
+            text = reword(file, text, change.body, change.questions, set(checks))
+        wording = text != loaded.text
+        if change.model == "" and text is not None:
+            rest, model_line, body = cf.split_model(text)
+            if model_line:
+                text = rest + body
+                plan.changes.append(f"{title}: model line removed from the file.")
+        if text is not None and text != loaded.text:
+            plan.defs[file] = valid(self._view.folder, file, text)
+            plan.texts[file] = (text, loaded.entry.shipped)
+        if wording:
+            plan.changes.append(f"{title}: wording changed.")
+            _note(plan, "wording", title)
+
+        before = effective(name, loaded, now, cfg)
+        after = effective(name, loaded, settled, cfg)
+        if any(after[k] > before[k] for k in before):
+            _note(plan, "score", title)
+        if settled != now:
+            plan.own[name] = None if settled == ClassifierSettings() else settled
+            plan.changes.extend(sentences(title, now, settled))
+        if settled != now or wording or file in plan.texts:
+            scores: dict[str, float] = dict(thresholds)
+            if threshold is not None:
+                scores["threshold"] = threshold
+            plan.audited[name] = {
+                "models": model,
+                "scores": scores,
+                "checks": sorted(checks),
+                "wording": wording,
+            }
+        return settled
+
+    def _write_config(
+        self,
+        roles: dict[str, str | None],
+        own: dict[str, ClassifierSettings | None],
+    ) -> None:
+        entries = {
+            name: None
+            if settings is None
+            else {
+                "model": settings.model,
+                "threshold": settings.threshold,
+                "thresholds": settings.thresholds,
+            }
+            for name, settings in own.items()
+        }
+        try:
+            edit_classifiers(roles, entries, self._view.config_path)
+            live = load_config(self._view.config_path)
+        except (ConfigError, OSError) as exc:
+            raise Refusal(f"config.yaml wasn't saved: {exc}") from exc
+        self._classifier.set_models(ClassifierModels(live.models, live.classifiers))
+
+    def _state(self) -> dict[str, Any]:
+        return self._view.read([], [])
+
+    def _row(self, file: str) -> dict[str, Any]:
+        return next(r for r in self._state()["classifiers"] if r["file"] == file)
+
+    def _lookup(self, file: str) -> Loaded:
+        loaded = self._view.load(self._view.snapshot(), file)
+        if loaded is None:
+            raise Refusal(f"{file} isn't one the page lists.")
+        return loaded
+
+    def _current(self, file: str, version: str) -> Loaded:
+        loaded = self._lookup(file)
+        held = loaded.text
+        if version != (cf.version_of(held) if held is not None else ""):
+            raise Refusal(_STALE.format(file))
+        return loaded
+
+    def _config(self) -> Config:
+        try:
+            return load_config(self._view.config_path)
+        except (ConfigError, OSError) as exc:
+            raise Refusal(f"config.yaml won't load: {exc}") from exc
+
+    def _allowed(self) -> set[str]:
+        return set(self._state()["models"])
+
+    def _taken(self, name: str) -> bool:
+        snap = self._view.snapshot()
+        known = (
+            {Path(f).stem for f in snap.available}
+            | {row["name"] for row in self._state()["classifiers"]}
+            | set(snap.config.classifiers)
+            | _RESERVED
+        )
+        return name in {known_name.lower() for known_name in known}
+
+    def _record(self, action: str, name: str, **fields: object) -> None:
+        self._audit.record(
+            "classifier_settings", action=action, classifier=name, **fields
+        )
+
+
+def _name(file: str, loaded: Loaded) -> str:
+    return loaded.base.name if loaded.base is not None else Path(file).stem
+
+
+def _only_own(file: str, loaded: Loaded) -> None:
+    if loaded.entry.origin != "yours":
+        raise Refusal(_OWN_ONLY.format(file))
+
+
+def _own_or_removed(file: str, loaded: Loaded) -> None:
+    if loaded.entry.origin != "yours" and not loaded.entry.removed:
+        raise Refusal(_OWN_ONLY.format(file))
+
+
+def _watches_on(name: str, watches: list[MonitorRow]) -> list[MonitorRow]:
+    return [
+        w
+        for w in watches
+        if w.predicate.get("kind") == "classifier"
+        and w.predicate.get("classifier") == name
+    ]
+
+
+def _model(value: str, allowed: set[str]) -> str | None:
+    if value and value not in allowed:
+        raise Refusal(f"{value} isn't a model the page lists.")
+    return value or None
+
+
+def _threshold(
+    cfg: Config, name: str, now: ClassifierSettings, change: RowDraft
+) -> float | None:
+    if change.threshold is None:
+        return now.threshold
+    if name != SCREEN_CLASSIFIER:
+        raise Refusal(f"{name} has no threshold; only the injection screen does.")
+    in_range(change.threshold)
+    return (
+        None if change.threshold == cfg.typesafe_screen_threshold else change.threshold
+    )
+
+
+def _note(plan: _Plan, kind: str, title: str) -> None:
+    plan.kinds.setdefault(kind, []).append(title)
