@@ -57,10 +57,13 @@ class SquadCreation(SquadProxies):
                 seat = await self._seats.find(leader, model, effort, channel)
             check_free(squads, seat.thread_key)
             self._seats.check_leader(seat)
+            # A new squad talks, so a chat with others may not join it yet.
             joining = (
                 None
                 if member is None
-                else await self._seats.joining(squads, member, leader=seat.thread_key)
+                else await self._seats.joining(
+                    squads, member, talks=True, leader=seat.thread_key
+                )
             )
             await self._seats.fill(seat, model, effort, origin)
             if joining is not None:
@@ -124,7 +127,9 @@ class SquadCreation(SquadProxies):
                 session can't join.
         """
         async with self.changing(squad, approved) as (squads, found):
-            seat = await self._seats.joining(squads, who, model, effort)
+            seat = await self._seats.joining(
+                squads, who, model, effort, talks=found.members_talk
+            )
             if temporary and not seat.created:
                 raise SquadError(
                     f"{short_name(seat.thread_key)} already exists; only a new "

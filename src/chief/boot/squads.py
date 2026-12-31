@@ -132,14 +132,16 @@ def build_squads(
             steps cannot be asked without it.
     """
 
-    async def tell(channel: str, thread_key: str, text: str) -> None:
-        message = PeerMessage(new_id(), CHIEF, thread_key, text)
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
+        message = PeerMessage(new_id(), sender, thread_key, text)
         await router.deliver(message, channel, render(message, CHIEF))
 
     async def tell_as_owner(thread_key: str, text: str) -> None:
         message = PeerMessage(new_id(), OWNER, thread_key, text)
         rendered = render(message, "the owner")
-        await router.deliver(message, WEB_CHANNEL, rendered, OWNER)
+        # The member's own channel: a chat with others runs its first turn there.
+        channel = await core.manager.channel(thread_key) or WEB_CHANNEL
+        await router.deliver(message, channel, rendered, OWNER)
 
     def alert(text: str) -> None:
         channel, thread = primary_target(config)
@@ -178,23 +180,26 @@ def build_squads(
         channel_of = core.manager.channel
         # A member reaches the owner through its leader, anyone else by itself.
         speaker, name, leader = thread_key, f"session {short_name(thread_key)}", None
+        outside = False
         if leading := (await service.leaders()).get(thread_key):
             channel = await channel_of(leading)
             if channel is None:  # no session to show it in: keep it answerable
                 return None
             speaker, name = leading, f"member {short_name(thread_key)}"
             leader = (channel, leading)
+            # A member's own chat with others in it: its held calls are a stranger's.
+            outside = not owner_only(await channel_of(thread_key) or "", thread_key)
         if proxy := await service.proxy_of(speaker):
             channel = await channel_of(proxy)
             # The owner's handles may have changed since the proxy was chosen.
             if channel is not None and owner_only(channel, proxy):
-                return Elsewhere(channel, proxy, name, leader)
-        return Elsewhere(*leader, name, leader) if leader else None
+                return Elsewhere(channel, proxy, name, leader, outside)
+        return Elsewhere(*leader, name, leader, outside) if leader else None
 
     async def tell_leader(leader: str, text: str) -> None:
         # A leader deleted along with its squad leaves the owner's chat to tell.
         thread = leader if await core.manager.channel(leader) else primary
-        await tell(await core.manager.channel(thread) or "", thread, text)
+        await tell(await core.manager.channel(thread) or "", thread, text, CHIEF)
 
     worktrees = Worktrees(
         squads,

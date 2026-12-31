@@ -2,12 +2,13 @@
 
 import pytest
 
+from chief.agent.inbox import WokenBy
 from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
 from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
-from tests.squads.test_service import manager, squads, told, woken
+from tests.squads.test_service import STRANGER, manager, squads, told, woken
 from tests.squads.test_tasks import task_store
 
 __all__ = ["manager", "squads", "task_store", "told", "woken"]  # the service fixtures
@@ -204,22 +205,27 @@ async def test_a_board_with_nothing_open_and_a_thread_in_no_squad_get_no_block(
     assert await two.open_tasks("web:other") == ""
 
 
+def mail(*senders: str, key: str | None = None) -> WokenBy:
+    """What opened a turn: mail from each sender, all carrying one squad key."""
+    return frozenset((sender, key) for sender in senders)
+
+
 async def test_a_member_is_charged_to_its_squad_whoever_woke_it(
     two: SquadService,
 ) -> None:
     site = next(s.key for s in await two.all() if s.name == "site")
-    assert await two.charged_to("web:a", frozenset()) == site
-    assert await two.charged_to("web:a", frozenset({"web:lead"})) == site
+    assert await two.charged_to("web:a") == site
+    assert await two.charged_to("web:a", mail("web:lead")) == site
 
 
 async def test_a_leader_is_charged_only_for_mail_from_its_members_chief_or_the_owner(
     two: SquadService,
 ) -> None:
     site = next(s.key for s in await two.all() if s.name == "site")
-    for woken_by in ({"web:a"}, {"chief"}, {""}, {"web:b", "sub:1"}):
-        assert await two.charged_to("web:lead", frozenset(woken_by)) == site
-    for woken_by in (set(), {"web:c"}, {"web:other"}, {"sub:1"}):
-        assert await two.charged_to("web:lead", frozenset(woken_by)) is None
+    for woken_by in (mail("web:a"), mail("chief"), mail(""), mail("web:b", "sub:1")):
+        assert await two.charged_to("web:lead", woken_by) == site
+    for woken_by in (mail(), mail("web:c"), mail("web:other"), mail("sub:1")):
+        assert await two.charged_to("web:lead", woken_by) is None
 
 
 async def test_a_leader_is_charged_for_mail_that_carries_its_own_squads_key(
@@ -227,18 +233,70 @@ async def test_a_leader_is_charged_for_mail_that_carries_its_own_squads_key(
 ) -> None:
     [site, other] = [s.key for s in await two.all()]
     for sender in ("web:a (held call #1)", "web:job"):
-        assert await two.charged_to("web:lead", frozenset({sender, site})) == site
-        assert await two.charged_to("web:lead", frozenset({sender, other})) is None
-        gone = frozenset({sender, "9@2026-01-01T00:00:00"})
+        assert await two.charged_to("web:lead", mail(sender, key=site)) == site
+        assert await two.charged_to("web:lead", mail(sender, key=other)) is None
+        gone = mail(sender, key="9@2026-01-01T00:00:00")
         assert await two.charged_to("web:lead", gone) is None
 
 
 async def test_outsiders_and_removed_members_are_not_charged(
     two: SquadService,
 ) -> None:
-    assert await two.charged_to("web:other", frozenset({"chief"})) is None
+    assert await two.charged_to("web:other", mail("chief")) is None
     await two.remove("site", "a")
-    assert await two.charged_to("web:a", frozenset()) is None
+    assert await two.charged_to("web:a") is None
+
+
+@pytest.fixture
+async def stranger_site(two: SquadService) -> str:
+    """The key of ``site``, once a chat with others is its member."""
+    await two.set_members_talk("site", False)
+    await two.add("site", STRANGER)
+    return next(s.key for s in await two.all() if s.name == "site")
+
+
+STRANGERS_MAIL = (
+    STRANGER,
+    f"{STRANGER} (quiet)",
+    f"{STRANGER} (held call #1)",
+    f"{STRANGER} (gated call #1)",
+)
+
+
+async def test_a_stranger_member_is_not_charged_nor_charges_its_leader(
+    two: SquadService, stranger_site: str
+) -> None:
+    assert await two.charged_to(STRANGER) is None
+    assert await two.charged_to(STRANGER, mail("web:lead")) is None
+    assert await two.charged_to("web:a") == stranger_site
+    for sender in STRANGERS_MAIL:
+        opened = mail(sender, key=stranger_site)
+        assert await two.charged_to("web:lead", opened) is None
+        assert await two.charged_to("web:lead", opened | mail("web:other")) is None
+
+
+async def test_a_strangers_mail_does_not_free_a_turn_other_mail_opened_too(
+    two: SquadService, stranger_site: str
+) -> None:
+    # The last is a finished temporary member's result: its session may be gone.
+    others = (
+        mail("web:a"),
+        mail("chief"),
+        mail(""),
+        mail("web:job", key=stranger_site),
+    )
+    for sender in STRANGERS_MAIL:
+        for other in others:
+            opened = mail(sender, key=stranger_site) | other
+            assert await two.charged_to("web:lead", opened) == stranger_site
+
+
+async def test_a_removed_strangers_unread_notice_does_not_charge_its_leader(
+    two: SquadService, stranger_site: str
+) -> None:
+    await two.remove("site", STRANGER)
+    opened = mail(STRANGER, key=stranger_site)
+    assert await two.charged_to("web:lead", opened) is None
 
 
 @pytest.fixture

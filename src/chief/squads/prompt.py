@@ -37,7 +37,8 @@ _REPORTING = (
     "goes in a note on your task, which wakes nobody. Report each result once: "
 )
 _MEMBER_REPORT = (
-    "for a task, its completion note is the report; for other work, send one send_msg."
+    "for a task, its completion note is the report (without squad_task, send one "
+    "send_msg instead); for other work, send one send_msg."
 )
 _TEMPORARY_REPORT = "your finish is the report, so do not also send it as a message."
 
