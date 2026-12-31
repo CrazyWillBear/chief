@@ -865,11 +865,15 @@ owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds
 - **The owner's own chats never get these notes unasked.** Ambient recall and pinned
   notes leave them out, and recall nothing while `config.yaml` can't be read. A search
   shows them marked as other people's words (`folders.py`, `server.py`).
-- **Nothing else in the vault reaches such a chat** unless the owner gives it the
-  `memory` permission group (the panel warns first). Even then its searches leave out
-  every other chat's folder, and it can't save in one.
-- `mcp_vault_save` writes only `.md` files in `writable_paths`, through no link, and asks
-  unless the owner allowed it.
+- **Nothing else in the vault reaches such a chat** unless the owner gives it a group
+  with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
+  chat is on already). Even then its searches leave out every other chat's folder, and
+  `mcp_vault_save` writes only right in its own, whatever its groups or approvals say,
+  so what its people said stays marked as theirs.
+- `mcp_vault_search` runs with no card in the owner's own chats alone: the package's
+  `pre_tool` hook clears it there, and it is not on `gate.approved`.
+- In the owner's chats `mcp_vault_save` writes only `.md` files in `writable_paths`,
+  through no link, and asks unless the owner allowed it.
 
 What does not hold:
 

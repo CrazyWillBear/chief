@@ -103,9 +103,11 @@ offer folders for the chats there already are (step 11).
    into `classifiers/` (never overwriting an existing one), saves
    `GATE_MODEL`, if given, as `classifiers.memory-relevance.model` in
    `config.yaml`, adds the MCP servers `chatnotes` and `vault` to `mcp_servers`, lets
-   `mcp_chatnotes_write` and `mcp_vault_search` run without a card (`gate.approved`;
-   `mcp_vault_save` still asks), and records the install in `data/installed.yaml` via
-   `chief.registry_apply`. It aborts before any of that if this Python cannot
+   `mcp_chatnotes_write` run without a card (`gate.approved`), and records the install
+   in `data/installed.yaml` via
+   `chief.registry_apply`. `mcp_vault_search` runs without a card in the owner's own
+   chats alone, which the package's hook sees to; elsewhere it asks, as
+   `mcp_vault_save` does everywhere. It aborts before any of that if this Python cannot
    load `sqlite-vec` (see the trade-offs above). Tune
    `obsidian_memory.ambient_n` (recall cadence), `.top_k` (candidates fetched,
    and so gate calls per firing — half the slots are reserved for literal
@@ -170,8 +172,9 @@ offer folders for the chats there already are (step 11).
    copied exactly:
    `uv run --project "$CHIEF_CODE" chief-memory tie "<thread key>" --name "<name>"`.
    It makes a new folder and prints which. To use a folder that exists, only if the owner
-   asks for it and knows the chat will see all of it, give `--folder "<vault folder>"`
-   instead of `--name`. Run it yourself only if your shell can write `config.yaml`.
+   asks for it, give `--folder "<vault folder>"` instead of `--name`. Say first what
+   that does: the chat sees all that is in it, can replace the notes there without a
+   card, and those notes leave ambient recall and pinned notes. Run it yourself only if your shell can write `config.yaml`.
 
    The ties are `obsidian_memory.chat_folders` in `config.yaml`,
    read live: no restart. A folder that is outside the vault, behind a link, or the
@@ -181,6 +184,13 @@ offer folders for the chats there already are (step 11).
 
 For an install from before these: run `install.sh` again with the same `VAULT_PATH`
 and `WRITABLE_PATHS` as in `config.yaml` (it writes both), `restart`, then do step 11.
+
+This also gives the vault tools to chats with other people already on `full`, or on a
+permission group that takes them in (`*`, `mcp_*`, `server:vault`). Find those among the
+chats `session action=list` gives (each one's Tools and rules panel shows its group, and
+warns) and name them to the owner. A search or a save there asks the owner with a card,
+unless auto mode or a rule of theirs clears it; they can switch either tool Off in that
+panel. A save there goes only into the chat's own notes folder.
 
 ## Upgrading to tiered recall
 
