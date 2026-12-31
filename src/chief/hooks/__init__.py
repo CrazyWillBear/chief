@@ -12,6 +12,7 @@ Everything a hook may touch is the :class:`HookContext`; execution is
 resilient (:mod:`chief.hooks.runner`).
 """
 
+from chief.hooks.chats import chat_card_lines, tell_chat_ready
 from chief.hooks.context import HookContext, TurnContext
 from chief.hooks.messages import HookMessages, assemble_hook_messages
 from chief.hooks.posttool import (
@@ -66,12 +67,14 @@ __all__ = [
     "Verdict",
     "Veto",
     "assemble_hook_messages",
+    "chat_card_lines",
     "render_block",
     "run_context_hooks",
     "run_post_tool",
     "run_pre_tool",
     "run_post_turn",
     "scope_reader",
+    "tell_chat_ready",
     "tool_decider",
     "tool_screener",
 ]
