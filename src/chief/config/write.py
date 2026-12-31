@@ -74,13 +74,15 @@ def edit_tool_profiles(
             starts it empty.
 
     Raises:
-        ConfigError: When the result would not load, or an entry shares what would
-            change through a YAML anchor; the file is left as it was.
+        ConfigError: When the result would not load, an entry to remove or copy
+            can't be found, or one shares what would change through a YAML anchor;
+            the file is left as it was.
         OSError: The write failed.
     """
 
     def change(document: CommentedMap) -> None:
         if entries:
+            _check_names(document, load_raw(path), entries, copied)
             kept = _others(document, entries)
             _edit_entries(document, entries, copied)
             now = _others(document, entries)
@@ -100,6 +102,27 @@ def edit_tool_profiles(
         _edit(path, change)
     except (yaml.YAMLError, RoundTripError) as exc:
         raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _check_names(
+    document: CommentedMap,
+    loaded: Mapping[str, Any],
+    entries: Mapping[str, Mapping[str, Any] | None],
+    copied: str | None,
+) -> None:
+    """Refuse a name that ruamel and the strict loader don't both find, or neither."""
+    # An unquoted `yes` is a text to ruamel, and True to the strict loader.
+    here, there = (
+        {str(key) for key in found} if isinstance(found, Mapping) else set()
+        for found in (document.get("tool_profiles"), loaded.get("tool_profiles"))
+    )
+    needed = {name for name, spec in entries.items() if spec is None} | {copied}
+    for name in filter(None, (*entries, copied)):
+        if (name in here) != (name in there) or (name in needed and name not in here):
+            raise ConfigError(
+                f"tool_profiles.{name} can't be found in the file; if its name is "
+                "there, put it in quotes"
+            )
 
 
 def _others(document: CommentedMap, entries: Mapping[str, Any]) -> dict[str, Any]:
@@ -136,12 +159,10 @@ def _edit_entries(
     names = {str(key): key for key in profiles}
     for name, spec in entries.items():
         key = names.get(name, _pinned(name))
-        if spec is None and key not in profiles:
-            continue
         # A new entry goes last, below what the last one's comments say.
         last = key if key in profiles or not profiles else [*profiles][-1]
         below = _cut_below(profiles, last) if profiles else ""
-        if key not in profiles and copied in names:
+        if key not in profiles and copied is not None:
             source = names[copied]
             profiles[key] = deepcopy(profiles[source])
             if source in profiles.ca.items:  # the lines above it, or on its own line

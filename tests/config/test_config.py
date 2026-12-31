@@ -1139,7 +1139,10 @@ def test_edit_tool_profiles_keeps_the_comments_that_end_the_file(
     path.write_text(last + ENDING + newline)
 
     for order in (["a", "b"], ["b", "a"], None):
-        edit_tool_profiles(entries, order, path)
+        if entries != {"b": None} or "b" in load_raw(path).get("tool_profiles", {}):
+            edit_tool_profiles(entries, order, path)
+        else:
+            edit_tool_profiles({}, order, path)
 
         text = path.read_text()
         assert [line for line in text.splitlines() if line.startswith("#")] == [
@@ -1197,6 +1200,30 @@ def test_an_entrys_next_key_keeps_the_comment_above_it(tmp_path: Path) -> None:
 
     assert "\n    # who\n    permissions: {chats: own}\n" in path.read_text()
     assert load_raw(path)["tool_profiles"]["a"]["allow"] == ["x", "z"]
+
+
+@pytest.mark.parametrize(
+    ("entries", "copied"),
+    [
+        ({"True": None}, None),  # what the strict loader calls it
+        ({"True": {"allow": ["y"]}}, None),
+        ({"yes": {"allow": ["y"]}}, None),  # would change the entry named True
+        ({"new": {"allow": ["y"]}}, "True"),
+        ({"gone": None}, None),
+        ({"new": {"allow": ["y"]}}, "gone"),
+    ],
+)
+def test_an_entry_that_cannot_be_found_by_its_name_is_refused(
+    tmp_path: Path, entries: dict[str, Any], copied: str | None
+) -> None:
+    path = tmp_path / "config.yaml"
+    text = "tool_profiles:\n  yes: {allow: [x]}\n  b: {allow: [x]}\n"
+    path.write_text(text)
+
+    with pytest.raises(ConfigError, match=r"tool_profiles\.\w+ .*quotes"):
+        edit_tool_profiles(entries, path=path, copied=copied)
+
+    assert path.read_text() == text
 
 
 def test_an_entry_others_share_can_be_removed(tmp_path: Path) -> None:
