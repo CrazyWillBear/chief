@@ -233,6 +233,150 @@ async def test_deleting_a_squads_leader_names_its_schedules_in_the_dialog(
     assert len(await app.cron_service.list_enabled()) == 1
 
 
+async def _digest_and_backup(app: App, thread: str) -> None:
+    """A chat's wake and its command, which a delete of the chat treats apart."""
+    await app.cron_service.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread=thread,
+        prompt="p",
+    )
+    await app.cron_service.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread=thread,
+        command="ls",
+    )
+
+
+async def _schedules_left(app: App) -> list[str]:
+    return sorted(row.description for row in await app.cron_service.list_enabled())
+
+
+@pytest.mark.parametrize(
+    ("answer", "left"),
+    [
+        ("Cancel", ["backup", "digest"]),
+        ("No", ["backup"]),
+        ("Yes", []),
+    ],
+)
+async def test_deleting_a_chat_asks_whether_to_delete_its_commands(
+    live: tuple[App, str], browser: Browser, answer: str, left: list[str]
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    await _digest_and_backup(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    alpha = _row(page, "alpha")
+    await alpha.locator(".kill").click()
+    ask = page.locator("#ask")
+    await expect(ask.locator("#ask-question")).to_contain_text(
+        "Delete scheduled commands from this session?"
+    )
+    await expect(ask.locator("#ask-ok")).to_have_text("Yes")
+    await expect(ask.locator("#ask-ok")).to_be_focused()
+    await expect(ask.locator("#ask-list")).to_be_hidden()
+    await ask.locator("#ask-more summary").click()
+    await expect(ask.locator("#ask-list")).to_contain_text(
+        "web:alpha's scheduled commands:"
+    )
+    await expect(ask.locator("#ask-list")).to_contain_text("digest")
+    await ask.get_by_role("button", name=answer, exact=True).click()
+    await expect(ask).to_be_hidden()
+    if answer == "Cancel":
+        await expect(alpha).to_be_visible()
+    else:
+        await expect(alpha).to_have_count(0)
+    assert await _schedules_left(app) == left
+
+
+@pytest.mark.parametrize(
+    ("answer", "left"),
+    [
+        ("Cancel", ["backup", "backup", "digest", "digest"]),
+        ("No", ["backup", "backup"]),
+        ("Yes", []),
+    ],
+)
+async def test_a_squad_delete_asks_once_about_its_chats_commands(
+    live: tuple[App, str], browser: Browser, answer: str, left: list[str]
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    await _digest_and_backup(app, "web:alpha")
+    await _digest_and_backup(app, "web:beta")
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Delete the chats made for this squad").check()
+    await dialog.locator("#sq-ok").click()
+    ask = page.locator("#ask")
+    await expect(ask.locator("#ask-title")).to_have_text("Delete squad crew?")
+    await expect(ask.locator("#ask-question")).to_contain_text(
+        "Delete scheduled commands from these sessions?"
+    )
+    await ask.locator("#ask-more summary").click()
+    await expect(ask.locator("#ask-list")).to_contain_text(
+        "web:alpha's scheduled commands:"
+    )
+    await expect(ask.locator("#ask-list")).to_contain_text(
+        "web:beta's scheduled commands:"
+    )
+    await ask.get_by_role("button", name=answer, exact=True).click()
+    await expect(ask).to_be_hidden()
+    if answer == "Cancel":
+        await expect(_squad(page, "crew")).to_be_visible()
+        await expect(_row(page, "beta")).to_be_visible()
+    else:  # the made chats' rows go only once the delete has answered
+        await expect(_row(page, "alpha")).to_have_count(0)
+        await expect(_row(page, "beta")).to_have_count(0)
+        await expect(_squad(page, "crew")).to_have_count(0)
+    assert await _schedules_left(app) == left
+
+
+@pytest.mark.parametrize(
+    ("answer", "left"),
+    [
+        ("Cancel", ["backup", "backup", "digest", "digest"]),
+        ("Yes", []),
+    ],
+)
+async def test_a_leaders_delete_asks_about_its_commands_before_the_squad_changes(
+    live: tuple[App, str], browser: Browser, answer: str, left: list[str]
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    await _digest_and_backup(app, "web:alpha")
+    await _digest_and_backup(app, "web:beta")
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Delete the squad").check()
+    await dialog.get_by_label("Delete the chats made for this squad").check()
+    await dialog.locator("#sq-ok").click()
+    ask = page.locator("#ask")
+    await expect(ask.locator("#ask-title")).to_have_text("Delete \u201cbeta\u201d?")
+    await expect(ask.locator("#ask-question")).to_contain_text("these sessions?")
+    await ask.locator("#ask-more summary").click()
+    await expect(ask.locator("#ask-list")).to_contain_text(
+        "web:beta's scheduled commands:"
+    )
+    await ask.get_by_role("button", name=answer, exact=True).click()
+    await expect(ask).to_be_hidden()
+    if answer == "Cancel":
+        await expect(_row(page, "beta")).to_be_visible()
+        await expect(_squad(page, "crew")).to_be_visible()
+    else:
+        await expect(_row(page, "beta")).to_have_count(0)
+        await expect(_squad(page, "crew")).to_have_count(0)
+    assert await _schedules_left(app) == left
+
+
 async def _reply_in(page: Page, base_url: str, thread: str, text: str) -> None:
     """Send the owner's text to a chat that is not on screen, for its routed reply."""
     sent = await page.request.post(

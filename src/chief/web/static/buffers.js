@@ -210,13 +210,25 @@ const comesBack = (tk) => sessionOf(tk)?.channel === "imessage"
   ? "The texts on your phone stay. If chief still watches this chat, it comes back " +
     "empty when someone texts it." : "";
 
-/* the schedules a delete of these chats would end, as the dialogs name them; a failed
-   check is said, never left out as though there were none */
+/* the schedules a delete of these chats would end, by kind: {wakes, commands}. A failed
+   check is said and gives null: nothing is deleted on a guess */
 async function endingSchedules(threads){
-  if (!threads.length) return "";
+  if (!threads.length) return {wakes: "", commands: ""};
   const query = threads.map((tk) => "thread=" + encodeURIComponent(tk)).join("&");
   const got = await getJSON("/delete?" + query);
-  return got ? got.schedules : "chief couldn't check which schedules would end";
+  if (!got) notice("Couldn't read the schedules; nothing was deleted. Try again.", "bad");
+  return got;
+}
+
+/* the question a delete asks about the chats' commands, for ask(): null when they have
+   none. The wakes end either way, so the list names them as well */
+function scheduleQuestion(got, threads){
+  if (!got.commands) return null;
+  const many = threads.length > 1;
+  const lines = [`Delete scheduled commands from ${many ? "these sessions" : "this session"}?`,
+    `${many ? "The chats are" : "The chat is"} deleted with Yes and with No.`];
+  if (got.wakes) lines.push(`Schedules that ${many ? "wake them" : "wake it"} end either way.`);
+  return {question: lines.join("\n"), list: [got.commands, got.wakes].filter(Boolean).join("\n")};
 }
 
 /* a verified chat's messages to others count as the owner's lead; only the owner sets it */
@@ -230,15 +242,19 @@ async function toggleVerify(tk, verified){
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);
+  const got = await endingSchedules([tk]);
+  if (!got) return;
+  const schedules = scheduleQuestion(got, [tk]);
   const body = ["Everything said in this chat is erased. This can't be undone.",
-    comesBack(tk), await endingSchedules([tk])].filter(Boolean).join("\n");
-  if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`, body, "Delete")) return;
-  await eraseChat(tk);
+    comesBack(tk), schedules ? "" : got.wakes].filter(Boolean).join("\n");
+  const answer = await ask(`Delete \u201c${threadTitle(tk)}\u201d?`, body, "Delete", schedules);
+  if (answer) await eraseChat(tk, answer === "keep");
 }
 
-/* the server deletes the chat, then the page drops it; false when refused */
-async function eraseChat(tk){
-  const reason = await postJSON("/delete", {thread: tk});
+/* the server deletes the chat, then the page drops it; false when refused. Its commands
+   end with it unless keepCommands */
+async function eraseChat(tk, keepCommands = false){
+  const reason = await postJSON("/delete", {thread: tk, keep_commands: keepCommands});
   if (reason){
     notice(`Not deleted: ${reason}.`, "bad");
     await loadSessions(); return false;  /* it may be guarded since the last read */

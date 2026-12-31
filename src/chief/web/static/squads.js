@@ -215,36 +215,60 @@ async function newInSquad(name){
       temporary: a.temporary, message: a.message});
 }
 
-/* the squad goes; its chats stay unless the owner ticks the box for the made ones */
+/* the owner's answer on the commands of these chats, which a delete would take: null when
+   cancelled or the schedules can't be read, true when they stay, false when they end (or
+   none is asked about) */
+async function askCommands(threads, title){
+  const got = await endingSchedules(threads);
+  if (!got) return null;
+  const schedules = scheduleQuestion(got, threads);
+  if (!schedules) return false;
+  const answer = await ask(title,
+    "Everything said in a deleted chat is erased. This can't be undone.", "Yes", schedules);
+  return answer ? answer === "keep" : null;
+}
+
+/* the squad goes; its chats stay unless the owner ticks the box for the made ones, and
+   then the owner also says what happens to their commands */
 async function deleteSquad(name){
   const squad = state.squads.find((g) => g.name === name);
-  const a = await askSquad(`Delete squad ${name}?`,
+  const got = await endingSchedules(squad.made);
+  if (!got) return;
+  const title = `Delete squad ${name}?`;
+  const a = await askSquad(title,
     "Its chats stay, unless you tick the box for the ones made for it. "
-      + "The squad's Instructions.md is deleted with it.", "delete", [],
-    await endingSchedules(squad.made));
-  if (a) await deleteSquadNow(squad, a.chats);
+      + "The squad's Instructions.md is deleted with it.", "delete", [], got.wakes);
+  if (!a) return;
+  const keep = a.chats ? await askCommands(squad.made, title) : false;
+  if (keep !== null) await deleteSquadNow(squad, a.chats, keep);
 }
-const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
-  {squad: squad.name, sessions: chats}, chats ? squad.made : []);
+const deleteSquadNow = (squad, chats, keep) => sendSquad("/squads/delete",
+  {squad: squad.name, sessions: chats, keep_commands: keep}, chats ? squad.made : []);
 
 /* the leader leaves: a member or a new session leads the rest, or the squad goes.
    With erase its chat is deleted too, as the owner's × asked */
 async function leaderOut(squad, erase){
   const who = threadTitle(squad.leader);
+  const leader = erase ? await endingSchedules([squad.leader]) : {wakes: ""};
   /* an erased leader's chat is named in the body, its schedules with it; the box
      names the made chats the squad delete takes */
-  const body = [`${who} leads ${squad.name}. Choose what happens next.`,
-    erase ? comesBack(squad.leader) : "",
-    erase ? await endingSchedules([squad.leader]) : ""].filter(Boolean).join("\n");
   const made = erase ? squad.made.filter((tk) => tk !== squad.leader) : squad.made;
-  const a = await askSquad(
-    erase ? `Delete \u201c${who}\u201d?`
-      : `Take \u201c${who}\u201d out of ${squad.name}?`,
-    body, "leader", squad.members, await endingSchedules(made));
+  const ending = await endingSchedules(made);
+  if (!leader || !ending) return;
+  const title = erase ? `Delete \u201c${who}\u201d?`
+    : `Take \u201c${who}\u201d out of ${squad.name}?`;
+  const body = [`${who} leads ${squad.name}. Choose what happens next.`,
+    erase ? comesBack(squad.leader) : "", leader.wakes].filter(Boolean).join("\n");
+  const a = await askSquad(title, body, "leader", squad.members, ending.wakes);
   if (!a) return;
-  const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
+  /* the commands of every chat this asks to delete, asked once before anything changes */
+  const threads = [...(erase ? [squad.leader] : []),
+    ...(a.how === "delete" && a.chats ? made : [])];
+  const keep = await askCommands(threads, title);
+  if (keep === null) return;
+  const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats, keep)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
       session: a.how === "create" ? a.name : a.member,
       model: a.model, effort: a.effort});
-  if (done && erase) await eraseChat(squad.leader);
+  if (done && erase) await eraseChat(squad.leader, keep);
 }
