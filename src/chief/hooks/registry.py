@@ -1,6 +1,6 @@
 """HookRegistry: package-tagged agent-loop hook registrations, and their facade.
 
-Eight kinds, each an async callable a package registers under its name:
+Ten kinds, each an async callable a package registers under its name:
 
 - ``pre_turn`` ``(turn) -> str | None`` — context added to every turn, as a
   user-role block just before the user's message, never saved by default
@@ -22,6 +22,9 @@ is recomputed and never saved. Neither ever sits in the system message.
   ``pre_tool`` hook off for that very thread, so core asks before a squad takes it in
 - ``session_made`` ``(new_thread, maker_thread)`` — told once an agent has made
   a new thread, so a package can give the new thread a choice it copied
+- ``chat_card`` ``(thread_key, name, is_group) -> str | None`` — a line for the card
+  that asks the owner to set up a chat with others (:mod:`chief.hooks.chats`)
+- ``chat_ready`` ``(thread_key, name, is_group)`` — told once that chat is set up
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)
 
@@ -44,6 +47,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple, overload
 
 from chief.config.schema import ToolProfile
+from chief.hooks.chats import ChatCardHook, ChatReadyHook
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import FailClosed, PostToolHook
 from chief.hooks.pretool import (
@@ -84,6 +88,8 @@ class HookRegistry:
         self._covers: list[tuple[str, CoversHook]] = []
         self._keeps_cards: list[tuple[str, KeepsCardsHook]] = []
         self._session_made: list[tuple[str, SessionMadeHook]] = []
+        self._chat_card: list[tuple[str, ChatCardHook]] = []
+        self._chat_ready: list[tuple[str, ChatReadyHook]] = []
         self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
@@ -190,6 +196,24 @@ class HookRegistry:
         """
         self._session_made.append((package, fn))
 
+    def register_chat_card(self, package: str, fn: ChatCardHook) -> None:
+        """Register a ``chat_card`` hook.
+
+        Args:
+            package: Name of the contributing package.
+            fn: The hook callable.
+        """
+        self._chat_card.append((package, fn))
+
+    def register_chat_ready(self, package: str, fn: ChatReadyHook) -> None:
+        """Register a ``chat_ready`` hook.
+
+        Args:
+            package: Name of the contributing package.
+            fn: The hook callable.
+        """
+        self._chat_ready.append((package, fn))
+
     def register_scope(self, package: str, fn: ScopeHook) -> None:
         """Register a package's one ``scope`` hook; the last one wins.
 
@@ -236,6 +260,14 @@ class HookRegistry:
     def session_made(self) -> list[tuple[str, SessionMadeHook]]:
         """Return the ``session_made`` hooks as ``(package, hook)``, by package name."""
         return sorted(self._session_made, key=lambda entry: entry[0])
+
+    def chat_card(self) -> list[tuple[str, ChatCardHook]]:
+        """Return the ``chat_card`` hooks as ``(package, hook)``, by package name."""
+        return sorted(self._chat_card, key=lambda entry: entry[0])
+
+    def chat_ready(self) -> list[tuple[str, ChatReadyHook]]:
+        """Return the ``chat_ready`` hooks as ``(package, hook)``, by package name."""
+        return sorted(self._chat_ready, key=lambda entry: entry[0])
 
     def keeps_cards(self) -> list[tuple[str, KeepsCardsHook]]:
         """Return the ``keeps_cards`` hooks as ``(package, hook)``, by package name."""
@@ -404,6 +436,30 @@ class PackageHookRegistrar:
             ``fn`` unchanged, so this works as a decorator.
         """
         self._registry.register_session_made(self._package, fn)
+        return fn
+
+    def chat_card(self, fn: ChatCardHook) -> ChatCardHook:
+        """Register a ``chat_card`` hook under this package.
+
+        Args:
+            fn: The hook callable.
+
+        Returns:
+            ``fn`` unchanged, so this works as a decorator.
+        """
+        self._registry.register_chat_card(self._package, fn)
+        return fn
+
+    def chat_ready(self, fn: ChatReadyHook) -> ChatReadyHook:
+        """Register a ``chat_ready`` hook under this package.
+
+        Args:
+            fn: The hook callable.
+
+        Returns:
+            ``fn`` unchanged, so this works as a decorator.
+        """
+        self._registry.register_chat_ready(self._package, fn)
         return fn
 
     def scope(self, fn: ScopeHook) -> ScopeHook:
