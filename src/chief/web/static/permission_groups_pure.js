@@ -50,6 +50,10 @@ function serviceState(page, group, server){
   return some ? "some" : "none";
 }
 
+/* whether tools a service gets later come in: a pattern may let in some of them */
+const letsInLater = (page, group, server) => !group.deny.includes(serverEntry(server))
+  && (hasAll(group) || group.allow.includes(serverEntry(server)));
+
 function setService(page, group, server, choice){
   const tools = toolsOf(page, server), entry = serverEntry(server);
   const own = [entry, ...tools.map((t) => t.name)];

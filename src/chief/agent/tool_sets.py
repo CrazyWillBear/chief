@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
-from chief.agent.group_compare import has_glob, open_gains, patterns
+from chief.agent.group_compare import has_glob, open_gains, patterns, servers_of
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
@@ -221,6 +221,7 @@ class ToolSets:
         *,
         other_people: bool,
         lists: _Lists | None = None,
+        servers: Mapping[str, str] | None = None,
     ) -> bool:
         """Whether a ``tools`` block's lists and ``on`` offer a tool."""
         if block is LOCKED_TOOLS:
@@ -228,7 +229,9 @@ class ToolSets:
         profiles = self._usable(_set_names(block, other_people=other_people), lists)
         if other_people and not profiles:
             return False
-        return name in _on(block) or any(self._admits(p, name) for p in profiles)
+        return name in _on(block) or any(
+            self._admits(p, name, servers) for p in profiles
+        )
 
     def permissions(
         self, thread_key: str, *, other_people: bool, cut_off: bool = False
@@ -296,7 +299,7 @@ class ToolSets:
         given = self.given(block, other_people=other_people)
         if widest([held, given], other_people=other_people) != held:
             return True
-        taken = _off(block)
+        taken, now = _off(block), self._files.tools(target)
         lists = self._profiles(self._files.tools(target), other_people=other_people)
         known = {*tool_names, *taken}
         if any(
@@ -306,11 +309,35 @@ class ToolSets:
             return True
         return any(
             name not in taken
-            and self._block_lists(block, name, other_people=other_people)
             and not always_offered(name, other_people=other_people)
-            and not self._listed(target, name, other_people=other_people)
+            and self._adds(now, block, name, other_people=other_people)
             for name in (*tool_names, *patterns(self._lists.values()), *_on(block))
         )
+
+    def _adds(
+        self,
+        before: _Block,
+        after: _Block,
+        name: str,
+        *,
+        other_people: bool,
+        lists: _Lists | None = None,
+    ) -> list[Mapping[str, str]]:
+        """Where a block offers a tool, by ``lists``, and the one before doesn't.
+
+        Each is a lookup of the server the tool may be from (``servers_of``).
+        """
+        entries = patterns([*self._lists.values(), *(lists or {}).values()])
+        return [
+            servers
+            for servers in servers_of(name, self._servers, entries)
+            if self._block_lists(
+                after, name, other_people=other_people, lists=lists, servers=servers
+            )
+            and not self._block_lists(
+                before, name, other_people=other_people, servers=servers
+            )
+        ]
 
     def newly_steerable(
         self,
@@ -365,11 +392,12 @@ class ToolSets:
         listed = [*self._lists.values(), *lists.values()]
         candidates = (*tool_names, *patterns(listed))
         words = [
-            steer_words(name, self._servers)
+            steer_words(name, servers)
             for name in candidates
             if name not in _off(before)
-            and self._block_lists(after, name, other_people=True, lists=lists)
-            and not self._block_lists(before, name, other_people=True)
+            for servers in self._adds(
+                before, after, name, other_people=True, lists=lists
+            )
         ]
         held = self._profiles(before, other_people=True)
         offered = self._profiles(after, other_people=True, lists=lists)
@@ -420,10 +448,12 @@ class ToolSets:
         held, other = self._usable(names), self._lists.get(group)
         if other is None or open_gains(other, held, set(), str):
             return False
-        candidates = {*self._servers, *patterns([*held, other])}
+        entries = patterns([*held, other])
         return not any(
-            self._admits(other, name) and not any(self._admits(p, name) for p in held)
-            for name in candidates
+            self._admits(other, name, servers)
+            and not any(self._admits(p, name, servers) for p in held)
+            for name in {*self._servers, *entries}
+            for servers in servers_of(name, self._servers, entries)
         )
 
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
@@ -497,9 +527,15 @@ class ToolSets:
         found = [lists.get(name) for name in names]
         return [profile for profile in found if profile and _gives(profile)]
 
-    def _admits(self, profile: ToolProfile, name: str) -> bool:
-        """Whether a list offers ``name``."""
-        return group_admits(name, profile.allow, profile.deny, self._servers)
+    def _admits(
+        self,
+        profile: ToolProfile,
+        name: str,
+        servers: Mapping[str, str] | None = None,
+    ) -> bool:
+        """Whether a list offers ``name``, by the servers known now or by others."""
+        servers = self._servers if servers is None else servers
+        return group_admits(name, profile.allow, profile.deny, servers)
 
 
 def _gives(profile: ToolProfile) -> bool:

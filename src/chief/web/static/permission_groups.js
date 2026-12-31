@@ -211,7 +211,9 @@ function serviceSection(server){
       + (tools.length ? " Untick one to leave it out"
         + (hasAll(pgDraft) ? ", and those it gets later with it." : ".") : "")));
   if (hasAll(pgDraft) && choice !== "all")
-    box.append(make("p", "meta", "Tools it gets later stay out until you tick them."));
+    box.append(make("p", "meta", letsInLater(pgPage, pgDraft, server)
+      ? "Tools it gets later are let in. Pick All, then None, to leave those out too."
+      : "Tools it gets later stay out until you tick them."));
   if (finding || choice !== "none") box.append(...rows);
   return box;
 }
