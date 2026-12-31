@@ -638,6 +638,44 @@ context.channel`, `wake_channel=context.channel`,
 `wake_thread=context.thread_key`. All failures return `"error: ..."` strings
 rather than raising — this file is the reference pattern for new tools.
 
+## Chats with others — `src/chief/chats/`
+
+`chat_setup` (`start`/`stop`) gives a person or group a chat of its own, after one owner
+card that says what is new, kept or changed. `ChatSetup.plan` works all of it out and
+refuses what can't be done before the card; `carry_out` plans again under a lock and stops
+if anything differs from what was approved. Then, in this order:
+
+1. **Session**, by `create_made`; one there already is kept.
+2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
+   is named. Its own `on` tools and `permissions` stay either way, so the card shows them
+   and counts them in what people there could steer. The same goes for the
+   `permissions` a new chat gets: those copied from its maker (`copied_limits`), else
+   those in a `Settings.yaml` left by a chat that is gone.
+3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
+   wakes read. A group keeps its Messages name.
+4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat
+   alone (`predicate.watches_only`) is reused, and re-pointed if it woke another session;
+   its description then becomes the usual one. The card quotes the old description and a
+   judge's instruction.
+   Its description never holds a group's name: people in the group choose it, and a wake
+   shows the description outside the untrusted frame.
+5. **Squad**, if named: the caller must lead it. Last, since taking a squad's only member
+   out again would delete the squad.
+
+A failed step undoes the earlier ones in reverse, and the error names any it could not. A
+stopped turn doesn't cut it short; a killed process does, and calling the tool again fills
+in the rest. Afterwards the packages' `chat_ready` hooks run, which undo nothing: the owner
+is told which failed ([EXTENDING.md](./EXTENDING.md)).
+
+`stop` deletes the monitors for that chat alone that wake its session, with no card. The
+chat, its history and its squad place stay.
+
+A channel supplies a `ChatChannel` (`channel.py`): how to find a person or group, the
+predicate that watches one, the tool that answers there, and how to save a name. iMessage's
+(`src/chief/imessage_chats.py`) is the only one, so the tool exists only where
+`imessage.enabled` is on. It finds groups in chief's own `chat.db` alone, as chief can't
+send to one it isn't in.
+
 ## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 
 An internal categorical-label operation over the model seam. **Internal only —
@@ -934,7 +972,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves
-  it off.
+  it off. The card that sets up a chat with other people (`chat_setup`) says so when auto
+  mode will be on in it.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
   reads only `sessions`: it shows the old pin again for a chat that had one, even if the

@@ -912,6 +912,47 @@ async def test_a_chat_made_by_a_squad_member_gets_the_squads_current_setting(
     assert not modes_at(tmp_path).on("web:new")
 
 
+async def card_line(registry: HookRegistry, maker: str | None) -> str | None:
+    ((_, line),) = registry.chat_card()
+    return await line("+15550001111", "Mia", False, maker)
+
+
+async def test_the_card_for_a_new_chat_says_that_it_copies_auto_mode(
+    tmp_path: Path,
+) -> None:
+    registry, _ = wire(tmp_path, [], squads=Site().facts)
+    assert await card_line(registry, "web:maker") is None
+    await command(registry, "auto-mode-this-session", "on", "web:maker")
+    for maker in ("web:maker", "web:lead"):  # its own pin, or its squad's setting
+        said = await card_line(registry, maker)
+        assert said is not None and "auto mode" in said and "without a card" in said
+    await command(registry, "auto-mode", "on", "web:z")
+    assert await card_line(registry, "web:other") is not None
+    await command(registry, "auto-mode-this-session", "off", "web:other")
+    assert await card_line(registry, "web:other") is None
+
+
+async def test_the_card_for_a_chat_there_already_goes_by_its_own_setting(
+    tmp_path: Path,
+) -> None:
+    registry, _ = wire(tmp_path, [])
+    assert await card_line(registry, None) is None
+    await command(registry, "auto-mode-this-session", "on", "+15550001111")
+    said = await card_line(registry, None)
+    assert said is not None and "already" in said
+
+
+async def test_a_card_line_never_guesses_a_setting_it_cannot_read(
+    tmp_path: Path,
+) -> None:
+    async def broken(thread: str) -> SquadSeat | None:
+        raise RuntimeError("database is locked")
+
+    registry, _ = wire(tmp_path, [], squads=SquadFacts(broken))
+    with pytest.raises(RuntimeError):
+        await card_line(registry, "web:maker")
+
+
 async def test_a_chat_set_by_hand_in_its_file_is_listed_and_cleared(
     tmp_path: Path,
 ) -> None:
