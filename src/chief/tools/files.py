@@ -15,7 +15,8 @@ same paths the shell sandbox hides. The check is by file identity
 (device + inode), not path text, so symlinks, ``..``, a different letter case
 on macOS, firmlinks, and hardlinks all land on the refusal. write_file may
 still store a new secret there. A ``sealed`` folder (auto mode's decision
-records) is refused to all three.
+records) is refused to all three, and what holds other chats' messages
+(``private``) to a chat that may not read them.
 
 The tools follow no symlink when they open a file (``nofollow``): the gate
 (``CoreRules.pin``) and ``read_file`` resolve the path first, so the file that
@@ -28,6 +29,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from chief.home import chief_home
+from chief.permissions import ReadsAll
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.tools.nofollow import open_resolved, real_path
@@ -37,7 +39,8 @@ _READ_SPEC = ToolSpec(
     description=(
         "Read any file the OS user can — your own source, a package manifest, "
         "anything on the machine except the instance's secrets/ and the owner's "
-        "blocked paths. Path is absolute or relative to the instance dir (`{home}`). "
+        "blocked paths, or other chats' messages if you may not read those. "
+        "Path is absolute or relative to the instance dir (`{home}`). "
         "A chat with other people reaches only its own folder."
     ),
     parameters={
@@ -156,6 +159,8 @@ def register_file_tools(
     sealed: Sequence[Path] = (),
     confine: Confine = lambda _context: None,
     kept: Sequence[str] = (),
+    private: Sequence[Path] = (),
+    reads_all: ReadsAll | None = None,
 ) -> None:
     """Register read_file (read-only) and write_file/edit_file.
 
@@ -168,6 +173,8 @@ def register_file_tools(
         sealed: Directories no tool reads or writes.
         confine: Says which folder holds a call's chat, if one does.
         kept: File names a held chat may read but not write.
+        private: What only a chat that may read every chat reads or writes.
+        reads_all: Whether a thread may; None = none may.
     """
     hidden = (root / "secrets", *blocked)
     kept_names = {name.casefold() for name in kept}
@@ -194,15 +201,24 @@ def register_file_tools(
         return f"error: {path} is in secrets/ or a blocked path; you may not {verb} it"
 
     # Not part of ``hidden``: its hardlink scan would stat every file in them.
-    def unreadable(target: Path) -> bool:
-        return is_within(target, sealed) or _is_hidden(target, hidden)
+    async def closed(target: Path, context: ToolContext | None) -> bool:
+        if is_within(target, sealed):
+            return True
+        if not is_within(target, private):
+            return False
+        if context is None or reads_all is None:
+            return True
+        return not await reads_all(context.thread_key)
+
+    async def unreadable(target: Path, context: ToolContext | None) -> bool:
+        return await closed(target, context) or _is_hidden(target, hidden)
 
     async def read_file(path: str, context: ToolContext | None = None) -> str:
         found = reach(path, context, writing=False)
         if isinstance(found, str):
             return found
         target = real_path(found)
-        if unreadable(target):
+        if await unreadable(target, context):
             return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"
@@ -217,7 +233,7 @@ def register_file_tools(
         target = reach(path, context, writing=True)
         if isinstance(target, str):
             return target
-        if is_within(target, sealed):
+        if await closed(target, context):
             return refused(path, "write")
         try:
             _write(target, content)
@@ -231,7 +247,7 @@ def register_file_tools(
         target = reach(path, context, writing=True)
         if isinstance(target, str):
             return target
-        if unreadable(target):
+        if await unreadable(target, context):
             return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"

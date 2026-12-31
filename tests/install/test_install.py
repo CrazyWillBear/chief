@@ -20,15 +20,14 @@ from typing import Any
 
 import pytest
 
-from chief.config import load_config
+from chief.config import Config, load_config
 from chief.home import chief_home, code_dir, instance_id
 from chief.hooks.context import TurnContext
 from chief.install import (
     updatecheck,
-    wizard_steps,
+    wizard,
 )
-from chief.install.cli import build_parser, parse_args
-from chief.install.commands import ensure_config, main
+from chief.install.commands import build_parser, ensure_config, main, parse_args
 from chief.install.lifecycle import wait_for_health
 from chief.install.updatecheck import UpdateStatus
 from chief.install.wizard import WizardIO, WizardResult, run_wizard
@@ -209,7 +208,7 @@ def make_io(
 @pytest.mark.parametrize(
     ("before", "answers", "env", "status", "after"),
     [
-        ("", ["25", ""], None, "set", wizard_steps.DEFAULT_UPDATE_SPEC),
+        ("", ["25", ""], None, "set", wizard.DEFAULT_UPDATE_SPEC),
         ("", ["25", "n"], None, "skipped", ""),
         ("0 4 * * *", [], {}, "kept", "0 4 * * *"),
         ("", [], {"CHIEF_UPDATE_SCHEDULE": "30 2 * * 0"}, "set", "30 2 * * 0"),
@@ -600,7 +599,7 @@ def test_update_step_edits_only_the_update_blocks_schedule(tmp_path: Path) -> No
         'backups:\n  schedule: ""\nupdate:\n  autonomy: clean-only\n  schedule: ""\n'
     )
     io = WizardIO(say=lambda _: None)
-    result = wizard_steps.update_step(
+    result = wizard.update_step(
         config, io, interactive=False, env={"CHIEF_UPDATE_SCHEDULE": "0 9 * * *"}
     )
     assert result == "set"
@@ -706,7 +705,7 @@ def test_chief_update_refuses_a_config_it_could_not_start_from(
         updated.append(kwargs)
         return 0
 
-    monkeypatch.setattr("chief.install.commands.update", fake_update)
+    monkeypatch.setattr("chief.install.commands.update_box", fake_update)
     assert main(["update"]) == 1
     assert updated == []
     assert "provider_aliases.opus.backend" in capsys.readouterr().err
@@ -719,9 +718,11 @@ def test_chief_update_checks_the_config_then_updates_from_its_source(
     sources: list[object] = []
 
     def fake_update(**kwargs: object) -> int:
-        sources.append(kwargs["source"])
+        config = kwargs["config"]
+        assert isinstance(config, Config)
+        sources.append(config.update_source)
         return 0
 
-    monkeypatch.setattr("chief.install.commands.update", fake_update)
+    monkeypatch.setattr("chief.install.commands.update_box", fake_update)
     assert main(["update"]) == 0
     assert sources == ["/srv/releases"]

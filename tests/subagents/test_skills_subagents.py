@@ -606,3 +606,54 @@ async def test_an_unknown_spawn_model_is_refused_before_any_run(
         ToolCall(id="2", name="spawn_agent", arguments={"action": "list"}), CONTEXT
     )
     assert listing == "no subagents running"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "tool_profile: mine",
+        "tool_profile: 'mine'  # why",
+        'tool_profile:   "mine" # tool_profile: mine',
+        "tool_profile: mine\r",
+    ],
+)
+def test_an_agent_files_group_is_changed_and_nothing_else(
+    tmp_path: Path, line: str
+) -> None:
+    path = tmp_path / "a.md"
+    text = (
+        f"---\nname: helper\n{line}\ntools: [x]  # mine\n---\nUse tool_profile: mine\n"
+    )
+    path.write_bytes(text.encode())
+    path.chmod(0o640)
+    (tmp_path / "b.md").write_text("---\nname: b\n---\nhi\n")
+    agents = AgentRegistry(tmp_path)
+    assert agents.using("mine") == {path: "helper"}
+
+    agents.set_profile(path, "yes")
+
+    assert agents.using("mine") == {}
+    assert agents.using("yes") == {path: "helper"}
+    kept = [x for x in text.split("\n") if x != line]
+    assert [x for x in path.read_bytes().decode().split("\n") if x in kept] == kept
+    assert ("# " in line) == ("# " in path.read_text().splitlines()[2])
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_an_agent_file_whose_group_cannot_be_changed_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    folded = tmp_path / "folded.md"
+    folded.write_text("---\nname: a\ntool_profile: >-\n  mine\n---\nhi\n")
+    link = tmp_path / "link.md"
+    target = tmp_path / "target.txt"
+    target.write_text("---\nname: b\ntool_profile: mine\n---\nhi\n")
+    link.symlink_to(target)
+    agents = AgentRegistry(tmp_path)
+
+    for path in (folded, link):
+        before = path.read_text()
+        with pytest.raises(OSError, match=path.name):
+            agents.set_profile(path, "yours")
+        assert path.read_text() == before
+    assert link.is_symlink()

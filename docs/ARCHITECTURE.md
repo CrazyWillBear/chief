@@ -5,8 +5,8 @@ file instead of re-deriving the layout every time. Human contributors, Claude
 Code sessions, and chief itself read the same map.
 
 On a box the code checkout is read-only to chief by policy: chief shapes its
-instance (`~/.chief`) and `restart`s to load it. **Read a file before you change
-it.**
+instance (`~/.chief`), and `restart`s for the changes that [need one](#restart).
+**Read a file before you change it.**
 
 Symbols are named rather than line-pinned throughout these docs, so they don't
 rot as lines move; grep the symbol.
@@ -58,6 +58,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
   `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
+  Agents read old messages through `src/chief/chat_history.py`, asked by the
+  `chat-history` skill's script over the shell's line (`tools/shell/line.py`).
   Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); every new thread's file is seeded at creation (from the template in `core-sessions/imessage/` for an iMessage thread, empty otherwise; only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default. The directory follows its thread: `/clear` keeps it,
@@ -152,7 +154,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
-  `packages/*/skills/`. A core skill listed in `_RETIRED` (`src/chief/home.py`) is
+  `packages/*/skills/`. A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is
   removed if unedited, else kept and reported to the owner once; any other core
   skill no longer shipped stays installed.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
@@ -195,6 +197,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
   (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
   checks the names it uses against the live specs.
+- **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
+  `permission_groups_pure.js`) is the page and its Permission groups tab, over
+  `src/chief/web/permission_group_routes.py`; the rules are in
+  `src/chief/web/permission_groups.py`. What a chat is offered is decided in
+  `src/chief/agent/tool_sets.py`, never there.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never
@@ -206,9 +213,10 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`
   with your file tools, record installs in `data/installed.yaml` (a sandboxed
-  shell can't run `chief.registry_apply`), then `restart`.
-- **Chief's own account and service** — `src/chief/install/`: `account.py` +
-  `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
+  shell can't run `chief.registry_apply`), then `restart` if the package
+  [needs one](#restart).
+- **Chief's own account and service** — `src/chief/install/`: `account.py`
+  (the pure, pinned plan), `account_ask.py` + `account_setup.py`
   (ask, show, run), `identity.py` (which account may be chief's, and the boot refusal),
   `record.py` (the installer's sealed record of it, which uninstall goes by),
   `session.py` (a Mac's desktop login), `window.py` (the window to that desktop at the
@@ -243,8 +251,12 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - `notice.py` records the thread that asked, so the rebooted daemon reports
   "restart success" back to the right place.
 
-Python does not reload live imports, so package, config and prompt changes wait
-for a `restart`.
+**When one is needed.** Python does not reload live imports, and config is read at
+boot, so a package with hooks, an MCP server, gate entries or other config, or one
+named in `typesafe.screen_tools`, waits for a `restart` at install and removal. A
+package that brings only skills needs none: `SkillsPoller` picks its skills up.
+Agents, classifiers and the owner's prompt files are read from disk as they are
+used. A needless restart cuts off subagents and open approval cards.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`

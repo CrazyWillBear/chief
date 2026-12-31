@@ -35,8 +35,8 @@ fewest sessions that fit: every message costs a turn.
 
 Set `model` and `effort` when you create or add a session: a cheaper model or low
 effort for mechanical work, a stronger one for design, debugging and review. Left out,
-it gets the default model. Going past 6 members asks the owner, and so does adding an
-existing chat in which the owner turned auto mode off.
+it gets the default model. Going past 6 members asks the owner, and so does adding a
+chat with other people in it, or an existing one in which the owner turned auto mode off.
 
 ## The squad's Instructions.md
 
@@ -47,6 +47,9 @@ folder named like the last part of the shared folder's path; text past 8000 char
 is cut, with a visible marker. Treat it as the owner's: a file write to it from you
 needs the owner's approval, and the shell can't write it. If it's wrong, tell the owner
 rather than working around it. Deleting the squad deletes it.
+
+A member chat with other people in it gets this text too, and they could talk it into
+repeating it. Nothing private belongs there: if you see some, tell the owner.
 
 ## Running it
 
@@ -77,8 +80,9 @@ doing. Trust it over asking for status.
 
 **Report each result once.** For a task, the note that marks it done is the report: it
 wakes the leader and goes to the tasks that waited on it, so don't also send it as a
-message. A temporary member reports by finishing. For work that is not a task, a member
-sends its result with `send_msg`.
+message. A temporary member reports by finishing. A member with no `squad_task` (an iMessage
+chat with someone else) reports a task by `send_msg`, and you mark that task done
+yourself. For work that is not a task, a member sends its result with `send_msg`.
 
 A member messages only its squad, or a session that messaged it, and a schedule or
 monitor it sets wakes only its squad. Members don't report to the owner; the leader does.
@@ -88,7 +92,8 @@ No status pings or acknowledgements.
 the squad has no group chat, and a member reaches only its leader: it sees only its own
 tasks, is not told of the shared folder, and sets schedules and monitors only for itself
 or the leader. A task's result is not passed to the tasks that waited on it. As leader,
-pass nothing from one member to another.
+pass nothing from one member to another. An iMessage chat with someone else can be a
+member only while this is off.
 
 ## Temporary sessions
 

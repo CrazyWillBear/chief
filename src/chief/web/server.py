@@ -5,6 +5,8 @@ import asyncio
 import uvicorn
 from starlette.applications import Starlette
 
+from chief.persistence.stopping import end_tasks
+
 
 class WebServer:
     """Serves the ASGI app inside the daemon's event loop."""
@@ -47,3 +49,5 @@ class WebServer:
         if self._task is not None:
             self._server.should_exit = True
             await self._task
+            # The requests it gave up on, which it cancels but does not wait for.
+            await end_tasks(self._server.server_state.tasks)

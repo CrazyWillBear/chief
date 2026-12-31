@@ -25,8 +25,8 @@ EVERY_RUN_RULE = "fresh_schedule"
 SCHEDULE_TOOL = "schedule"  # the name cron registers its tool under
 EVERY_RUN_REASON = "the chat is cleared before every run of this schedule"
 LIMITS_REASON = (
-    "a chat the agent makes again would lack its limits: ask rules or tools the "
-    "owner took"
+    "a chat the agent makes again would lack its limits: ask rules, tools the "
+    "owner took, or whose messages it may read"
 )
 
 IsFresh = Callable[[Any], Awaitable[bool]]
@@ -35,7 +35,7 @@ _LosesLimits = Callable[[str, str, str], Awaitable[bool]]
 
 
 def _items(limits: dict[str, Any]) -> set[tuple[str, str]]:
-    """The ask rules, hidden globs and owner-held tools in ``limits``.
+    """The ask rules, hidden globs, owner-held tools and permissions in ``limits``.
 
     Auto mode is left out: the package that copies a maker's pin sets it on the new
     chat.
@@ -44,6 +44,7 @@ def _items(limits: dict[str, Any]) -> set[tuple[str, str]]:
     items = {("ask", rule) for rule in limits.get("ask", ())}
     items |= {("hidden", glob) for glob in limits.get("mcp", {}).get("hidden", ())}
     off = limits.get("tools", {}).get("off", {})
+    items |= {("chats", scope) for scope in limits.get("permissions", {}).values()}
     return items | {("off", tool) for tool in off if off[tool] == OWNER_HOLDER}
 
 

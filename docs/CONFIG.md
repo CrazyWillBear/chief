@@ -37,7 +37,9 @@ To add an MCP server you edit `config.yaml`
 and restart. A stdio entry may also declare `env` (a `dict[str, str]`) and `cwd`
 (a string path) — `env` is opt-in, not inherited: the child process gets the
 MCP SDK's minimal default set (`PATH`, `HOME`, …) plus exactly the keys listed
-here, never the daemon's own environment. Omitting both behaves exactly as
+here, never the daemon's own environment. Chief can read a key written there, as
+its shell may read `config.yaml`; give the server the path of a file in `secrets/`
+instead where it takes one. Omitting both behaves exactly as
 before. An entry may also declare `timeout` (seconds, any numeric type) —
 how long `McpManager.connect` waits for that one server to become ready
 before failing loudly; a server that resolves or builds dependencies on its
@@ -102,7 +104,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `classifiers_dir` | `classifiers_dir` | `Path` | `classifiers` | `CHIEF_CLASSIFIERS_DIR` |
 | `mcp_servers.<n>` | `mcp_servers` | `dict[str,dict]` | `{}` | — |
 | `packages_dir` | `packages_dir` | `Path` | `packages/` in the code dir | `CHIEF_PACKAGES_DIR` |
-| `packages_repo` | `packages_repo` | `str` | chief-packages repo | `CHIEF_PACKAGES_REPO` |
+| `packages_repo` | `packages_repo` | `str`, as `update.source`; `""` fetches none | chief-packages repo | `CHIEF_PACKAGES_REPO` |
 | `shell.timeout_seconds` | `shell_timeout_seconds` | `float` | `20.0` | — |
 | `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
 | `shell.sandbox` | `shell_sandbox` | `bool` | `True` | — |
@@ -137,7 +139,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `squads.max_concurrent` | `squads_max_concurrent` | positive `int` | `6` | — |
 | `squads.max_subagents` | `squads_max_subagents` | positive `int` | `6` | — |
 | `squads.quiet_minutes` | `squads_quiet_minutes` | non-negative `int` | `10` | minutes a member may go without output before its leader (or proxy) is told; `0` is off |
-| `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob]}` | `{}` | — |
+| `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob], color: name, permissions: {chats: own\|all}}` | `{}` | — |
+| `tool_list_order` | — | `list[str]`, read by the Permission groups page only | `[]` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
 
@@ -190,21 +193,30 @@ Notes on specific keys:
   model can answer, a safety check withholds or asks. Read at boot, except the
   files, which are read on each call.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
-- **`tool_profiles.<n>`** names a permission group, picked by an agent file's or a
-  spawn's `permission_groups` (`chief.subagents.tool_filter`), which a chat may
-  be given (Permission groups, below). `allow` and `deny`
+- **`tool_profiles.<n>`** is a permission group: one a chat may be given (Permission
+  groups, below), and one an agent file's or a spawn's `permission_groups` may name
+  (`chief.subagents.tool_filter`). `allow` and `deny`
   are lists of tool-name globs, or `server:<name>` for exactly the tools of that
   MCP server; for a subagent an empty `allow` means every tool. `readonly`
   is built in and computed (every registered tool whose spec is `read_only`;
   MCP tools carry no flag, so they are out) and can't be redefined. A profile
-  named `readonly` or `full`, a non-list, a key other than `allow`/`deny`, a pattern in
+  named `readonly` or `full`, a non-list, a key other than
+  `allow`/`deny`/`color`/`permissions`, a pattern in
   both lists, or a `deny` matching `send_msg` fails boot with `ConfigError`.
-  An entry named `texting` must have an `allow`. Read at boot only.
+  An entry named `texting` must have an `allow`. Read at
+  boot; a save on the Permission groups page also applies at a chat's next model call
+  and a subagent's next spawn, with any hand edit made to the file since. A subagent
+  already running is not promised the change. `color` is one of `ink`, `purple`, `blue`, `teal`, `green`,
+  `gold`, `rust` or `berry`; any other value shows as `ink`. A release from before
+  `color` refuses to boot on an entry that has one.
+- **`tool_list_order`** is the order the Permission groups page shows, top to bottom.
+  A name that is no group is skipped, and a group it leaves out gets its starting
+  place. Nothing that decides what a chat may do reads it.
 - **Permission groups** (`chief.agent.tool_sets`) say which tools a chat is offered. A chat
   names one or more in its `Settings.yaml` (`tools: {set: …}`, below). These are built
   in, and `tool_profiles` or a package may add more:
 
-  | list | offers |
+  | group | offers |
   |---|---|
   | `texting` | `reply`, `send_msg`, `server:exa`; the default for a chat with other people |
   | `basic` | `server:exa`, `load_skill`, `text_owner`, `withdraw_approval` and the reporting tools (`send_msg`, `finish`, `squad_task`, `group_chat`) |
@@ -212,13 +224,27 @@ Notes on specific keys:
   | `developer` | `basic`, `file-ops`, `shell` and `spawn_agent` |
   | `full` | everything, tools and servers added later included; the default for the owner's chats |
 
-  Lists add up: a tool is offered if any of them allows it, and a `deny` counts only
-  inside its own list. A tool switched off stays off whatever the lists say. A list
+  The owner sees, makes and changes groups under Settings on the web page
+  (`chief.web.permission_groups`). `full` can't be changed; a change to another
+  built-in group is saved as a whole entry, so it no longer follows new releases.
+  A rename or delete there updates every chat and agent file that names the group.
+
+  Groups add up: a tool is offered if any of them allows it, and a `deny` counts only
+  inside its own group. A tool switched off stays off whatever the groups say. A group
   that is unknown or has no `allow` is skipped, and the owner is told once. With none
   left, an owner's chat keeps only the reporting tools and its `on` tools, and a chat
-  with other people is offered nothing. The panel warns before it gives a chat with other people a list
+  with other people is offered nothing. The panel warns before it gives a chat with other people a group
   or tool that lets them steer chief (`load_skill` included).
   A chat's prompt lists the skills only while it is offered `load_skill`.
+- **`permissions: {chats: own|all}`** on a permission group says whose
+  stored messages a chat with that group may read (the `chat-history` skill): only its
+  own, or every chat's. Of the built-in groups only `full` has `all`; one without the
+  block has `own`, and a bad block counts as `own` with a boot warning. `all` in any of
+  a chat's groups is enough. The same block in a chat's `Settings.yaml` beats its
+  groups either way; there is no switch for it in the panel yet. The Permission groups
+  page shows which groups have `all` and keeps the block as written, but can't change it.
+  On a Mac, `imsg` reads Messages' own files, so in the shell it needs `all`
+  ([SECURITY.md](./SECURITY.md), "Reading chats").
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
   first-class: the classifiers' backup model answers instead of `jev` (above).
@@ -491,7 +517,7 @@ the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 and `core-agents/`, and each installed bundled package's `classifiers/`: where a
 file is missing, or is still an unedited older version of its source's. A classifier copy
 that names a `model:` keeps that line when the new version names none. A core file
-listed in `_RETIRED` in `home.py` (the `swarm` skill, now `squads`) is removed when it
+listed in `_RETIRED` in `instance_seed.py` (the `swarm` skill, now `squads`) is removed when it
 is still an unedited copy; an edited one is kept, and the owner is told once. Any other
 core file no longer shipped stays. `core-sessions/` is not boot-seeded: it is read when
 a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
@@ -500,13 +526,13 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 | Path | Contents |
 |---|---|
-| `state/` | what the daemon alone writes: read-only to the sandboxed shell, and a file-tool write there always raises an owner card. It is `state/` beside whatever `db_path` names: that key sets the data dir (its folder) and the database's file name |
+| `state/` | what the daemon alone reads and writes: hidden from the sandboxed shell and the file tools. It is `state/` beside whatever `db_path` names: that key sets the data dir (its folder) and the database's file name |
 | `state/chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
 | `state/imessage_held.json` | texts chief sent the owner while its desktop was closed on a Mac, sent when it opens; one that keeps failing is tried for a day |
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `chief.db`, `inflight_turns.json` | links into `state/`, so a reverted update still finds its data. Chief never reads them; boot moves an older release's real files into `state/` once |
-| `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its own `autocompact` limit, in tokens or as a share of the window (`/autocompact`), its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees; a bad `mcp` block hides them all), its gate rules (`allow`: what "Always here" saved, cleared in this chat only; `ask`: hand-written, cards every call of those tools in this chat, once only; `send_msg(to="x")` cards any send that reaches `x` in `to`, `cc` or `bcc`; a `shell: …` ask rule cards a networked command whose words include the rule's words in order, as written or with its quotes removed and ignoring case, so it catches the usual ways of writing that command (`git -C . push`, `timeout 9 git push`, `sh -c 'git push'`, `/usr/bin/git push`, `git pu''sh`, `GIT Push`), and may card more than the command runs; a script file, an alias or an encoded command can still hide what runs, so plain `shell` in `ask`, which cards every command, is the only sure catch; a command that can't be read, or that expands or globs (`$`, `{`, `*`, `?`), is carded when any `shell: …` ask rule is set, and a scoped call whose value can't be read when any of its `name(…)` ask rules is set; an `allow` rule matches its parts exactly), `auto: true|false` is the chat's own auto mode (`/auto-mode-this-session`; absent, it follows the global switch), and `pinned: true` keeps the chat at the top of the web sidebar (display only), and `tools` is the chat's tool offer (`session action=tools`; the web chat's Tools and rules panel writes the same `off` and `ask` entries, removes `allow` and `ask` rules, and sets `auto`, each change in one write and through the same checks): `off` maps each tool taken from the chat to the session that took it (`owner` for one the owner switched off, which no session can give back; a tool whose holder is deleted or can no longer change the chat can be given back; a session named `owner` cannot change any chat's tools), while `set` names the chat's permission group, or several, which add up (see "Permission groups" above; the panel shows several but changes only a single one), and `on` adds tool names on top. In a chat only the owner is in, `on` does nothing without `set`, so choosing Everything drops it and an owner's chat made from one with no `set` does not copy it; a chat with other people and no `set` takes `texting`, so its `on` always counts. The panel's On and Ask both put a tool the chat's list may lack in `on`, and Ask adds its `ask` rule; a hand-typed `on:`/`off:` key is read as that name, and a bad `tools` block is not ignored but offers only the reporting tools (nothing in a chat with other people) until it is fixed. A session made by `session create` or a squad copies its maker's `ask` rules, `tools` block and hidden `mcp` globs, except that a chat with other people made from an owner's chat gets only the block's `off` and starts on `texting` alone; a maker with a bad one of those makes no session until it is fixed; a maker whose chat has other people in it makes only chats with other people, never a web, cli or owner-handle chat, and its permission group is written into the new chat's `set`, the default `texting` included; a `session` delete of a chat with limits its maker's chats would lack, a narrower permission group included, is carded. A settings file that cannot be used (unreadable, over 8000 chars, not valid YAML, not a mapping, or in a symlinked folder, which is never followed) makes every call in its chat ask the owner, turns auto mode off, and refuses saves until it is fixed. A bad single key is kept as written and reported: a bad `ask` asks every call of the chat, a bad `auto` is off, a bad `tools` offers only the reporting tools (nothing in a chat with other people), a bad `mcp` hides every MCP tool, and any other bad key is ignored. A hand edit to `model`, `effort` or `mcp` applies when the session is next created (a restart, or `/clear`); the other keys apply once the file's mtime or size changes; the owner is told once about a bad file; a rule save that would make the file over 8000 chars is refused, and its card says the rule was not saved. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. Every new thread's `Instructions.md` is seeded when its row is created: an iMessage thread's from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread), any other thread's empty; an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder makes every call in its chat ask until the link is removed, and deleting the thread unlinks the link, leaving its target alone |
+| `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its own `autocompact` limit, in tokens or as a share of the window (`/autocompact`), its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees; a bad `mcp` block hides them all), its gate rules (`allow`: what "Always here" saved, cleared in this chat only; `ask`: hand-written, cards every call of those tools in this chat, once only; `send_msg(to="x")` cards any send that reaches `x` in `to`, `cc` or `bcc`; a `shell: …` ask rule cards a networked command whose words include the rule's words in order, as written or with its quotes removed and ignoring case, so it catches the usual ways of writing that command (`git -C . push`, `timeout 9 git push`, `sh -c 'git push'`, `/usr/bin/git push`, `git pu''sh`, `GIT Push`), and may card more than the command runs; a script file, an alias or an encoded command can still hide what runs, so plain `shell` in `ask`, which cards every command, is the only sure catch; a command that can't be read, or that expands or globs (`$`, `{`, `*`, `?`), is carded when any `shell: …` ask rule is set, and a scoped call whose value can't be read when any of its `name(…)` ask rules is set; an `allow` rule matches its parts exactly), `auto: true|false` is the chat's own auto mode (`/auto-mode-this-session`; absent, it follows the global switch), `permissions: {chats: own\|all}` says whose messages the chat may read (absent, its permission groups decide; see above; read live, and a bad block counts as `own`), and `pinned: true` keeps the chat at the top of the web sidebar (display only), and `tools` is the chat's tool offer (`session action=tools`; the web chat's Tools and rules panel writes the same `off` and `ask` entries, removes `allow` and `ask` rules, and sets `auto`, each change in one write and through the same checks): `off` maps each tool taken from the chat to the session that took it (`owner` for one the owner switched off, which no session can give back; a tool whose holder is deleted or can no longer change the chat can be given back; a session named `owner` cannot change any chat's tools), while `set` names the chat's permission group, or several, which add up (see "Permission groups" above; the panel shows several but changes only a single one), and `on` adds tool names on top. In a chat only the owner is in, `on` does nothing without `set`, so choosing Everything drops it and an owner's chat made from one with no `set` does not copy it; a chat with other people and no `set` takes `texting`, so its `on` always counts. The panel's On and Ask both put a tool the chat's list may lack in `on`, and Ask adds its `ask` rule; a hand-typed `on:`/`off:` key is read as that name, and a bad `tools` block is not ignored but offers only the reporting tools (nothing in a chat with other people) until it is fixed. A session made by `session create` or a squad copies its maker's `ask` rules, `tools` block and hidden `mcp` globs, except that a chat with other people made from an owner's chat gets only the block's `off` and starts on `texting` alone; a maker with a bad one of those makes no session until it is fixed; a maker whose chat has other people in it makes only chats with other people, never a web, cli or owner-handle chat, and its permission group is written into the new chat's `set`, the default `texting` included; a `session` delete of a chat with limits its maker's chats would lack, a narrower permission group included, is carded. A settings file that cannot be used (unreadable, over 8000 chars, not valid YAML, not a mapping, or in a symlinked folder, which is never followed) makes every call in its chat ask the owner, turns auto mode off, and refuses saves until it is fixed. A bad single key is kept as written and reported: a bad `ask` asks every call of the chat, a bad `auto` is off, a bad `tools` offers only the reporting tools (nothing in a chat with other people), a bad `mcp` hides every MCP tool, and any other bad key is ignored. A hand edit to `model`, `effort` or `mcp` applies when the session is next created (a restart, or `/clear`); the other keys apply once the file's mtime or size changes; the owner is told once about a bad file; a rule save that would make the file over 8000 chars is refused, and its card says the rule was not saved. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. Every new thread's `Instructions.md` is seeded when its row is created: an iMessage thread's from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread), any other thread's empty; an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder makes every call in its chat ask until the link is removed, and deleting the thread unlinks the link, leaving its target alone |
 | `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
 | `chief.sock` | unix socket for `chief cli` |
 | `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), and each MCP login step (`mcp_auth_*`: server + reason only) |
@@ -515,7 +541,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
-| `packages/` | clone of `packages_repo`, pulled by `chief-pkg update` |
+| `packages/` | clone of `packages_repo`, moved forward by the `update` tool, `chief update` and `chief-pkg` |
 | `hooks/<package>/` | per-package hook scratch state |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
 | `restart_notice.json` | the thread that asked for a restart |

@@ -327,7 +327,8 @@ Install is **document-driven** — there is no install tool. The agent reads
 2. read `manifest.yaml` + `INSTALL.md`, gather owner-facing questions
 3. run `install.sh` when present
 4. set config keys **only** via `uv run --project "$CHIEF_CODE" python -m chief.config_apply key=value`
-5. `restart`
+5. `restart`, unless the package brings only skills
+   ([when one is needed](./ARCHITECTURE.md#restart))
 6. `chief-pkg verify <name>` must print "fully installed"
 
 Steps 3 and 4 need a shell that can write `config.yaml` and
@@ -339,8 +340,9 @@ Uninstall mirrors it, and the **final step deletes `UNINSTALL.md` itself — the
 vanished file is the completion signal**.
 
 Bundled beats cloned on a name collision (`packages/` is scanned before
-`data/packages/`). Editing a bundled package needs `chief update`, not
-`chief-pkg update`.
+`data/packages/`). A bundled package changes with core's release; a cloned one with
+the `update` tool, `chief update` or `chief-pkg update`. Either way an installed copy
+of a skill stays as it is, and new hooks load at the next start.
 
 ## Add a package hook
 
@@ -365,14 +367,16 @@ owner — strangers never get past the dispatcher.
 
 A package can also offer a permission group a chat may be given (CONFIG.md, "Permission groups"):
 `hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
-configured list of the same name wins.
+configured group of the same name wins.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
 `squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
 `SquadSeat` (`key`, stable for the squad's life; `name`; `leader`; `origin`, the
-chat or leader whose auto-mode setting the squad was made with) or None, and
+chat or leader whose auto-mode setting the squad was made with; `outside`, whether
+someone other than the owner is in the thread's own chat, which no setting of the
+squad's may then reach) or None, and
 `await squads.instructions(thread_key, limit)` the last `lead` messages the thread
 has read, oldest first, from the saved messages, so a compaction loses none.
 
@@ -428,6 +432,10 @@ Rules that matter:
   constant note (a capability reminder) at `False` — `obsidian-memory`'s
   reminder does — or it stacks a copy per restart. A per-call override is
   [#383](https://github.com/CrazyWillBear/chief/issues/383), not yet built.
+- A `post_turn` hook, `async (result, messages) -> None`, runs after a turn that did
+  not fail. `result` holds the reply (`text`) and what the turn cost; `messages` are the
+  turn's own, the user's included. It only watches: what it returns is ignored, and the
+  reply waits for it, so start slow work in the background.
 - A `post_tool` hook may **annotate** (a `<hook>` note above the payload) or
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto
@@ -484,8 +492,9 @@ Rules that matter:
 `edit_file` (replaces **every** occurrence of `old`) are not.
 
 **Writes have no repo confinement and no carve-outs** — `secrets/`, `.git/`,
-`data/`, and off-repo paths are all reachable. Config, package and prompt edits
-are inert until a `restart`. The approval gate is the only guard on where writes land.
+`data/`, and off-repo paths are all reachable. Config and package hook edits
+are inert until a `restart` ([when one is needed](./ARCHITECTURE.md#restart)). The
+approval gate is the only guard on where writes land.
 
 The shell is one long-lived subprocess **per thread**, so `export`/`cd`/jobs
 persist across commands. Notable behavior:

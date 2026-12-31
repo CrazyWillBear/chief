@@ -533,6 +533,25 @@ async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text
     await expect(box).to_have_value(too_long)
 
 
+async def test_settings_say_when_others_could_learn_the_instructions(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    warning = page.locator("#sp-instructions-outside")
+    await expect(page.locator("#sp-instructions")).to_be_visible()
+    await expect(warning).to_be_hidden()
+
+    [crew] = await _squads(app).all()
+    await app.store.ensure_session("+15559990000", "imessage")
+    await _squads(app).set_members_talk(crew.id, False)
+    await _squads(app).add_member(crew.id, "+15559990000", False)
+    await expect(warning).to_contain_text("could be talked into repeating")
+
+
 async def test_a_save_is_refused_when_the_file_changed_while_the_owner_typed(
     live: tuple[App, str], browser: Browser
 ) -> None:

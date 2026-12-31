@@ -6,12 +6,12 @@ the card text, so a name cannot forge an answer line.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from chief.card_frame import CallQuestion
 from chief.gate_text import NO, YES, numbered_answers
 from chief.persistence.squads import Squad
-from chief.squads.text import short_name, short_names
+from chief.squads.text import SHARES_INSTRUCTIONS, short_name, short_names
 
 # Each card that deletes a squad says its Instructions.md goes with it.
 _INSTRUCTIONS_GO = "The squad's Instructions.md is deleted with it."
@@ -46,11 +46,9 @@ def add_question(
         "message": message,
     }
     shown = {key: value for key, value in given.items() if value}
-    # json.dumps keeps each value on one line, so a message cannot forge an answer.
-    details = "".join(f"\n{key}: {json.dumps(value)}" for key, value in shown.items())
     return _card(
         f"approve adding {json.dumps(session)} to squad {json.dumps(squad.name)}, "
-        f"which is at its limit of {limit} members (#{card_id})?{details}",
+        f"which is at its limit of {limit} members (#{card_id})?{_details(shown)}",
         card_id,
         title="Add a member past the limit?",
         args={"name": squad.name, "session": session, **shown},
@@ -78,6 +76,41 @@ def keeps_cards_question(squad: Squad, thread_key: str, card_id: int) -> str:
         args={"name": squad.name, "session": short_name(thread_key)},
         note=note,
     )
+
+
+def outside_question(
+    squad: Squad, thread_key: str, message: str, shares_instructions: bool, card_id: int
+) -> str:
+    """The card for adding a chat that has someone other than the owner in it.
+
+    Args:
+        squad: The squad it would join.
+        thread_key: The chat.
+        message: The first message it is sent, if the call gives one.
+        shares_instructions: Whether the squad has an Instructions.md to share.
+        card_id: The card's number.
+    """
+    note = (
+        f"Other people are in that chat, and the messages of "
+        f"{short_name(squad.leader)}, the squad's leader, will direct it."
+    )
+    if shares_instructions:
+        note += f" Also, {SHARES_INSTRUCTIONS}."
+    shown = {"message": message} if message else {}
+    return _card(
+        f"approve adding {json.dumps(short_name(thread_key))} to squad "
+        f"{json.dumps(squad.name)} (#{card_id})? {note}{_details(shown)}",
+        card_id,
+        title="Add a chat with other people?",
+        args={"name": squad.name, "session": short_name(thread_key), **shown},
+        note=note,
+    )
+
+
+def _details(shown: Mapping[str, str]) -> str:
+    """Show each value of a call on a line of its own."""
+    # json.dumps keeps each value on one line, so a message cannot forge an answer.
+    return "".join(f"\n{key}: {json.dumps(value)}" for key, value in shown.items())
 
 
 def remove_question(squad: Squad, key: str, card_id: int) -> str:

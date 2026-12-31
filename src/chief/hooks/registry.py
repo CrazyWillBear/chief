@@ -87,7 +87,7 @@ class HookRegistry:
         self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
-        #: The permission groups packages registered, by name; a chat may be given one.
+        #: The permission groups packages registered, by name.
         self.tool_lists: dict[str, ToolProfile] = {}
 
     def register_pre_turn(
@@ -421,10 +421,10 @@ class PackageHookRegistrar:
     def tool_list(
         self, name: str, allow: tuple[str, ...], deny: tuple[str, ...] = ()
     ) -> None:
-        """Register a permission group a chat may be given.
+        """Register a permission group: a list of tools a chat may be given.
 
         Args:
-            name: The list's name; a built-in or configured list of it wins.
+            name: The group's name; a built-in or configured group of it wins.
             allow: Tool names, globs or ``server:<name>`` entries it offers.
             deny: The ones it leaves out of ``allow``.
         """

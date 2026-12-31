@@ -10,6 +10,7 @@ as package-registered tools, and ``text_owner`` is registered in ``boot/app.py``
 beside the dispatcher it sends through; this is only the always-on core set.
 """
 
+import contextlib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import partial
@@ -64,7 +65,11 @@ from chief.tools.shell.service import ShellService, register_shell_tool
 
 
 async def build_shell(
-    config: Config, root: Path, read_only: Sequence[Path], sealed: Sequence[Path]
+    config: Config,
+    root: Path,
+    read_only: Sequence[Path],
+    sealed: Sequence[Path],
+    private: Sequence[Path] = (),
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
@@ -73,11 +78,15 @@ async def build_shell(
         root: The instance dir; its ``secrets/`` is always hidden.
         read_only: What the shell may not change (``boot/walls.py``).
         sealed: Folders hidden from it like the blocked paths.
+        private: What is hidden too from a chat that may not read the others.
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
         the shell service spawning its argv.
     """
+    # Only a folder that is there can be hidden, and ssh reads one made later.
+    with contextlib.suppress(OSError):  # say, a home that can't be written
+        Path("~/.ssh").expanduser().mkdir(mode=0o700, exist_ok=True)
     blocked = blocked_dirs(config.shell_blocked_paths, config.shell_unblocked_paths)
     # bwrap masks only a socket that exists when the argv is built, and the
     # adapter binds it later (App.start), so leave a placeholder to mask now.
@@ -93,6 +102,7 @@ async def build_shell(
         enabled=config.shell_sandbox,
         read_only=read_only,
         instance=root,
+        private=private,
     )
     service = ShellService(
         workspace_dir=str(root),
@@ -100,6 +110,8 @@ async def build_shell(
         output_limit=config.shell_output_limit,
         argv=sandbox.argv,
         network_argv=sandbox.network_argv,
+        own_argv=sandbox.own_argv,
+        own_network_argv=sandbox.own_network_argv,
     )
     return blocked, sandbox, service
 
@@ -147,6 +159,7 @@ def register_native_tools(
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
+    private: Sequence[Path] = (),
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
     approvals: ApprovalBroker | None = None,
@@ -177,6 +190,7 @@ def register_native_tools(
         spawn_groups: The permission groups ``spawn_agent`` offers and checks.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
+        private: What they keep from a chat that may not read the others.
         model_aliases: Configured ``provider_aliases`` keys that
             ``switch_model``, ``session`` and ``spawn_agent``'s ``model``
             validate against.
@@ -234,6 +248,8 @@ def register_native_tools(
         sealed,
         confine=own_folder,
         kept=(SETTINGS_FILE, INSTRUCTIONS_FILE),
+        private=private,
+        reads_all=shell_service.reads_all,
     )
     register_shell_tool(registry, shell_service, network=network)
     register_restart_tool(registry, restart_request, audit)

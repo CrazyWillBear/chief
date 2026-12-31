@@ -16,6 +16,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from chief.home import code_dir
+from chief.permissions import Permissions
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 # Load-time constraints; a ``Config(...)`` built in code is not checked.
@@ -59,6 +60,7 @@ class BackendSpec:
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
 #: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_PACKAGES_REPO = "https://github.com/CrazyWillBear/chief-packages"
 DEFAULT_UPDATE_SOURCE = "https://github.com/CrazyWillBear/chief.git"
 
 
@@ -92,19 +94,21 @@ class AlwaysScope:
 # The built-in permission group a chat with other people takes when it names none;
 # config's tool_profiles may redefine it, but then it needs an allow.
 TEXTING = "texting"
-# The built-in list of every tool, which an owner's chat takes when it names none.
+# The built-in group of every tool, which an owner's chat takes when it names none.
 FULL = "full"
 
 
 @dataclass(frozen=True)
 class ToolProfile:
-    """A named permission group (``tool_profiles``): allow and deny globs.
+    """A permission group (``tool_profiles``): allow and deny globs.
 
-    An empty ``allow`` admits every tool; ``deny`` then subtracts.
+    For a subagent an empty ``allow`` admits every tool; ``deny`` then subtracts.
+    ``permissions`` counts only for a chat that names the group.
     """
 
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+    permissions: Permissions = Permissions()
 
 
 @dataclass(frozen=True)
@@ -164,7 +168,7 @@ class Config:
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     packages_dir: Path = code_dir() / "packages"
-    packages_repo: str = "https://github.com/CrazyWillBear/chief-packages"
+    packages_repo: str = DEFAULT_PACKAGES_REPO
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True
@@ -252,8 +256,9 @@ class Config:
     squads_max_subagents: PositiveInt = 6
     # Minutes a member may go without output before its leader is told; 0 is off.
     squads_quiet_minutes: NonNegativeInt = 10
-    # Named permission groups (``permission_groups`` in an agent file or a
-    # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
+    # The owner's permission groups, for chats and subagents (``permission_groups``
+    # in an agent file or a spawn); ``readonly`` is built in
+    # (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
     # Peer messaging loop guard: past this many messages between one pair of
     # sessions inside the rolling window, both sides get a warning (never refused).

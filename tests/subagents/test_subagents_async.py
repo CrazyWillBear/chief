@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from chief.agent.tool_sets import ToolSets
 from chief.boot.app import App, build_app
 from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
@@ -202,6 +203,40 @@ async def test_a_spawn_model_and_effort_reach_the_subagent_through_boot(
             if SUB_PROMPT in json.dumps(c)
         ]
         assert subcalls == [("vendor/pick", "high")]
+
+
+@pytest.mark.parametrize("group", ["lean", "file-ops"])
+async def test_a_spawn_takes_a_group_as_it_is_now_built_in_ones_too(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, group: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN", [spawn(permission_groups=[group]), text_turn("spawned it")])
+    lean = {"lean": ToolProfile(allow=("shell",))}
+    built: list[ToolSets] = []
+
+    def build(*args: Any) -> ToolSets:
+        built.append(ToolSets(*args))
+        return built[-1]
+
+    monkeypatch.setattr("chief.boot.app.ToolSets", build)
+    async with daemon(
+        tmp_path, sock_path, provider, tool_profiles=lean, **SPAWN_PASSES
+    ) as (app, cli, _ticks):
+        built[0].set_profiles({"lean": ToolProfile(allow=("read_file",))})
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+    offered = [
+        {spec.name for spec in specs}
+        for call, specs in zip(provider.calls, provider.tool_specs, strict=True)
+        if SUB_PROMPT in json.dumps(call)
+    ]
+    files = (
+        {"read_file"} if group == "lean" else {"read_file", "write_file", "edit_file"}
+    )
+    assert offered == [files | {"send_msg", "finish"}]
 
 
 async def test_a_spawn_group_and_deny_shape_the_subagent_tools_through_boot(

@@ -78,7 +78,7 @@ def link_in(text: str) -> str:
 
 @pytest.fixture(autouse=True)
 def private_token_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("chief.mcpclient.auth_tools.TOKEN_DIR", tmp_path / "tokens")
+    monkeypatch.setattr("chief.boot.mcp.TOKEN_DIR", tmp_path / "tokens")
 
 
 async def test_an_install_with_no_oauth_server_gains_no_tools_or_commands(

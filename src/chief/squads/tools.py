@@ -3,9 +3,9 @@
 The owner's ``/squad`` command is the other way in. ``squad`` is housekeeping for
 the gate, so every session may call it and the checks here are its only gate:
 the caller must lead the squad for any change, and the risky steps (passing the
-member limit, adding a chat the owner took out of auto mode, taking out the last
-member or a member at the limit, deleting) raise the owner's cards here, as does a
-proxy change by anyone; no approved list or hook skips them.
+member limit, adding a chat with other people in it or one the owner took out of auto
+mode, taking out the last member or a member at the limit, deleting) raise the owner's
+cards here, as does a proxy change by anyone; no approved list or hook skips them.
 """
 
 from collections.abc import Awaitable, Callable

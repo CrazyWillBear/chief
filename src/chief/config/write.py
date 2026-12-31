@@ -11,7 +11,8 @@ round-trip, so the owner's comments and layout survive it, and it is written
 import io
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,10 @@ from typing import Any
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import CommentMark
 from ruamel.yaml.error import YAMLError as RoundTripError
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
+from ruamel.yaml.tokens import CommentToken
 
 from chief.config.load import load_config, load_raw
 from chief.config.schema import OFF, ConfigError
@@ -31,6 +34,7 @@ logger = logging.getLogger(__name__)
 # How the strict loader (PyYAML, YAML 1.1) reads a plain scalar back.
 _LOADER = yaml.resolver.Resolver()
 _STR_TAG = "tag:yaml.org,2002:str"
+_ORDER = "tool_list_order"
 
 
 def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> None:
@@ -48,6 +52,135 @@ def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> N
             load; the file is left as it was.
     """
     _edit(path, lambda document: _merge(document, updates, last=True))
+
+
+def edit_tool_profiles(
+    entries: Mapping[str, Mapping[str, Any] | None],
+    order: Sequence[str] | None = None,
+    path: Path = Path("config.yaml"),
+    *,
+    copied: str | None = None,
+) -> None:
+    """Set or remove ``tool_profiles`` entries, and ``tool_list_order``, in one write.
+
+    Entries not named, and every comment outside a removed line, are kept.
+
+    Args:
+        entries: Each entry's keys by its name, or None to remove the entry. A
+            key left out is kept, and one that is None or empty is removed.
+        order: The new ``tool_list_order``; None leaves it alone.
+        path: The config file.
+        copied: The entry a new one starts as a copy of, comments too; None
+            starts it empty.
+
+    Raises:
+        ConfigError: When the result would not load, an entry to remove or copy
+            can't be found, or one shares what would change through a YAML anchor;
+            the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def change(document: CommentedMap) -> None:
+        if entries:
+            _check_names(document, load_raw(path), entries, copied)
+            kept = _others(document, entries)
+            _edit_entries(document, entries, copied)
+            now = _others(document, entries)
+            if shared := [key for key in kept if kept[key] != now.get(key)]:
+                raise ConfigError(
+                    f"{', '.join(shared)} would change too, as it shares its "
+                    "settings through a YAML anchor; write each one out in the "
+                    "file first"
+                )
+        if order is not None:
+            after = _next_key(document, _ORDER) if _ORDER in document else None
+            below = _cut_below(document, _ORDER) if _ORDER in document else ""
+            document[_ORDER] = _pinned(list(order))
+            _put_above(document, after, below)
+
+    try:
+        _edit(path, change)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _check_names(
+    document: CommentedMap,
+    loaded: Mapping[str, Any],
+    entries: Mapping[str, Mapping[str, Any] | None],
+    copied: str | None,
+) -> None:
+    """Refuse a name that ruamel and the strict loader don't both find, or neither."""
+    # An unquoted `yes` is a text to ruamel, and True to the strict loader.
+    here, there = (
+        {str(key) for key in found} if isinstance(found, Mapping) else set()
+        for found in (document.get("tool_profiles"), loaded.get("tool_profiles"))
+    )
+    needed = {name for name, spec in entries.items() if spec is None} | {copied}
+    for name in filter(None, (*entries, copied)):
+        if (name in here) != (name in there) or (name in needed and name not in here):
+            raise ConfigError(
+                f"tool_profiles.{name} can't be found in the file; if its name is "
+                "there, put it in quotes"
+            )
+
+
+def _others(document: CommentedMap, entries: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy what an edit of these ``tool_profiles`` entries must not change."""
+    profiles = document.get("tool_profiles")
+    copied = {str(key): _plain(value) for key, value in document.items()}
+    copied.pop("tool_profiles", None)
+    if isinstance(profiles, CommentedMap):
+        for key, spec in profiles.items():
+            if str(key) not in entries:
+                copied[f"tool_profiles.{key}"] = _plain(spec)
+    return copied
+
+
+def _plain(value: Any) -> Any:
+    """Copy a value without what ties it to the file, such as a shared node."""
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    return [_plain(item) for item in value] if isinstance(value, list) else value
+
+
+def _edit_entries(
+    document: CommentedMap,
+    entries: Mapping[str, Mapping[str, Any] | None],
+    copied: str | None,
+) -> None:
+    """Set or remove ``tool_profiles`` entries; see :func:`edit_tool_profiles`."""
+    profiles = document.get("tool_profiles")
+    if not isinstance(profiles, CommentedMap):
+        profiles = CommentedMap()
+        _add(document, "tool_profiles", profiles, last=True)
+    after = _next_key(document, "tool_profiles")
+    # A hand-typed name may be a number, which is found by its text.
+    names = {str(key): key for key in profiles}
+    for name, spec in entries.items():
+        key = names.get(name, _pinned(name))
+        # A new entry goes last, below what the last one's comments say.
+        last = key if key in profiles or not profiles else [*profiles][-1]
+        below = _cut_below(profiles, last) if profiles else ""
+        if key not in profiles and copied is not None:
+            source = names[copied]
+            profiles[key] = deepcopy(profiles[source])
+            if source in profiles.ca.items:  # the lines above it, or on its own line
+                profiles.ca.items[key] = deepcopy(profiles.ca.items[source])
+            _cut_below(profiles, key)  # those lines stay with the copied one
+        if not isinstance(profiles.get(key), CommentedMap):
+            profiles[key] = CommentedMap()
+        following = _next_key(profiles, key)
+        if spec is None:
+            del profiles[key]
+        else:
+            _set_keys(profiles[key], spec)
+        if following is not None:
+            _put_above(profiles, following, below)
+        else:
+            _put_above(document, after, below)
+    if not profiles:
+        del document["tool_profiles"]
 
 
 def turn_off(
@@ -94,10 +227,13 @@ def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
     # are kept as text above the new keys.
     kept = "" if loaded is not None or not text else text.rstrip("\n") + "\n"
     change(document)
+    # ruamel leaves out most comments that end a document, so they are put back here.
+    ending = "".join(token.value for token in document.ca.end or [])
+    document.ca.end = []
     out = io.StringIO()
     _round_trip().dump(document, out)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    data = (kept + out.getvalue()).encode()
+    data = (kept + out.getvalue() + ending).encode()
     write_private(path, data, mode, check=load_config, in_place=True)
 
 
@@ -118,6 +254,71 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
             current.extend(_pinned(value[len(current) :]))
         else:
             _add(node, _pinned(key), _pinned(value), last=last)
+
+
+def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
+    """Set an entry's keys, dropping an empty one and editing a list in place."""
+    for key, value in spec.items():
+        current = entry.get(key)
+        # The lines above the key after it ride on its last item, which may go.
+        below = _cut_below(entry, key) if key in entry else ""
+        following = _next_key(entry, key) if key in entry else None
+        if isinstance(current, CommentedSeq) and isinstance(value, list) and value:
+            for index in reversed(range(len(current))):
+                if current[index] not in value:
+                    _drop(current, index)
+            added = [item for item in value if item not in current]
+            current.extend(_pinned(added))
+        elif value:
+            entry[key] = _pinned(value)
+        elif key in entry:
+            del entry[key]
+        _put_above(entry, following, below)
+
+
+def _drop(node: CommentedSeq, index: int) -> None:
+    """Remove one item, keeping the comment lines above the one after it."""
+    below = _cut_below(node, index)
+    del node[index]
+    if index < len(node):  # the later items moved up into the gap
+        _put_above(node, index, below)
+
+
+def _next_key(node: CommentedMap | CommentedSeq, key: Any) -> Any:
+    """Return the key or index after ``key``, or None when it is the last."""
+    keys = list(range(len(node)) if isinstance(node, CommentedSeq) else node)
+    return next(iter(keys[keys.index(key) + 1 :]), None)
+
+
+def _cut_below(node: CommentedMap | CommentedSeq, key: Any) -> str:
+    """Take away and return the comment lines between an item and what follows it."""
+    # They ride on the last thing inside the item, after its own line's comment.
+    while True:
+        item = node.ca.items.get(key)
+        token = item[0 if isinstance(node, CommentedSeq) else 2] if item else None
+        if token is not None:
+            line, _, below = token.value.partition("\n")
+            if line.strip():
+                token.value = line + "\n"
+            else:
+                del node.ca.items[key]
+            return str(below)
+        child = node[key]
+        if not isinstance(child, CommentedMap | CommentedSeq) or not child:
+            return ""
+        node, key = child, len(child) - 1 if isinstance(child, list) else [*child][-1]
+
+
+def _put_above(node: CommentedMap | CommentedSeq, key: Any, lines: str) -> None:
+    """Put comment lines above an item, or at the end of ``node`` when it is None."""
+    if not lines:
+        return
+    token = CommentToken(lines, CommentMark(0), None)
+    if key is None:
+        node.ca.end = [token, *(node.ca.end or [])]
+        return
+    slots = node.ca.items.setdefault(key, [None, None, None, None])
+    slots[1] = [token, *(slots[1] or [])]
 
 
 def _extends(value: Any, current: Any) -> bool:

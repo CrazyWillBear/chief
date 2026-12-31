@@ -11,6 +11,7 @@ from chief.agent.tool_sets import (
     steer_words,
 )
 from chief.config.schema import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 
 ALL_TOOLS = (
@@ -57,6 +58,8 @@ LISTS = {
     "bare": ToolProfile(deny=("web_fetch",)),
     "files": ToolProfile(allow=("read_file",)),
     "terminal": ToolProfile(allow=("shell",)),
+    "reader": ToolProfile(allow=("shell",), permissions=Permissions("all")),
+    "hollow": ToolProfile(permissions=Permissions("all")),
 }
 
 
@@ -368,6 +371,7 @@ def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
         "file-ops",
         "files",
         "full",
+        "reader",
         "research",
         "terminal",
         "texting",
@@ -378,3 +382,145 @@ def test_a_chat_with_other_people_defaults_to_the_texting_list(tmp_path: Path) -
     sets = _sets(tmp_path)
     assert sets.chosen("cli:t", other_people=True) == ["texting"]
     assert sets.chosen("cli:t", other_people=False) == ["full"]
+
+
+def test_a_new_set_of_configured_lists_applies_at_the_next_call(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: research}\n")
+    held = sets.lists
+
+    sets.set_profiles({"research": ToolProfile(allow=("shell",))})
+
+    assert sets.admits("cli:t", "shell", other_people=True)
+    assert not sets.admits("cli:t", "web_fetch", other_people=True)
+    assert "files" not in held and "texting" in held  # who holds it sees the change
+
+
+@pytest.mark.parametrize(
+    ("text", "after", "words"),
+    [
+        ("tools: {set: files}", ("read_file", "shell"), ["terminal"]),
+        ("tools: {set: files, off: {shell: owner}}", ("read_file", "shell"), []),
+        ("tools: {set: [files, terminal]}", ("read_file", "shell"), []),
+        ("tools: {set: files, on: [shell]}", ("read_file", "shell"), []),
+        ("tools: {set: files}", ("read_file", "server:exa", "reply"), []),
+        ("tools: {set: files}", ("read_file", "server:later"), ["running actions"]),
+        ("tools: {set: files}", ("read_file", "mcp_*"), ["running actions"]),
+        ("tools: {set: files}", ("read_file",), []),
+    ],
+)
+def test_a_chats_new_steerable_tools_are_only_those_it_would_gain(
+    tmp_path: Path, text: str, after: tuple[str, ...], words: list[str]
+) -> None:
+    sets = _sets(tmp_path, text + "\n")
+    lists = {**sets.lists, "files": ToolProfile(allow=after)}
+
+    chosen = sets.chosen("cli:t", other_people=True)
+    found = sets.newly_steerable("cli:t", chosen, lists, list(ALL_TOOLS))
+
+    assert len(found) == len(words)
+    assert all(word in say for word, say in zip(words, found, strict=True))
+
+
+OTHER = [STEERS_OTHER]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "words"),
+    [
+        # A tool the service or the glob offers is not registered now.
+        ((["server:mail"], ["mcp_mail_new"]), (["server:mail"], []), OTHER),
+        ((["mcp_a*"], ["mcp_a_*"]), (["mcp_a*"], []), OTHER),
+        ((["mcp_a*"], ["mcp_*_x"]), (["mcp_a*"], ["mcp_a_x"]), OTHER),
+        (([], []), (["mcp_[ab]*"], []), OTHER),
+        (([], []), (["mcp_*"], ["mcp_?"]), OTHER),
+        ((["mcp_a*"], []), (["mcp_a*", "mcp_b*"], []), OTHER),
+        ((["mcp_a?"], []), (["mcp_a*"], []), OTHER),
+        ((["mcp_*b*"], []), (["mcp_[ab]*"], []), OTHER),
+        ((["mcp_[ab]*"], ["mcp_*b*"]), (["mcp_[ab]*"], ["mcp_b*"]), OTHER),
+        ((["mcp_*"], ["mcp_[ab]*"]), (["mcp_*"], ["mcp_*b*"]), OTHER),
+        # No more than before.
+        ((["mcp_[ab]*"], []), (["mcp_[ab]*"], []), []),
+        ((["*"], []), (["mcp_[ab]*"], []), []),
+        ((["mcp_*"], []), (["mcp_a*"], []), []),
+        ((["*"], ["mcp_a_x"]), (["server:mail"], ["mcp_a*"]), []),
+        ((["server:mail"], []), (["server:mail"], ["mcp_mail_new"]), []),
+        ((["server:exa"], ["mcp_exa_x"]), (["server:exa"], []), []),
+        ((["server:mail"], ["reply"]), (["server:mail"], []), []),
+        ((["server:mail"], ["shell"]), (["server:mail"], []), []),  # not a mail tool
+    ],
+)
+def test_what_a_group_may_offer_later_counts_as_newly_steerable(
+    tmp_path: Path,
+    before: tuple[list[str], list[str]],
+    after: tuple[list[str], list[str]],
+    words: list[str],
+) -> None:
+    groups = [
+        {"mine": ToolProfile(("reply", *allow), tuple(deny))}
+        for allow, deny in (before, after)
+    ]
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["mine"])
+    sets = ToolSets(files, groups[0])
+
+    lists = sets.with_profiles(groups[1])
+    assert sets.newly_steerable("cli:t", ["mine"], lists, list(ALL_TOOLS)) == words
+
+
+def test_a_chat_made_later_counts_from_the_default_group(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    wide = ToolProfile(("reply", "shell"), (), Permissions("all"))
+    lists = {**sets.lists, "texting": wide}
+
+    found = sets.newly_steerable(None, ["texting"], lists, list(ALL_TOOLS))
+
+    assert found == [
+        "terminal commands, which reach past this chat",
+        "reading all your chats",
+    ]
+    assert sets.newly_steerable(None, ["texting"], sets.lists, list(ALL_TOOLS)) == []
+
+
+def test_dropping_a_deny_gives_the_chat_what_it_held_back(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: all-but-shell}\n")
+    lists = {**sets.lists, "all-but-shell": ToolProfile(allow=("*",))}
+
+    found = sets.newly_steerable("cli:t", ["all-but-shell"], lists, [])
+
+    assert found == ["terminal commands, which reach past this chat"]
+
+
+@pytest.mark.parametrize(
+    ("text", "owners", "with_others", "cut_off"),
+    [
+        (None, True, False, False),
+        ("tools: {set: full}", True, True, False),
+        ("tools: {set: basic}", False, False, False),
+        ("tools: {set: developer}", False, False, False),
+        ("tools: {set: terminal}", False, False, False),
+        ("tools: {set: [basic, reader]}", True, True, False),
+        ("tools: {set: hollow}", False, False, False),
+        ("tools: {set: nosuch}", False, False, False),
+        ("tools: {set: 7}", False, False, False),
+        ("tools: {set: full}\npermissions: {chats: own}", False, False, False),
+        ("tools: {set: full}\npermissions: {chats: nonsense}", False, False, False),
+        ("tools: {set: basic}\npermissions: {chats: all}", True, True, True),
+        ("tools: {set: full}\n: ][", False, False, False),
+    ],
+)
+def test_who_reads_all_chats(
+    tmp_path: Path, text: str | None, owners: bool, with_others: bool, cut_off: bool
+) -> None:
+    """The chat's own entry, else its widest list; a cut-off member only by entry."""
+    sets = _sets(tmp_path, text)
+    assert sets.reads_all_chats("cli:t", other_people=False) is owners
+    assert sets.reads_all_chats("cli:t", other_people=True) is with_others
+    held = sets.reads_all_chats("cli:t", other_people=False, cut_off=True)
+    assert held is cut_off
+
+
+def test_a_list_that_reads_all_chats_is_named_in_the_warning(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    assert "reading all your chats" in sets.steerable(["reader"])
+    assert "reading all your chats" in sets.steerable(["full"])
+    assert "reading all your chats" not in sets.steerable(["terminal", "hollow"])

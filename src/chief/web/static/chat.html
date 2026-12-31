@@ -16,6 +16,10 @@
     <footer id="status">
       <p id="posture" hidden></p>
       <details id="monitors" hidden><summary></summary><ul></ul></details>
+      <button id="settings-open" class="link" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path
+          d="M10.2 3h3.6l.5 2.6 1.7 1 2.5-.9 1.8 3.1-2 1.7v2l2 1.7-1.8 3.1-2.5-.9-1.7 1-.5 2.6h-3.6l-.5-2.6-1.7-1-2.5.9-1.8-3.1 2-1.7v-2l-2-1.7 1.8-3.1 2.5.9 1.7-1z"/></svg>
+        Settings</button>
       <p id="conn"><i class="dot"></i><span id="conn-label">Connecting</span></p>
     </footer>
   </nav>
@@ -135,6 +139,7 @@
           <label class="sp-switch">Members can talk to each other
             <input type="checkbox" class="switch" id="sp-talk" checked></label>
           <p class="meta">Off: members reach only the leader, and there is no group chat.
+            An iMessage chat with someone else can be a member only while this is off.
             Turning it off drops whatever is unread there or between members. What
             members have already read stays in their chats.</p>
         </form>
@@ -142,6 +147,9 @@
           <label>Instructions for the squad
             <textarea id="sp-instructions" rows="8" autocomplete="off"></textarea></label>
           <p id="sp-instructions-problem" class="meta" hidden></p>
+          <p id="sp-instructions-outside" class="meta" hidden>A member's chat has other
+            people in it. That chat gets this text too and could be talked into repeating
+            it, so put nothing private here.</p>
           <p class="meta">The leader and every member read this on each turn, up to
             8000 characters. An agent needs your approval to change it.</p>
           <button class="box" type="submit">Save instructions</button>
@@ -160,6 +168,20 @@
           <label>Reach me through <select id="sp-proxy"></select></label>
           <button class="box" type="submit">Save proxy</button>
         </form>
+      </section>
+    </section>
+    <section id="settingspage" hidden aria-label="Settings">
+      <div class="sp-tabs" role="tablist" aria-label="Settings sections">
+        <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="true">Permission groups</button>
+      </div>
+      <section id="st-groups" class="sp-part" role="tabpanel" aria-labelledby="st-tab-groups">
+        <p class="meta">A permission group is a list of tools a chat may use. A chat's
+          groups add up, and a tool you turn off in a chat stays off there.</p>
+        <div id="pg-notices"></div>
+        <div class="sp-bar"><p class="meta">Most permissions first. The order is only for
+            showing: moving a group changes nothing a chat may do.</p>
+          <button id="pg-new" class="box" type="button">New group</button></div>
+        <ol id="pg-list" class="sp-list"></ol>
       </section>
     </section>
     <div id="dock">
@@ -185,6 +207,36 @@
   <div class="row"><button class="box" value="">Cancel</button>
     <button value="ok" class="box on" id="ask-ok"></button></div>
 </form></dialog>
+<dialog id="pg-dialog" class="pg-dialog" aria-labelledby="pg-title">
+  <form id="pg-form" autocomplete="off">
+    <h2 id="pg-title"></h2>
+    <div id="pg-body">
+      <label class="pg-name">Name <input id="pg-name" aria-describedby="pg-name-note"></label>
+      <p id="pg-name-note" class="meta" hidden>This group comes with chief, so it keeps its name.</p>
+      <fieldset id="pg-colors"><legend>Color</legend></fieldset>
+      <p id="pg-subagents" class="meta" hidden>Only subagents can use this group: it lets
+        in every tool it doesn't leave out. Tick a tool to make it a group for chats.</p>
+      <input id="pg-filter" type="search" placeholder="Find a tool" aria-label="Find a tool">
+      <div id="pg-tools"></div>
+      <p id="pg-nothing" class="meta" hidden>No tool has that name.</p>
+    </div>
+    <p id="pg-says" class="meta"></p>
+    <p id="pg-place" class="meta" role="status"></p>
+    <p id="pg-problem" class="set-notice" role="alert" hidden></p>
+    <div class="row"><button class="box" type="button" id="pg-cancel">Cancel</button>
+      <button class="box on" id="pg-save">Save</button></div>
+  </form>
+</dialog>
+<dialog id="pg-delete" class="pg-dialog" aria-labelledby="pg-delete-title">
+  <form id="pg-delete-form">
+    <h2 id="pg-delete-title"></h2>
+    <p id="pg-delete-body"></p>
+    <label id="pg-instead-row">Group to use instead <select id="pg-instead" required></select></label>
+    <p id="pg-delete-problem" class="set-notice" role="alert" hidden></p>
+    <div class="row"><button class="box" type="button" id="pg-delete-cancel">Cancel</button>
+      <button class="box on" id="pg-delete-ok">Delete</button></div>
+  </form>
+</dialog>
 <dialog id="squad-ask"><form method="dialog" id="sq-form">
   <h2 id="sq-title"></h2><p id="sq-body"></p>
   <fieldset id="sq-how">

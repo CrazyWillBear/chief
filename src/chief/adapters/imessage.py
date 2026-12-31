@@ -40,6 +40,7 @@ from chief.adapters.imessage_store import (
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
 from chief.agent.text_owner import Unconfirmed
 from chief.handover import DESKTOP_CLOSED
+from chief.persistence.stopping import end_tasks
 from chief.policy import owner_audience
 
 logger = logging.getLogger(__name__)
@@ -185,9 +186,7 @@ class IMessageAdapter(Adapter):
 
     async def stop(self) -> None:
         """Stop the poll loop and every thread worker."""
-        for task in self._tasks:
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await end_tasks(self._tasks)
         self._tasks = []
         await self._fifo.stop()
 

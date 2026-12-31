@@ -7,6 +7,7 @@ import re
 import traceback
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -18,6 +19,7 @@ from chief.config import (
     Config,
     ConfigError,
     ToolProfile,
+    edit_tool_profiles,
     load_config,
     load_raw,
     merge_config,
@@ -236,8 +238,9 @@ def test_each_env_override_beats_the_yaml(
 ) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(f"{name}: 1\n" if name.startswith(("max", "web_p")) else "")
-    monkeypatch.setenv(f"CHIEF_{name.upper()}", "77")
-    assert str(getattr(load_config(path), name)) == "77"
+    value = "/77" if name == "packages_repo" else "77"
+    monkeypatch.setenv(f"CHIEF_{name.upper()}", value)
+    assert str(getattr(load_config(path), name)) == value
 
 
 def test_typesafe_key_resolves_secret_then_env(
@@ -784,6 +787,9 @@ def test_every_default_is_written_once(
         ("update.source", "--upload-pack=x"),
         ("update.source", "http://example.com/c.git"),
         ("update.source", "7"),
+        ("packages_repo", "'ext::sh -c x'"),
+        ("packages_repo", "--upload-pack=x"),
+        ("packages_repo", "7"),
         # A bare +1555... parses as an int without its "+": the chat scope would
         # silently match nobody (this once put a box in a boot loop).
         ("imessage.owner_handles", "+15551234567"),
@@ -924,12 +930,23 @@ def test_code_owned_paths_default_to_the_code_dir() -> None:
         "/srv/chief",
     ],
 )
-def test_update_source_accepts_repo_urls_and_local_paths(
+def test_both_git_sources_accept_repo_urls_and_local_paths(
     tmp_path: Path, source: str
 ) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text(f"update:\n  source: '  {source} '\n")
-    assert load_config(path).update_source == source
+    path.write_text(f"update:\n  source: '  {source} '\npackages_repo: ' {source}'\n")
+    config = load_config(path)
+    assert (config.update_source, config.packages_repo) == (source, source)
+
+
+def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("packages_repo: ''\n")
+    assert load_config(path).packages_repo == ""
+    path.write_text("packages_repo:\n")
+    assert load_config(path).packages_repo == Config().packages_repo
 
 
 @pytest.mark.parametrize(
@@ -956,3 +973,286 @@ def test_a_bad_tool_profile_is_refused(
     path.write_text(f"tool_profiles: {profiles}\n")
     with pytest.raises(ConfigError, match=match):
         load_config(path)
+
+
+@pytest.mark.parametrize("color", ["purple", "[1]", "nonsense", "null"])
+def test_a_tool_profiles_color_is_never_a_reason_to_refuse_it(
+    tmp_path: Path, color: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        f"tool_profiles: {{p: {{allow: [shell], color: {color}}}}}\n"
+        "tool_list_order: {not: a list}\n"
+    )
+
+    assert load_config(path).tool_profiles == {"p": ToolProfile(allow=("shell",))}
+
+
+BLOCK_PROFILES = """\
+# top
+tool_profiles:
+  # about a
+  a:
+    allow: [x, y]  # why
+  # about b
+  b:
+    allow:
+      - x  # keep x
+      - y
+
+# about peers
+peers:
+  loop_warn_count: 8
+"""
+FLOW_PROFILES = """\
+tool_profiles: {a: {allow: [x, y]}, b: {allow: [x, y]}}
+
+# about peers
+peers:
+  loop_warn_count: 8
+"""
+
+
+@pytest.mark.parametrize("text", [BLOCK_PROFILES, FLOW_PROFILES])
+def test_edit_tool_profiles_sets_changes_and_removes_entries(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+
+    edit_tool_profiles(
+        {
+            "a": {"allow": ["y", "z"], "deny": ["q"], "color": "teal"},
+            "b": None,
+            "off": {"allow": ["on"]},
+        },
+        ["full", "off", "a"],
+        path,
+    )
+
+    raw = load_raw(path)
+    assert raw["tool_profiles"] == {
+        "a": {"allow": ["y", "z"], "deny": ["q"], "color": "teal"},
+        "off": {"allow": ["on"]},
+    }
+    assert raw["tool_list_order"] == ["full", "off", "a"]
+    assert raw["peers"] == {"loop_warn_count": 8}
+    assert "# about peers\npeers:" in path.read_text()
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {"b": None},
+        {"a": None, "b": None},
+        {"b": {"allow": ["x"]}},
+        {"b": {"allow": ["z"]}},
+        {"b": {"allow": [], "deny": ["z"]}},
+        {"b": {"allow": ["x", "y"], "color": "teal"}},
+        {"c": {"allow": ["x"]}},
+    ],
+)
+def test_edit_tool_profiles_keeps_the_comment_above_the_next_key(
+    tmp_path: Path, entries: dict[str, dict[str, object] | None]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(BLOCK_PROFILES)
+
+    edit_tool_profiles(entries, path=path)
+
+    text = path.read_text()
+    assert "\n# about peers\npeers:" in text
+    if "a" not in entries:
+        assert "# about a" in text and "# why" in text
+
+
+def test_edit_tool_profiles_clears_a_key_given_as_none(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("tool_profiles:\n  1: {allow: [x], deny: [y], color: teal}\n")
+
+    edit_tool_profiles({"1": {"allow": ["x"], "deny": [], "color": None}}, path=path)
+
+    assert load_raw(path)["tool_profiles"] == {1: {"allow": ["x"]}}
+
+
+def test_edit_tool_profiles_that_would_not_load_leaves_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(BLOCK_PROFILES)
+
+    with pytest.raises(ConfigError, match=r"tool_profiles\.a"):
+        edit_tool_profiles({"a": {"allow": ["x"], "deny": ["x"]}}, path=path)
+
+    assert path.read_text() == BLOCK_PROFILES
+
+
+@pytest.mark.parametrize("old", ["\n  - a\n  - b\n", " {not: a list}\n", " [a]\n"])
+def test_a_new_order_keeps_the_comment_below_the_old_one(
+    tmp_path: Path, old: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"tool_list_order:{old}\n# about\nweb_port: 9\n")
+
+    edit_tool_profiles({}, ["b", "a"], path)
+
+    assert load_raw(path) == {"tool_list_order": ["b", "a"], "web_port": 9}
+    assert "\n# about\nweb_port" in path.read_text()
+
+
+def test_a_file_that_does_not_parse_is_named_and_left(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("a: [\n")
+
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        edit_tool_profiles({"a": {"allow": ["x"]}}, path=path)
+
+    assert path.read_text() == "a: [\n"
+
+
+ENDING = "\n# later:\n#   web_port: 9\n\n# the end"
+
+
+@pytest.mark.parametrize("newline", ["", "\n"])
+@pytest.mark.parametrize(
+    "last",
+    [
+        "tool_profiles:\n  a: {allow: [x]}\n  b:\n    allow:\n      - x\n      - y\n",
+        "tool_profiles:\n  a: {allow: [x]}\n  b: {allow: [x, y]}  # why\n",
+        "tool_profiles:\n  b: {allow: [x, y]}\ntool_list_order:\n  - b\n  - a\n",
+        "tool_profiles:\n  b: {allow: [x, y]}\ntool_list_order: [b, a]\n",
+        "tool_profiles:\n  b: {allow: [x, y]}\nweb_port: 9\n",
+    ],
+)
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {"b": {"allow": ["y", "z"], "color": "teal"}},
+        {"b": {"allow": ["x"]}},
+        {"new": {"allow": ["x"]}},
+        {"b": None},
+        {},
+    ],
+)
+def test_edit_tool_profiles_keeps_the_comments_that_end_the_file(
+    tmp_path: Path, last: str, newline: str, entries: dict[str, Any]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(last + ENDING + newline)
+
+    for order in (["a", "b"], ["b", "a"], None):
+        if entries != {"b": None} or "b" in load_raw(path).get("tool_profiles", {}):
+            edit_tool_profiles(entries, order, path)
+        else:
+            edit_tool_profiles({}, order, path)
+
+        text = path.read_text()
+        assert [line for line in text.splitlines() if line.startswith("#")] == [
+            "# later:",
+            "#   web_port: 9",
+            "# the end",
+        ]
+        raw = load_raw(path)
+        assert raw["tool_list_order"] == (order or ["b", "a"])
+        for name, spec in entries.items():
+            assert raw.get("tool_profiles", {}).get(name) == spec
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tool_profiles:\n  a: {allow: &c [x]}\n  b: {allow: *c}\n",
+        "tool_profiles:\n  b: {allow: &c [x]}\n  a: {allow: *c}\n",
+        "tool_profiles:\n  a: &a {allow: [x]}\n  b: *a\n",
+        "gate: {never: &c [x]}\ntool_profiles:\n  a: {allow: *c}\n",
+    ],
+)
+def test_editing_an_entry_that_shares_its_list_is_refused(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+
+    with pytest.raises(ConfigError, match="anchor"):
+        edit_tool_profiles({"a": {"allow": ["x", "shell"]}}, path=path)
+
+    assert path.read_text() == text
+
+
+def test_a_new_entry_can_start_as_a_copy_with_its_comments(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(BLOCK_PROFILES)
+
+    edit_tool_profiles({"c": {"allow": ["y"]}}, path=path, copied="b")
+
+    text = path.read_text()
+    assert "  # about b\n  b:\n    allow:\n" in text and "# keep x" in text
+    assert "\n# about peers\npeers:" in text
+    assert load_raw(path)["tool_profiles"]["c"] == {"allow": ["y"]}
+
+
+def test_an_entrys_next_key_keeps_the_comment_above_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n  a:\n    allow:\n      - x\n      - y\n"
+        "    # who\n    permissions: {chats: own}\n"
+    )
+
+    edit_tool_profiles({"a": {"allow": ["x", "z"]}}, path=path)
+
+    assert "\n    # who\n    permissions: {chats: own}\n" in path.read_text()
+    assert load_raw(path)["tool_profiles"]["a"]["allow"] == ["x", "z"]
+
+
+@pytest.mark.parametrize(
+    ("entries", "copied"),
+    [
+        ({"True": None}, None),  # what the strict loader calls it
+        ({"True": {"allow": ["y"]}}, None),
+        ({"yes": {"allow": ["y"]}}, None),  # would change the entry named True
+        ({"new": {"allow": ["y"]}}, "True"),
+        ({"gone": None}, None),
+        ({"new": {"allow": ["y"]}}, "gone"),
+    ],
+)
+def test_an_entry_that_cannot_be_found_by_its_name_is_refused(
+    tmp_path: Path, entries: dict[str, Any], copied: str | None
+) -> None:
+    path = tmp_path / "config.yaml"
+    text = "tool_profiles:\n  yes: {allow: [x]}\n  b: {allow: [x]}\n"
+    path.write_text(text)
+
+    with pytest.raises(ConfigError, match=r"tool_profiles\.\w+ .*quotes"):
+        edit_tool_profiles(entries, path=path, copied=copied)
+
+    assert path.read_text() == text
+
+
+def test_an_entry_others_share_can_be_removed(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("tool_profiles:\n  a: &a {allow: [x]}\n  b: *a\n")
+
+    edit_tool_profiles({"a": None}, path=path)
+
+    assert load_raw(path)["tool_profiles"] == {"b": {"allow": ["x"]}}
+
+
+@pytest.mark.parametrize(
+    ("block", "chats", "warned"),
+    [
+        ("{chats: all}", "all", False),
+        ("{chats: own}", "own", False),
+        ("{chats: everything}", "own", True),
+        ("all", "own", True),
+        ("{network: true}", None, True),
+    ],
+)
+def test_a_lists_permissions_are_narrow_when_bad(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    block: str,
+    chats: str | None,
+    warned: bool,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"tool_profiles: {{p: {{allow: [shell], permissions: {block}}}}}\n")
+    assert load_config(path).tool_profiles["p"].permissions.chats == chats
+    assert ("tool_profiles.p" in caplog.text) is warned

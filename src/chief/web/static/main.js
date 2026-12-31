@@ -2,10 +2,13 @@ const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input");
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
   commands: [],
-  page: null, pageKey: null};  /* the squad whose page is open in place of the chat */
+  page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
+  settings: false};  /* whether the settings page is open there instead */
+/* a squad's page or the settings page is open in place of the chat */
+const covered = () => !!state.page || state.settings;
 const unread = new Set();
-/* the chat the owner is looking at: open, in a visible tab, with no squad page over it */
-const onScreen = (tk) => !!tk && tk === state.current && !state.page && !document.hidden;
+/* the chat the owner is looking at: open, in a visible tab, with no page over it */
+const onScreen = (tk) => !!tk && tk === state.current && !covered() && !document.hidden;
 /* the page has shown all the server has sent: its stream is open, its history loaded,
    no frame waits for history, and the last one is recent */
 const isCurrent = () =>
@@ -69,9 +72,11 @@ function ask(title, body, action){
 
 function renderHeader(){
   if (state.page) return pageHeader();
+  if (state.settings) return settingsHeader();
   const s = sessionOf(state.current), done = finishedOf(state.current);
   const group = isGroup(s), ro = group || !!done;
   el("title").textContent = threadTitle(state.current);
+  el("title").title = s && s.channel !== "web" ? state.current : "";
   document.title = threadTitle(state.current) + " \u2013 Chief";
   el("model").textContent = done ? "Finished in " + done.squad
     : (s && s.model) || "Default model";
@@ -88,7 +93,7 @@ function switchTo(tk){
   if (!open && onScreen(state.current) && isCurrent()) seen(state.current);
   /* not for the page's own first chat: the owner may have the drawer open already */
   if (state.current) closeDrawer();
-  closePage();
+  closePage(); closeSettings();
   state.current = tk;
   if (open && onScreen(tk) && isCurrent()) seen(tk);
   renderHeader(); renderBuffers();
@@ -255,5 +260,6 @@ queueMicrotask(async () => {
   await loadSessions();
   const poll = () => { monitors(); posture(); };
   poll(); setInterval(poll, 10000);
-  setInterval(renderBuffers, 60000);  /* the relative times move on */
+  /* the relative times move on, and a renamed chat or a contacts edit shows */
+  setInterval(loadSessions, 60000);
 });

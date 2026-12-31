@@ -27,6 +27,10 @@ and the wizard, all run as chief → the `chief` command → the service → sta
 open the web UI. From a clone, run it directly to skip the bootstrap; chief's
 account has to be able to read the clone, so not one in a private home directory.
 
+The two scripts share the print functions in `bootstrap.sh`; `chief/install/look.py`
+gives the questions the same look. Colour and wrapping are for a real terminal only
+(`NO_COLOR` and `TERM=dumb` turn colour off), so a log keeps one message per line.
+
 `--non-interactive` is for scripts, and Linux only. It asks nothing, takes the
 defaults, and needs root or a sudo that wants no password; otherwise it stops and
 says so. On a Mac it always stops: chief's account needs your answers there.
@@ -84,7 +88,7 @@ Everything it would run is printed first, with what it makes less safe in plain
 words, then run step by step, stopping at the first failure. Saying no ends the
 install with nothing changed. `sudo` prompts on the **terminal**, not on stdin, which
 is what lets this work through `curl … | bash`. Passwords never appear in an argv;
-they go in on stdin. The plan is pure data in `install/account.py` + `install/account_steps.py`, pinned in
+they go in on stdin. The plan is pure data in `install/account.py`, pinned in
 `tests/install/test_account.py`.
 
 What the plan covers: the account; a group with both of you in it, for the
@@ -299,14 +303,16 @@ told.
 ## Instance history and `/rollback`
 
 The instance dir is its own git repo, created at boot. Every turn that changes
-it gets one commit, `<thread>: <first line of the message>`; a boot commits
+it gets one commit, named after the thread and what changed; a boot commits
 anything left outstanding as `boot: instance baseline`. Never tracked (listed in
 its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases,
-sockets, logs, `data/audit.jsonl`, the lock, caches, squad worktrees (`worktrees/`) and
+sockets, logs, `data/audit.jsonl`, `data/state/`, the lock, caches, squad worktrees (`worktrees/`) and
 the iMessage read cursor. Rollback never restores the cursor, even from an older commit
 that tracked it: that would replay messages already handled. Nested git repos are
 skipped too. The code checkout is never committed to this way. Only the daemon writes
-the instance's `.git`: the shell can read its history but not commit there.
+the instance's `.git`: the shell can read its history but not commit there, and in a
+chat that may read only its own messages not even that, since commits made before this
+release quote some. Such a chat is listed only its own turns.
 
 ```
 /rollback                  # list recent turns and their commits
@@ -395,9 +401,10 @@ detached HEAD or a failed done-check, bumps the version in `pyproject.toml` and
 `vX.Y.Z`, pushes branch and tag, and publishes a GitHub Release. Its notes are `FILE`,
 or else the subject lines since the previous tag.
 
-The done-check isn't run twice. When HEAD is what origin's branch has, CI's check run on
-that commit decides: the script waits for one still running and refuses one that didn't
-pass. With no check run, or when GitHub can't be asked, it runs `scripts/check.sh`.
+The done-check isn't run twice. When HEAD is what origin's branch has, CI's run on that
+commit decides: the script waits for one queued or still running, and refuses one that
+didn't pass. A commit under two minutes old gets a minute for its run to appear. If CI
+never ran on it, or GitHub can't be asked, it runs `scripts/check.sh`.
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,
@@ -493,7 +500,7 @@ tracking them made every release collide with that. Tracked *sources* live in
 core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
-A core skill listed in `_RETIRED` (`src/chief/home.py`) is removed if unedited, else
+A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if unedited, else
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
@@ -510,7 +517,31 @@ a matching **prompt** schedule — chief woken as a normal turn, so quiet hours 
 safe-boundary restarts come for free. Config is the source of truth: chief can
 retune or delete the schedule, but clearing the key is what stops it coming back.
 
-Cloned packages update separately via `chief-pkg update`, which restarts nothing.
+### The packages clone
+
+After core, the `update` tool and `chief update` fetch the newest commit of
+`packages_repo` into `data/packages/`. `packages_only` (`--packages-only` in the
+terminal) does only that. Packages alone never restart chief: the answer lists each
+installed package whose files changed and what it needs, and new hooks load at the next
+start. An MCP server that starts again before that already runs the new files.
+
+- The address comes from `config.yaml` alone, not from the clone's origin. The clone is
+  made if it is missing.
+- It only moves forward. A clone with changed tracked files, commits of its own, or a
+  setting in its `.git/config` that a plain clone doesn't have is left alone, and the
+  answer names the reason. So is one whose newest commit would leave an installed
+  package with a manifest.yaml that doesn't load. To start over, move `data/packages`
+  away, make an empty folder there while chief is stopped, and update again.
+- With no network the old clone stays, and core's update doesn't fail because of it.
+- Packages are fetched whatever became of core, but not while another update is running
+  or a release has yet to come up. A core release that is reverted later does not take
+  the packages back with it.
+- A move that is cut off is undone at once, or by the next start before any hook loads.
+  If that fails, chief starts without the hooks of cloned packages and logs why; the
+  next update or start tries again.
+
+Like core's, this git ignores `~/.gitconfig` and the system config, and the clone may
+not name a credential helper: a private `packages_repo` needs `ssh://` or `git@`.
 
 ### There are no migrations — boot adds new nullable columns
 
@@ -546,10 +577,11 @@ present, each `python_deps` entry importable from the package's own environment
 when it has one, else core's, each declared `mcp_servers` entry
 present under `mcp_servers` in `config.yaml`. Exits 1 with a problem list.
 
-**Every invocation refreshes the clone** (clone-if-missing, then pull), and both
-are bounded and fail-soft — 30s clone, 10s pull, `GIT_TERMINAL_PROMPT=0`. The
-reason: `chief-pkg` runs through the single dispatcher, so a hanging git command
-hangs the whole daemon. A stale clone is always the better failure.
+Outside the sandbox **every invocation refreshes the clone** first, bounded and
+fail-soft: 30s for a first clone, 10s for a fetch, `GIT_TERMINAL_PROMPT=0`. A stale
+clone is always the better failure. In the sandboxed shell, which has no network and
+can't write there, it fetches nothing, and `chief-pkg update` points to the `update`
+tool.
 
 ## Letting chief read your own messages
 

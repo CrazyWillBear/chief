@@ -87,7 +87,7 @@ async def run_post_turn(
     Args:
         entries: The ``(package, hook)`` pairs to run.
         result: The finished turn.
-        messages: The thread's transcript after the turn.
+        messages: What the turn added to the transcript.
         timeout: Seconds each observer may take.
         logger: Where failed observers are logged.
     """

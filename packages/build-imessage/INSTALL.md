@@ -53,7 +53,7 @@ scoped to that one chat then (see the build-imessage skill).
      as a quoted YAML list — `["+15551234567"]` — never a bare scalar.)
    - Each package's `install.sh` records its own install in
      `data/installed.yaml` (via `chief.registry_apply`) — no hand-editing.
-   - `restart` — brings the skill live, loads the config and boots the
+   - `restart` — loads the config and boots the
      adapter (it refuses a config that fails to load; nothing rolls a write
      back).
 4. Walk the owner through granting **Full Disk Access** to the daemon's host

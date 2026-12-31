@@ -11,7 +11,12 @@ import pytest
 from chief.adapters.base import Message
 from chief.adapters.socket import SocketAdapter
 from chief.boot.tools import build_shell
-from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
+from chief.boot.walls import (
+    core_rules,
+    prepare_hidden,
+    prepare_read_only,
+    private_paths,
+)
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
@@ -259,19 +264,53 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
     assert rules.shell_offline
 
 
-def test_prepare_hidden_makes_the_decision_records_folder_private(
+def test_private_paths_hides_a_messages_folder_but_no_other_folder(
+    tmp_path: Path,
+) -> None:
+    messages, owners = tmp_path / "Library/Messages", tmp_path / "owner"
+    messages.mkdir(parents=True)
+    owners.mkdir()
+    (owners / "chat.db").touch()
+    config = Config(
+        imessage_db_path=messages / "chat.db",
+        imessage_owner_db_path=owners / "chat.db",
+    )
+    paths = private_paths(config, tmp_path)
+    assert messages in paths and owners / "chat.db" in paths
+    assert owners not in paths
+
+
+def test_prepare_hidden_makes_what_it_hides_and_the_records_private(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("chief.boot.walls.code_dir", lambda: tmp_path)  # no git here
     records = tmp_path / DECISIONS_DIR
     records.mkdir(parents=True, mode=0o755)
-    assert prepare_hidden(tmp_path) == (records,)
+    lock = tmp_path / "data/packages.lock"
+    assert prepare_hidden(Config(), tmp_path) == (records, tmp_path / STATE, lock)
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
     assert stat.S_IMODE(records.stat().st_mode) == 0o700
-    assert prepare_hidden(tmp_path / "new") == (tmp_path / "new" / DECISIONS_DIR,)
-    assert (tmp_path / "new" / DECISIONS_DIR).is_dir()
+    moved = Config(db_path=Path("elsewhere/chief.db"))
+    hidden = prepare_hidden(moved, tmp_path / "new")
+    names = (DECISIONS_DIR, Path("elsewhere/state"), STATE, Path("data/packages.lock"))
+    assert hidden == tuple(tmp_path / "new" / folder for folder in names)
+    assert all(folder.is_dir() for folder in hidden[:-1])
 
 
 def test_the_handover_files_are_walled_wherever_the_database_is(tmp_path: Path) -> None:
     config = Config(db_path=Path("elsewhere/chief.db"))
     paths = prepare_read_only(config, tmp_path)
     assert {tmp_path / "elsewhere/state", tmp_path / STATE} <= set(paths)
+
+
+async def test_a_missing_ssh_folder_is_made_so_that_it_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = tmp_path / "user"
+    user.mkdir()
+    monkeypatch.setenv("HOME", str(user))
+    config = Config(socket_path=Path("chief.sock"), shell_sandbox=False)
+    blocked, _, shells = await build_shell(config, tmp_path, (), ())
+    await shells.aclose()
+    assert user / ".ssh" in blocked
+    assert stat.S_IMODE((user / ".ssh").stat().st_mode) == 0o700
