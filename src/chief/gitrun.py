@@ -3,6 +3,7 @@
 import contextlib
 import os
 import selectors
+import shlex
 import signal
 import subprocess
 import threading
@@ -10,7 +11,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
-from chief.safebin import exe
+from chief.safebin import NoSafeBinary, exe
 
 _READ_BYTES = 65536
 
@@ -103,7 +104,8 @@ def run_git(
             false, git inherits the environment unchanged.
         isolated: Ignore the user's and system git config and run no hooks or
             fsmonitor, so nothing writable by the user's own programs can make
-            this git run code. Only the repository's own config still applies.
+            this git run code. Only the repository's own config still applies,
+            except that git starts the ``ssh`` chief itself would.
             With ``repo_dir``, the repository is pinned to ``repo_dir/.git``:
             no walking up to a parent repo when it is broken, and no
             ``commondir`` file sending git to another repo's config. A linked
@@ -134,6 +136,8 @@ def run_git(
             **(env if env is not None else os.environ),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_SSH_COMMAND": _ssh_command(),
+            "GIT_SSH_VARIANT": "ssh",  # else git guesses it from the command
         }
         settings = (
             f"core.hooksPath={os.devnull}",
@@ -168,6 +172,15 @@ def run_git(
         stdin=subprocess.DEVNULL if wrap else None,
         start_new_session=bool(wrap),
     )
+
+
+def _ssh_command() -> str:
+    """The ssh git may start: only one the daemon would run itself."""
+    try:
+        return shlex.quote(exe("ssh"))
+    except NoSafeBinary as exc:
+        # Most git calls need none, so only one that does fails, and says why.
+        return f"echo {shlex.quote(str(exc))} >&2; exit 1; :"
 
 
 def _run_limited(

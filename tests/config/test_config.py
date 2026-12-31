@@ -236,8 +236,9 @@ def test_each_env_override_beats_the_yaml(
 ) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(f"{name}: 1\n" if name.startswith(("max", "web_p")) else "")
-    monkeypatch.setenv(f"CHIEF_{name.upper()}", "77")
-    assert str(getattr(load_config(path), name)) == "77"
+    value = "/77" if name == "packages_repo" else "77"
+    monkeypatch.setenv(f"CHIEF_{name.upper()}", value)
+    assert str(getattr(load_config(path), name)) == value
 
 
 def test_typesafe_key_resolves_secret_then_env(
@@ -784,6 +785,9 @@ def test_every_default_is_written_once(
         ("update.source", "--upload-pack=x"),
         ("update.source", "http://example.com/c.git"),
         ("update.source", "7"),
+        ("packages_repo", "'ext::sh -c x'"),
+        ("packages_repo", "--upload-pack=x"),
+        ("packages_repo", "7"),
         # A bare +1555... parses as an int without its "+": the chat scope would
         # silently match nobody (this once put a box in a boot loop).
         ("imessage.owner_handles", "+15551234567"),
@@ -924,12 +928,23 @@ def test_code_owned_paths_default_to_the_code_dir() -> None:
         "/srv/chief",
     ],
 )
-def test_update_source_accepts_repo_urls_and_local_paths(
+def test_both_git_sources_accept_repo_urls_and_local_paths(
     tmp_path: Path, source: str
 ) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text(f"update:\n  source: '  {source} '\n")
-    assert load_config(path).update_source == source
+    path.write_text(f"update:\n  source: '  {source} '\npackages_repo: ' {source}'\n")
+    config = load_config(path)
+    assert (config.update_source, config.packages_repo) == (source, source)
+
+
+def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("packages_repo: ''\n")
+    assert load_config(path).packages_repo == ""
+    path.write_text("packages_repo:\n")
+    assert load_config(path).packages_repo == Config().packages_repo
 
 
 @pytest.mark.parametrize(

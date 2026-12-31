@@ -9,6 +9,7 @@ auto mode's records are hidden from the shell and the file tools altogether
 read the others (:func:`private_paths`).
 """
 
+import contextlib
 import logging
 import os
 import sys
@@ -26,10 +27,12 @@ from chief.gate_store import APPROVED_NAME, save_approved
 from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
+from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.monitors.build import PHOTOS_DIR
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
+from chief.pkg.sync import lock_of
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.squads.instructions import SQUADS_DIR
@@ -121,9 +124,9 @@ def prepare_hidden(config: Config, root: Path) -> tuple[Path, ...]:
     Returns:
         auto mode's decision records folder, closed to other users; the state dir,
         since a query left open there holds up the daemon's saves, and a chat's
-        permissions say whose messages it may read (``chief.chat_history``); and
-        chief's and the update's lock: whoever can open one can take it, and keep
-        chief from starting.
+        permissions say whose messages it may read (``chief.chat_history``); and the
+        locks of chief, the update and the packages clone: whoever can open one can
+        take it, and keep chief from starting or updating.
     """
     # Made now: only an existing folder can be masked.
     records = root / DECISIONS_DIR
@@ -132,7 +135,10 @@ def prepare_hidden(config: Config, root: Path) -> tuple[Path, ...]:
     states = dict.fromkeys((root / state_dir(config.db_path), root / STATE))
     for folder in states:
         folder.mkdir(parents=True, exist_ok=True)
-    locks = (root / LOCK, update_lock_file(code_dir()))
+    clone_lock = lock_of(root / CLONED_PACKAGES_DIR)
+    with contextlib.suppress(AlreadyRunning):  # then it is there
+        acquire_instance_lock(clone_lock).close()
+    locks = (root / LOCK, update_lock_file(code_dir()), clone_lock)
     return (records, *states, *(lock for lock in locks if lock and lock.exists()))
 
 

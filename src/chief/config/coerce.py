@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.config.schema import (
+    DEFAULT_PACKAGES_REPO,
     DEFAULT_UPDATE_SOURCE,
     FULL,
     OFF,
@@ -158,10 +159,32 @@ def update_source(value: Any) -> str:
     """
     if value is None or value == "":
         return DEFAULT_UPDATE_SOURCE
+    return _git_source("update.source", value)
+
+
+def packages_repo(value: Any) -> str:
+    """Coerce ``packages_repo``; accept what ``update.source`` does, or nothing.
+
+    Args:
+        value: The raw config value.
+
+    Returns:
+        The repo; the official one when left blank, or ``""`` when set to that: then
+        no packages are fetched.
+
+    Raises:
+        ConfigError: If ``value`` is not an accepted repo location.
+    """
+    if value is None:
+        return DEFAULT_PACKAGES_REPO
+    return "" if value == "" else _git_source("packages_repo", value)
+
+
+def _git_source(key: str, value: Any) -> str:
     if isinstance(value, str) and value.strip().startswith(_SOURCE_PREFIXES):
         return value.strip()
     raise ConfigError(
-        f"update.source must start with {', '.join(_SOURCE_PREFIXES)} — got {value!r}"
+        f"{key} must start with {', '.join(_SOURCE_PREFIXES)} — got {value!r}"
     )
 
 
