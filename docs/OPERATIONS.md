@@ -403,7 +403,8 @@ or else the subject lines since the previous tag.
 
 The done-check isn't run twice. When HEAD is what origin's branch has, CI's run on that
 commit decides: the script waits for one queued or still running, and refuses one that
-didn't pass. If CI never ran on it, or GitHub can't be asked, it runs `scripts/check.sh`.
+didn't pass. A commit under two minutes old gets a minute for its run to appear. If CI
+never ran on it, or GitHub can't be asked, it runs `scripts/check.sh`.
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,
