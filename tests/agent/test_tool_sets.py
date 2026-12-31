@@ -128,6 +128,12 @@ def test_a_list_that_cannot_be_used_is_skipped_and_the_rest_count(
     assert sets.skipped("cli:t", other_people=False) == [bad]
 
 
+def test_unusable_names_the_unknown_and_allowless_lists_only(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    names = ["research", "nosuch", "bare", "hollow", "full", "basic"]
+    assert sets.unusable(names) == ["nosuch", "bare", "hollow"]
+
+
 def test_the_owner_is_told_once_of_a_list_that_is_skipped(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_list("cli:t", ["nosuch", "research"])

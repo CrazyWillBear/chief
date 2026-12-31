@@ -1,7 +1,7 @@
 """The lock squad changes hold, and what holds squads still under it."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from types import TracebackType
 
@@ -71,6 +71,20 @@ class HeldSquads:
         """
         self._store = store
         self._held = lock
+
+    async def all(self) -> list[Squad]:
+        """List every squad, oldest first."""
+        return await self._store.all()
+
+    async def start_members_on(self, groups: Mapping[int, Sequence[str]]) -> None:
+        """Set the permission groups squads start new members on, in one commit.
+
+        Call it inside :meth:`holding`, so no member is made meanwhile.
+
+        Args:
+            groups: Each squad's group names, by its row id.
+        """
+        await self._store.set_permission_groups(groups)
 
     @asynccontextmanager
     async def deleting(self, thread_key: str) -> AsyncIterator[None]:

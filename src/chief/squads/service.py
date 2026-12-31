@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from chief.agent.manager import SessionManager
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.agent.tool_sets import ToolSets
 from chief.card_surface import Tell
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
@@ -60,6 +61,7 @@ class SquadService(SquadCreation):
         on_change: Callable[[set[str]], Awaitable[None]],
         wake: Wake,
         worktrees: Worktrees,
+        tool_sets: ToolSets,
         on_made: SessionMadeHook | None = None,
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
@@ -78,6 +80,7 @@ class SquadService(SquadCreation):
             on_change: Called after each change is stored, with the lock free and
                 the keys of the squads that were changed.
             worktrees: Vets a squad's repo; its ``sync`` belongs in ``on_change``.
+            tool_sets: Names the permission groups a squad's new members start with.
             on_made: Runs for each session a squad makes for an agent, as the
                 ``session_made`` hooks do.
         """
@@ -92,6 +95,7 @@ class SquadService(SquadCreation):
             wake,
             store.proxies,
             self.finished,
+            tool_sets,
             on_made,
         )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
@@ -99,6 +103,7 @@ class SquadService(SquadCreation):
         self._tell_as_owner = tell_as_owner
         self._primary = primary
         self._worktrees = worktrees
+        self._tool_sets = tool_sets
 
     async def remove(self, squad: str, who: str, approved: Squad | None = None) -> bool:
         """Take a session out of a squad; the session itself stays.
@@ -171,6 +176,32 @@ class SquadService(SquadCreation):
             if checked:
                 self._worktrees.retry(found.key)
         return find(await self._store.all(), found.name)
+
+    def group_names(self) -> list[str]:
+        """Return the permission group names a squad's new members may start with."""
+        return self._tool_sets.list_names()
+
+    async def set_permission_groups(self, squad: str, names: Sequence[str]) -> None:
+        """Set the permission groups a squad's new members start with.
+
+        Only members made after this change get them; existing sessions keep theirs.
+
+        Args:
+            squad: The squad's name.
+            names: The group names; empty clears them. A repeat is dropped.
+
+        Raises:
+            SquadError: If a name is not a usable group, or there is no such squad.
+        """
+        unique = list(dict.fromkeys(names))
+        async with self.changing(squad) as (_, found):
+            # Under the lock, as a rename or delete of a group holds it too.
+            if missing := self._tool_sets.unusable(unique):
+                raise SquadError(
+                    "not usable permission groups, as they are not defined or have no "
+                    f"allow: {', '.join(missing)}"
+                )
+            await self._store.set_permission_groups({found.id: unique})
 
     async def set_members_talk(self, squad: str, talk: bool) -> Squad:
         """Turn the members' talk with each other and the group chat on or off.

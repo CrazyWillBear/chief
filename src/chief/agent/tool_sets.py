@@ -16,7 +16,7 @@ so an edit applies to the next model call, and so does a change to the groups
 (``set_profiles``).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.config.schema import FULL, TEXTING, ToolProfile
@@ -379,7 +379,14 @@ class ToolSets:
             thread_key: The session.
             other_people: As for ``chosen``.
         """
-        names = self.chosen(thread_key, other_people=other_people)
+        return self.unusable(self.chosen(thread_key, other_people=other_people))
+
+    def unusable(self, names: Sequence[str]) -> list[str]:
+        """Return the names that are unknown or have no allow, in the order given.
+
+        Args:
+            names: The list names to check.
+        """
         return [name for name in names if not self._usable([name])]
 
     def list_names(self) -> list[str]:

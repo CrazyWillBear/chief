@@ -555,6 +555,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         commands,
         gate.approvals,
         broker,
+        squads.service,
         squads.routes,
         squads.statuses,
         mcp_servers,

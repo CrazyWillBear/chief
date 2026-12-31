@@ -88,8 +88,9 @@ function groupUsers(group){
     line.append(...words); return line;
   }
   const box = make("details", "meta");
-  box.append(make("summary", "link", `Used by ${group.chats.length + group.agents.length}`
-    + " chats and subagents"), make("p"));
+  box.append(make("summary", "link", "Used by "
+    + `${group.chats.length + group.squads.length + group.agents.length}`
+    + " chats, squads and subagents"), make("p"));
   box.lastChild.append(...words); return box;
 }
 
@@ -258,7 +259,7 @@ function askDelete(group){
   el("pg-delete-body").textContent = group.shipped
     ? `The broken entry goes, and the ${group.name} that comes with chief is back.`
     : stranded.length ? `It is the only group of ${stranded.map(chatNamed).join(", ")}.`
-    : "Chats that have it keep their other groups.";
+    : "Chats and squads that have it keep their other groups.";
   el("pg-instead-row").hidden = pgInstead.disabled = !stranded.length;
   const others = pgPage.groups.filter((g) => g !== group && g.allow.length);
   pgInstead.replaceChildren(new Option("Choose a group", ""),
