@@ -335,8 +335,9 @@ Uninstall mirrors it, and the **final step deletes `UNINSTALL.md` itself — the
 vanished file is the completion signal**.
 
 Bundled beats cloned on a name collision (`packages/` is scanned before
-`data/packages/`). Editing a bundled package needs `chief update`, not
-`chief-pkg update`.
+`data/packages/`). A bundled package changes with core's release; a cloned one with
+the `update` tool, `chief update` or `chief-pkg update`. Either way an installed copy
+of a skill stays as it is, and new hooks load at the next start.
 
 ## Add a package hook
 

@@ -118,6 +118,7 @@ _JUDGED = {
     "imessage_self_handles": coerce.as_handles,
     "update_autonomy": coerce.autonomy,
     "update_source": coerce.update_source,
+    "packages_repo": coerce.packages_repo,
     "provider_backends": coerce.backends,
     "provider_aliases": coerce.aliases,
     "gate_always_scope": coerce.always_scope,

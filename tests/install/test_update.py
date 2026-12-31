@@ -18,6 +18,7 @@ from chief.home import chief_home
 from chief.install import checkout, releases, update_guard, updatecheck
 from chief.install.commands import main
 from chief.install.update import update
+from chief.install.update_box import update_box
 
 
 def git(repo: Path, *args: str) -> str:
@@ -491,7 +492,10 @@ def test_check_updates_command_reports_without_changing_anything(
 
 
 def _configure_source(upstream: Path) -> None:
-    _write(chief_home() / "config.yaml", f"update:\n  source: {upstream}\n")
+    _write(
+        chief_home() / "config.yaml",
+        f"update:\n  source: {upstream}\npackages_repo: ''\n",
+    )
 
 
 def test_update_command_switches_to_the_configured_sources_tag(
@@ -503,8 +507,8 @@ def test_update_command_switches_to_the_configured_sources_tag(
     release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     _configure_source(upstream)
     # The one stand-in: the box has no real lockfile to sync.
-    assert update.__kwdefaults__ is not None
-    monkeypatch.setitem(update.__kwdefaults__, "sync", lambda repo_dir: None)
+    assert update_box.__kwdefaults__ is not None
+    monkeypatch.setitem(update_box.__kwdefaults__, "sync", lambda repo_dir: None)
     assert main(["update", "--repo", str(box)]) == 0
     assert _head(box) == release
     pending = update_guard.read_pending(update_guard.marker_path(box))

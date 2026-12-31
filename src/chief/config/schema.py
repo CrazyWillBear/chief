@@ -59,6 +59,7 @@ class BackendSpec:
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
 #: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_PACKAGES_REPO = "https://github.com/CrazyWillBear/chief-packages"
 DEFAULT_UPDATE_SOURCE = "https://github.com/CrazyWillBear/chief.git"
 
 
@@ -161,7 +162,7 @@ class Config:
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     packages_dir: Path = code_dir() / "packages"
-    packages_repo: str = "https://github.com/CrazyWillBear/chief-packages"
+    packages_repo: str = DEFAULT_PACKAGES_REPO
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True

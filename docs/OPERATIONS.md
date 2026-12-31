@@ -508,7 +508,27 @@ a matching **prompt** schedule — chief woken as a normal turn, so quiet hours 
 safe-boundary restarts come for free. Config is the source of truth: chief can
 retune or delete the schedule, but clearing the key is what stops it coming back.
 
-Cloned packages update separately via `chief-pkg update`, which restarts nothing.
+### The packages clone
+
+After core, the `update` tool and `chief update` fetch the newest commit of
+`packages_repo` into `data/packages/`. `packages_only` (`--packages-only` in the
+terminal) does only that. Packages alone never restart chief: the answer lists each
+installed package whose files changed and what it needs, and new hooks load at the next
+start. An MCP server that starts again before that already runs the new files.
+
+- The address comes from `config.yaml` alone, not from the clone's origin. The clone is
+  made if it is missing.
+- It only moves forward. A clone with changed tracked files, commits of its own, or a
+  setting in its `.git/config` that a plain clone doesn't have is left alone, and the
+  answer names the reason. To start over, move `data/packages` away, make an empty
+  folder there while chief is stopped, and update again.
+- With no network the old clone stays, and core's update doesn't fail because of it.
+- When core was refused or failed, packages are still fetched, unless another update is
+  running or a release is on trial or waiting to be reverted. A core release that is
+  reverted later does not take the packages back with it.
+
+Like core's, this git ignores `~/.gitconfig` and the system config, and the clone may
+not name a credential helper: a private `packages_repo` needs `ssh://` or `git@`.
 
 ### There are no migrations — boot adds new nullable columns
 
@@ -544,10 +564,11 @@ present, each `python_deps` entry importable from the package's own environment
 when it has one, else core's, each declared `mcp_servers` entry
 present under `mcp_servers` in `config.yaml`. Exits 1 with a problem list.
 
-**Every invocation refreshes the clone** (clone-if-missing, then pull), and both
-are bounded and fail-soft — 30s clone, 10s pull, `GIT_TERMINAL_PROMPT=0`. The
-reason: `chief-pkg` runs through the single dispatcher, so a hanging git command
-hangs the whole daemon. A stale clone is always the better failure.
+Outside the sandbox **every invocation refreshes the clone** first, bounded and
+fail-soft: 30s for a first clone, 10s for a fetch, `GIT_TERMINAL_PROMPT=0`. A stale
+clone is always the better failure. In the sandboxed shell, which has no network and
+can't write there, it fetches nothing, and `chief-pkg update` points to the `update`
+tool.
 
 ## Letting chief read your own messages
 

@@ -127,7 +127,7 @@ quiet_hours: ""
 #     opt_in: true
 
 # Packages: bundled defaults live in packages_dir; more come from the public
-# chief-packages repo (cloned into data/packages by the chief-pkg CLI on first
+# chief-packages repo (cloned into data/packages by the `update` tool on first
 # run). Discover with `chief-pkg list`/`search`; install/uninstall are
 # document-driven (see the package-manager skill). packages_dir defaults to the
 # bundled `packages/` in the code checkout; relative paths are under ~/.chief.

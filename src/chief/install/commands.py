@@ -24,7 +24,7 @@ from chief.install.lifecycle import (
 )
 from chief.install.posture import read_posture
 from chief.install.service import ServiceManager
-from chief.install.update import update
+from chief.install.update_box import update_box
 from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import command_line, refused, send_once
@@ -53,14 +53,15 @@ def ensure_config(
     return True
 
 
-def _update(repo_dir: Path) -> int:
-    """Run ``chief update`` against the configured source."""
+def _update(repo_dir: Path, packages_only: bool) -> int:
+    """Run ``chief update`` against the configured sources."""
     switched: list[str] = []
-    code = update(
+    code = update_box(
         repo_dir=repo_dir,
-        source=load_config().update_source,
+        config=load_config(),
         on_switched=switched.append,
         retry_reverted=True,
+        packages_only=packages_only,
     )
     if switched:
         print(
@@ -155,7 +156,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         print(f"posture: {state.summary()}")
         return 0
     if command == "update":
-        return _update(args.repo)
+        return _update(args.repo, args.packages_only)
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.

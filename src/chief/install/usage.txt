@@ -3,7 +3,8 @@ chief — personal AI agent
   chief start      start the daemon (autostart service)
   chief stop       stop the daemon
   chief status     service + web UI state
-  chief update     switch to the newest release (reverts if it fails to boot)
+  chief update     switch to the newest release (reverts if it fails to boot) and
+                   fetch the newest packages (--packages-only: just those)
   chief check-updates  is a newer core release out? (no changes)
   chief wizard     re-run the first-run wizard (password / key / budget cap)
   chief cli        chat with chief in this terminal

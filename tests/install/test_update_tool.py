@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from pathlib import Path
 
+from chief.config import Config
 from chief.install import update_guard
 from chief.install.update_tool import register_update_tool
 from chief.provider.base import ToolCall
@@ -23,7 +24,7 @@ async def _call_update(
         repo_dir=box,
         request=requests.append,
         outside_turn=nullcontext,
-        load_source=lambda: str(upstream),
+        load=lambda: Config(update_source=str(upstream), packages_repo=""),
         sync=SyncSpy(),
     )
     return await registry.dispatch(
@@ -64,7 +65,7 @@ async def test_chief_does_not_move_in_the_middle_of_its_own_update(
         repo_dir=box,
         request=restart.request,
         outside_turn=restart.outside_turn,
-        load_source=lambda: str(upstream),
+        load=lambda: Config(update_source=str(upstream), packages_repo=""),
         sync=sync,
     )
     await registry.dispatch(ToolCall(id="1", name="update", arguments={}))
@@ -85,7 +86,7 @@ async def test_update_tool_up_to_date_requests_no_restart(
 async def test_update_tool_reports_a_bad_config_and_moves_nothing(
     box: Path,
 ) -> None:
-    def broken() -> str:
+    def broken() -> Config:
         raise ValueError("update.source is nonsense")
 
     registry = ToolRegistry()
@@ -95,7 +96,7 @@ async def test_update_tool_reports_a_bad_config_and_moves_nothing(
         repo_dir=box,
         request=requests.append,
         outside_turn=nullcontext,
-        load_source=broken,
+        load=broken,
     )
     before = _head(box)
     result = await registry.dispatch(ToolCall(id="1", name="update", arguments={}))

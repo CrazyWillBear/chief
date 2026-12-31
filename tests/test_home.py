@@ -11,6 +11,7 @@ import pytest
 
 from chief.home import chief_home, code_dir, enter_home, seed_instance
 from chief.pkg import cli as pkg_cli
+from chief.pkg.sync import Synced
 from chief.subagents import AgentRegistry
 
 
@@ -348,10 +349,12 @@ def test_chief_pkg_clones_into_the_instance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cloned: list[Path] = []
-    monkeypatch.setattr(
-        "chief.pkg.cli.clone_if_missing", lambda _, at: cloned.append(at.resolve())
-    )
-    monkeypatch.setattr("chief.pkg.cli.pull_clone", lambda _: "current")
+
+    def sync(repo_url: str, at: Path) -> Synced:
+        cloned.append(at.resolve())
+        return Synced("cloned")
+
+    monkeypatch.setattr("chief.pkg.update.sync_clone", sync)
     monkeypatch.chdir(tmp_path)
     pkg_cli.main(["update"])
     assert cloned == [chief_home().resolve() / "data/packages"]

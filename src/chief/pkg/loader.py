@@ -208,10 +208,15 @@ def _validate_hooks(manifest: Path, hooks: object) -> list[str]:
 def _parse(manifest: Path) -> Package | None:
     try:
         meta = yaml.safe_load(manifest.read_text()) or {}
-    except yaml.YAMLError:
+    except (yaml.YAMLError, UnicodeDecodeError, OSError):
         meta = None
     if not isinstance(meta, dict):
         logger.warning("package manifest %s is not a yaml mapping; skipping", manifest)
+        return None
+    lists = ("skills", "config_keys", "secrets", "python_deps")
+    if any(not isinstance(meta.get(key) or [], list) for key in lists):
+        # The clone updates unattended: one bad manifest must not stop the boot.
+        logger.warning("package manifest %s has a list that is none", manifest)
         return None
     return Package(
         name=str(meta.get("name") or manifest.parent.name),
