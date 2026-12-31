@@ -6,6 +6,8 @@ monitor, the one it wakes now. A new monitor for a chat with other people in it 
 the card as well when it can watch any other chat.
 """
 
+from collections.abc import Awaitable, Callable
+
 from chief.agent.manager import SessionManager
 from chief.gate import WipeCard
 from chief.persistence.models import ScheduleRow, WakeRow
@@ -18,6 +20,23 @@ ASKER_REASON = "other people are in the chat that asks to wake another one"
 NOW_REASON = "other people are in the chat this wakes now"
 WATCH_REASON = "other people are in the chat this would wake, and it watches others"
 TIMER_TOOLS = ("schedule", "monitor")
+
+# Loads a stored schedule or monitor, by its tool's name and its id.
+FindRow = Callable[[str, int], Awaitable[WakeRow | None]]
+
+
+async def moved_row(find_row: FindRow, call: ToolCall) -> WakeRow | None:
+    """Load the schedule or monitor a call would move, if it moves one that exists.
+
+    Args:
+        find_row: Loads a row by its tool's name and its id.
+        call: The tool call.
+    """
+    if call.name not in TIMER_TOOLS or call.arguments.get("action") != "retarget":
+        return None
+    row_id = call.arguments.get(f"{call.name}_id")
+    # The tool refuses any other id.
+    return await find_row(call.name, row_id) if isinstance(row_id, int) else None
 
 
 def timer_refusal(call: ToolCall) -> str | None:

@@ -60,6 +60,10 @@ _ALWAYS_ANSWERS = (Approval.HERE, Approval.EVERYWHERE)
 AllowAlways = Callable[[str], None]
 
 
+# Reads what the row a call moves holds now; None for a call that moves none.
+ReadStored = Callable[[ToolCall], Awaitable[Mapping[str, object] | None]]
+
+
 class RuleNotSaved(Exception):
     """An "always" rule could not be written where it belongs."""
 
@@ -127,6 +131,8 @@ class CardFlow:
         scope_value: Reads a hook-scoped call's current value.
         named: Gives the card a rule names for a call that wipes a session or moves a
             wake, as things are now; None for none.
+        stored: Reads what the row a call moves holds, which every card of the call
+            shows and the approved call is held to.
         here: The session store "always" saves this chat's rule to; None if the
             chat has none, so such a rule cannot be saved.
         here_only: Whether the chat reaches other people, so "always" only ever
@@ -144,6 +150,7 @@ class CardFlow:
     run_networked: RunNetworked
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
     named: Callable[[ToolCall], Awaitable[Carded | None]]
+    stored: ReadStored | None = None
     here: SessionFiles | None = None
     here_only: bool = False
 
@@ -156,6 +163,7 @@ class CardFlow:
         Returns:
             The pending or held notice for a parked card; else the call's outcome.
         """
+        carded = replace(carded, stored=await self._stored(carded.call))
         if self.park is None:
             answer = await self.ask(
                 self.context, self._question(carded), leader_call_text(carded.call)
@@ -239,12 +247,19 @@ class CardFlow:
             here_only=self.here_only,
         )
 
+    async def _stored(self, call: ToolCall) -> Mapping[str, object] | None:
+        """What the row a call moves holds now, if it moves one."""
+        return await self.stored(call) if self.stored is not None else None
+
     async def _moved(self, carded: Carded) -> Carded | None:
         """The card to raise instead, if what an approved call acts on changed."""
-        named = await self.named(carded.call)
-        if named and (named.rule, named.stored) != (carded.rule, carded.stored):
+        named = await self.named(carded.call) or carded
+        stored = await self._stored(carded.call)
+        # A row that is gone needs no new card: the tool says so.
+        changed = stored is not None and stored != carded.stored
+        if named.rule != carded.rule or changed:
             self.record(carded.call, "scope:changed")
-            return named
+            return replace(named, stored=stored)
         if carded.rule or carded.folder or carded.network is not None:
             return None
         now = await self.scope_value(carded.call)

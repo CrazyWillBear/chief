@@ -24,7 +24,7 @@ Everything behavioral lives in prompts — this file only enforces.
 
 import logging
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -36,6 +36,7 @@ from chief.gate_cards import (
     Carded,
     CardFlow,
     ParkApproval,
+    ReadStored,
     Settle,
 )
 from chief.gate_policy import (
@@ -86,13 +87,10 @@ class WipeCard:
     Attributes:
         rule: The rule the card is recorded under.
         reason: Why the owner is asked, shown on the card; empty for none.
-        stored: What the call acts on holds now, shown on the card alone. The approved
-            call gets it as ``stored``, to refuse if that has changed.
     """
 
     rule: str
     reason: str = ""
-    stored: Mapping[str, object] | None = None
 
 
 # The card a call needs, or None; the card is never skipped.
@@ -139,6 +137,7 @@ class GatedTools:
         outright: Outright | None = None,
         refusal: Refusal | None = None,
         wipe_rule: WipeRule | None = None,
+        stored: ReadStored | None = None,
         lead_rule: LeadRule | None = None,
         reveal: Reveal | None = None,
         here: SessionFiles | None = None,
@@ -169,6 +168,7 @@ class GatedTools:
                 refuses none.
             wipe_rule: Names a call that always needs the owner's card, as an
                 owner-only call does; None names none.
+            stored: Reads what the stored row a call moves holds, for any card it gets.
             lead_rule: Names a call whose hook-asked card counts "always" as
                 once and saves nothing; None names none.
             reveal: Adds to a call the text it would send, shown on its card and
@@ -210,6 +210,7 @@ class GatedTools:
             run_networked=self._run_granted,
             scope_value=self._scope_value,
             named=self._named,
+            stored=stored,
             here=here,
         )
 
@@ -252,7 +253,7 @@ class GatedTools:
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if self._reveal is not None:
             call = await self._reveal(call, self._context)
-        # Before the other owner-only rules, whose cards do not show what is stored.
+        # Before the other owner-only rules, whose cards give no reason.
         if named := await self._named(call):
             return await self._cards.raise_card(named)
         if rule := rules.owner_only(call):
@@ -326,7 +327,7 @@ class GatedTools:
         card = await self._wipe_rule(call, self._context)
         if card is None:
             return None
-        return Carded(call, rule=card.rule, reason=card.reason, stored=card.stored)
+        return Carded(call, rule=card.rule, reason=card.reason)
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:
         """Card a write outside the chat's own folders, where other people write.

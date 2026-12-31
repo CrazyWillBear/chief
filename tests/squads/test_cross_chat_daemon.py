@@ -267,3 +267,54 @@ async def test_no_call_of_a_chats_own_names_stored_words(
         refused = await call(box.app, LEADER, tool, **args)
         assert refused.startswith("error: ") and "stored" in refused
         assert await wakes(box.app, tool) == []
+
+
+@TIMERS
+@pytest.mark.parametrize("asks", ["config", "chat"])
+async def test_a_move_between_owner_chats_that_is_carded_shows_what_the_row_holds(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    asks: str,
+) -> None:
+    always = {"gate_always_ask": (tool,)} if asks == "config" else {}
+    async with squad(tmp_path, sock_path, monkeypatch, [], **always) as box:
+        app = box.app
+        await app.store.ensure_session("web:third", "web")
+        if asks == "chat":
+            SessionFiles().add_rule(LEADER, "ask", tool)
+        await store_row(app, tool, "web:other", "web", "WORDS-SHOWN")
+        aimed = {"action": "retarget", f"{tool}_id": 1, "target_session": "web:third"}
+        told = await call(app, LEADER, tool, **aimed)
+        assert "waiting for owner" in told and "WORDS" not in told
+        [card] = cards(app)
+        assert "WORDS-SHOWN" in card.question
+        service = app.cron_service if tool == "schedule" else app.monitor_service
+        assert await service.delete(1)
+        await store_row(app, tool, "web:other", "web", "WORDS-SWAPPED")
+        box.provider._script += [text_turn("ok"), text_turn("ok")]
+        assert app.dispatcher.resolve_approval(owner("web", LEADER, "yes 1"))
+        assert (await outcome_of(app, LEADER)).startswith("scope changed #1")
+        assert await wakes(app, tool) == ["web:other"]
+        [again] = cards(app)
+        assert "WORDS-SWAPPED" in again.question
+        assert app.dispatcher.resolve_approval(owner("web", LEADER, "yes 2"))
+
+        async def moved() -> bool:
+            return await wakes(app, tool) == ["web:third"]
+
+        await eventually(moved)
+
+
+@TIMERS
+async def test_a_move_between_owner_chats_raises_no_card_of_its_own(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        app = box.app
+        await app.store.ensure_session("web:third", "web")
+        await store_row(app, tool, "web:other", "web", "WORDS")
+        aimed = {"action": "retarget", f"{tool}_id": 1, "target_session": "web:third"}
+        assert "now wakes web:third" in await call(app, LEADER, tool, **aimed)
+        assert cards(app) == []

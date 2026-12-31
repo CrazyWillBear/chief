@@ -1,7 +1,6 @@
 """When an agent's wipe of a session, or a fresh schedule's, needs the owner's card."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -10,6 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
+from chief.agent.cross_chat_card import FindRow
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made
 from chief.agent.tool_sets import ToolSets
@@ -18,7 +18,6 @@ from chief.agent.wipe_card import (
     EVERY_RUN_RULE,
     LIMITS_REASON,
     WIPE_RULE,
-    FindRow,
     session_wipe_rule,
 )
 from chief.approvals import Answer, Approval
@@ -477,9 +476,7 @@ async def test_retargeting_a_fresh_schedule_to_an_owner_chat_needs_the_card(
     await store.ensure_session("web:owner", "web")
     rule = wipe_rule(manager, schedule_one_is_fresh)
     fresh = schedule_call("retarget", schedule_id=1, target_session="web:owner")
-    card = await rule(fresh, AGENT)
-    assert card is not None and card.stored is not None
-    assert replace(card, stored=None) == EVERY_RUN and card.stored["prompt"] == "p"
+    assert await rule(fresh, AGENT) == EVERY_RUN
     plain = schedule_call("retarget", schedule_id=2, target_session="web:owner")
     assert await rule(plain, AGENT) is None
 

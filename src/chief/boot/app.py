@@ -20,7 +20,7 @@ from typing import Any
 from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
 from chief.agent.chat_reply import register_reply_tool
-from chief.agent.cross_chat_card import timer_refusal
+from chief.agent.cross_chat_card import moved_row, timer_refusal
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -100,7 +100,7 @@ from chief.peers.trust import (
 )
 from chief.permissions import Internet, Permissions
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import WakeRow
+from chief.persistence.models import Stored, WakeRow, stored_words
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_dirs import sweep_orphans
 from chief.persistence.session_files import SessionFiles
@@ -163,6 +163,10 @@ async def _build_agent_core(
         if tool == SCHEDULE_TOOL:
             return await cron.find(row_id)
         return await monitors.find(row_id)
+
+    async def stored(call: ToolCall) -> Stored | None:
+        row = await moved_row(stored_timer, call)
+        return None if row is None else stored_words(row)
 
     async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
         rows = await store.read_mail(thread_key, LEAD, limit)
@@ -310,6 +314,7 @@ async def _build_agent_core(
                 tool_sets,
                 lambda: [spec.name for spec in registry.specs()],
             ),
+            stored=stored,
             lead_rule=judged_lead,
             internet=partial(internet, channel, thread_key),
             outside=outside,
