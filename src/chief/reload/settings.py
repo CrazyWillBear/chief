@@ -4,12 +4,14 @@
 """
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
 from typing import Any
 
-from chief.config import Config
+from chief.config import AliasSpec, BackendSpec, Config
 from chief.config.load import yaml_key
 from chief.cron.timing import parse_quiet_hours, validate_spec
+from chief.mcpclient.config import mask_url
 from chief.policy import StreamPolicy
 
 #: The Config fields among them.
@@ -42,7 +44,22 @@ SETTINGS = (
     "stream_channel_defaults",
     "typesafe_screen_threshold",
     "update_schedule",
+    "models",
+    "temperature",
+    "default_effort",
+    "classifiers",
+    "provider_aliases",
+    "provider_backends",
+    "provider_base_url",
+    "openrouter_api_key",
+    "typesafe_api_key",
+    "typesafe_base_url",
+    "typesafe_model",
+    "typesafe_usd_per_mtok",
+    "typesafe_timeout_s",
 )
+# A line says only that these changed: no value, prefix or length.
+_KEYS = ("openrouter_api_key", "typesafe_api_key")
 
 
 def _quiet_minutes(raw: str) -> set[int]:
@@ -88,6 +105,14 @@ def _guard(old: StreamPolicy | None, new: StreamPolicy | None) -> str | None:
     return None
 
 
+def _sent(what: str) -> _Rule:
+    return lambda old, new: f"{what} are sent there"
+
+
+def _cheaper(old: float, new: float) -> str | None:
+    return "less is counted against the budget" if new < old else None
+
+
 # A setting without one is always to be checked, as is a change its rule passes over.
 _RULES: dict[str, _Rule] = {
     "budget_cap_usd": _cap,
@@ -97,6 +122,9 @@ _RULES: dict[str, _Rule] = {
     "shell_output_limit": _raised("more of a command's output reaches the model"),
     "typesafe_screen_threshold": _threshold,
     "stream_channel_defaults": _guard,
+    "provider_base_url": _sent("chats and the key"),
+    "typesafe_base_url": _sent("screened text and the key"),
+    "typesafe_usd_per_mtok": _cheaper,
     "squads_max_members": _raised("more members join without asking you"),
     "squads_max_concurrent": _raised("more squad turns run at once"),
     "squads_max_subagents": _raised("squad members can run more subagents"),
@@ -107,16 +135,19 @@ _RULES: dict[str, _Rule] = {
 }
 
 
-def setting_lines(old: Config, new: Config) -> list[str]:
+def setting_lines(
+    old: Config, new: Config, chats: Sequence[tuple[str, str]] = ()
+) -> list[str]:
     """Say on the card what changes in each setting.
 
     Args:
         old: What chief runs on.
         new: What config.yaml says now.
+        chats: Each chat with a model of its own, and that model.
 
     Returns:
         ``key: old -> new`` for each changed one, a mapping's entry by entry, with
-        what it loosens or that it is to be checked.
+        what it loosens or that it is to be checked. A key reads only as changed.
 
     Raises:
         ValueError: If a changed update schedule is no schedule.
@@ -129,6 +160,12 @@ def setting_lines(old: Config, new: Config) -> list[str]:
         key = yaml_key(name)
         if name == "update_schedule":
             lines.append(_schedule_line(key, was, new))
+        elif name in _KEYS:
+            lines.append(f"{key}: changed: {_CHECK}")
+        elif name == "provider_aliases":
+            lines += _alias_lines(old, new, chats)
+        elif name == "provider_backends":
+            lines += _backend_lines(was, now)
         elif isinstance(was, Mapping):
             lines += [
                 _line(
@@ -146,8 +183,87 @@ def _line(key: str, name: str, was: Any, now: Any) -> str:
     rule = _RULES.get(name)
     why = None if rule is None else rule(was, now)
     why = _CHECK if why is None else why
-    line = f"{key}: {_shown(was)} -> {_shown(now)}"
+    shown = _address if name.endswith("_base_url") else _shown
+    line = f"{key}: {shown(was)} -> {shown(now)}"
     return f"{line}: {why}" if why else line
+
+
+def _alias_lines(
+    old: Config, new: Config, chats: Sequence[tuple[str, str]]
+) -> list[str]:
+    """Say what each changed alias does to where chats are sent."""
+    lines = []
+    for name in sorted({*old.provider_aliases, *new.provider_aliases}):
+        was, now = old.provider_aliases.get(name), new.provider_aliases.get(name)
+        if was == now:
+            continue
+        on = ", ".join(json.dumps(chat) for chat, model in chats if model == name)
+        before, after = _target(name, was), _target(name, now)
+        if was is not None and now is None and was.renames(name):
+            why = "chats on it use the default model until it is back: "
+            why += on or "none now"
+            # The roles and classifiers that would go on sending the bare name.
+            named = [f"models.{role}" for role, m in new.models.items() if m == name]
+            named += [
+                f"classifiers.{who}.model"
+                for who, m in new.classifiers.items()
+                if m == name
+            ]
+            if named:
+                why += f"; {', '.join(named)} still names it"
+        elif before != after:
+            hosts = [
+                _address(_base_url(config, backend))
+                for config, (backend, _) in ((old, before), (new, after))
+            ]
+            why = f"chats are sent there: {' -> '.join(hosts)}"
+            why += f"; chats on it: {on}" if on else ""
+        else:
+            why = _CHECK
+        entry = f"{yaml_key('provider_aliases')}.{json.dumps(name)}"
+        lines.append(f"{entry}: {_alias(was)} -> {_alias(now)}: {why}")
+    return lines
+
+
+def _target(name: str, alias: AliasSpec | None) -> tuple[str, str]:
+    """The backend and model id a name is sent to."""
+    return ("default", name) if alias is None else (alias.backend, alias.model)
+
+
+def _base_url(config: Config, backend: str) -> str:
+    spec = config.provider_backends.get(backend)
+    return config.provider_base_url if spec is None else spec.base_url
+
+
+def _alias(alias: AliasSpec | None) -> str:
+    if alias is None:
+        return "unset"
+    return json.dumps({k: v for k, v in asdict(alias).items() if v is not None})
+
+
+def _backend_lines(
+    was: Mapping[str, BackendSpec], now: Mapping[str, BackendSpec]
+) -> list[str]:
+    lines = []
+    for name in sorted({*was, *now}):
+        old, new = was.get(name), now.get(name)
+        entry = f"{yaml_key('provider_backends')}.{json.dumps(name)}"
+        if old and new and old.api_key != new.api_key:
+            lines.append(f"{entry}.api_key: changed: {_CHECK}")
+        # Compared as written: two addresses may read the same once masked.
+        if (old and (old.kind, old.base_url)) != (new and (new.kind, new.base_url)):
+            why = _CHECK if new is None else "chats are sent there"
+            lines.append(f"{entry}: {_backend(old)} -> {_backend(new)}: {why}")
+    return lines
+
+
+def _backend(spec: BackendSpec | None) -> str:
+    """A backend as the card shows it, which never includes its key."""
+    return "unset" if spec is None else f"{spec.kind} {_address(spec.base_url)}"
+
+
+def _address(url: str) -> str:
+    return json.dumps(mask_url(url), ensure_ascii=False)
 
 
 def _schedule_line(key: str, was: str, new: Config) -> str:

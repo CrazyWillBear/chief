@@ -33,6 +33,7 @@ from chief.boot.monitors import contacts_roster, photo_stash
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface
+from chief.classifiers import Classifier
 from chief.commands import CommandSet
 from chief.config import Config, ConfigError, load_raw, merge_config
 from chief.cron.service import CronService
@@ -109,6 +110,8 @@ class Core:
     cards: CardSurface
     # The one injection screen, of tool results and monitor events.
     screen: Screen
+    # The one classifier, which a reload gives a new TypeSafe client.
+    classifier: Classifier
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.

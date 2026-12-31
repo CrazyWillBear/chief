@@ -53,7 +53,7 @@ class BackendSpec:
     """
 
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
     kind: str = "openai"
 
 
@@ -146,10 +146,10 @@ class Config:
     db_path: Path = Path("data/chief.db")
     socket_path: Path = Path("data/chief.sock")
     max_concurrent_sessions: int = 10
-    openrouter_api_key: str = ""
+    openrouter_api_key: str = field(default="", repr=False)
     # TypeSafe (System One) answers the classifiers whose model is ``jev``.
     # No key = their backup model answers (docs/CONFIG.md).
-    typesafe_api_key: str = ""
+    typesafe_api_key: str = field(default="", repr=False)
     typesafe_base_url: str = "https://api.typesafe.ai/v1"
     typesafe_model: str = "jev-latest"
     typesafe_screen_threshold: Ratio = 0.85
@@ -183,7 +183,7 @@ class Config:
     quiet_hours: str = ""
     web_host: str = "127.0.0.1"
     web_port: int = 8130
-    web_password: str = ""
+    web_password: str = field(default="", repr=False)
     skills_dir: Path = Path("skills")
     agents_dir: Path = Path("agents")
     classifiers_dir: Path = Path("classifiers")

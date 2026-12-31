@@ -59,9 +59,11 @@ class Box:
         }
         (self.instance / "config.yaml").write_text(yaml.safe_dump(settings))
 
-    async def start(self, *script: Turn) -> None:
+    async def start(self, *script: Turn, built: bool = False) -> None:
+        """Boot; ``built`` takes the provider the config builds, not the fake."""
         self.provider = FakeProvider(list(script))
-        self.app, self._streams = await boot(load_config(), self.provider)
+        provider = None if built else self.provider
+        self.app, self._streams = await boot(load_config(), provider)
 
     async def stop(self) -> None:
         if self._streams is not None:

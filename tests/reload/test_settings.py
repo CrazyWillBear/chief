@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from chief.config import Config
+from chief.config import AliasSpec, BackendSpec, Config
 from chief.policy import RICH, StreamPolicy
 from chief.reload.settings import SETTINGS, setting_lines
 
@@ -95,6 +95,9 @@ def test_a_schedule_with_autonomy_off_says_there_is_none() -> None:
 GUARDED = StreamPolicy(tools=True, send_guard=True)
 NIGHT, LATER = "0 4 * * *", "0 5 * * *"
 CHECK = "check this one"
+SENT = "chats are sent there"
+SENT_KEY = "chats and the key are sent there"
+SCREENED = "screened text and the key are sent there"
 # Every setting: a low and a high value, and the note going up and going down.
 WALK: dict[str, tuple[Any, Any, str, str]] = {
     "budget_cap_usd": (5.0, 9.0, "more can be spent", ""),
@@ -130,6 +133,29 @@ WALK: dict[str, tuple[Any, Any, str, str]] = {
     ),
     "typesafe_screen_threshold": (0.5, 0.9, "less is flagged", "more is flagged"),
     "update_schedule": ("", NIGHT, "install by themselves", "removes the schedule"),
+    "models": ({"default": "a/b"}, {"default": "c/d"}, CHECK, CHECK),
+    "temperature": (0.1, 0.2, CHECK, CHECK),
+    "default_effort": ("low", "high", CHECK, CHECK),
+    "classifiers": ({"wake": "a/b"}, {"wake": "c/d"}, CHECK, CHECK),
+    "provider_aliases": (
+        {"x": AliasSpec("default", "m1")},
+        {"x": AliasSpec("default", "m2")},
+        SENT,
+        SENT,
+    ),
+    "provider_backends": (
+        {"b": BackendSpec("https://one", "k")},
+        {"b": BackendSpec("https://two", "k")},
+        SENT,
+        SENT,
+    ),
+    "provider_base_url": ("https://one", "https://two", SENT_KEY, SENT_KEY),
+    "openrouter_api_key": ("key-one", "key-two", CHECK, CHECK),
+    "typesafe_api_key": ("key-one", "key-two", CHECK, CHECK),
+    "typesafe_base_url": ("https://one", "https://two", SCREENED, SCREENED),
+    "typesafe_model": ("jev-1", "jev-2", CHECK, CHECK),
+    "typesafe_usd_per_mtok": (0.1, 0.2, CHECK, "less is counted against"),
+    "typesafe_timeout_s": (5.0, 9.0, CHECK, CHECK),
 }
 
 
@@ -166,3 +192,52 @@ def test_a_send_guard_lost_with_its_channel_is_said() -> None:
 def test_a_name_in_a_mapping_cannot_start_a_line() -> None:
     said = setting_lines(Config(), Config(compaction_windows={"a\nfake: yes": 1}))
     assert len(said) == 1 and "\n" not in said[0]
+
+
+def test_a_key_only_ever_reads_as_changed() -> None:
+    old = Config(
+        openrouter_api_key="sk-old-main",
+        typesafe_api_key="",
+        provider_backends={"b": BackendSpec("https://one", "sk-old-backend")},
+    )
+    new = Config(
+        openrouter_api_key="sk-new-main",
+        typesafe_api_key="ts-new",
+        provider_backends={"b": BackendSpec("https://one", "sk-new-backend")},
+    )
+    said = "\n".join(setting_lines(old, new))
+    assert 'provider_backends."b".api_key: changed: check this one' in said
+    assert "openrouter_api_key: changed: check this one" in said
+    assert "typesafe.api_key: changed: check this one" in said
+    assert "sk-" not in said and "ts-new" not in said and "->" not in said
+    # A backend that comes or goes is shown without its key too.
+    said = "\n".join([*setting_lines(Config(), new), *setting_lines(new, Config())])
+    assert "sk-" not in said
+    assert "sk-new" not in repr(new) and "ts-new" not in repr(new)
+
+
+def test_an_address_is_masked_and_an_alias_says_both_hosts() -> None:
+    backends = {"b": BackendSpec("https://me:pw@two/v1?token=abc", "k")}
+    old = Config(provider_aliases={"x": AliasSpec("default", "m")})
+    new = Config(
+        provider_aliases={"x": AliasSpec("b", "m")}, provider_backends=backends
+    )
+    said = "\n".join(setting_lines(old, new, [("cli:t", "x")]))
+    assert "pw" not in said and "abc" not in said
+    assert '"https://openrouter.ai/api/v1" -> "https://…@two/v1?token=…"' in said
+    assert 'chats on it: "cli:t"' in said
+
+
+def test_a_removed_alias_names_its_chats_and_what_still_names_it() -> None:
+    old = Config(provider_aliases={"fast": AliasSpec("default", "m")})
+    new = Config(models={"default": "a/b", "downgrade": "fast"})
+    said = setting_lines(old, new, [("cli:t", "fast")])
+    [alias] = [line for line in said if line.startswith("provider_aliases")]
+    assert 'chats on it use the default model until it is back: "cli:t"' in alias
+    assert "models.downgrade still names it" in alias
+    [line] = setting_lines(old, Config())
+    assert "until it is back: none now" in line
+    # An entry that only holds a model's settings renames nothing.
+    own = Config(provider_aliases={"a/b": AliasSpec("default", "a/b", effort="off")})
+    [line] = setting_lines(own, Config(), [("cli:t", "a/b")])
+    assert line.endswith("check this one")

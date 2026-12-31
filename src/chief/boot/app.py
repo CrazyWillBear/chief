@@ -97,6 +97,7 @@ from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.mcpclient.start_notice import StartNotices
+from chief.missing_models import MissingModels
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
@@ -453,6 +454,7 @@ async def _build_agent_core(
         hooks,
         cards,
         screen,
+        classifier,
         tool_sets,
         spawn_groups,
         reach,
@@ -639,11 +641,25 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         channel, thread = primary
         await core.dispatcher.adapter(channel).send(thread, text)
 
+    missing = MissingModels(
+        core.manager,
+        core.dispatcher,
+        ToldNames(config.db_path.parent / "missing-model-told.json"),
+        primary,
+    )
     start_notices = StartNotices(
         tell_owner, config.db_path.parent / "mcp-start-notified.json", real_path(root)
     )
     apply_settings, reschedule = build_apply_settings(
-        config, core, peers, squads, chats, idle_command, shell_service
+        config,
+        core,
+        peers,
+        squads,
+        chats,
+        idle_command,
+        shell_service,
+        provider,
+        alias_settings,
     )
     build_reload(
         config,
@@ -657,7 +673,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         apply_settings=apply_settings,
         reschedule=reschedule,
         warn=start_notices.warn,
-        aliases=alias_settings,
+        provider=provider,
+        missing=missing,
         root=root,
         read_only=read_only,
     )
@@ -726,6 +743,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
             lambda: start_notices.warn(mcp_configs),
+            missing.tell_owner,
             squads.sweep,
         ),
     )

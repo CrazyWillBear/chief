@@ -269,7 +269,11 @@ def _describe(exc: ValidationError) -> str:
     )
 
 
+# Blocks where someone may have written a credential inline.
+_UNQUOTED = ("mcp_servers", "models", "provider_backends", "provider_aliases")
+
+
 def _got(err: Any) -> str:
     """Quote the rejected value, unless its block can hold inline credentials."""
     # An mcp server spec may carry header tokens; the message lands in the log.
-    return "" if err["loc"][0] == "mcp_servers" else f", got {err['input']!r}"
+    return "" if err["loc"][0] in _UNQUOTED else f", got {err['input']!r}"

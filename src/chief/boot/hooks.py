@@ -37,6 +37,31 @@ from chief.typesafe import TypeSafeClient
 SCREEN_TIMEOUT_SHARE = 0.8
 
 
+def build_typesafe(config: Config, budget: Budget) -> TypeSafeClient | None:
+    """Build the client that answers as ``jev``.
+
+    Args:
+        config: Supplies the typesafe settings and the key.
+        budget: Where request cost is recorded.
+
+    Returns:
+        The client, or None without a key.
+    """
+    if not config.typesafe_api_key:
+        return None
+    # A stalled TypeSafe must fail inside the tool screen's budget, leaving
+    # the fallback time to run, rather than eat the whole budget itself.
+    base_s = config.hooks_timeout_seconds * SCREEN_TIMEOUT_SHARE
+    return TypeSafeClient(
+        config.typesafe_api_key,
+        budget=budget,
+        base_url=config.typesafe_base_url,
+        model=config.typesafe_model,
+        usd_per_mtok=config.typesafe_usd_per_mtok,
+        timeout_s=min(config.typesafe_timeout_s, base_s / 2),
+    )
+
+
 def build_hooks(
     config: Config,
     provider: Provider,
@@ -74,25 +99,11 @@ def build_hooks(
     """
     hooks = HookRegistry()
     base_s = config.hooks_timeout_seconds * SCREEN_TIMEOUT_SHARE
-    # A stalled TypeSafe must fail inside the tool screen's budget, leaving
-    # the fallback time to run, rather than eat the whole budget itself.
-    typesafe = (
-        TypeSafeClient(
-            config.typesafe_api_key,
-            budget=budget,
-            base_url=config.typesafe_base_url,
-            model=config.typesafe_model,
-            usd_per_mtok=config.typesafe_usd_per_mtok,
-            timeout_s=min(config.typesafe_timeout_s, base_s / 2),
-        )
-        if config.typesafe_api_key
-        else None
-    )
     classifier = Classifier(
         provider,
         ClassifierRegistry(config.classifiers_dir),
         default_model,
-        typesafe=typesafe,
+        typesafe=build_typesafe(config, budget),
         models=ClassifierModels(config.models, config.classifiers),
         audit=audit,
         own_model=own_model,

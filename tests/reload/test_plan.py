@@ -236,6 +236,8 @@ def test_an_always_saved_after_the_card_outlasts_the_change() -> None:
         restart=nothing,
         tell=nothing,
         live=nothing,
+        learned=nothing,
+        missing=nothing,
         needs_walls=nothing,
         audit=nothing,
         warn=nothing,

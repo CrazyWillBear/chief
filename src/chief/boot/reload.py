@@ -1,10 +1,9 @@
 """Boot phase for ``reload``: what it compares against and how it answers."""
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any
 
 from chief.boot.walls import needs_walls
 from chief.boot.wiring import Core, Gate
@@ -14,7 +13,10 @@ from chief.daemon import Peers
 from chief.gate_store import APPROVED_NAME
 from chief.mcpclient.config import ServerConfig
 from chief.mcpclient.manager import McpManager
+from chief.missing_models import MissingModels
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
+from chief.provider.base import Provider
+from chief.provider.sampling import SamplingPolicy
 from chief.reload.reloader import Reloader, register_reload_tool, reload_command
 from chief.tools import ToolContext
 
@@ -34,7 +36,8 @@ def build_reload(
     apply_settings: Callable[[Config, set[str]], None],
     reschedule: Callable[[Config], Awaitable[None]],
     warn: Callable[[Iterable[ServerConfig]], Awaitable[None]],
-    aliases: Mapping[str, Any],
+    provider: Provider,
+    missing: MissingModels,
     root: Path,
     read_only: tuple[Path, ...],
 ) -> None:
@@ -52,10 +55,19 @@ def build_reload(
         apply_settings: Sets changed settings (``boot/reload_settings.py``).
         reschedule: Replaces the update schedule.
         warn: Tells the owner of names a server no longer reads from the instance.
-        aliases: The live alias table.
+        provider: What the turns run on; its policy holds what it learned.
+        missing: Knows each chat's stored model.
         root: The instance dir.
         read_only: What the shell can't change.
     """
+    # A test's own provider learns nothing.
+    policy = provider if isinstance(provider, SamplingPolicy) else None
+
+    def laid_over(read: Config, *, saved: bool) -> Config:
+        if policy is None:
+            return read
+        aliases = policy.learned(read.provider_aliases, saved=saved)
+        return replace(read, provider_aliases=aliases)
 
     def live(running: Config, new: Config) -> Config:
         """``running`` with what chief has changed itself since it read it."""
@@ -67,12 +79,11 @@ def build_reload(
         compactor = core.manager.compactor
         limit = None if compactor is None else compactor.default_limit
         return replace(
-            running,
+            laid_over(running, saved=True),
             models={**running.models, "default": core.manager.default_model},
             compaction_limit=running.compaction_limit if limit is None else limit,
             compaction_idle_global_s=core.idle.global_s,
             default_effort=core.manager.defaults.effort,
-            provider_aliases=dict(aliases),
             tool_profiles=groups,
         )
 
@@ -99,6 +110,8 @@ def build_reload(
         restart=core.restart,
         tell=tell,
         live=live,
+        learned=partial(laid_over, saved=False),
+        missing=missing,
         needs_walls=partial(needs_walls, config=config, root=root, read_only=read_only),
         audit=gate.audit,
     )
