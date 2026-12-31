@@ -5,8 +5,8 @@ file instead of re-deriving the layout every time. Human contributors, Claude
 Code sessions, and chief itself read the same map.
 
 On a box the code checkout is read-only to chief by policy: chief shapes its
-instance (`~/.chief`) and `restart`s to load it. **Read a file before you change
-it.**
+instance (`~/.chief`), and `restart`s for the changes that [need one](#restart).
+**Read a file before you change it.**
 
 Symbols are named rather than line-pinned throughout these docs, so they don't
 rot as lines move; grep the symbol.
@@ -206,7 +206,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`
   with your file tools, record installs in `data/installed.yaml` (a sandboxed
-  shell can't run `chief.registry_apply`), then `restart`.
+  shell can't run `chief.registry_apply`), then `restart` if the package
+  [needs one](#restart).
 - **Chief's own account and service** — `src/chief/install/`: `account.py` +
   `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
   (ask, show, run), `identity.py` (which account may be chief's, and the boot refusal),
@@ -243,8 +244,12 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - `notice.py` records the thread that asked, so the rebooted daemon reports
   "restart success" back to the right place.
 
-Python does not reload live imports, so package, config and prompt changes wait
-for a `restart`.
+**When one is needed.** Python does not reload live imports, and config is read at
+boot, so a package with hooks, an MCP server, gate entries or other config, or one
+named in `typesafe.screen_tools`, waits for a `restart` at install and removal. A
+package that brings only skills needs none: `SkillsPoller` picks its skills up.
+Agents, classifiers and the owner's prompt files are read from disk as they are
+used. A needless restart cuts off subagents and open approval cards.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`

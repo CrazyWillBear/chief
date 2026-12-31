@@ -12,4 +12,4 @@ remove it while one is installed.
 3. Delete this `UNINSTALL.md` (`<pkg>/UNINSTALL.md`). Its absence
    is the signal the uninstall completed — but keep the rest of the bundled
    package source so screening can be reinstalled later.
-4. `restart` to bring the removal live.
+4. No restart: the skill is gone within about five seconds.

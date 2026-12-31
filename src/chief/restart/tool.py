@@ -12,7 +12,8 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 _RESTART_SPEC = ToolSpec(
     name="restart",
     description=(
-        "Restart the daemon so config, MCP, package and prompt changes load. "
+        "Restart the daemon so config, MCP server and package hook changes load. "
+        "Skills go live without one. "
         "Fires after your turn ends. Commits nothing and runs no checks; "
         "refused if chief couldn't start from config.yaml. `reason` is posted "
         "when you're back."

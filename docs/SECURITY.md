@@ -1100,7 +1100,7 @@ does not keep the model out, so two mechanisms do:
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
   directory included. The list is built at boot, so a new package or server is
-  covered from the restart that loads it. Hard links to any of them are denied (macOS) or fail across the mounts
+  covered from the next restart. Hard links to any of them are denied (macOS) or fail across the mounts
   (Linux). The directories above them can't be renamed, so they can't be
   swapped for a copy. The rest of the instance (memory, skills, prompts, new
   files) stays writable. The daemon rewrites `config.yaml` in place, because a
