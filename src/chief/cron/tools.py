@@ -16,7 +16,6 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.wake_target import (
     COMMAND_TARGET_ERROR,
     FRESH_SELF_ERROR,
-    NO_STORED_ERROR,
     Squads,
     closed_row,
     delete_reply,
@@ -213,8 +212,6 @@ def register_cron_tools(
         fresh: bool = False,
         stored: dict[str, Any] | None = None,
     ) -> str:
-        if stored is not None and action != "retarget":
-            return NO_STORED_ERROR
         if action == "create":
             create_args = (description, spec, prompt, command, target_session)
             return await _create(

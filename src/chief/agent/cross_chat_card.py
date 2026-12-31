@@ -20,6 +20,28 @@ WATCH_REASON = "other people are in the chat this would wake, and it watches oth
 TIMER_TOOLS = ("schedule", "monitor")
 
 
+def timer_refusal(call: ToolCall) -> str | None:
+    """Say why a schedule or monitor call is refused before any card is raised.
+
+    Only the gate adds ``stored``, to a call the owner approved. A retarget's card shows
+    every argument, so one that the tool would ignore could pass for what the row holds.
+
+    Args:
+        call: The call as the model made it.
+    """
+    if call.name not in TIMER_TOOLS:
+        return None
+    if "stored" in call.arguments:
+        return f"{call.name} takes no argument `stored`"
+    if call.arguments.get("action") != "retarget":
+        return None
+    taken = ("action", f"{call.name}_id", "target_session")
+    given = [name for name, value in call.arguments.items() if value is not None]
+    if extra := [name for name in given if name not in taken]:
+        return f"retarget takes only {', '.join(taken)}, not {', '.join(extra)}"
+    return None
+
+
 async def cross_chat_card(
     manager: SessionManager, call: ToolCall, context: ToolContext, row: WakeRow | None
 ) -> WipeCard | None:

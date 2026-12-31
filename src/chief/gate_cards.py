@@ -125,6 +125,8 @@ class CardFlow:
         run_networked: Runs one with network, in the given directory, and with other
             apps in reach only where its card said so.
         scope_value: Reads a hook-scoped call's current value.
+        named: Gives the card a rule names for a call that wipes a session or moves a
+            wake, as things are now; None for none.
         here: The session store "always" saves this chat's rule to; None if the
             chat has none, so such a rule cannot be saved.
         here_only: Whether the chat reaches other people, so "always" only ever
@@ -141,6 +143,7 @@ class CardFlow:
     run: Callable[[ToolCall], Awaitable[str]]
     run_networked: RunNetworked
     scope_value: Callable[[ToolCall], Awaitable[str | None]]
+    named: Callable[[ToolCall], Awaitable[Carded | None]]
     here: SessionFiles | None = None
     here_only: bool = False
 
@@ -237,7 +240,11 @@ class CardFlow:
         )
 
     async def _moved(self, carded: Carded) -> Carded | None:
-        """The card to raise instead, if an approved call's scope changed."""
+        """The card to raise instead, if what an approved call acts on changed."""
+        named = await self.named(carded.call)
+        if named and (named.rule, named.stored) != (carded.rule, carded.stored):
+            self.record(carded.call, "scope:changed")
+            return named
         if carded.rule or carded.folder or carded.network is not None:
             return None
         now = await self.scope_value(carded.call)

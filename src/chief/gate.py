@@ -209,6 +209,7 @@ class GatedTools:
             run=partial(self._run, owner=True),
             run_networked=self._run_granted,
             scope_value=self._scope_value,
+            named=self._named,
             here=here,
         )
 
@@ -251,14 +252,11 @@ class GatedTools:
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if self._reveal is not None:
             call = await self._reveal(call, self._context)
+        # Before the other owner-only rules, whose cards do not show what is stored.
+        if named := await self._named(call):
+            return await self._cards.raise_card(named)
         if rule := rules.owner_only(call):
             return await self._cards.raise_card(Carded(call, rule=rule))
-        if self._wipe_rule is not None and (
-            wipe := await self._wipe_rule(call, self._context)
-        ):
-            return await self._cards.raise_card(
-                Carded(call, rule=wipe.rule, reason=wipe.reason, stored=wipe.stored)
-            )
         if reason := self._blocked_here():
             return await self._cards.raise_card(
                 Carded(call, rule=ASK_HERE, reason=unusable_text(reason))
@@ -320,6 +318,15 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call)
+
+    async def _named(self, call: ToolCall) -> Carded | None:
+        """The card the wipe rule names for a call, as things are now."""
+        if self._wipe_rule is None:
+            return None
+        card = await self._wipe_rule(call, self._context)
+        if card is None:
+            return None
+        return Carded(call, rule=card.rule, reason=card.reason, stored=card.stored)
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:
         """Card a write outside the chat's own folders, where other people write.

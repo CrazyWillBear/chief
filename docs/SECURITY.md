@@ -232,8 +232,10 @@ path the shell can write and then opens it must do the same, resolving with
      held for a squad's leader. A schedule for its own chat, and either tool between chats
      of the owner's alone, needs none, nor does a monitor that wakes the owner's own chat
      about any other. A retarget's card shows what the row holds (`stored`): its prompt or
-     match, and the chat it wakes. The calling chat is not shown that, and the retarget is
-     refused if the row changed before the owner answered.
+     match, and the chat it wakes. The calling chat is not shown that, and an approved
+     retarget cards again if the row changed before the owner answered. A retarget that
+     carries any other argument is refused, as the card would show it. This rule comes
+     before the others here, so their cards never hide what a row holds.
 
    Then, where other people write in the chat, a file write **outside its own folders**
    is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it

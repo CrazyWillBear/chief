@@ -36,9 +36,6 @@ COMMAND_TARGET_ERROR = (
     "error: a command schedule wakes no session, so target_session does not apply"
 )
 
-#: The gate alone adds ``stored``, to a retarget the owner approved.
-NO_STORED_ERROR = "error: this action takes no `stored`"
-
 #: A fresh schedule wipes its target every fire, so it may never aim at the
 #: conversation that set it up (explicitly or by defaulting to it).
 FRESH_SELF_ERROR = (
@@ -117,11 +114,14 @@ async def repoint(
     """
     if row is None:
         return "missing", ""
-    if stored is not None and stored != stored_words(row):
-        return "changed", ""
     resolved = await store.resolve_wake_target(target, default_channel, default_thread)
     if resolved is None:
         return "unknown-target", ""
+    if stored is not None:
+        # Read again as late as can be: the row may have changed since it was loaded.
+        there = await db.get(type(row), row.id, populate_existing=True)
+        if there is None or stored != stored_words(row):
+            return "changed", ""
     row.wake_channel, row.wake_thread = resolved
     await db.commit()
     return "ok", resolved[1]

@@ -40,6 +40,23 @@ async def make(app: App, thread: str, tool: str, words: str) -> None:
     assert "created" in made
 
 
+async def store_row(app: App, tool: str, thread: str, channel: str, words: str) -> None:
+    """Store a schedule or monitor that wakes ``thread``, holding ``words``."""
+    await app.store.ensure_session(thread, channel)
+    wake: dict[str, Any] = {
+        "description": "d",
+        "wake_channel": channel,
+        "wake_thread": thread,
+    }
+    if tool == "schedule":
+        await app.cron_service.create(**wake, spec="@every 3600", prompt=words)
+    else:
+        predicate = {"kind": "code", "pattern": words}
+        await app.monitor_service.create(
+            **wake, watch_channel="web", predicate=predicate
+        )
+
+
 async def outcome_of(app: App, thread: str) -> str:
     """What the thread is told once its one card closes."""
 
@@ -126,7 +143,7 @@ async def test_moving_a_timer_to_a_chat_with_other_people_waits_for_the_owner(
 
 @TIMERS
 @pytest.mark.parametrize("change", [None, "words", "chat"])
-async def test_a_move_shows_the_owner_the_stored_words_and_holds_only_for_them(
+async def test_a_move_shows_the_owner_the_stored_words_and_asks_again_if_changed(
     tmp_path: Path,
     sock_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -156,21 +173,97 @@ async def test_a_move_shows_the_owner_the_stored_words_and_holds_only_for_them(
         if change is None:
             assert await wakes(app, tool) == [STRANGER]
         else:
-            assert "changed since the owner was asked" in outcome
+            assert outcome.startswith("scope changed #1")
             left = {"words": "web:other", "chat": LEADER}[change]
             assert await wakes(app, tool) == [left]
+            [again] = cards(app)
+            now = {"words": "WORDS-SWAPPED", "chat": LEADER}[change]
+            assert again.id == 2 and now in again.question
 
 
-async def test_a_chat_cannot_pass_the_owner_words_of_its_own_as_the_stored_ones(
-    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+@TIMERS
+@pytest.mark.parametrize("asks", ["config", "chat"])
+async def test_a_tool_that_always_asks_still_shows_what_a_moved_row_holds(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    asks: str,
+) -> None:
+    always = {"gate_always_ask": (tool,)} if asks == "config" else {}
+    async with squad(tmp_path, sock_path, monkeypatch, [], **always) as box:
+        app = box.app
+        await app.store.ensure_session(STRANGER, "imessage")
+        if asks == "chat":
+            SessionFiles().add_rule(LEADER, "ask", tool)
+        await store_row(app, tool, "web:other", "web", "WORDS-SHOWN")
+        aimed = {"action": "retarget", f"{tool}_id": 1, "target_session": STRANGER}
+        assert "waiting for owner" in await call(app, LEADER, tool, **aimed)
+        [card] = cards(app)
+        assert "WORDS-SHOWN" in card.question
+
+
+@TIMERS
+@pytest.mark.parametrize("asks", ["config", "chat"])
+async def test_an_approved_move_asks_again_once_the_row_ties_in_other_people(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    asks: str,
+) -> None:
+    always = {"gate_always_ask": (tool,)} if asks == "config" else {}
+    async with squad(tmp_path, sock_path, monkeypatch, [], **always) as box:
+        app = box.app
+        await app.store.ensure_session(STRANGER, "imessage")
+        if asks == "chat":
+            SessionFiles().add_rule(LEADER, "ask", tool)
+        aimed = {"action": "retarget", f"{tool}_id": 1}  # no row has that id yet
+        assert "waiting for owner" in await call(app, LEADER, tool, **aimed)
+        await store_row(app, tool, STRANGER, "imessage", "WORDS-NEW")
+        box.provider._script.append(text_turn("ok"))
+        assert app.dispatcher.resolve_approval(owner("web", LEADER, "yes 1"))
+        assert (await outcome_of(app, LEADER)).startswith("scope changed #1")
+        assert await wakes(app, tool) == [STRANGER]
+        [again] = cards(app)
+        assert "WORDS-NEW" in again.question
+
+
+@TIMERS
+@pytest.mark.parametrize(
+    "extra", [{"stored": {"prompt": "a guess"}}, {"prompt": "words"}, {"fresh": False}]
+)
+async def test_a_move_that_carries_anything_else_is_refused(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    extra: dict[str, object],
 ) -> None:
     async with squad(tmp_path, sock_path, monkeypatch, []) as box:
         app = box.app
-        await app.store.ensure_session(STRANGER, "imessage")
-        await make(app, LEADER, "schedule", "WORDS-REAL")
-        forged = {"stored": {"prompt": "WORDS-FORGED"}, "target_session": STRANGER}
-        await call(app, LEADER, "schedule", action="retarget", schedule_id=1, **forged)
-        [card] = cards(app)
-        assert "WORDS-REAL" in card.question and "WORDS-FORGED" not in card.question
-        made = {"action": "create", **CREATE["schedule"], "stored": {"prompt": "x"}}
-        assert "error" in await call(app, LEADER, "schedule", **made)
+        await app.store.ensure_session("web:third", "web")
+        await store_row(app, tool, "web:other", "web", "WORDS-REAL")
+        aimed = {"action": "retarget", f"{tool}_id": 1, "target_session": "web:third"}
+        refused = await call(app, LEADER, tool, **aimed, **extra)
+        assert refused.startswith("error: ") and next(iter(extra)) in refused
+        assert cards(app) == [] and await wakes(app, tool) == ["web:other"]
+        # What a model leaves empty is not shown as anything.
+        moved = await call(app, LEADER, tool, **aimed, description=None)
+        assert "now wakes web:third" in moved
+
+
+@TIMERS
+@pytest.mark.parametrize("action", ["create", "list", "delete"])
+async def test_no_call_of_a_chats_own_names_stored_words(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    action: str,
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        args = {"action": action, **CREATE[tool], "stored": None}
+        refused = await call(box.app, LEADER, tool, **args)
+        assert refused.startswith("error: ") and "stored" in refused
+        assert await wakes(box.app, tool) == []

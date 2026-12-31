@@ -10,7 +10,6 @@ from chief.persistence.models import MonitorRow
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.wake_target import (
-    NO_STORED_ERROR,
     Squads,
     closed_row,
     delete_reply,
@@ -195,8 +194,6 @@ def register_monitor_tools(
         scope_thread: str | None = None,
         stored: dict[str, Any] | None = None,
     ) -> str:
-        if stored is not None and action != "retarget":
-            return NO_STORED_ERROR
         if action == "create":
             return await _create(
                 context,
