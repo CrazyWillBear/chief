@@ -12,8 +12,10 @@ from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
 from chief.boot.app import App
 from chief.home import code_dir
 from chief.instance_seed import seed_instance
-from tests.boot.browser import live_config, login, serving
+from tests.boot.browser import live_config, login, open_settings, serving
+from tests.boot.test_e2e_permission_groups import SPILLING
 from tests.boot.test_e2e_squads import browser
+from tests.boot.test_settings_panel import PHONE
 from tests.fakes import FakeProvider
 
 __all__ = ["browser"]  # fixture
@@ -59,7 +61,7 @@ async def _classifiers(
     async with serving(config, FakeProvider([])) as (app, base):
         page = await browser.new_page(viewport=size)
         await login(page, base)
-        await page.click("#settings-open")
+        await open_settings(page)
         await page.click("#st-tab-classifiers")
         await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
         yield app, page
@@ -455,3 +457,17 @@ async def test_leaving_settings_with_unsaved_changes_asks_and_dismiss_stays(
         await page.click("#settings-open")
         await page.click("#st-tab-classifiers")
         await expect(page.locator("#cl-judge")).to_have_value("")
+
+
+async def test_nothing_spills_past_the_edge_on_a_phone(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, size=PHONE, key=KEY) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        await row.locator("details.cl-adv > summary").click()
+        assert await page.evaluate(SPILLING) == []
+        await page.click("#cl-new")
+        assert await page.evaluate(SPILLING) == []
