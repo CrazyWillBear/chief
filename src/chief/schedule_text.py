@@ -57,8 +57,8 @@ def ended_note(chat: str, rows: Sequence[ScheduleRow]) -> str:
         chat: The chat's short name.
         rows: The schedules the delete ended.
     """
-    wakes = [row for row in rows if row.command is None]
-    commands = [row for row in rows if row.command is not None]
+    wakes = [row for row in rows if not row.command]
+    commands = [row for row in rows if row.command]
     blocks = []
     if wakes:
         blocks.append(schedules_block(f"{chat}'s schedules that ended:", wakes))

@@ -798,11 +798,11 @@ class SessionManager:
             if not deletable(thread_key) or await self.shielded(thread_key):
                 continue
             rows = await self._store.schedules_of(thread_key)
-            if woken := [row for row in rows if row.command is None]:
+            if woken := [row for row in rows if not row.command]:
                 wakes.append(
                     schedules_block(f"{thread_key}'s schedules end with it:", woken)
                 )
-            if ran := [row for row in rows if row.command is not None]:
+            if ran := [row for row in rows if row.command]:
                 runs.append(schedules_block(f"{thread_key}'s {commands}:", ran))
         return "\n".join(wakes), "\n".join(runs)
 

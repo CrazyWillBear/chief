@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import Select, or_, select
 
 from chief.persistence.mail import MailStore
-from chief.persistence.models import ScheduleRow, SessionRow
+from chief.persistence.models import NO_COMMAND, ScheduleRow, SessionRow
 
 # A command schedule is its chat's only if the chat is at least as old as it: a
 # chat made later under the same name must not inherit the command.
@@ -20,7 +20,7 @@ def _owned_schedules() -> Select[tuple[ScheduleRow]]:
     return (
         select(ScheduleRow)
         .join(SessionRow, SessionRow.thread_key == ScheduleRow.wake_thread)
-        .where(or_(ScheduleRow.command.is_(None), _OWN_CHAT))
+        .where(or_(NO_COMMAND, _OWN_CHAT))
     )
 
 

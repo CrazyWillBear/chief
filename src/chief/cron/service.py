@@ -123,7 +123,7 @@ class CronService:
                 wake_channel=wake_channel,
                 wake_thread=wake_thread,
                 prompt=prompt,
-                command=command,
+                command=command or None,
                 fresh=fresh,
                 made_by=made_by,
             )

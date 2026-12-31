@@ -657,6 +657,30 @@ async def test_the_service_itself_refuses_a_bad_spec(rig: Rig, spec: str) -> Non
     assert await rig.service.list_enabled() == []
 
 
+async def test_an_empty_command_creates_a_prompt_schedule(rig: Rig) -> None:
+    assert await rig.tool("create", **PROMPT, command="") == "schedule #1 created"
+    [row] = await rig.service.list_enabled()
+    assert (row.command, row.prompt) == (None, "p")
+
+
+async def test_a_stored_empty_command_is_a_wake_that_its_chat_ends(rig: Rig) -> None:
+    # Rows stored before create wrote None hold "" for a wake.
+    async with rig.factory() as db:
+        db.add(
+            ScheduleRow(
+                description="d",
+                spec="@every 60",
+                wake_channel="cli",
+                wake_thread="web:job",
+                prompt="p",
+                command="",
+            )
+        )
+        await db.commit()
+    await rig.service.delete_waking("web:job")
+    assert await rig.service.list_enabled() == []
+
+
 async def test_a_schedule_can_wake_another_session_on_its_own_channel(
     rig: Rig,
 ) -> None:

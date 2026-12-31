@@ -136,6 +136,19 @@ async def test_schedules_of_lists_what_a_delete_would_end(
     assert await store.schedules_of("web:ghost") == []
 
 
+async def test_an_empty_command_is_a_wake_however_it_was_stored(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    # Made before its chat, so only a wake, not a command of it, can be its own.
+    wake = await schedule(
+        engine, wake="web:a", created=OLD - timedelta(days=1), command=""
+    )
+
+    assert [row.id for row in await store.schedules_of("web:a")] == [wake]
+    assert await store.left_behind() == []
+
+
 async def test_left_behind_lists_the_schedules_whose_chat_is_gone(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

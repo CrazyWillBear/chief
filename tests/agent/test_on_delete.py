@@ -141,6 +141,19 @@ async def test_keeping_commands_hands_the_listeners_only_the_wakes(
     assert await remaining(engine) == [command]
 
 
+async def test_a_stored_empty_command_is_named_with_the_wakes(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    _, manager = make_registry(store)
+    await manager.get_or_create("web:a", "web")
+    wake = await schedule(engine, wake="web:a", created=datetime.now(UTC), command="")
+
+    assert await manager.schedule_notes(["web:a"]) == (
+        f"web:a's schedules end with it:\n#{wake} [@every 60] d -> wakes web:a",
+        "",
+    )
+
+
 async def test_the_ending_note_names_commands_as_ending_or_staying(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

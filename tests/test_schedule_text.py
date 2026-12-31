@@ -81,6 +81,12 @@ def test_an_ended_note_names_what_ended_and_is_empty_for_none() -> None:
     )
 
 
+def test_an_ended_note_lists_an_empty_command_as_a_wake() -> None:
+    assert ended_note("web:a", [schedule(7, command="")]) == (
+        "web:a's schedules that ended:\n#7 [0 9 * * *] job 7 -> wakes web:chat"
+    )
+
+
 def test_an_ended_note_caps_wakes_and_commands_apart() -> None:
     wakes = [schedule(i) for i in range(1, 5)]
     commands = [schedule(i, command="ls") for i in range(5, 8)]
