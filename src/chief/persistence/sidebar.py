@@ -2,7 +2,8 @@
 
 from collections.abc import Callable, Sequence
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import SidebarPlaceRow
@@ -34,6 +35,25 @@ def merged(stored: list[str], shown: Sequence[str]) -> list[str]:
             order = moved(order, [key], below)
         below = key
     return order
+
+
+async def save_beside(db: AsyncSession, key: str, leader: str) -> None:
+    """Save a new squad's key just above its leader's, without committing.
+
+    So the squad keeps that place when its leader changes. A leader with no place
+    gives it none.
+
+    Args:
+        db: The session that makes the squad.
+        key: The squad's ``Squad.key``.
+        leader: The leading thread's key.
+    """
+    place = SidebarPlaceRow.place
+    at = await db.scalar(select(place).where(SidebarPlaceRow.key == leader))
+    if at is None:
+        return
+    await db.execute(update(SidebarPlaceRow).where(place >= at).values(place=place + 1))
+    db.add(SidebarPlaceRow(key=key, place=at))
 
 
 class SidebarOrder:

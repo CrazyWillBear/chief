@@ -20,7 +20,7 @@ from chief.persistence.models import (
     SquadRow,
     SquadWorktreeRow,
 )
-from chief.persistence.sidebar import moved
+from chief.persistence.sidebar import moved, save_beside
 from chief.persistence.squad_settings import SquadSettings
 from chief.persistence.tasks import TaskStore
 from chief.persistence.worktrees import Worktree, worktree_of
@@ -215,8 +215,9 @@ class SquadStore(SquadSettings):
                 await join(db, row.id, thread_key, member_made)
                 await take_seat(db, row.id, thread_key)
                 members[thread_key] = member_made
-            await db.commit()
             squad = _squad(row)
+            await save_beside(db, squad.key, leader)
+            await db.commit()
         self._changed()
         squad.members.update(members)
         return squad

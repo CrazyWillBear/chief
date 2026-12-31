@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence.db import make_session_factory
 from chief.persistence.sidebar import SidebarOrder, merged
+from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 
 
@@ -81,3 +82,15 @@ async def test_a_listed_session_says_when_it_was_made(store: MessageStore) -> No
     [row] = await store.list_sessions()
     assert datetime.fromisoformat(row["created"])
     assert await store.channels() == {"web:a": "web"}
+
+
+async def test_a_new_squad_is_saved_beside_its_leader(
+    order: SidebarOrder, engine: AsyncEngine
+) -> None:
+    """Its own place, so a change of leader leaves it where it was."""
+    squads = SquadStore(make_session_factory(engine))
+    await order.move(["b"], "a", ["a", "b", "c"])
+    crew = await squads.insert("crew", "a", False, ("c", False))
+    assert await order.read() == ["b", crew.key, "a", "c"]
+    other = await squads.insert("other", "unplaced", False)
+    assert other.key not in await order.read()
