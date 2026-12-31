@@ -426,8 +426,10 @@ Rules that matter:
   `session_start` runs on a thread's first turn of each process (so once per
   restart per used thread).
 - **Context hooks run only in the owner's own chats.** In a chat other people
-  read (`owner_only` is False, the default) no `pre_turn` or `session_start` hook
-  is called, even when the owner wrote the message.
+  read (`owner_only` is False, the default) no `pre_turn` or `session_start`
+  hook is called, even when the owner wrote the message. The exception is one
+  registered with `@hooks.pre_turn(other_people=True)`: it runs in those chats and
+  nowhere else, so what it returns must be fit for the people there to read.
 - **`preserve_message`** decides whether a context hook's block is saved.
   Set it at registration: `@hooks.pre_turn(preserve_message=True)` or
   `@hooks.session_start(preserve_message=False)`; bare `@hooks.pre_turn` /

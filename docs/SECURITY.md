@@ -844,9 +844,10 @@ elsewhere itself. Nor is this: every chat can write skills and scripts in the in
 so one held to `own` can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
-No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
-package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
-is False unless set.
+In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
+registered for such chats (`other_people=True`), which run nowhere else. So nothing a
+package recalls for the owner (their notes) reaches it. `TurnContext.owner_only` says
+which kind a chat is, and is False unless set.
 
 ## Strangers — `strangers.py`
 

@@ -11,6 +11,8 @@ A context hook's ``preserve_message`` flag, set at registration, flips its
 kind's default: a preserved block is stored as a normal transcript message
 (kept across turns and restarts, compacted like any turn); an unpreserved one
 is recomputed and never saved. Neither ever sits in the system message.
+Context hooks run in the owner's own chats alone; a ``pre_turn`` one registered
+with ``other_people`` runs in the chats with other people instead, and only there.
 - ``post_turn`` ``(result, messages) -> None`` — observes a finished turn
 - ``post_tool`` ``(call, result) -> Annotate | Veto | None`` — screens a tool
   result before the model sees it (:mod:`chief.hooks.posttool`)
@@ -74,6 +76,9 @@ class ContextHook(NamedTuple):
     fn: ContextHookFn
     # Whether its output is saved into the transcript or recomputed each time.
     preserve_message: bool
+    # Whether it runs in chats with other people, and only those, instead of in
+    # the owner's own.
+    other_people: bool = False
 
 
 class HookRegistry:
@@ -98,7 +103,12 @@ class HookRegistry:
         self.tool_lists: dict[str, ToolProfile] = {}
 
     def register_pre_turn(
-        self, package: str, fn: PreTurnHook, *, preserve_message: bool | None = None
+        self,
+        package: str,
+        fn: PreTurnHook,
+        *,
+        preserve_message: bool | None = None,
+        other_people: bool = False,
     ) -> None:
         """Register a ``pre_turn`` hook.
 
@@ -107,9 +117,11 @@ class HookRegistry:
             fn: The hook callable.
             preserve_message: Save its output into the transcript; None takes
                 the kind's default, False (recomputed every turn).
+            other_people: Run it in chats with other people, and only there,
+                instead of in the owner's own.
         """
         keep = False if preserve_message is None else preserve_message
-        self._pre_turn.append(ContextHook(package, fn, keep))
+        self._pre_turn.append(ContextHook(package, fn, keep, other_people))
 
     def register_session_start(
         self,
@@ -308,11 +320,16 @@ class PackageHookRegistrar:
 
     @overload
     def pre_turn(
-        self, /, *, preserve_message: bool | None = None
+        self, /, *, preserve_message: bool | None = None, other_people: bool = False
     ) -> Callable[[PreTurnHook], PreTurnHook]: ...
 
     def pre_turn(
-        self, fn: PreTurnHook | None = None, /, *, preserve_message: bool | None = None
+        self,
+        fn: PreTurnHook | None = None,
+        /,
+        *,
+        preserve_message: bool | None = None,
+        other_people: bool = False,
     ) -> PreTurnHook | Callable[[PreTurnHook], PreTurnHook]:
         """Register a ``pre_turn`` hook under this package.
 
@@ -320,6 +337,8 @@ class PackageHookRegistrar:
             fn: The hook callable, when used bare as ``@hooks.pre_turn``.
             preserve_message: Save its output into the transcript (default
                 False: recomputed every turn, never saved).
+            other_people: Run it in chats with other people, and only there,
+                instead of in the owner's own. What it returns, they may read.
 
         Returns:
             ``fn`` unchanged, or a decorator that registers and returns it.
@@ -327,7 +346,10 @@ class PackageHookRegistrar:
 
         def register(hook: PreTurnHook) -> PreTurnHook:
             self._registry.register_pre_turn(
-                self._package, hook, preserve_message=preserve_message
+                self._package,
+                hook,
+                preserve_message=preserve_message,
+                other_people=other_people,
             )
             return hook
 
