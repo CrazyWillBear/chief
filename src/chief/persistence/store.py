@@ -25,8 +25,8 @@ _PAGE_ONLY = "page"
 _MODEL_ONLY = "model"
 # How many older rows one page step loads.
 _OLDER_STEP = 100
-# The rows the model reads; the page reads the rest but its copies.
-_MODEL_VIEW = MessageRow.only_for.is_distinct_from(_PAGE_ONLY)
+#: The rows the model reads; the page reads the rest but its copies.
+MODEL_VIEW = MessageRow.only_for.is_distinct_from(_PAGE_ONLY)
 
 
 @dataclass(frozen=True)
@@ -134,7 +134,7 @@ class MessageStore(MailStore):
                 )
                 .outerjoin(
                     MessageRow,
-                    and_(MessageRow.thread_key == SessionRow.thread_key, _MODEL_VIEW),
+                    and_(MessageRow.thread_key == SessionRow.thread_key, MODEL_VIEW),
                 )
                 .group_by(SessionRow.thread_key)
             )
@@ -233,7 +233,7 @@ class MessageStore(MailStore):
             tail: How many of the stored model view's last rows are kept.
         """
         async with self._factory() as db:
-            stored = list(await db.scalars(_rows(thread_key, _MODEL_VIEW)))
+            stored = list(await db.scalars(_rows(thread_key, MODEL_VIEW)))
             floor = await db.scalar(
                 select(func.min(MessageRow.id)).where(
                     MessageRow.thread_key == thread_key
@@ -339,7 +339,7 @@ class MessageStore(MailStore):
         async with self._factory() as db:
             last = await db.scalar(
                 select(func.max(MessageRow.created_at)).where(
-                    MessageRow.thread_key == thread_key, _MODEL_VIEW
+                    MessageRow.thread_key == thread_key, MODEL_VIEW
                 )
             )
         # SQLite drops the zone; the column holds UTC.
@@ -357,7 +357,7 @@ class MessageStore(MailStore):
             Epoch seconds and the wire message, oldest first.
         """
         async with self._factory() as db:
-            rows = await db.scalars(_rows(thread_key, _MODEL_VIEW))
+            rows = await db.scalars(_rows(thread_key, MODEL_VIEW))
             # SQLite drops the zone; the column holds UTC.
             return [
                 (row.created_at.replace(tzinfo=UTC).timestamp(), dict(row.message))
@@ -374,7 +374,7 @@ class MessageStore(MailStore):
             The wire messages, oldest first.
         """
         async with self._factory() as db:
-            rows = await db.scalars(_rows(thread_key, _MODEL_VIEW))
+            rows = await db.scalars(_rows(thread_key, MODEL_VIEW))
             return [dict(row.message) for row in rows]
 
     async def unseen(self) -> dict[str, list[dict[str, Any]]]:
@@ -390,7 +390,7 @@ class MessageStore(MailStore):
             rows = await db.execute(
                 select(MessageRow.thread_key, MessageRow.message, SessionRow.read_to)
                 .join(SessionRow, SessionRow.thread_key == MessageRow.thread_key)
-                .where(MessageRow.created_at > SessionRow.read_to, _MODEL_VIEW)
+                .where(MessageRow.created_at > SessionRow.read_to, MODEL_VIEW)
                 .order_by(MessageRow.id)
             )
             unseen: dict[str, list[dict[str, Any]]] = {}

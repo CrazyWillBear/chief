@@ -11,6 +11,7 @@ from chief.chat_history import ChatHistory
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import MessageRow
 from chief.persistence.store import MessageStore
+from chief.provider.base import NOTE_PREFIX
 
 ME, OTHER = "web:me", "+15550000001"
 
@@ -184,3 +185,19 @@ async def test_long_texts_are_cut(filled: AsyncEngine, store: MessageStore) -> N
     assert "needle" in found["text"] and len(found["text"]) < 320
     read = (await ask(filled, False, query="read", limit=1))["messages"][0]
     assert "14008 more characters" in read["text"]
+
+
+async def test_a_shortened_chat_shows_what_its_model_reads(
+    filled: AsyncEngine, store: MessageStore
+) -> None:
+    kept = await store.load(ME)
+    note = {"role": "system", "content": f"{NOTE_PREFIX}a bill was found"}
+    await store.shorten(ME, [note, kept[-1]], tail=1)
+
+    listed = await ask(filled, False, query="chats")
+    assert [c["messages"] for c in listed["chats"]] == [2]
+    found = await ask(filled, False, query="search", words="bill")
+    assert len(found["messages"]) == 2  # the note and the kept message
+    read = texts(await ask(filled, False, query="read", chat=ME))
+    assert read[-1] == "The café bill is bill.pdf."
+    assert not any("Where is the Café bill?" in text for text in read)
