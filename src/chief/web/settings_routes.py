@@ -95,13 +95,13 @@ def build_settings_routes(
                 else "only the reporting tools and any switched on here are offered"
             )
         messages = [
-            f"Tool list '{name}' is not defined, or has no allow, so {effect}."
+            f"Permission group '{name}' is not defined, or has no allow, so {effect}."
             for name in skipped
         ]
         if len(chosen) > 1:
             path = files.settings_path(thread)
             messages.append(
-                "This chat has several tool lists, which add up. "
+                "This chat has several permission groups, which add up. "
                 f"Change them in {path}."
             )
             if other_people and (words := tool_sets.steerable(chosen)):
@@ -117,7 +117,7 @@ def build_settings_routes(
         return [*names, *dict.fromkeys(name for name in named if name not in names)]
 
     def list_options(thread: str, other_people: bool) -> dict[str, object]:
-        """The Tool list select: its options, and the one the chat is on."""
+        """The Permission group select: its options, and the one the chat is on."""
         chosen = tool_sets.chosen(thread, other_people=other_people)
         options: list[dict[str, object]] = []
         if not other_people:
@@ -213,11 +213,12 @@ def build_settings_routes(
         if await manager.channel(thread) is None:
             return PlainTextResponse("unknown chat", status_code=404)
         if name not in ["", *tool_sets.list_names()]:
-            return PlainTextResponse("unknown tool list", status_code=400)
+            return PlainTextResponse("unknown permission group", status_code=400)
         chosen = tool_sets.chosen(thread, other_people=await others(thread))
         if len(chosen) > 1:
             return PlainTextResponse(
-                "this chat has several tool lists; change them in its settings file",
+                "this chat has several permission groups; change them in its settings "
+                "file",
                 status_code=409,
             )
         names = [name] if name else []

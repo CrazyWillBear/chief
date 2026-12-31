@@ -630,24 +630,26 @@ queues behind the very turn it would unblock.
 ## Chats with other people — tools (`tool_sets.py`, `settings_routes.py`)
 
 A chat whose audience is not the owner has no owner-only floor on its tools. What it is
-offered is the chat's `tools` block: `set` names one or more lists (`texting` unless the
-owner names another; CONFIG.md, "Tool lists"), `on` adds tools and `off` removes them.
+offered is the chat's `tools` block: `set` names one or more permission groups (`texting`
+unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them.
 Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
 rule, so each call is carded.
 
-A list only offers tools, it approves nothing: the gate still judges every call, and
-`gate.never` refuses its calls whatever a list says. Lists add up, so a list's `deny`
-does not hold against another list, but `off` holds against all of them. `send_msg` has
-no path of its own here: the list decides it (`texting` has it), and the gate asks per
-recipient. A bad `tools` block, or no usable list, offers such a chat nothing.
+A group only offers tools, it approves nothing: the gate still judges every call, and
+`gate.never` refuses its calls whatever a group says. Groups add up, so a group's `deny`
+does not hold against another group, but `off` holds against all of them. `send_msg` has
+no path of its own here: the group decides it (`texting` has it), and the gate asks per
+recipient. A bad `tools` block, or no usable group, offers such a chat nothing.
 
-A list may give such a chat any tool, so the panel asks once before it saves a list or a
-tool that could let the other people steer it. That is every tool but `reply`,
+A group may give such a chat any tool, so the panel asks once before it saves a group or a
+tool that could let the other people steer it. The Permission groups page asks too, and
+names the chats, when a change to a group would let them steer more (`newly_steerable`).
+Only the owner's login reaches that page's routes. That is every tool but `reply`,
 `send_msg` and the exa server's, other MCP tools and ones added later included: a
 `schedule` or `monitor` can wake another of the owner's chats. A few have words of their
 own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
-`load_skill`); the rest share one general warning, as does any list with a pattern
-(`mcp_*`) in it. A chat with several lists shows what they let people steer together.
+`load_skill`); the rest share one general warning, as does any group with a pattern
+(`mcp_*`) in it. A chat with several groups shows what they let people steer together.
 
 The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
 `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
@@ -658,10 +660,10 @@ Such a chat makes only chats with other people: `session create` and `squad` ref
 make an owner's chat (web, cli or an owner handle) from it, or one keyed `web:` or
 `cli:` on any channel. A chat's tools are built for its stored channel, whichever
 channel opens it. A chat it does make gets its
-tool lists by name, the default `texting` included, along with its other limits
+permission groups by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
-that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`. No tool
-adds a list to a chat: the owner does it in the panel or the file, and an agent's write
+that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
+adds a group to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
 
 No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
@@ -889,7 +891,7 @@ notice does not.
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
-is. A spawn's tool lists are a second filter on the definition's, so a parent can only
+is. A spawn's tool filters are a second filter on the definition's, so a parent can only
 narrow a subagent's tools, never hand a `readonly` agent a shell. A subagent's own
 `finish` never reaches the gate (it only ends the run).
 

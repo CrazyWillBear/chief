@@ -238,10 +238,10 @@ is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
 the file's for that spawn; its `tool_profile`, `tools` and `deny_tools` only
 narrow the file's tools.
 
-A tool is the agent's when the profile admits it (`readonly`, or a
-`tool_profiles` entry in `config.yaml`; see CONFIG.md), `tools` admits it
+A tool is the agent's when the profile admits it (`readonly`, or a permission
+group; see CONFIG.md), `tools` admits it
 (empty means all), and no deny list matches it. A pattern in both `tools` and
-`deny_tools`, an unknown profile, a deny matching `send_msg`, or a list that
+`deny_tools`, an unknown group, a deny matching `send_msg`, or a list that
 isn't a list makes the file invalid: a spawn of it returns
 `error: agent '<name>' is invalid: …`.
 
@@ -359,9 +359,9 @@ A package can also add owner slash commands: `@hooks.command("name")` on an
 package) is refused and logged, never replaced. Commands only ever reach the
 owner — strangers never get past the dispatcher.
 
-A package can also offer a tool list a chat may be given (CONFIG.md, "Tool lists"):
+A package can also offer a permission group a chat may be given (CONFIG.md, "Permission groups"):
 `hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
-configured list of the same name wins.
+configured group of the same name wins.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
