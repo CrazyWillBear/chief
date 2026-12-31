@@ -20,7 +20,7 @@ PROFILES = {"no-echo": ToolProfile(deny=("echo",)), "e": ToolProfile(allow=("e*"
 # Agent files every offered() spawn can name.
 AGENTS = {
     "open": "",
-    "file": "tool_profile: e\ntools: [echo, peek]",
+    "file": "permission_groups: [e]\ntools: [echo, peek]",
     "alone": "tools: [echo]",
     "everything": "permission_groups: [full]",
 }
@@ -141,15 +141,25 @@ async def test_a_file_that_names_groups_needs_none_from_the_spawn(
     }
 
 
-async def test_spawn_tools_without_groups_do_not_narrow_the_file(
-    tmp_path: Path,
+@pytest.mark.parametrize("name", ["everything", "open"])
+async def test_a_spawn_whose_tools_have_no_group_to_add_to_is_refused(
+    tmp_path: Path, name: str
 ) -> None:
-    # The file's groups cap the run; a spawn's tools add to no named group.
-    assert await offered(tmp_path, name="everything", tools=["echo"]) == {
-        "echo",
+    # The caller meant to limit the run, which tools alone does not do.
+    provider = FakeProvider([])
+    registry = registry_with_peek(tmp_path, provider)
+    write_agent(tmp_path, name, AGENTS[name])
+    result = await registry.dispatch(spawn_call(name=name, tools=["echo"]), CONTEXT)
+    assert result.startswith(
+        "error: tools adds to permission_groups, so name those too (pick from: readonly"
+    )
+    assert provider.calls == []
+
+
+async def test_spawn_deny_tools_alone_narrow_a_file_with_groups(tmp_path: Path) -> None:
+    assert await offered(tmp_path, name="everything", deny_tools=["echo", "mcp_*"]) == {
         "hidden",
         "peek",
-        "mcp_srv_find",
         "finish",
     }
 
@@ -213,19 +223,6 @@ async def test_a_bad_spawn_filter_is_an_error_and_starts_no_run(
     assert provider.calls == []
 
 
-async def test_a_spawn_lists_conflict_is_an_error_even_without_groups(
-    tmp_path: Path,
-) -> None:
-    provider = FakeProvider([])
-    registry = registry_with_peek(tmp_path, provider)
-    write_agent(tmp_path, "everything", "permission_groups: [full]")
-    result = await registry.dispatch(
-        spawn_call(name="everything", tools=["echo"], deny_tools=["echo"]), CONTEXT
-    )
-    assert result == "error: echo in both allow and deny"
-    assert provider.calls == []
-
-
 async def test_a_group_the_chat_has_off_tools_from_is_not_passable(
     tmp_path: Path,
 ) -> None:
@@ -253,6 +250,7 @@ async def test_a_group_the_chat_has_off_tools_from_is_not_passable(
         ("tools: echo", "tools must be a list"),
         ("deny_tools: 3", "deny_tools must be a list"),
         ("tool_profile: e\npermission_groups: [e]", "names both tool_profile"),
+        ("tool_profile: readonly\ntools: ['*']", "names both tool_profile and tools"),
     ],
 )
 async def test_an_invalid_agent_file_is_named_with_its_reason(
@@ -286,6 +284,24 @@ def test_a_tool_profile_key_is_a_list_of_one_group(tmp_path: Path) -> None:
     assert definition.invalid is None
 
 
+async def test_a_tool_profile_with_deny_tools_works_as_before(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = registry_with_peek(tmp_path, provider)
+    write_agent(tmp_path, "old", "tool_profile: no-echo\ndeny_tools: [mcp_*]")
+    await registry.dispatch(spawn_call(name="old"), CONTEXT)
+    offered = {spec.name for spec in provider.tool_specs[0]}
+    assert offered == {"hidden", "peek", "finish"}
+
+
+def test_tool_profile_and_tools_together_say_what_to_write(tmp_path: Path) -> None:
+    # tools used to narrow the profile; it would now add to it.
+    definition = parsed(tmp_path, "tool_profile: readonly\ntools: ['*']")
+    assert definition.invalid == (
+        "names both tool_profile and tools, and tools now adds to the groups; write "
+        "permission_groups instead of tool_profile, plus tools or deny_tools"
+    )
+
+
 def test_tool_profile_and_permission_groups_together_are_invalid(
     tmp_path: Path,
 ) -> None:
@@ -303,6 +319,7 @@ def test_spawn_spec_documents_the_permission_groups(tmp_path: Path) -> None:
     assert properties["permission_groups"]["type"] == "array"
     assert properties["tools"]["type"] == "array"
     assert "never gets more than this chat or its agent file allows" in spec.description
+    assert "`tools` needs `permission_groups` named with it" in spec.description
 
 
 async def test_filters_do_not_hide_an_unknown_tool_from_the_registry(

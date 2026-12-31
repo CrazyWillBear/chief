@@ -23,7 +23,6 @@ import yaml
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
 from chief.config import OFF
-from chief.config.coerce import list_problem
 from chief.private_file import write_private
 from chief.provider.base import ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
@@ -202,10 +201,18 @@ def _parse(path: Path) -> AgentDef | None:
     }
     bad = [key for key, value in lists.items() if not _names(value)]
     problem = f"{bad[0]} must be a list of names or globs" if bad else None
-    if meta.get("tool_profile") and meta.get("permission_groups"):
-        problem = problem or (
-            "names both tool_profile and permission_groups; keep permission_groups"
-        )
+    if not problem and meta.get("tool_profile"):
+        if meta.get("permission_groups"):
+            problem = (
+                "names both tool_profile and permission_groups; keep permission_groups"
+            )
+        elif lists["tools"]:
+            # They used to narrow the profile; read as today's they would widen it.
+            problem = (
+                "names both tool_profile and tools, and tools now adds to the groups; "
+                "write permission_groups instead of tool_profile, plus tools or "
+                "deny_tools"
+            )
     return AgentDef(
         name=str(meta.get("name") or path.stem),
         description=str(meta.get("description") or "").strip(),
@@ -257,7 +264,8 @@ _SPAWN_SPEC = ToolSpec(
         "`model` and `effort` override the agent file's values for this spawn. "
         "`permission_groups` (required unless the agent file sets them) name what "
         "the subagent may use, added up; `tools` adds single tools and `deny_tools` "
-        "takes them away (both take globs). It never gets more than this chat or "
+        "takes them away (both take globs). `tools` needs `permission_groups` named "
+        "with it, as it never limits them. It never gets more than this chat or "
         "its agent file allows, and a change to this chat while it runs only takes "
         "tools away."
     ),
@@ -371,7 +379,7 @@ def _layers(
     try:
         if definition.invalid:
             raise ToolFilterError(definition.invalid)
-        first = groups.layer(own, definition.tools, definition.deny_tools)
+        first = groups.layer(context, own, definition.tools, definition.deny_tools)
     except ToolFilterError as exc:
         return f"error: agent '{definition.name}' is invalid: {exc}"
     asked, allow, deny = spawn
@@ -380,13 +388,9 @@ def _layers(
             "error: permission_groups, tools and deny_tools must be lists of names "
             "or globs"
         )
-    # Checked here too: a spawn with no groups narrows by nothing, so no layer sees
-    # its tools against its deny_tools.
-    if problem := list_problem(allow, deny):
-        return f"error: {problem}"
-    if problem := groups.problem(context, asked, bool(own)):
+    if problem := groups.problem(context, asked, allow, bool(own)):
         return f"error: {problem}"
     try:
-        return [first, groups.layer(asked, allow if asked else (), deny)]
+        return [first, groups.layer(context, asked, allow, deny)]
     except ToolFilterError as exc:
         return f"error: {exc}"

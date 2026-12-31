@@ -419,6 +419,16 @@ def test_an_agent_with_several_groups_is_found_and_moved_by_each(page: Page) -> 
     assert '["basic"]' in path.read_text()
 
 
+def test_a_rename_reaches_an_agent_file_that_mixes_the_old_key_with_tools(
+    page: Page,
+) -> None:
+    path = page.agent("old", "notes")
+    path.write_text(path.read_text().replace("\n---\nhi", "\ntools: [shell]\n---\nhi"))
+    assert page.group("notes")["agents"] == ["old"]
+    page.save("diary", was="notes")
+    assert 'tool_profile: "diary"\ntools: [shell]' in path.read_text()
+
+
 async def test_the_page_names_the_running_subagents_that_have_a_group(
     page: Page,
 ) -> None:

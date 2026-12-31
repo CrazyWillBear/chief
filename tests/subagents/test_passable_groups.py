@@ -6,12 +6,15 @@ subagent never gets a tool its chat was not offered.
 
 from pathlib import Path
 
+import pytest
+
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.tool_sets import ToolSets
 from chief.config import ToolProfile
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolSpec
 from chief.subagents.passable import PassableGroups
+from chief.subagents.tool_filter import ToolFilterError
 from chief.tools import ToolContext
 
 THREAD = "cli:chat"
@@ -20,6 +23,10 @@ PROFILES = {
     "lean": ToolProfile(allow=("read_file", "shell")),
     "wide": ToolProfile(deny=("shell",)),
     "docs": ToolProfile(allow=("mcp_*",)),
+    "mixed": ToolProfile(
+        allow=("read_file", "mcp_docs_search", "server:docs", "mcp_*", "shell"),
+        deny=("write_*", "mcp_docs_s*"),
+    ),
 }
 
 
@@ -47,6 +54,7 @@ def passable(
         lambda: SPECS,
         lambda channel, thread: not other_people,
         lambda: mcp,
+        {"mcp_docs_search": "docs"},
     )
     return groups, mcp, files
 
@@ -66,7 +74,7 @@ def test_no_list_takes_the_place_of_readonly(tmp_path: Path) -> None:
         lambda channel, thread: True,
         lambda: McpGlobs(files),
     )
-    admits = groups.layer(["readonly"], (), ())
+    admits = groups.layer(CONTEXT, ["readonly"], (), ())
     assert [s.name for s in SPECS if admits(s)] == ["read_file"]
     assert groups.names(CONTEXT).count("readonly") == 1
 
@@ -99,13 +107,47 @@ def test_a_list_with_a_hidden_mcp_tool_is_not_passable(tmp_path: Path) -> None:
     assert "docs" not in groups.names(CONTEXT)
 
 
-def test_a_chat_with_other_people_passes_on_only_what_it_is_offered(
+def test_a_chat_with_other_people_hears_of_no_group_but_its_own(
     tmp_path: Path,
 ) -> None:
-    groups, _, _ = passable(tmp_path, other_people=True)
-    names = groups.names(CONTEXT)
-    assert "texting" in names
-    assert "lean" not in names
+    groups, _, files = passable(tmp_path, other_people=True)
+    assert groups.names(CONTEXT) == ["readonly", "full", "texting"]
+
+    files.set_tools_list(THREAD, ["lean"])
+    # Every other group it is offered in full is the owner's, not its own.
+    assert groups.names(CONTEXT) == ["readonly", "full", "lean"]
+    # Trying names out tells it nothing either.
+    ghost, real = (groups.problem(CONTEXT, [n], [], False) for n in ("ghost", "wide"))
+    assert real is not None and ghost == real.replace("wide", "ghost")
+    with pytest.raises(ToolFilterError) as refused:
+        groups.layer(CONTEXT, ["ghost"], (), ())
+    assert str(refused.value) == "unknown permission group 'ghost'"
+
+
+def test_the_owners_chat_is_told_the_groups_there_are(tmp_path: Path) -> None:
+    groups, _, _ = passable(tmp_path)
+    with pytest.raises(ToolFilterError, match=r"'ghost' \(known: readonly, .*lean"):
+        groups.layer(CONTEXT, ["ghost"], (), ())
+
+
+@pytest.mark.parametrize("other_people", [False, True])
+def test_a_summary_names_no_tool_the_chat_is_not_offered(
+    tmp_path: Path, other_people: bool
+) -> None:
+    groups, mcp, files = passable(tmp_path, other_people=other_people)
+    mcp.registered.add("mcp_docs_search")
+    mcp.load(THREAD)
+    files.set_tools_list(THREAD, ["mixed", "docs"])
+    # write_file is not in its groups, so it isn't told that one leaves it out.
+    shown = "- mixed: read_file, mcp_docs_search, server:docs, mcp_*, shell except"
+    assert f"{shown} mcp_docs_s*\n" in f"{groups.describe(CONTEXT)}\n"
+
+    mcp.set_hidden(THREAD, ("mcp_*",))
+    files.set_tools_off(THREAD, {"shell": "owner"})
+    described = groups.describe(CONTEXT)
+    assert "- mixed: read_file\n" in f"{described}\n"
+    assert "- docs: nothing a subagent may use" in described
+    assert "mcp" not in described and "server:" not in described
 
 
 def test_describe_follows_the_chat_live(tmp_path: Path) -> None:
@@ -123,15 +165,15 @@ def test_describe_follows_the_chat_live(tmp_path: Path) -> None:
 
 def test_problem_names_the_fix(tmp_path: Path) -> None:
     groups, _, files = passable(tmp_path)
-    assert (groups.problem(CONTEXT, [], False) or "").startswith(
+    assert (groups.problem(CONTEXT, [], [], False) or "").startswith(
         "name permission_groups for this subagent (pick from: readonly, "
     )
-    assert groups.problem(CONTEXT, [], True) is None
-    assert (groups.problem(CONTEXT, ["nope"], False) or "").startswith(
+    assert groups.problem(CONTEXT, [], [], True) is None
+    assert (groups.problem(CONTEXT, ["nope"], [], False) or "").startswith(
         "unknown permission group 'nope' (pick from: "
     )
-    assert groups.problem(CONTEXT, ["lean"], False) is None
+    assert groups.problem(CONTEXT, ["lean"], [], False) is None
     files.set_tools_off(THREAD, {"shell": "owner"})
-    assert (groups.problem(CONTEXT, ["lean"], False) or "").startswith(
+    assert (groups.problem(CONTEXT, ["lean"], [], False) or "").startswith(
         "this chat can't pass on permission group 'lean' (pick from: "
     )

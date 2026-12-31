@@ -724,7 +724,8 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
   filter layer on the file's (below), so they only narrow what the file allows. A file
   that names no groups leaves them to the spawn, which may name only groups its chat is
-  offered (`spawn_agent`'s description lists them). An invalid file
+  offered (`spawn_agent`'s description lists them). `tools` without `permission_groups`
+  is refused, as it only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
@@ -787,7 +788,9 @@ refuses a bad `tool_profiles` at boot).
 
 `PassableGroups` (`subagents/passable.py`) decides which permission groups a chat
 can pass on, writes the `spawn_agent` description's group lines (through
-`OfferScope`'s `notes`, re-read on each `specs()`) and words the refusals.
+`OfferScope`'s `notes`, re-read on each `specs()`) and words the refusals. A chat with
+other people hears only of its own groups, `readonly` and `full`, and a group's line
+leaves out what the chat is not offered.
 `FilteredTools` holds a run to the tools it had when it was made, `send_msg` included,
 so the chat's groups and Off switches and the run's own groups, all read at each of its
 calls, only take tools away. A deleted group admits nothing. The run keeps the names its

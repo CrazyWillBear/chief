@@ -235,15 +235,16 @@ core services call classifiers by name.
 
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `permission_groups` (a list such as `[readonly]`; the older `tool_profile: x` means
-`[x]`, and naming both is invalid), `tools` (allow globs), `deny_tools` (deny globs),
-`model` and `effort` (a reasoning level such as `high`; a bare `off` sends none); the
-body is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
-the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
-narrow the file's tools, and a file that names no groups leaves them to the spawn.
+`[x]`, and is invalid beside `permission_groups` or `tools`), `tools` (allow globs),
+`deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a
+bare `off` sends none); the body is its system prompt. A `spawn_agent` call's own
+`model` or `effort` overrides the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
+narrow the file's tools, and a file that names no groups leaves them to the spawn. A
+spawn that gives `tools` must name `permission_groups` for them to add to.
 
 A tool is the agent's when one of its groups admits it (`readonly`, or any
-permission group: built in, a package's or the owner's; see CONFIG.md), or `tools` names it, and no
-deny list matches it. With groups, `tools` adds single tools to them; without, it
+permission group: built in, a package's or the owner's; see CONFIG.md), or `tools`
+names it, and no deny list matches it. With groups, `tools` adds single tools to them; without, it
 narrows to the tools it matches (empty means all). A pattern in both `tools` and
 `deny_tools`, an unknown group, a deny matching `send_msg`, or a list that isn't a
 list makes the file invalid: a spawn of it returns

@@ -2,7 +2,8 @@ Source copies of core's subagents, seeded into the instance's `agents/` when
 missing. An unedited older copy is replaced; an edited one is never overwritten.
 
 One <name>.md per agent (frontmatter: name, description, `permission_groups` (a YAML
-list of groups the run may use, added up; the older `tool_profile: x` means `[x]`),
+list of groups the run may use, added up; the older `tool_profile: x` means `[x]`
+and can't stand beside `tools`),
 optional `tools` and `deny_tools` globs, optional `model`; body: its system prompt).
 A file with no groups leaves the groups to the spawn that runs it. Core's `PREAMBLE`
 is prepended to every prompt, so leave it out. The owner's global `<instructions>`

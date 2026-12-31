@@ -107,6 +107,8 @@ def resolve_tool_filter(
     deny: Sequence[str],
     lists: Mapping[str, ToolProfile],
     servers: Mapping[str, str] | None = None,
+    *,
+    tell_known: bool = True,
 ) -> ToolFilter:
     """Build the predicate for one layer: permission groups plus allow and deny globs.
 
@@ -118,6 +120,7 @@ def resolve_tool_filter(
         lists: The permission groups by name (live), validated (``readonly`` is
             built in).
         servers: Each MCP tool's server name (live), for ``server:`` entries.
+        tell_known: Whether the error for an unknown group names every group.
 
     Returns:
         Whether a tool spec is admitted.
@@ -130,9 +133,8 @@ def resolve_tool_filter(
         raise ToolFilterError(problem)
     known = [READONLY, *lists]
     if unknown := next((g for g in groups if g not in known), None):
-        raise ToolFilterError(
-            f"unknown permission group '{unknown}' (known: {', '.join(known)})"
-        )
+        there_are = f" (known: {', '.join(known)})" if tell_known else ""
+        raise ToolFilterError(f"unknown permission group '{unknown}'{there_are}")
     allow, deny = tuple(allow), tuple(deny)
 
     def admits(spec: ToolSpec) -> bool:
