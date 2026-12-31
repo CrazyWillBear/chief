@@ -35,6 +35,8 @@ MARKER_NAME = "chief-update-pending.json"
 
 #: A release holding this file keeps its in-flight record in the state dir.
 STATE_DIR_MODULE = "src/chief/persistence/state_dir.py"
+#: A release holding this one keeps chief's other files there too.
+PRIVATE_FILES_MODULE = "src/chief/persistence/private_files.py"
 #: Beside the marker, walled like it: a revert went to a release without that.
 _OLD_LAYOUT_NAME = "chief-old-layout-ran"
 #: Beside the marker too: the last release this box reverted, and why.
@@ -375,10 +377,37 @@ def _note_old_layout(repo_dir: Path, commit: str) -> None:
     """Leave the note if ``commit`` predates the state dir. Never raises."""
     # Not for a newer one: it ignores the old paths, so what is there is planted.
     try:
-        if not checkout.has_file(repo_dir, commit, STATE_DIR_MODULE):
+        if _predates(repo_dir, commit, STATE_DIR_MODULE):
             checkout.git_path(repo_dir, _OLD_LAYOUT_NAME).touch()
     except (checkout.GitError, OSError):
         logger.exception("could not note the revert to %s", commit)
+
+
+def _predates(repo_dir: Path, commit: str, module: str) -> bool:
+    """Tell whether ``commit`` is from before ``module``; False when git can't say."""
+    try:
+        return not checkout.has_file(repo_dir, commit, module)
+    except (checkout.GitError, OSError):
+        logger.exception("cannot look for %s in %s", module, commit)
+        return False
+
+
+def _give_files(instance_dir: Path, repo_dir: Path, commit: str) -> Path:
+    """Put chief's files where ``commit`` reads them; return its notice's folder."""
+    # Imported here: little loads before a boot can be reverted.
+    from chief.config import Config, load_config
+    from chief.persistence.private_files import hand_back
+    from chief.persistence.state_dir import state_dir
+
+    try:
+        db_path = load_config(instance_dir / "config.yaml").db_path
+    except Exception:  # this release is failing, and a revert must go on
+        logger.exception("cannot read db_path; taking the usual one")
+        db_path = Config.db_path
+    if not _predates(repo_dir, commit, PRIVATE_FILES_MODULE):
+        return state_dir(instance_dir / db_path)
+    hand_back(db_path, instance_dir)
+    return instance_dir / "data"
 
 
 def _find_marker(repo_dir: Path) -> Path | None:
@@ -428,6 +457,7 @@ def _revert(
     _note_old_layout(repo_dir, pending.previous)
     why = pending.reason or "it did not come up"
     _note_reverted(repo_dir, pending.target_commit, why)
+    _give_files(instance_dir, repo_dir, pending.previous)
     failure = sync(repo_dir)
     outcome = (
         f"{pending.target} failed its health check ({why}); reverted to "
@@ -439,9 +469,11 @@ def _revert(
             f"run `uv sync --frozen` in {repo_dir}, then restart"
         )
     logger.error(outcome)
-    notice = take_restart_notice(instance_dir)
+    # Again: a hung boot may have saved more while this synced.
+    folder = _give_files(instance_dir, repo_dir, pending.previous)
+    notice = take_restart_notice(folder)
     if notice is not None:
         reason = f"{notice.reason} — {outcome}" if notice.reason else outcome
-        write_restart_notice(instance_dir, replace(notice, reason=reason))
+        write_restart_notice(folder, replace(notice, reason=reason))
     path.unlink(missing_ok=True)
     return True

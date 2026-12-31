@@ -97,7 +97,6 @@ from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.mcpclient.start_notice import StartNotices
-from chief.mcpclient.told import private_names
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
@@ -109,6 +108,7 @@ from chief.permissions import Internet, Permissions
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import Stored, WakeRow, stored_words
 from chief.persistence.open_cards import OpenCardStore
+from chief.persistence.private_files import MCP_START_NOTIFIED, SANDBOX_STATUS
 from chief.persistence.session_dirs import sweep_orphans
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.state_dir import state_dir
@@ -128,7 +128,7 @@ from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.nofollow import real_path
-from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
+from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
 from chief.tools.shell.service import ShellKey, ShellService
 
@@ -344,7 +344,7 @@ async def _build_agent_core(
             named=partial(tool_sets.names_tool, thread_key, other_people=other_people),
         )
 
-    restart = RestartController(instance_dir=Path.cwd())
+    restart = RestartController(notice_dir=state_dir(config.db_path))
     inflight = InflightLog(state_dir(config.db_path))
     manager = SessionManager(
         provider=provider,
@@ -633,7 +633,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         channel, thread = primary
         await core.dispatcher.adapter(channel).send(thread, text)
 
-    told_path = private_names(config.db_path, "mcp-start-notified.json")
+    told_path = state_dir(config.db_path) / MCP_START_NOTIFIED
     start_notices = StartNotices(tell_owner, told_path, real_path(root))
     apply_settings, reschedule = build_apply_settings(
         config, core, peers, squads, chats, idle_command, shell_service
@@ -673,7 +673,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         sandbox.problem,
     )
 
-    sandbox_notice = SandboxNotice(config.db_path.parent / SANDBOX_STATUS, tell_owner)
+    sandbox_notice = SandboxNotice(
+        state_dir(config.db_path) / SANDBOX_STATUS, tell_owner
+    )
 
     return App(
         config=config,

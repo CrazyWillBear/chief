@@ -14,9 +14,8 @@ some later, unrelated boot.
 from pathlib import Path
 from typing import Any
 
+from chief.persistence.private_files import SUBAGENT_NOTICES
 from chief.restart.notice import take_stamped, write_stamped
-
-NOTICES_FILE = "subagent_notices.json"
 
 
 def write_notices(data_dir: Path, notices: list[dict[str, Any]]) -> None:
@@ -28,7 +27,7 @@ def write_notices(data_dir: Path, notices: list[dict[str, Any]]) -> None:
     """
     if not notices:
         return
-    write_stamped(data_dir / NOTICES_FILE, {"notices": notices})
+    write_stamped(data_dir / SUBAGENT_NOTICES, {"notices": notices})
 
 
 def take_notices(data_dir: Path) -> list[dict[str, str]]:
@@ -43,7 +42,7 @@ def take_notices(data_dir: Path) -> list[dict[str, str]]:
         The notices; empty when the file is absent, stale, or unreadable.
     """
     notices = take_stamped(
-        data_dir / NOTICES_FILE,
+        data_dir / SUBAGENT_NOTICES,
         lambda data: [
             {k: str(n[k]) for k in ("parent_key", "parent_channel", "text")}
             for n in data.get("notices", [])

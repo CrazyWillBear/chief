@@ -13,10 +13,10 @@ import pytest
 from chief.agent.restart_gate import RestartAfter
 from chief.audit import AuditLog
 from chief.config import ConfigError
+from chief.persistence.private_files import RESTART_NOTICE
 from chief.provider.base import ToolCall
 from chief.restart.controller import RestartController, restart_daemon
 from chief.restart.notice import (
-    NOTICE_PATH,
     NOTICE_TTL_SECONDS,
     RestartNotice,
     take_restart_notice,
@@ -165,12 +165,12 @@ async def test_controller_writes_the_notice_only_at_reboot_time(
     """The disk write and the re-exec must be adjacent, not a drain apart."""
     at_reboot: list[bool] = []
     controller = RestartController(
-        lambda: at_reboot.append((tmp_path / NOTICE_PATH).exists()),
-        instance_dir=tmp_path,
+        lambda: at_reboot.append((tmp_path / RESTART_NOTICE).exists()),
+        notice_dir=tmp_path,
     )
     controller.request(RestartNotice("cli", "cli:t", "reload"))
     # Requested, turn still running: nothing on disk for a stray reboot yet.
-    assert not (tmp_path / NOTICE_PATH).exists()
+    assert not (tmp_path / RESTART_NOTICE).exists()
     await controller.fire_if_requested()
     assert at_reboot == [True]
     notice = take_restart_notice(tmp_path)
@@ -180,7 +180,7 @@ async def test_controller_writes_the_notice_only_at_reboot_time(
 
 
 async def test_controller_without_a_notice_writes_nothing(tmp_path: Path) -> None:
-    controller = RestartController(lambda: None, instance_dir=tmp_path)
+    controller = RestartController(lambda: None, notice_dir=tmp_path)
     controller.request()
     await controller.fire_if_requested()
     assert take_restart_notice(tmp_path) is None
@@ -189,7 +189,7 @@ async def test_controller_without_a_notice_writes_nothing(tmp_path: Path) -> Non
 def test_stale_notice_is_dropped_unread(tmp_path: Path) -> None:
     """A reboot that never happened must not congratulate a later one."""
     write_restart_notice(tmp_path, RestartNotice("imessage", "+1555", "old news"))
-    path = tmp_path / NOTICE_PATH
+    path = tmp_path / RESTART_NOTICE
     data = json.loads(path.read_text())
     data["written_at"] = time.time() - (NOTICE_TTL_SECONDS + 1)
     path.write_text(json.dumps(data))
@@ -204,7 +204,7 @@ def test_fresh_notice_survives_the_ttl_check(tmp_path: Path) -> None:
 
 
 def test_unreadable_notice_is_consumed_not_raised(tmp_path: Path) -> None:
-    path = tmp_path / NOTICE_PATH
+    path = tmp_path / RESTART_NOTICE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json")
     assert take_restart_notice(tmp_path) is None
@@ -215,7 +215,7 @@ async def test_a_handover_does_not_cost_a_thread_its_restart_report(
     tmp_path: Path,
 ) -> None:
     """The desktop may open while the turn that asked for a restart still runs."""
-    controller = RestartController(lambda: None, instance_dir=tmp_path)
+    controller = RestartController(lambda: None, notice_dir=tmp_path)
     controller.request(RestartNotice("web", "web:main", "update"))
     controller.request()
     await controller.fire_if_requested()
@@ -383,7 +383,7 @@ async def test_a_command_puts_off_only_a_restart_that_can_wait(
 ) -> None:
     restarts: list[bool] = []
     restart = RestartController(
-        lambda: restarts.append(True), drain_timeout=0.05, instance_dir=tmp_path
+        lambda: restarts.append(True), drain_timeout=0.05, notice_dir=tmp_path
     )
     restart.request(can_wait=True)
     with restart.outside_turn():
@@ -401,7 +401,7 @@ async def test_a_turn_stops_waiting_for_a_restart_that_was_put_off(
     tmp_path: Path,
 ) -> None:
     """Its chat would take no message until the command is over."""
-    restart = RestartController(lambda: None, instance_dir=tmp_path)
+    restart = RestartController(lambda: None, notice_dir=tmp_path)
     await restart.enter_turn()
     restart.request(can_wait=True)
     over = asyncio.create_task(restart.fire_if_requested())
@@ -418,7 +418,7 @@ async def test_children_end_after_the_turns_and_work_begun_then_is_waited_for(
 ) -> None:
     order: list[str] = []
     ending, ended, over = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    restart = RestartController(lambda: order.append("exec"), instance_dir=tmp_path)
+    restart = RestartController(lambda: order.append("exec"), notice_dir=tmp_path)
 
     async def close() -> None:
         order.append("close")
@@ -533,7 +533,7 @@ async def test_a_restart_waits_for_running_subagents_and_admits_turns(
     fired: list[bool] = []
     running = Running("sub:cli:t1: researching")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path), running
     )
     notice = controller.request(RestartNotice("cli", "cli:t", "reload"))
     assert "once these subagents finish" in notice
@@ -553,7 +553,7 @@ async def test_a_wait_gives_up_after_its_limit(tmp_path: Path) -> None:
     fired: list[bool] = []
     running = Running("sub:cli:t1: stuck")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         running,
         limit=0.05,
     )
@@ -565,7 +565,7 @@ async def test_a_second_request_joins_the_wait(tmp_path: Path) -> None:
     fired: list[bool] = []
     running = Running("sub:cli:t1: slow")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         running,
         limit=0.5,
     )
@@ -587,7 +587,7 @@ async def test_now_ends_the_wait_and_the_restart_fires_at_the_next_boundary(
 ) -> None:
     fired: list[bool] = []
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         Running("sub:cli:t1: busy"),
     )
     controller.request()
@@ -603,7 +603,7 @@ async def test_close_during_the_wait_means_no_restart(tmp_path: Path) -> None:
     fired: list[bool] = []
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path), running
     )
     controller.request()
     controller.close()
@@ -623,7 +623,7 @@ async def test_the_exec_is_held_while_an_update_moves_the_code(
     updating = [True]
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         running,
         updating=lambda: updating[0],
     )
@@ -639,7 +639,7 @@ async def test_a_failing_config_check_abandons_the_restart(tmp_path: Path) -> No
     fired: list[bool] = []
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         running,
         ready=broken,
     )
@@ -661,7 +661,7 @@ async def test_a_handover_wait_checks_the_config_before_it_moves(
     fired: list[bool] = []
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         running,
         ready=broken,
     )
@@ -678,7 +678,7 @@ async def test_no_limit_or_no_subagents_restarts_as_before(
 ) -> None:
     fired: list[bool] = []
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         Running(listing),
         limit=limit,
     )
@@ -692,7 +692,7 @@ async def test_a_wait_that_ends_during_outside_work_is_dropped(tmp_path: Path) -
     fired: list[bool] = []
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path), running
     )
     assert controller.request(can_wait=True) != ""
     with controller.outside_turn():
@@ -710,7 +710,7 @@ async def test_a_wait_for_a_handover_is_dropped_once_it_is_no_longer_wanted(
     running = Running("sub:cli:t1: busy")
     wanted = [True]
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path), running
     )
     assert controller.request(wanted=lambda: wanted[0]) != ""
     wanted[0] = False  # the desktop closed while the subagents run
@@ -733,7 +733,7 @@ async def test_a_restart_that_joins_a_handover_wait_is_not_dropped_by_its_check(
         return False
 
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         Running("sub:cli:t1: busy"),
         limit=0.05,
     )
@@ -751,7 +751,7 @@ async def test_an_update_that_joins_a_handover_wait_outlives_its_desktop(
     installed: list[bool] = []
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path), running
     )
 
     async def install() -> bool:
@@ -775,7 +775,7 @@ async def test_a_restart_that_waits_with_a_refused_update_still_happens(
     fired: list[bool] = []
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path), running
     )
 
     async def refused() -> bool:
@@ -810,7 +810,7 @@ async def test_an_update_that_joins_during_the_last_checks_is_installed(
         return True
 
     controller = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         Running("sub:cli:t1: busy"),
         limit=0.05,
         ready=ready,
@@ -833,7 +833,7 @@ async def test_a_restart_asked_again_during_an_update_still_waits_for_it(
     running = Running("sub:cli:t1: busy")
     restart = waiting_on(
         RestartController(
-            lambda: fired.append(True), drain_timeout=0.05, instance_dir=tmp_path
+            lambda: fired.append(True), drain_timeout=0.05, notice_dir=tmp_path
         ),
         running,
         updating=lambda: updating[0],
@@ -856,7 +856,7 @@ async def test_closing_during_an_update_hold_means_no_restart(
     monkeypatch.setattr("chief.restart.controller.UPDATE_POLL_SECONDS", 0.01)
     fired: list[bool] = []
     restart = waiting_on(
-        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        RestartController(lambda: fired.append(True), notice_dir=tmp_path),
         Running(""),
         updating=lambda: True,
     )
@@ -876,7 +876,7 @@ async def test_a_turn_still_running_after_an_update_commits_before_the_exec(
     updating = [True]
     restart = waiting_on(
         RestartController(
-            lambda: fired.append(True), drain_timeout=0.5, instance_dir=tmp_path
+            lambda: fired.append(True), drain_timeout=0.5, notice_dir=tmp_path
         ),
         Running(""),
         updating=lambda: updating[0],
@@ -902,7 +902,7 @@ async def test_an_update_that_starts_while_turns_end_holds_the_exec_again(
     updating = [True]
     restart = waiting_on(
         RestartController(
-            lambda: fired.append(True), drain_timeout=0.5, instance_dir=tmp_path
+            lambda: fired.append(True), drain_timeout=0.5, notice_dir=tmp_path
         ),
         Running(""),
         updating=lambda: updating[0],
@@ -935,7 +935,7 @@ async def test_the_update_probe_runs_off_the_event_loop(
         return updating[0]
 
     restart = waiting_on(
-        RestartController(lambda: None, instance_dir=tmp_path),
+        RestartController(lambda: None, notice_dir=tmp_path),
         Running(""),
         updating=probe,
     )

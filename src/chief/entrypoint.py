@@ -27,7 +27,8 @@ from chief.install.update_guard import (
 )
 from chief.instance_lock import AlreadyRunning
 from chief.jsonlog import JsonFormatter
-from chief.persistence.state_dir import adopt_old_records
+from chief.persistence.private_files import LEFT_BEHIND_TOLD
+from chief.persistence.state_dir import adopt_old_records, state_dir
 from chief.restart.controller import collect_leftovers, restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
@@ -44,7 +45,7 @@ logger = logging.getLogger(__name__)
 DAEMON_PROGRAMS = ("git",)
 
 
-async def report_restart(app: "App", instance_dir: Path) -> None:
+async def report_restart(app: "App", notice_dir: Path) -> None:
     """Tell the thread that asked for the restart that chief is back.
 
     The notice is sent live at once, and recorded in the thread once its boot
@@ -58,12 +59,12 @@ async def report_restart(app: "App", instance_dir: Path) -> None:
 
     Args:
         app: The running daemon, whose adapters carry the notice.
-        instance_dir: The instance, where the restart notice was left.
+        notice_dir: Where the restart notice was left.
     """
     from chief.owner import primary_target
     from chief.policy import owner_audience
 
-    notice = take_restart_notice(instance_dir)
+    notice = take_restart_notice(notice_dir)
     if notice is None:
         return
     channel, thread, text = notice.channel, notice.thread_key, notice.text()
@@ -149,7 +150,7 @@ async def tell_after_resumes(
         resuming: The resume tasks from ``resume_messages``.
         home: The instance directory, where the owner's copies are.
     """
-    from chief.ended_schedules import LEFT_BEHIND_TOLD, name_left_behind
+    from chief.ended_schedules import name_left_behind
     from chief.owner import primary_target
     from chief.stale_copies import (
         report_classifier_models,
@@ -314,8 +315,9 @@ async def amain() -> None:
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)
     # Held on to until shutdown: it waits for its thread's resume, started below.
-    reporting = asyncio.create_task(report_restart(app, instance_dir))
-    await deliver_subagent_notices(app, config.db_path.parent)
+    state = state_dir(config.db_path)
+    reporting = asyncio.create_task(report_restart(app, state))
+    await deliver_subagent_notices(app, state)
     logger.info("chief up — socket at %s", config.socket_path)
 
     stop = asyncio.Event()
@@ -336,7 +338,7 @@ async def amain() -> None:
     )
     # Held on to until shutdown: the stale-copy notice follows the resumed turns.
     telling = asyncio.create_task(
-        tell_after_resumes(app, config.db_path.parent, kept, resuming, instance_dir)
+        tell_after_resumes(app, state, kept, resuming, instance_dir)
     )
     # Not sooner: a release on trial must not be handed over, and so booted twice.
     if app.give_way is not None:

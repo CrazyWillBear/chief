@@ -23,10 +23,6 @@ from chief.install import checkout, releases
 
 logger = logging.getLogger(__name__)
 
-#: Relative to the repo, never the cwd: a background refresh outlives the turn
-#: and the cwd may have moved (or belong to another install) by the time it lands.
-STATUS_PATH = Path("data/update_status.json")
-
 #: How old a cached verdict may be before a background refresh is scheduled.
 STALE_AFTER_SECONDS = 6 * 60 * 60
 
@@ -58,16 +54,14 @@ class UpdateStatus:
         return bool(self.latest) and self.latest != self.current
 
 
-def refresh(
-    repo_dir: Path, *, source: str, status_path: Path | None = None
-) -> UpdateStatus | None:
+def refresh(repo_dir: Path, *, source: str, status_path: Path) -> UpdateStatus | None:
     """Ask the source for its newest release and write the cache.
 
     Args:
         repo_dir: The box's git checkout.
         source: Repo whose ``vX.Y.Z`` tags are the releases.
-        status_path: Where the cached verdict is written; defaults to
-            ``STATUS_PATH`` under ``repo_dir``.
+        status_path: Where the cached verdict is written; absolute, as a
+            background refresh outlives the turn and its cwd.
 
     Returns:
         The fresh verdict, or ``None`` if git cannot answer.
@@ -83,7 +77,7 @@ def refresh(
         latest=found[-1].tag,
         checked_at=time.time(),
     )
-    _write(status, status_path or repo_dir / STATUS_PATH)
+    _write(status, status_path)
     return status
 
 
@@ -119,17 +113,27 @@ def read_status(status_path: Path) -> UpdateStatus | None:
         status_path: Where the verdict was cached.
 
     Returns:
-        The verdict, or ``None`` when the cache is missing or corrupt.
+        The verdict, or ``None`` when the cache is missing or corrupt, or names
+        something that is not a version.
     """
     try:
         raw = json.loads(status_path.read_text())
         return UpdateStatus(
-            current=str(raw["current"]),
-            latest=str(raw["latest"]),
+            current=_version(str(raw["current"])),
+            latest=_version(str(raw["latest"])),
             checked_at=float(raw["checked_at"]),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _version(text: str) -> str:
+    """Return ``text`` as a release tag or ``""``; anything else raises ValueError."""
+    if not text:
+        return ""
+    if (version := releases.parse_version(text)) is None:
+        raise ValueError("not a version")
+    return str(version)
 
 
 def notice(status: UpdateStatus | None) -> str | None:
@@ -153,7 +157,7 @@ def notice(status: UpdateStatus | None) -> str | None:
 
 
 def session_start_notice(
-    repo_dir: Path, *, source: str, status_path: Path | None = None
+    repo_dir: Path, *, source: str, status_path: Path
 ) -> Callable[[TurnContext], Awaitable[str | None]]:
     """Build the ``session_start`` hook that reports a pending core release.
 
@@ -164,13 +168,11 @@ def session_start_notice(
     Args:
         repo_dir: The box's git checkout.
         source: Repo whose ``vX.Y.Z`` tags are the releases.
-        status_path: Where the verdict is cached; defaults to ``STATUS_PATH``
-            under ``repo_dir``.
+        status_path: Where the verdict is cached.
 
     Returns:
         The async hook.
     """
-    status_path = status_path or repo_dir / STATUS_PATH
 
     async def hook(turn: TurnContext) -> str | None:
         status = read_status(status_path)

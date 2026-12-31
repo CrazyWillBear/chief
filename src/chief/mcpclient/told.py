@@ -7,7 +7,6 @@ from pathlib import Path
 
 # The gate's writer of a json list of names, reused for the same shape of data.
 from chief.gate_store import save_approved as save_names
-from chief.persistence.state_dir import state_dir
 
 logger = logging.getLogger(__name__)
 
@@ -81,25 +80,3 @@ class ToldNames:
                 self._path,
                 exc_info=True,
             )
-
-
-def private_names(db_path: Path, name: str) -> Path:
-    """Where chief keeps a file of told names: in its private folder.
-
-    The first call brings in what a regular file of that name in the data dir holds.
-
-    Args:
-        db_path: ``config.db_path``.
-        name: The file's name.
-
-    Returns:
-        The file to give :class:`ToldNames`.
-    """
-    old, new = db_path.parent / name, state_dir(db_path) / name
-    if not new.exists():
-        told = ToldNames(new)
-        if not old.is_symlink():
-            told._names = ToldNames(old)._names
-        # Saved even when empty, so the data dir is read this once only.
-        told._persist()
-    return new

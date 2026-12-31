@@ -15,6 +15,7 @@ from chief.entrypoint import bring_back_records
 from chief.home import code_dir
 from chief.install import checkout, update_guard
 from chief.install.update import update
+from chief.persistence import private_files
 from chief.persistence.state_dir import database_file, enter_state_dir
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.restart.notice import (
@@ -234,6 +235,67 @@ def test_a_revert_to_a_release_with_the_state_dir_leaves_no_note(
     assert update_guard.old_layout_note(box) is None
 
 
+def _taken_in(switched: Switched) -> tuple[Path, Path]:
+    """An upgraded instance whose new release has moved its files in."""
+    data = switched.instance / "data"
+    data.mkdir(parents=True)
+    (data / private_files.IMESSAGE_CURSOR).write_text("41")
+    write_restart_notice(data, RestartNotice("web", "web:1", "update to v0.4.0"))
+    switched.boot()
+    private_files.take_over(Path("data/chief.db"), switched.instance)
+    return data, data / "state"
+
+
+def test_a_revert_hands_the_older_release_its_files_back(switched: Switched) -> None:
+    data, state = _taken_in(switched)
+    (state / private_files.IMESSAGE_CURSOR).write_text("50")  # texts it handled
+
+    switched.boot()
+
+    assert (data / private_files.IMESSAGE_CURSOR).read_text() == "50"
+    assert not (state / private_files.IMESSAGE_CURSOR).exists()
+    notice = take_restart_notice(data)
+    assert notice is not None and "reverted to v0.3.0" in notice.reason
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_revert_hands_back_what_was_saved_while_it_synced(
+    switched: Switched,
+) -> None:
+    data, state = _taken_in(switched)
+
+    def sync(repo: Path) -> str | None:
+        # A hung boot may still be polling while its revert syncs.
+        assert (data / private_files.IMESSAGE_CURSOR).read_text() == "41"
+        (state / private_files.IMESSAGE_CURSOR).write_text("52")
+        return None
+
+    switched.sync = sync  # type: ignore[assignment]
+    switched.boot()
+
+    assert (data / private_files.IMESSAGE_CURSOR).read_text() == "52"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_revert_to_a_release_with_the_private_files_leaves_them(
+    switched: Switched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(update_guard, "PRIVATE_FILES_MODULE", "README.md")
+    data, state = _taken_in(switched)
+
+    switched.boot()
+
+    assert (state / private_files.IMESSAGE_CURSOR).read_text() == "41"
+    assert not (data / private_files.IMESSAGE_CURSOR).exists()
+    notice = take_restart_notice(state)
+    assert notice is not None and "reverted to v0.3.0" in notice.reason
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_the_revert_looks_for_the_module_that_is_there() -> None:
+    assert (code_dir() / update_guard.PRIVATE_FILES_MODULE).is_file()
+
+
 def test_a_hung_boot_reverts_after_the_timeout(switched: Switched) -> None:
     switched.boot(timeout=0.05)
     deadline = time.monotonic() + 2.0
@@ -247,10 +309,10 @@ def test_a_hung_boot_reverts_after_the_timeout(switched: Switched) -> None:
 def test_a_revert_rewrites_the_pending_restart_notice(switched: Switched) -> None:
     switched.boot()
     write_restart_notice(
-        switched.instance, RestartNotice("web", "web:1", "update to v0.4.0")
+        switched.instance / "data", RestartNotice("web", "web:1", "update to v0.4.0")
     )
     switched.boot()
-    notice = take_restart_notice(switched.instance)
+    notice = take_restart_notice(switched.instance / "data")
     assert notice is not None and (notice.channel, notice.thread_key) == (
         "web",
         "web:1",
@@ -268,9 +330,11 @@ def test_a_release_that_refused_to_start_says_why_and_is_left_alone(
     """A daily schedule would otherwise restart the box into it every day."""
     switched.boot()
     update_guard.note_failure(switched.box, "chief needs its own account")
-    write_restart_notice(switched.instance, RestartNotice("web", "web:1", "update"))
+    write_restart_notice(
+        switched.instance / "data", RestartNotice("web", "web:1", "update")
+    )
     switched.boot()
-    notice = take_restart_notice(switched.instance)
+    notice = take_restart_notice(switched.instance / "data")
     assert notice is not None and "(chief needs its own account)" in notice.reason
     update_guard.mark_healthy(switched.instance, switched.box)
 
@@ -300,13 +364,13 @@ def test_a_revert_that_cannot_sync_says_so(switched: Switched) -> None:
     switched.sync = SyncSpy(error="no safe uv on PATH")
     switched.boot()
     write_restart_notice(
-        switched.instance, RestartNotice("web", "web:1", "update to v0.4.0")
+        switched.instance / "data", RestartNotice("web", "web:1", "update to v0.4.0")
     )
     switched.boot()
     assert _head(switched.box) == switched.previous
     assert switched.restarts == [True]
     assert not switched.marker.exists()
-    notice = take_restart_notice(switched.instance)
+    notice = take_restart_notice(switched.instance / "data")
     assert notice is not None
     assert "reverted to v0.3.0" in notice.reason
     assert "no safe uv on PATH" in notice.reason

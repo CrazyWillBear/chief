@@ -32,7 +32,7 @@ from pathlib import Path
 from chief_obsidian_memory.config import (
     MemorySettings,
     index_home_for,
-    package_data_dir,
+    private_data_dir,
 )
 from chief_obsidian_memory.folders import ChatFolders, FolderError, tie, tie_folder
 from chief_obsidian_memory.graph import VaultGraph, related
@@ -303,7 +303,7 @@ def _index_home(args: argparse.Namespace) -> Path:
             f"no config.yaml found from {Path.cwd()} upward — cannot resolve "
             "the index home; run from the chief repo or pass --index-home"
         )
-    return root / index_home_for(package_data_dir())
+    return index_home_for(private_data_dir(root))
 
 
 def _vault(settings: MemorySettings) -> Path:

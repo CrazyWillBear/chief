@@ -50,6 +50,8 @@ from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
+from chief.persistence.private_files import IMESSAGE_CURSOR
+from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.pkg import CLONED_PACKAGES_DIR
 from chief.policy import owner_audience
@@ -322,7 +324,7 @@ def build_adapters(
             lambda m, t: dispatcher.handle(m, fire_restart=False, ticket=t),
             db_path=config.imessage_db_path,
             self_handles=config.imessage_self_handles,
-            cursor_path=config.db_path.parent / "imessage_cursor",
+            cursor_path=state_dir(config.db_path) / IMESSAGE_CURSOR,
             owner_db_path=config.imessage_owner_db_path,
             owner_handles=config.imessage_owner_handles,
             state=STATE,

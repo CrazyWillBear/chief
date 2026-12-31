@@ -16,8 +16,8 @@ whatever boots next — not necessarily the restart that wrote it:
 * stamped, and dropped unread past :data:`NOTICE_TTL_SECONDS` — a notice whose
   exec never happened expires instead of congratulating a later reboot.
 
-Written under the instance's ``data/`` and consumed on read, so a later
-crash-restart can't resurrect a stale "restart success".
+Kept in chief's private folder and consumed on read, so a later crash-restart
+can't resurrect a stale "restart success".
 """
 
 import json
@@ -28,9 +28,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from chief.persistence.private_files import RESTART_NOTICE
 
-NOTICE_PATH = Path("data") / "restart_notice.json"
+logger = logging.getLogger(__name__)
 
 # A restart's own reboot lands in seconds.
 # Anything older means the exec never happened and something else is booting.
@@ -102,31 +102,31 @@ def take_stamped[T](path: Path, parse: Callable[[dict[str, Any]], T]) -> T | Non
     return notice
 
 
-def write_restart_notice(instance_dir: Path, notice: RestartNotice) -> None:
+def write_restart_notice(folder: Path, notice: RestartNotice) -> None:
     """Record the requesting thread, stamped now.
 
     Call it at the exec, not when the restart is requested, so the window in
     which an unrelated boot could claim it stays tiny.
 
     Args:
-        instance_dir: The instance directory.
+        folder: Where the notice is kept.
         notice: The notice to write.
     """
-    write_stamped(instance_dir / NOTICE_PATH, asdict(notice))
+    write_stamped(folder / RESTART_NOTICE, asdict(notice))
 
 
-def take_restart_notice(instance_dir: Path) -> RestartNotice | None:
+def take_restart_notice(folder: Path) -> RestartNotice | None:
     """Read and consume the restart notice.
 
     Args:
-        instance_dir: The instance directory.
+        folder: Where the notice is kept.
 
     Returns:
         The notice, or ``None`` when no restart is owed a report or it expired
         or is unreadable. The file is always removed.
     """
     return take_stamped(
-        instance_dir / NOTICE_PATH,
+        folder / RESTART_NOTICE,
         lambda data: RestartNotice(
             channel=str(data["channel"]),
             thread_key=str(data["thread_key"]),

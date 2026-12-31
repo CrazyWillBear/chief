@@ -13,6 +13,7 @@ from chief.persistence.db import (
     make_engine,
     make_session_factory,
 )
+from chief.persistence.private_files import take_over
 from chief.persistence.state_dir import enter_state_dir
 from chief.persistence.store import MessageStore
 from chief.restart.inflight import INFLIGHT_FILE
@@ -23,8 +24,9 @@ async def build_persistence(
 ) -> tuple[AsyncEngine, SessionFactory, MessageStore]:
     """Build the durable layer: engine, schema, session factory, store.
 
-    An older release's database and in-flight record are moved into the state
-    dir first, so build this before anything that opens either. The owner's own
+    An older release's database, in-flight record and other files of chief's own
+    are moved into the state dir first, so build this before anything that opens
+    one of them. The owner's own
     threads from before guards existed are guarded.
 
     Args:
@@ -34,6 +36,7 @@ async def build_persistence(
         The engine, session factory and message store.
     """
     engine = make_engine(enter_state_dir(config.db_path, (INFLIGHT_FILE,)))
+    take_over(config.db_path)
     await init_schema(engine, on_trial=on_trial())
     factory = make_session_factory(engine)
     own = partial(owner_thread, owner_handles=config.imessage_owner_handles)

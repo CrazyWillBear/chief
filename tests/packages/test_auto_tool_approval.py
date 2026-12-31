@@ -92,6 +92,7 @@ def wire(
         models={},
         config={},
         data_dir=tmp_path,
+        private_dir=tmp_path,
         logger=logging.getLogger("ata"),
         budget=Budget.__new__(Budget),  # never touched by this hook
         classifier=classifier,

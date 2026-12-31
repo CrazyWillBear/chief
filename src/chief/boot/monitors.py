@@ -14,9 +14,10 @@ from chief.monitors.history import HistorySource, SeenCursors
 from chief.monitors.imessage_history import HistoryStore, IMessageHistory
 from chief.monitors.service import MonitorService
 from chief.persistence.db import SessionFactory
+from chief.persistence.private_files import MONITOR_SEEN
+from chief.persistence.state_dir import state_dir
 from chief.screen import Screen
 
-CURSORS_FILE = "monitor_seen.json"
 PHOTOS_DIR = "attachments/imessage"  # under the data dir
 
 
@@ -67,7 +68,6 @@ def build_monitors(
     Returns:
         The wired monitor service.
     """
-    data = config.db_path.parent
     return MonitorService(
         factory,
         bus,
@@ -77,7 +77,7 @@ def build_monitors(
         config.imessage_owner_handles,
         contacts_roster(config),
         histories(config),
-        SeenCursors(data / CURSORS_FILE),
+        SeenCursors(state_dir(config.db_path) / MONITOR_SEEN),
     )
 
 

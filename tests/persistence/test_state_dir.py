@@ -209,7 +209,7 @@ def test_an_unreadable_old_record_does_not_stop_boot(
     def refuse(*_: object) -> None:
         raise PermissionError("no")
 
-    monkeypatch.setattr(shutil, "copy", refuse)
+    monkeypatch.setattr(shutil, "copyfile", refuse)
     adopt_old_records(old, (RECORD,))
     assert (new.parent / RECORD).read_text() == "{}"
     assert "could not take in" in caplog.text
