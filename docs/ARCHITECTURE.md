@@ -244,6 +244,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   never execs; the boot revert (`update_guard`) never waits. Every exec waits for an
   update still moving the code, so a restart due meanwhile holds new turns until it ends.
   A desktop handover first checks the config (`startable`), as a restart that waited does.
+  A handover's wait ends when its desktop closes (`withdraw`), unless a restart joined it.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports
