@@ -187,28 +187,58 @@ async def test_long_texts_are_cut(filled: AsyncEngine, store: MessageStore) -> N
     assert "14008 more characters" in read["text"]
 
 
-async def test_a_shortened_chat_shows_what_its_model_reads(
+async def test_a_shortened_chat_shows_its_older_messages_once(
     filled: AsyncEngine, store: MessageStore
 ) -> None:
     kept = await store.load(ME)
     note = {"role": "system", "content": f"{NOTE_PREFIX}a bill was found"}
-    await store.shorten(ME, [note, kept[-1]], tail=1)
+    # The first message is folded, and its copy pinned for the model.
+    await store.shorten(ME, [note, kept[0], kept[-1]], tail=1)
 
     listed = await ask(filled, False, query="chats")
-    assert [c["messages"] for c in listed["chats"]] == [2]
+    assert [c["messages"] for c in listed["chats"]] == [6]  # the five and the note
     found = await ask(filled, False, query="search", words="bill")
-    assert texts(found) == ["The café bill is bill.pdf."]  # nobody said the note
-    read = texts(await ask(filled, False, query="read", chat=ME))
-    assert read[-1] == "The café bill is bill.pdf."
-    assert not any("Where is the Café bill?" in text for text in read)
+    assert texts(found) == [  # nobody said the note
+        "The café bill is bill.pdf.",
+        "bill.pdf",
+        "Where is the Café bill?",
+    ]
+    everything = [
+        "Where is the Café bill?",
+        'Looking.\n[shell {"command":"ls"}]',
+        "bill.pdf",
+        "The café bill is bill.pdf.",
+    ]
+    assert texts(await ask(filled, False, query="read", chat=ME)) == everything
+    oldest = found["messages"][-1]["id"]
+    around = await ask(filled, False, query="read", around=oldest, limit=4)
+    assert texts(around) == everything[:2]
 
 
-async def test_a_trimmed_message_reads_as_its_model_has_it(
+async def test_a_trimmed_message_is_found_in_full(
     filled: AsyncEngine, store: MessageStore
 ) -> None:
     note = {"role": "system", "content": f"{NOTE_PREFIX}a bill was found"}
     cut = {"role": "assistant", "content": "The bill."}
     await store.shorten(ME, [note, cut], tail=1)
 
-    assert texts(await ask(filled, False, query="read", chat=ME)) == ["The bill."]
-    assert not texts(await ask(filled, False, query="search", words="café"))
+    read = texts(await ask(filled, False, query="read", chat=ME))
+    assert read[-1] == "The café bill is bill.pdf." and "The bill." not in read
+    found = texts(await ask(filled, False, query="search", words="café"))
+    assert found == ["The café bill is bill.pdf.", "Where is the Café bill?"]
+    assert await store.load(ME) == [note, cut]
+
+
+async def test_older_messages_of_another_chat_need_a_chat_that_reads_all(
+    filled: AsyncEngine, store: MessageStore
+) -> None:
+    await store.shorten(OTHER, [{"role": "system", "content": NOTE_PREFIX}], tail=0)
+
+    found = await ask(filled, True, query="search", words="secret")
+    assert texts(found) == ["secret café plan"]
+    assert texts(await ask(filled, True, query="read", chat=OTHER)) == texts(found)
+    assert texts(await ask(filled, False, query="search", words="secret")) == []
+    refused = await ask(filled, False, query="read", chat=OTHER)
+    assert set(refused) == {"error"}
+    beside = await ask(filled, False, query="read", around=found["messages"][0]["id"])
+    assert {message["chat"] for message in beside["messages"]} == {ME}
