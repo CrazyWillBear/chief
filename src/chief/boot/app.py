@@ -12,6 +12,7 @@ deterministic fake (the one scripted fake CI allows, PRD #183).
 """
 
 import logging
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
+from chief.boot.reach import file_reach, write_rules
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
@@ -133,8 +135,12 @@ async def _build_agent_core(
     skills: SkillLibrary,
     shell_service: ShellService,
     history: InstanceHistory,
+    closed: Sequence[Path],
 ) -> Core:
-    """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron."""
+    """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
+
+    ``closed`` is where a chat with other people never writes.
+    """
     # The trio stays in one scope so ``tools_factory``'s late binding of
     # ``dispatcher`` (created below it) resolves at call time; splitting them
     # would break the closure cycle.
@@ -199,7 +205,9 @@ async def _build_agent_core(
         return None
 
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
-        return await send_refusal(store, manager.squads, call, context)
+        return await beyond(call, context) or await send_refusal(
+            store, manager.squads, call, context
+        )
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         cut_off = manager.squads.cut_off(context.thread_key)
@@ -228,6 +236,11 @@ async def _build_agent_core(
         if not shell_service.offline:
             return "ask"
         return permissions(channel, thread_key).internet or "ask"
+
+    reach = file_reach(
+        Path.cwd(), permissions, audience, lambda: manager.squads, closed
+    )
+    beyond, outside = write_rules(reach, gate.policy.rules)
 
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
@@ -290,6 +303,7 @@ async def _build_agent_core(
             ),
             lead_rule=judged_lead,
             internet=partial(internet, channel, thread_key),
+            outside=outside,
             reveal=lambda c, at: manager.squads.with_task_text(at.thread_key, c),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
@@ -409,6 +423,7 @@ async def _build_agent_core(
         screen.outage,
         tool_sets,
         spawn_groups,
+        reach,
         post_tool,
         ask,
         tools_factory,
@@ -468,6 +483,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         skills,
         shell_service,
         history,
+        (root / "secrets", *blocked, *sealed),
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -495,6 +511,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         root=root,
         tool_sets=core.tool_sets,
         spawn_groups=core.spawn_groups,
+        confine=core.reach,
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
         sealed=sealed,

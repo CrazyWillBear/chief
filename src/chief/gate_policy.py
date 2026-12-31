@@ -6,6 +6,7 @@ import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 from chief.config import AlwaysScope
 from chief.gate_rules import CoreRules
@@ -84,18 +85,27 @@ def send_words(call: ToolCall) -> str | None:
         call: The call.
 
     Returns:
-        ``web:a, cc web:b``; None for another tool or a malformed send.
+        ``only sends to web:a, cc web:b``; None for another tool or a malformed send.
     """
     recipients = recipients_of(call.arguments) if call.name == "send_msg" else None
     if recipients is None:
         return None
-    return ", ".join(
+    return "only sends to " + ", ".join(
         [
             *recipients.to,
             *(f"cc {key}" for key in recipients.cc),
             *(f"bcc {key}" for key in recipients.bcc),
         ]
     )
+
+
+def folder_rule(folder: Path) -> str:
+    """Name the rule that lets a chat change files right in one folder.
+
+    Args:
+        folder: The folder, resolved.
+    """
+    return f"change files in {json.dumps(str(folder), ensure_ascii=False)}"
 
 
 def recipient_rules(call: ToolCall) -> list[str]:

@@ -107,7 +107,7 @@ async def test_a_change_that_reaches_other_people_asks_first(web: WebParts) -> N
     before = {
         "allow": ["read_file"],
         "deny": [],
-        "permissions": {"chats": None, "internet": None},
+        "permissions": {"chats": None, "internet": None, "files": None},
     }
     change = {**NEW, "was": "mine", "before": before, "allow": ["shell"]}
 
@@ -145,7 +145,7 @@ RENAME = {
     "before": {
         "allow": ["read_file"],
         "deny": [],
-        "permissions": {"chats": None, "internet": None},
+        "permissions": {"chats": None, "internet": None, "files": None},
     },
 }
 DELETE = {"name": "mine", "replacement": "texting"}

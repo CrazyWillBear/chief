@@ -14,6 +14,9 @@ ChatScope = Literal["own", "all"]
 #: Whether a command in a chat's shell gets the internet: never, after asking, at once.
 Internet = Literal["no", "ask", "yes"]
 
+#: Which files a chat's file tools reach: those in its own folders, or any.
+Files = Literal["own", "any"]
+
 #: Whether a thread may read every chat now; None for one that is no chat.
 ReadsAll = Callable[[str], Awaitable[bool | None]]
 
@@ -24,6 +27,7 @@ class Permissions:
 
     chats: ChatScope | None = None
     internet: Internet | None = None
+    files: Files | None = None
 
     def entries(self) -> dict[str, str]:
         """Return the entries it has, by name."""
@@ -34,22 +38,32 @@ class Permissions:
 CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "chats": get_args(ChatScope),
     "internet": get_args(Internet),
+    "files": get_args(Files),
 }
-#: What a chat has where neither it nor its groups say anything.
-DEFAULTS = Permissions(chats="own", internet="ask")
 #: What a block that can't be read counts as.
-NARROWEST = Permissions(chats="own", internet="no")
+NARROWEST = Permissions(chats="own", internet="no", files="own")
 # YAML 1.1 reads a bare yes or no as a boolean.
 _WORDS: Final = {True: "yes", False: "no"}
 
 
-def widest(blocks: Iterable[Permissions]) -> Permissions:
-    """Return the widest of each entry among the defaults and some blocks.
+def defaults(*, other_people: bool) -> Permissions:
+    """Return what a chat has where neither it nor its groups say anything.
+
+    Args:
+        other_people: Whether the chat reaches anyone but the owner.
+    """
+    files: Files = "own" if other_people else "any"
+    return Permissions(chats="own", internet="ask", files=files)
+
+
+def widest(blocks: Iterable[Permissions], *, other_people: bool) -> Permissions:
+    """Return the widest of each entry among a chat's defaults and some blocks.
 
     Args:
         blocks: The blocks; each only gives, and none takes away.
+        other_people: Whether the chat reaches anyone but the owner.
     """
-    held = [block.entries() for block in (DEFAULTS, *blocks)]
+    held = [b.entries() for b in (defaults(other_people=other_people), *blocks)]
     # Any: the names and values are CHOICES' own.
     found: dict[str, Any] = {
         name: max((e[name] for e in held if name in e), key=order.index)
@@ -61,12 +75,13 @@ def widest(blocks: Iterable[Permissions]) -> Permissions:
 def kept_by_copy(permissions: Permissions) -> dict[str, str]:
     """Return the entries a chat made by a chat with ``permissions`` copies.
 
-    Those no wider than the default: a wider one is the owner's to give.
+    Those no wider than the default where other people write, as the new chat may be
+    such a one: a wider entry is the owner's to give.
 
     Args:
         permissions: The maker's own block.
     """
-    default = DEFAULTS.entries()
+    default = defaults(other_people=True).entries()
     return {
         name: value
         for name, value in permissions.entries().items()

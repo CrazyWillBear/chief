@@ -4,9 +4,9 @@ import pytest
 import yaml
 
 from chief.permissions import (
-    DEFAULTS,
     NARROWEST,
     Permissions,
+    defaults,
     kept_by_copy,
     read_permissions,
     widest,
@@ -27,6 +27,8 @@ from chief.permissions import (
         ("{internet: [yes]}", Permissions(internet="no"), "internet must be"),
         ("{internet: 1}", Permissions(internet="no"), "internet must be"),
         ("{chats: yes, internet: yes}", Permissions("own", "yes"), "chats must be"),
+        ("{files: any}", Permissions(files="any"), None),
+        ("{files: all, chats: all}", Permissions("all", files="own"), "files must be"),
         ("{later: yes, internet: yes}", Permissions(internet="yes"), "unknown later"),
         ("[internet]", NARROWEST, "must be a mapping"),
         ("", NARROWEST, "must be a mapping"),
@@ -41,10 +43,14 @@ def test_a_bad_entry_counts_as_its_narrowest_and_leaves_the_others(
 
 
 def test_groups_only_give() -> None:
-    assert widest([]) == DEFAULTS == Permissions("own", "ask")
-    assert widest([Permissions("own", "no")]) == DEFAULTS
-    both = [Permissions(internet="yes"), Permissions("all", "no")]
-    assert widest(both) == Permissions("all", "yes")
+    guests, owners = defaults(other_people=True), defaults(other_people=False)
+    assert widest([], other_people=True) == guests == Permissions("own", "ask", "own")
+    assert widest([], other_people=False) == owners == Permissions("own", "ask", "any")
+    narrow = Permissions("own", "no", "own")
+    assert widest([narrow], other_people=True) == guests
+    assert widest([narrow], other_people=False) == owners
+    both = [Permissions(internet="yes", files="any"), Permissions("all", "no")]
+    assert widest(both, other_people=True) == Permissions("all", "yes", "any")
 
 
 @pytest.mark.parametrize(
@@ -53,6 +59,9 @@ def test_groups_only_give() -> None:
         (Permissions(), {}),
         (Permissions("all", "yes"), {}),
         (Permissions("own", "no"), {"chats": "own", "internet": "no"}),
+        (Permissions(files="own"), {"files": "own"}),
+        # The new chat may be one with other people, where that is wider.
+        (Permissions(files="any"), {}),
         # It may hold back a group of the maker's that the new chat gets too.
         (Permissions("all", "ask"), {"internet": "ask"}),
     ],

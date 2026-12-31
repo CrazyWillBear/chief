@@ -291,18 +291,18 @@ class SquadView(HeldSquads):
         found = (squad_of(squads, thread_key) for thread_key in thread_keys)
         return list(dict.fromkeys(squad.key for squad in found if squad is not None))
 
-    async def worktree(self, thread_key: str) -> Path | None:
+    async def worktree(self, thread_key: str, *, leading: bool = False) -> Path | None:
         """Find the worktree a member works in.
 
         Args:
             thread_key: The thread.
+            leading: Whether to answer for a leader too, whose shell is not moved.
 
         Returns:
-            Its folder; None for a leader, whose shell is not moved, a thread
-            with none, and a folder that is gone.
+            Its folder; None for a thread with none, and a folder that is gone.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        if squad is None or thread_key not in squad.members:
+        if squad is None or not (leading or thread_key in squad.members):
             return None
         made = squad.worktrees.get(thread_key)
         return worktree_folder(made) if made else None

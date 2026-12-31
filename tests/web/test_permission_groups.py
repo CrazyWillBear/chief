@@ -747,7 +747,7 @@ def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
 def test_a_new_group_never_reads_every_chat(page: Page) -> None:
     page.save("copy", allow=["*"])  # what full offers
     assert page.profiles()["copy"] == {"allow": ["*"]}
-    assert page.group("copy")["permissions"] == {"chats": None, "internet": None}
+    assert not any(page.group("copy")["permissions"].values())
     page.files.set_tools_list("web:a", ["copy"])
     assert page.sets.permissions("web:a", other_people=False).chats == "own"
 
