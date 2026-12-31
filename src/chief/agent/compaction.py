@@ -35,16 +35,14 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from chief.agent.compaction_keep import (
-    NOTE_PREFIX,
     Split,
-    is_note,
     split_tail,
     trim_messages,
 )
 from chief.agent.compaction_note import instruction, write_note
 from chief.agent.loop import OnUsage
 from chief.home import code_dir
-from chief.provider.base import Provider, ToolSpec, for_model
+from chief.provider.base import NOTE_PREFIX, Provider, ToolSpec, for_model, is_note
 from chief.provider.images import IMAGE_TOKENS, image_count
 
 Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budget?

@@ -8,12 +8,12 @@ import pytest
 
 from chief.agent.compaction import Compactor
 from chief.agent.compaction_keep import (
-    NOTE_PREFIX,
     TRIM_MARK,
     split_tail,
     trim_messages,
     trim_text,
 )
+from chief.provider.base import NOTE_PREFIX
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn
 

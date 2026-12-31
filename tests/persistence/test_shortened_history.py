@@ -6,10 +6,10 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.persistence.db import SessionFactory, init_schema, make_session_factory
 from chief.persistence.models import MessageRow
 from chief.persistence.store import MessageStore
+from chief.provider.base import NOTE_PREFIX
 
 
 @pytest.fixture

@@ -6,12 +6,11 @@ from typing import Any
 import pytest
 
 from chief.agent.compaction import Compactor, estimate_tokens
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
 from chief.hooks import HookRegistry, TurnContext
 from chief.persistence.store import MessageStore
-from chief.provider.base import STAMP_KEY, Completion, Usage
+from chief.provider.base import NOTE_PREFIX, STAMP_KEY, Completion, Usage
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 

@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
 from chief.agent.compaction import Compactor
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.manager import SessionManager
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
@@ -20,7 +19,7 @@ from chief.monitors.service import MonitorService
 from chief.persistence.db import SessionFactory, make_session_factory
 from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
-from chief.provider.base import Provider, ProviderError
+from chief.provider.base import NOTE_PREFIX, Provider, ProviderError
 from chief.provider.sampling import SamplingPolicy
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat

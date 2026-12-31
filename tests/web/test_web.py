@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.applications import Starlette
 
 from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
@@ -26,6 +25,7 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SessionFiles, session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
+from chief.provider.base import NOTE_PREFIX
 from chief.session_status import Board, SessionStatuses
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter

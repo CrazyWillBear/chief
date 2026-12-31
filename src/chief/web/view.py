@@ -3,10 +3,9 @@
 import json
 from typing import Any
 
-from chief.agent.compaction_keep import NOTE_PREFIX, is_note
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.peers.envelope import mail_view
-from chief.provider.base import EMPTY_TURN
+from chief.provider.base import EMPTY_TURN, NOTE_PREFIX, is_note
 from chief.provider.images import (
     GROUP_KEY,
     HOOK_KEY,

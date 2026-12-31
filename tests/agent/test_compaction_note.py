@@ -8,12 +8,16 @@ from typing import Any
 import pytest
 
 from chief.agent.compaction import DEFAULT_RATIO, Compactor
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
 from chief.config import Config
 from chief.persistence.store import MessageStore
-from chief.provider.base import ProviderError, ToolSpec, is_context_overflow
+from chief.provider.base import (
+    NOTE_PREFIX,
+    ProviderError,
+    ToolSpec,
+    is_context_overflow,
+)
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.agent.test_compaction_keep import step

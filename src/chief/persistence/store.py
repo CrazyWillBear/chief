@@ -7,7 +7,6 @@ from typing import Any
 from sqlalchemy import ColumnElement, Select, String, and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.agent.compaction_keep import is_note
 from chief.persistence.mail import MailStore, forget_read, mark_read
 from chief.persistence.membership import leave
 from chief.persistence.models import (
@@ -17,7 +16,7 @@ from chief.persistence.models import (
     PeerMessageRow,
     SessionRow,
 )
-from chief.provider.base import SENDER_KEY
+from chief.provider.base import SENDER_KEY, is_note
 from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
 
 # A row's only_for: folded off the page (the page shows it above a line), or a

@@ -4,10 +4,10 @@ import asyncio
 from pathlib import Path
 
 from chief.agent.compaction import Compactor, message_tokens
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.session import Session
 from chief.config import load_config
 from chief.persistence.store import MessageStore
+from chief.provider.base import NOTE_PREFIX
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn

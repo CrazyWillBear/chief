@@ -7,8 +7,8 @@ Chromium against a real daemon; the store is seeded directly. Opt-in: marked
 import pytest
 from playwright.async_api import Browser, Page, expect
 
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.boot.app import App
+from chief.provider.base import NOTE_PREFIX
 from tests.boot.test_e2e_squads import browser, live, provider, signed_in
 
 __all__ = ["browser", "live", "provider"]  # fixtures
