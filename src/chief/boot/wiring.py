@@ -57,6 +57,7 @@ from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.subagents import AgentRegistry
 from chief.subagents.passable import PassableGroups
+from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
@@ -224,6 +225,7 @@ def build_adapters(
     squad_routes: list[Route],
     statuses: SessionStatuses,
     tool_servers: Mapping[str, str],
+    pool: SubagentPool,
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -238,6 +240,7 @@ def build_adapters(
         squad_routes: The web sidebar's squad routes.
         statuses: Each chat's status, for the sidebar.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
+        pool: The running subagents.
         shell_problem: Why the shell is unsandboxed (None = sandboxed).
 
     Returns:
@@ -317,6 +320,7 @@ def build_adapters(
                         core.tool_sets,
                         core.manager.files,
                         AgentRegistry(config.agents_dir),
+                        pool,
                         tool_names,
                         tool_servers,
                     ),

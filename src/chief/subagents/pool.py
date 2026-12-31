@@ -117,6 +117,7 @@ class SubagentPool:
         task: str,
         wait: bool = False,
         admits: Sequence[ToolFilter] = (),
+        groups: Sequence[list[str]] = (),
     ) -> str:
         """Start a subagent run.
 
@@ -128,6 +129,8 @@ class SubagentPool:
             wait: Block for the outcome instead of returning at once.
             admits: The tool filter layers (the agent file's, then the
                 spawn's); none admits every tool.
+            groups: The permission groups those layers read, which
+                :meth:`rename_group` changes in place.
 
         Returns:
             A spawn notice at once or, with ``wait``, the run's result, or
@@ -146,6 +149,7 @@ class SubagentPool:
                 },
                 user_message(task, sender="agent"),
             ],
+            groups=groups,
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id)
         tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
@@ -193,6 +197,29 @@ class SubagentPool:
             parent: Thread key; only its children are listed when given.
         """
         return describe_all(self.live(parent))
+
+    def using(self, group: str) -> list[str]:
+        """Name each live run that has a permission group, and the chat it is in.
+
+        Args:
+            group: The group's name.
+        """
+        return [
+            f"{run.agent.name} (running in {run.parent_key})"
+            for run in self.live()
+            if any(group in names for names in run.groups)
+        ]
+
+    def rename_group(self, old: str, new: str) -> None:
+        """Have every run that has a permission group know it by its new name.
+
+        Args:
+            old: The group's name until now.
+            new: Its name from now on.
+        """
+        for run in self._runs.values():
+            for names in run.groups:
+                names[:] = [new if name == old else name for name in names]
 
     def deliver(self, run_id: str, text: str) -> None:
         """Hand a message to a run, stamped now as it arrives.

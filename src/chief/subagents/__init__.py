@@ -12,11 +12,13 @@ can never spawn further subagents.
 
 import json
 import logging
-import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
+
+import yaml
 
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
@@ -124,61 +126,65 @@ class AgentRegistry:
         """
         return next((d for d in self.scan() if d.name == name), None)
 
-    def using(self, group: str) -> dict[Path, str]:
-        """Return the files that name a permission group.
+    def using(self, group: str) -> dict[Path, AgentDef]:
+        """Return the files that name a permission group, each with its definition.
 
         Args:
             group: The group's name.
-
-        Returns:
-            Each file, with its agent's name.
         """
         parsed = {path: _parse(path) for path in sorted(self._root.glob("*.md"))}
-        return {
-            p: d.name for p, d in parsed.items() if d and group in d.permission_groups
-        }
+        return {p: d for p, d in parsed.items() if d and group in d.permission_groups}
 
-    def set_profile(self, path: Path, group: str) -> None:
-        """Change the ``tool_profile`` line of one definition file, and only that.
+    def set_groups(self, path: Path, groups: Sequence[str]) -> None:
+        """Change the permission groups one definition file names, and only that.
+
+        A list written over several lines becomes one line, without the comments
+        between its items.
 
         Args:
             path: A file from :meth:`using`.
-            group: The permission group it is to name.
+            groups: The groups it is to name, at least one; exactly one for a file
+                with the older ``tool_profile``.
 
         Raises:
-            OSError: The file is a symlink, or it or the line can't be rewritten;
+            OSError: The file is a symlink, or it or its groups can't be rewritten;
                 it is left as it was.
         """
         try:
             text = read_no_link(path).decode()
-        except (OSError, UnicodeDecodeError) as error:
+            new = _with_groups(text, list(groups))
+        except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as error:
             raise OSError(f"{path} could not be changed: {error}") from error
-        # JSON's quoting is YAML's too, and keeps a name like `yes` a string.
-        new = _PROFILE_LINE.sub(
-            lambda found: found[1] + json.dumps(group, ensure_ascii=False), text, 1
-        )
-        if not _only_profile_differs(text, new, group):
-            raise OSError(f"{path}: chief can't change its tool_profile line")
+        if new is None:
+            raise OSError(f"{path}: chief can't change its permission groups")
         mode = path.stat().st_mode & 0o777
         write_private(path, new.encode(), mode, follow_link=False)
 
 
-# A one-line ``tool_profile``, up to its value's end; a comment after it is kept.
-_PROFILE_LINE = re.compile(
-    r"""^(tool_profile[ \t]*:[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s"'#>|][^\n#]*?)"""
-    r"(?=[ \t]*(?:[ \t]#[^\n]*)?\r?$)",
-    re.MULTILINE,
-)
-
-
-def _only_profile_differs(before: str, after: str, group: str) -> bool:
-    """Whether a rewritten definition reads as it did, but for its group."""
+def _with_groups(text: str, groups: list[str]) -> str | None:
+    """The definition with other groups, or None if anything else would change."""
+    meta, body = frontmatter.parse(text)
+    several = bool(meta.get("permission_groups"))
+    key = "permission_groups" if several else "tool_profile"
+    value = groups if several else groups[0]
+    _, head, rest = text.split("---", 2)
+    entries = yaml.compose(head, Loader=yaml.SafeLoader).value
+    found = next(((name, old) for name, old in entries if name.value == key), None)
+    if found is None:
+        return None
+    name, old = found
+    # A list with a line for each item ends where its last item does.
+    by_line = isinstance(old, yaml.SequenceNode) and not old.flow_style
+    last = old.value[-1] if by_line else old
+    end = len(head[: last.end_mark.index].rstrip())
+    # JSON is YAML too, and keeps a name like `yes` a string.
+    line = f"{head[: name.end_mark.index]}: {json.dumps(value, ensure_ascii=False)}"
+    new = f"---{line}{head[end:]}---{rest}"
     try:
-        old, old_body = frontmatter.parse(before)
-        new, new_body = frontmatter.parse(after)
+        same = frontmatter.parse(new) == ({**meta, key: value}, body)
     except frontmatter.FrontmatterError:
-        return False
-    return (new, new_body) == ({**old, "tool_profile": group}, old_body)
+        return None
+    return new if same else None
 
 
 def _parse(path: Path) -> AgentDef | None:
@@ -207,7 +213,10 @@ def _parse(path: Path) -> AgentDef | None:
         tools=tuple(lists["tools"]) if not bad else (),
         model=meta.get("model"),
         effort=_effort(meta.get("effort")),
-        permission_groups=tuple(lists["permission_groups"]) if not bad else (),
+        # Kept beside another mistake, so that a renamed group is renamed here too.
+        permission_groups=(
+            tuple(lists["permission_groups"]) if "permission_groups" not in bad else ()
+        ),
         deny_tools=tuple(lists["deny_tools"]) if not bad else (),
         invalid=problem,
     )
@@ -325,8 +334,11 @@ def register_spawn_tool(
         if definition is None:
             known = ", ".join(d.name for d in agents.scan()) or "none"
             return f"error: no agent named '{name}' (known: {known})"
-        spawn = (permission_groups or [], tools or [], deny_tools or [])
-        admits = _layers(definition, spawn, groups, context)
+        # Copies: the filters read these at each call, and a group's rename on the
+        # Settings page changes them.
+        own, asked = [*definition.permission_groups], copy(permission_groups or [])
+        spawn = (asked, tools or [], deny_tools or [])
+        admits = _layers(definition, own, spawn, groups, context)
         if isinstance(admits, str):
             return admits
         if model:
@@ -341,13 +353,16 @@ def register_spawn_tool(
             model=model or definition.model,
             effort=effort or definition.effort,
         )
-        return await pool.spawn(parent, context.channel, definition, task, wait, admits)
+        return await pool.spawn(
+            parent, context.channel, definition, task, wait, admits, (own, asked)
+        )
 
     registry.register(Tool(_SPAWN_SPEC, spawn_agent, wants_context=True))
 
 
 def _layers(
     definition: AgentDef,
+    own: list[str],
     spawn: tuple[object, object, object],
     groups: "PassableGroups",
     context: ToolContext,
@@ -356,9 +371,7 @@ def _layers(
     try:
         if definition.invalid:
             raise ToolFilterError(definition.invalid)
-        own = groups.layer(
-            definition.permission_groups, definition.tools, definition.deny_tools
-        )
+        first = groups.layer(own, definition.tools, definition.deny_tools)
     except ToolFilterError as exc:
         return f"error: agent '{definition.name}' is invalid: {exc}"
     asked, allow, deny = spawn
@@ -371,9 +384,9 @@ def _layers(
     # its tools against its deny_tools.
     if problem := list_problem(allow, deny):
         return f"error: {problem}"
-    if problem := groups.problem(context, asked, bool(definition.permission_groups)):
+    if problem := groups.problem(context, asked, bool(own)):
         return f"error: {problem}"
     try:
-        return [own, groups.layer(asked, allow if asked else (), deny)]
+        return [first, groups.layer(asked, allow if asked else (), deny)]
     except ToolFilterError as exc:
         return f"error: {exc}"

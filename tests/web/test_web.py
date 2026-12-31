@@ -49,6 +49,7 @@ from tests.fakes import (
     tool_turn,
 )
 from tests.node_js import needs_node, run_js
+from tests.subagents.test_subagent_instructions import make_pool
 
 HANDLED: list[Message] = []
 # Messages offered mid-turn; INJECT_TAKES decides whether the "turn" takes them.
@@ -142,6 +143,7 @@ def build_app(
         tool_sets,
         manager.files,
         AgentRegistry(root / "agents"),
+        make_pool(root, FakeProvider([]), lambda: ""),
         _tool_names,
         _tool_servers(),
         root / "config.yaml",

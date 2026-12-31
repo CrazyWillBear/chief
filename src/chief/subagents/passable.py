@@ -78,7 +78,7 @@ class PassableGroups:
         )
         return [
             name
-            for name in [READONLY, *sorted(self._tool_sets.lists)]
+            for name in [READONLY, *sorted({*self._tool_sets.lists} - {READONLY})]
             if name in (READONLY, FULL)
             or name in usable
             or self._offered_in_full(name, context, other_people=other)

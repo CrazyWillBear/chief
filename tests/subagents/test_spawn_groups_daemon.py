@@ -82,7 +82,7 @@ tool_profiles:
 
 
 @pytest.mark.parametrize("parent", [PARENT, STRANGER])
-@pytest.mark.parametrize("by", ["spawn"])
+@pytest.mark.parametrize("by", ["spawn", "file"])
 @pytest.mark.parametrize(
     ("action", "changes", "left"),
     [
@@ -93,9 +93,10 @@ tool_profiles:
             {"load_skill"},
         ),
         ("save", {"deny": ["read_*"]}, {"load_skill"}),
+        ("save", {"name": "aides"}, {"read_file", "load_skill"}),
         ("delete", {"replacement": "developer"}, set()),
     ],
-    ids=["changed", "denied", "deleted"],
+    ids=["changed", "denied", "renamed", "deleted"],
 )
 async def test_a_group_changed_on_the_page_only_takes_tools_from_a_running_subagent(
     tmp_path: Path,

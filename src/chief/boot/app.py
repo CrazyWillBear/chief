@@ -555,6 +555,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         squads.routes,
         squads.statuses,
         mcp_servers,
+        peers.pool,
         sandbox.problem,
     )
 
