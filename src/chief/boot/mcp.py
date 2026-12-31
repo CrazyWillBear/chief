@@ -16,6 +16,7 @@ from chief.mcpclient.oauth import OAuthBroker
 from chief.mcpclient.oauth_types import CALLBACK_PATH, REDIRECT_HOST, Surface
 from chief.owner import primary_target
 from chief.policy import owner_audience
+from chief.told import private_names
 
 TOKEN_DIR = Path("secrets/mcp-oauth")
 
@@ -74,7 +75,7 @@ def build_broker(
         notice_to=primary,
         redirect_uri=f"http://{REDIRECT_HOST}:{config.web_port}{CALLBACK_PATH}",
         token_dir=TOKEN_DIR,
-        notified_path=config.db_path.parent / "mcp-oauth-notified.json",
+        notified_path=private_names(config.db_path, "mcp-oauth-notified.json"),
     )
 
 

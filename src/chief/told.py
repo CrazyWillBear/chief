@@ -7,6 +7,7 @@ from pathlib import Path
 
 # The gate's writer of a json list of names, reused for the same shape of data.
 from chief.gate_store import save_approved as save_names
+from chief.persistence.state_dir import state_dir
 
 logger = logging.getLogger(__name__)
 
@@ -70,12 +71,9 @@ class ToldNames:
 
     def _persist(self) -> None:
         # Best effort: callers are in their own failure and connect handling, where a
-        # write that raised would end them. An unwritable file (another owner, a full
-        # disk) is logged and the set in memory stays what this run goes by; a restart
-        # may then repeat a notice, or skip one.
-        if self._path.exists() and not self._path.is_file():
-            logger.warning("%s is not a file; notices are not saved", self._path)
-            return
+        # write that raised would end them. A file that can't be saved (no right to, a
+        # full disk) is logged and the set in memory stays what this run goes by; a
+        # restart may then repeat a notice, or skip one.
         try:
             save_names(self._names, self._path)
         except OSError:
@@ -84,3 +82,25 @@ class ToldNames:
                 self._path,
                 exc_info=True,
             )
+
+
+def private_names(db_path: Path, name: str) -> Path:
+    """Where chief keeps a file of told names: in its private folder.
+
+    The first call brings in what a regular file of that name in the data dir holds.
+
+    Args:
+        db_path: ``config.db_path``.
+        name: The file's name.
+
+    Returns:
+        The file to give :class:`ToldNames`.
+    """
+    old, new = db_path.parent / name, state_dir(db_path) / name
+    if not new.exists():
+        told = ToldNames(new)
+        if not old.is_symlink():
+            told._names = ToldNames(old)._names
+        # Saved even when empty, so the data dir is read this once only.
+        told._persist()
+    return new

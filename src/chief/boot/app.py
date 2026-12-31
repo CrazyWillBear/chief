@@ -127,7 +127,7 @@ from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
-from chief.told import ToldNames
+from chief.told import ToldNames, private_names
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.nofollow import real_path
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
@@ -648,9 +648,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         ToldNames(config.db_path.parent / "missing-model-told.json"),
         primary,
     )
-    start_notices = StartNotices(
-        tell_owner, config.db_path.parent / "mcp-start-notified.json", real_path(root)
-    )
+    told_path = private_names(config.db_path, "mcp-start-notified.json")
+    start_notices = StartNotices(tell_owner, told_path, real_path(root))
     apply_settings, reschedule = build_apply_settings(
         config,
         core,
