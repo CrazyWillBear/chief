@@ -392,8 +392,13 @@ def _predates(repo_dir: Path, commit: str, module: str) -> bool:
         return False
 
 
-def _give_files(instance_dir: Path, repo_dir: Path, commit: str) -> Path:
-    """Put chief's files where ``commit`` reads them; return its notice's folder."""
+def _give_files(
+    instance_dir: Path, repo_dir: Path, commit: str, *, keep: bool = False
+) -> Path:
+    """Put chief's files where ``commit`` reads them; return its notice's folder.
+
+    ``keep`` leaves this release its own copy too.
+    """
     # Imported here: little loads before a boot can be reverted.
     from chief.config import Config, load_config
     from chief.persistence.private_files import hand_back
@@ -406,7 +411,7 @@ def _give_files(instance_dir: Path, repo_dir: Path, commit: str) -> Path:
         db_path = Config.db_path
     if not _predates(repo_dir, commit, PRIVATE_FILES_MODULE):
         return state_dir(instance_dir / db_path)
-    hand_back(db_path, instance_dir)
+    hand_back(db_path, instance_dir, keep=keep)
     return instance_dir / "data"
 
 
@@ -457,7 +462,8 @@ def _revert(
     _note_old_layout(repo_dir, pending.previous)
     why = pending.reason or "it did not come up"
     _note_reverted(repo_dir, pending.target_commit, why)
-    _give_files(instance_dir, repo_dir, pending.previous)
+    # A copy: a boot that is only slow goes on reading its own while this syncs.
+    _give_files(instance_dir, repo_dir, pending.previous, keep=True)
     failure = sync(repo_dir)
     outcome = (
         f"{pending.target} failed its health check ({why}); reverted to "
@@ -469,7 +475,7 @@ def _revert(
             f"run `uv sync --frozen` in {repo_dir}, then restart"
         )
     logger.error(outcome)
-    # Again: a hung boot may have saved more while this synced.
+    # Now for good, with what a hung boot saved while this synced.
     folder = _give_files(instance_dir, repo_dir, pending.previous)
     notice = take_restart_notice(folder)
     if notice is not None:

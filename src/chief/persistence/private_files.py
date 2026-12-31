@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from chief.persistence.state_dir import copy_whole, state_dir
+from chief.private_file import write_private
 
 logger = logging.getLogger(__name__)
 
@@ -79,24 +80,37 @@ def take_over(db_path: Path, root: Path = Path(".")) -> None:
     marker.touch()
 
 
-def hand_back(db_path: Path, root: Path) -> None:
-    """Move each file back to where a release without the private folder reads it.
+def hand_back(db_path: Path, root: Path, *, keep: bool = False) -> None:
+    """Put each file back where a release without the private folder reads it.
 
-    The next :func:`take_over` brings in what that release saves. Never raises for
-    a file that can't be moved.
+    Once moved there, the next :func:`take_over` brings in what that release saves.
+    Never raises for a file that can't be put back.
 
     Args:
         db_path: ``config.db_path``.
         root: The instance dir.
+        keep: Copy, so a chief still running on the private folder keeps its files.
     """
     for old, new in _places(db_path, root):
         if not new.is_file():
             continue
         try:
-            os.replace(new, old)
+            if keep:
+                _copy_out(new, old)
+            else:
+                os.replace(new, old)
         except OSError:
             logger.exception("could not hand back %s", old)
-    (state_dir(root / db_path) / _TAKEN).unlink(missing_ok=True)
+    if not keep:
+        (state_dir(root / db_path) / _TAKEN).unlink(missing_ok=True)
+
+
+def _copy_out(new: Path, old: Path) -> None:
+    """Copy ``new``, with its modification time, to ``old`` through no link."""
+    # The shell writes old's folder, so no link there is followed.
+    held = new.stat()
+    write_private(old, new.read_bytes(), stat.S_IMODE(held.st_mode), follow_link=False)
+    os.utime(old, ns=(held.st_mtime_ns, held.st_mtime_ns), follow_symlinks=False)
 
 
 def _places(db_path: Path, root: Path) -> Iterator[tuple[Path, Path]]:

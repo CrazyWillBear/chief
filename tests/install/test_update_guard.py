@@ -277,6 +277,25 @@ def test_a_revert_hands_back_what_was_saved_while_it_synced(
     update_guard.mark_healthy(switched.instance, switched.box)
 
 
+def test_a_boot_still_running_at_its_revert_keeps_its_read_position(
+    switched: Switched,
+) -> None:
+    data, state = _taken_in(switched)
+    cursor = state / private_files.IMESSAGE_CURSOR
+
+    def sync(repo: Path) -> str | None:
+        # A slow boot's adapter starts now; with no position it takes the newest.
+        if not cursor.exists():
+            cursor.write_text("999")
+        return None
+
+    switched.sync = sync  # type: ignore[assignment]
+    switched.boot()
+
+    assert (data / private_files.IMESSAGE_CURSOR).read_text() == "41"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
 def test_a_revert_to_a_release_with_the_private_files_leaves_them(
     switched: Switched, monkeypatch: pytest.MonkeyPatch
 ) -> None:

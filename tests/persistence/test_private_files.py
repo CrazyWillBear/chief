@@ -128,3 +128,19 @@ def test_a_hand_back_goes_on_past_a_path_in_the_way(tmp_path: Path) -> None:
     hand_back(DB, tmp_path)
 
     assert _old(tmp_path, private_files.MONITOR_SEEN).read_text() == "{}"
+
+
+def test_a_hand_back_that_keeps_copies_through_no_link(tmp_path: Path) -> None:
+    other = _write(tmp_path / "other", "kept")
+    new = _write(tmp_path / "store/state" / CURSOR, "41")
+    os.utime(new, (1000.0, 1000.0))
+    marker = _write(tmp_path / "store/state/taken-over", "")
+    _old(tmp_path, CURSOR).symlink_to(other)
+
+    hand_back(DB, tmp_path, keep=True)
+
+    old = _old(tmp_path, CURSOR)
+    assert not old.is_symlink() and old.read_text() == "41"
+    assert old.stat().st_mtime == 1000.0
+    assert new.read_text() == "41" and marker.exists()
+    assert other.read_text() == "kept"
