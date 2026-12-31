@@ -211,6 +211,7 @@ async def test_a_group_never_gives_a_made_chat_more_than_its_maker_has(
         ("tools: {set: [basic, online]}", False, ["basic", "online"], {}),
         ("tools: {set: [basic, online]}", False, ["basic"], {}),
         ("permissions: {internet: yes}", False, ["online"], {}),
+        ("permissions: {files: own}", False, ["everywhere"], {"files": "own"}),
         (None, False, ["online", "reader"], {}),
     ],
 )
@@ -226,6 +227,7 @@ async def test_a_squads_groups_never_give_more_than_the_maker_may_reach(
         {
             "online": ToolProfile(permissions=Permissions(internet="yes")),
             "reader": ToolProfile(permissions=Permissions(chats="all")),
+            "everywhere": ToolProfile(permissions=Permissions(files="any")),
         }
     )
     monkeypatch.setattr(manager.squads, "cut_off", lambda thread: cut_off)

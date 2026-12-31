@@ -199,7 +199,9 @@ path the shell can write and then opens it must do the same, resolving with
    continues and the model sees the denial. It beats everything below, packages
    included. A `send_msg` that members talk off forbids (`peers.trust.send_refusal`) is
    refused here too (`core:refused`), with no card, hook or judge: a card would show which
-   names exist and ask about a send the router refuses whatever the owner says.
+   names exist and ask about a send the router refuses whatever the owner says. A file
+   write the chat may not make (`boot/reach.py`, "Files a chat can reach" below) is
+   refused here for the same reasons.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
    runs that one call and saves no rule; the card says so. Two sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
@@ -218,6 +220,10 @@ path the shell can write and then opens it must do the same, resolving with
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
      settings file cannot be used: a matching call cards before the lists and hooks,
      once only, and no hook clears it.
+
+   Then, where other people write in the chat, a file write **outside its own folders**
+   is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
+   (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
@@ -693,8 +699,9 @@ own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad
 `load_skill`); the rest share one general warning, as does any group with a pattern
 (`mcp_*`) in it. A chat with several groups shows what they let people steer together.
 
-The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
-`Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
+The file tools, a subagent's included, are held to the chat's own folder unless its
+permissions say `files: any` ("Files a chat can reach" below), and refuse a symlinked
+folder or `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
 which is why its row warns. Someone else's message is logged and published, never
 dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
 
@@ -707,6 +714,39 @@ permission groups by name, the default `texting` included, along with its other 
 that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
 adds a group to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
+
+### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
+
+`permissions: {files: own|any}`, on a permission group or in a chat's own Settings.yaml,
+says what `read_file`, `write_file` and `edit_file` reach, for the chat's subagents too:
+
+- `own`: the chat's folder (`data/sessions/<chat>/`) and, in a squad, its worktree, a
+  leader's too. A chat of the owner's also keeps the squad's shared folder. Anything
+  else is refused without a card, the main checkout of the squad's repo included.
+- `any`: every file chief's account can, less `secrets/`, the blocked paths, `/proc` and
+  what holds other chats' messages (`chats` decides that). Other chats' settings are readable.
+
+The default is `any` in the owner's own chats and `own` where other people write. The
+chat's own entry beats its groups, and groups only give. A bad entry, or a settings file
+that can't be read, counts as `own`. It is read at every call.
+
+Where other people write, `any` still puts each `write_file` and `edit_file` outside the
+chat's own folder on a card (`_gate_outside`), after the floor and the chat's `ask` rules
+and before everything that could clear it: `gate.approved`, `"*"`, housekeeping, auto mode.
+The card says whether the file is created or changed. "Always" saves
+`change files in "<folder>"` to that chat alone. It covers files right in that folder, not
+in its subfolders, and the folder is the real one after links are resolved. While the
+folder isn't there yet, the card can only be allowed once. A card approved later writes
+what it showed: a link swapped in since then is refused, and so is the write if the chat
+has lost `any` meanwhile. Such a chat never writes its own `Settings.yaml` or
+`Instructions.md`; another chat's are on the floor. Nor does it write in `secrets/`, the
+blocked paths, auto mode's records or `/proc`: that is refused without a card, as the
+card would tell which names exist there. The owner's chats may store a new secret.
+
+It covers those three file tools alone. A chat that has the `shell` reads and writes what
+the sandbox lets it, whatever is set here. MCP servers and the tools of packages open files
+as they are built to, and `rollback` restores the instance's files; which of these a chat
+has is up to its permission groups.
 
 ### Internet from the terminal — `permissions.py`, `gate.py`
 

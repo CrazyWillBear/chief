@@ -23,7 +23,7 @@ from typing import Any, Final
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
-from chief.permissions import DEFAULTS, Permissions, widest
+from chief.permissions import Permissions, defaults, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.skills import LOAD_SKILL
@@ -67,9 +67,9 @@ _Lists = Mapping[str, ToolProfile]
 # What the panel warns with, for the tools with words of their own.
 _STEERS = {
     "shell": "terminal commands, which reach past this chat",
-    "write_file": "writing files in its own folder",
-    "edit_file": "writing files in its own folder",
-    "read_file": "reading files in its own folder",
+    "write_file": "writing files",
+    "edit_file": "writing files",
+    "read_file": "reading files",
     "session": "managing your chats",
     "squad": "running squads",
     FINISH: "squad reports",
@@ -83,6 +83,10 @@ READS_ALL_CHATS = "reading all your chats"
 PERMISSION_WORDS: Final = {
     "chats": ("all", READS_ALL_CHATS),
     "internet": ("yes", "using the internet from the terminal without asking"),
+    "files": (
+        "any",
+        "reading every file chief can, other chats' settings included",
+    ),
 }
 
 _BASIC = (
@@ -251,7 +255,9 @@ class ToolSets:
             lists: Every list by name, where a change would leave others.
         """
         profiles = self._profiles(block, other_people=other_people, lists=lists)
-        return widest(profile.permissions for profile in profiles)
+        return widest(
+            (profile.permissions for profile in profiles), other_people=other_people
+        )
 
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
         """Tell the owner once of each list a session names that can't be used."""
@@ -280,7 +286,7 @@ class ToolSets:
         """
         held = self.given(self._files.tools(target), other_people=other_people)
         given = self.given(block, other_people=other_people)
-        if widest([held, given]) != held:
+        if widest([held, given], other_people=other_people) != held:
             return True
         taken = _off(block)
         lists = self._profiles(self._files.tools(target), other_people=other_people)
@@ -494,15 +500,15 @@ def _gives(profile: ToolProfile) -> bool:
 
 
 def permission_words(
-    permissions: Permissions, before: Permissions = DEFAULTS
+    permissions: Permissions, before: Permissions | None = None
 ) -> list[str]:
     """Say what permissions would let a chat's people steer that they can't now.
 
     Args:
         permissions: What the chat would have.
-        before: What it has.
+        before: What it has; None for what any chat with other people has.
     """
-    had = before.entries()
+    had = (before or defaults(other_people=True)).entries()
     return [
         words
         for name, (wide, words) in PERMISSION_WORDS.items()
