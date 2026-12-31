@@ -127,6 +127,7 @@ async def test_a_write_elsewhere_waits_for_the_owner_whatever_allows_the_call(
     # Everything is approved, and this folder needs no card in the owner's chats.
     old, new = box.outside / "old.txt", box.home / "data" / "memory" / "new.md"
     new.parent.mkdir(parents=True, exist_ok=True)
+    await box.app.store.ensure_session(PERSON, "imessage")
     box.settings(PERSON, ANY + "allow: ['*', write_file, edit_file]\n")
     assert WAITING in await box.write(PERSON, old, subagent=subagent)
     card, _ = await box.answer("no")
@@ -166,6 +167,7 @@ async def test_always_covers_that_folder_in_that_chat_and_no_subfolder(
 
 async def test_a_rule_that_asks_beats_the_folders_rule(box: Box) -> None:
     rule = f"allow: ['change files in \"{box.outside}\"']\n"
+    await box.app.store.ensure_session(PERSON, "imessage")
     box.settings(PERSON, ANY + rule)
     assert "wrote" in await box.write(PERSON, box.outside / "a.txt")
     box.settings(PERSON, ANY + rule + "ask: [write_file]\n")

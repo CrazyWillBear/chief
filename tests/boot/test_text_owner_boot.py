@@ -170,6 +170,7 @@ async def test_news_from_someone_else_comes_framed_with_the_rule_to_say_who_it_i
     provider.route(f"from session {STRANGER}", [texts("someone says"), text_turn("ok")])
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
         await app.store.ensure_session(OWNER_HANDLE, "imessage")
+        await app.store.ensure_session(STRANGER, "imessage")
         always_here(STRANGER, OWNER_HANDLE)
         ticks = Ticks(app)
         await app.dispatcher.handle(wake(STRANGER, "SENDER-GO"))
