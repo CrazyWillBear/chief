@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from chief import classifier_files as cf
 from chief.audit import AuditLog
-from chief.classifier_defs import ClassifierDef
+from chief.classifier_defs import NOT_USED, ClassifierDef
 from chief.classifier_models import JEV, SCREEN_CLASSIFIER, ClassifierModels
 from chief.classifiers import Classifier
 from chief.config import ClassifierSettings, Config, ConfigError, load_config
@@ -342,6 +342,10 @@ class ClassifierPage:
                 raise Refusal(f"{file} isn't one the page lists.")
             if change.version != row["version"]:
                 raise Refusal(_STALE.format(file))
+            if row["unused"]:
+                raise Refusal(
+                    f"{file} is {NOT_USED}, so there is nothing to save for it."
+                )
             settled[row["name"]] = self._settle(
                 plan, cfg, row, now_loaded, change, allowed, watches, guarded[file]
             )
@@ -355,7 +359,7 @@ class ClassifierPage:
         )
         for file, row in rows.items():
             current_file = loaded[file]
-            if current_file is None or current_file.base is None:
+            if row["unused"] or current_file is None or current_file.base is None:
                 continue
             later_def = plan.defs.get(file, current_file.base)
             before = self._classifier.order(current_file.base)
@@ -510,6 +514,9 @@ class ClassifierPage:
     def _namesake(self, file: str, name: str) -> str | None:
         """Another listed file whose classifier has this name, if there is one."""
         snap = self._view.snapshot()
+        unused = self._view.unused(snap)
+        if file in unused:
+            return unused[file][1]
         for entry in self._view.entries(snap):
             loaded = self._view.load(snap, entry.file)
             if entry.file != file and loaded and _name(entry.file, loaded) == name:

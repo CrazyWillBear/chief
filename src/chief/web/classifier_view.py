@@ -14,10 +14,17 @@ from typing import Any
 
 import yaml
 
-from chief.classifier_defs import ClassifierDef, parse_definition, problems
+from chief.classifier_defs import (
+    NOT_USED,
+    ClassifierDef,
+    ClassifierRegistry,
+    parse_definition,
+    problems,
+)
 from chief.classifier_files import (
     Record,
     digest,
+    installed_sources,
     load_records,
     shipped_sources,
     split_model,
@@ -29,7 +36,6 @@ from chief.classifiers import Classifier
 from chief.config import Config, ConfigError, load_config
 from chief.persistence.models import MonitorRow
 from chief.pkg.loader import PackageLibrary
-from chief.registry_apply import load_installed
 from chief.web.classifier_words import WORDS, score_words, words_for
 
 _FIRST = tuple(WORDS)
@@ -95,6 +101,7 @@ class _Facts:
     records: dict[str, Record]
     newest: dict[str, dict[str, Any]]
     watches: list[MonitorRow]
+    unused: dict[str, tuple[str, str]]
 
 
 class ClassifierView:
@@ -156,14 +163,11 @@ class ClassifierView:
         except (ConfigError, yaml.YAMLError, OSError) as exc:
             config, version, problem = self._boot, "", str(exc) or type(exc).__name__
         packages = PackageLibrary((config.packages_dir, self._cloned)).scan()
-        installed_names = load_installed(self._registry).keys()
         return Snapshot(
             config=config,
             problem=problem,
             version=version,
-            installed=shipped_sources(
-                self._code, [p.path for p in packages if p.name in installed_names]
-            ),
+            installed=installed_sources(self._code, packages, self._registry),
             available=shipped_sources(self._code, [p.path for p in packages]),
         )
 
@@ -189,6 +193,10 @@ class ClassifierView:
             found.append(Entry(file, copy, origin, removed, source, shipped))
         return sorted(found, key=_listing_order)
 
+    def unused(self, snap: Snapshot) -> dict[str, tuple[str, str]]:
+        """Each file another file's name keeps out of use: its name, and the holder."""
+        return ClassifierRegistry(self._folder, lambda: snap.installed).unused()
+
     def read(
         self, runs: list[dict[str, Any]], watches: list[MonitorRow]
     ) -> dict[str, Any]:
@@ -212,6 +220,7 @@ class ClassifierView:
             records=load_records(self._folder),
             newest=_newest(runs),
             watches=watches,
+            unused=self.unused(snap),
         )
         rows = [self._row(snap, entry, facts) for entry in self.entries(snap)]
         names = [
@@ -289,7 +298,11 @@ class ClassifierView:
                 for watch in watches_on(name, facts.watches)
             ],
             "request": _request(entry.origin, usable),
+            "unused": NOT_USED if entry.file in facts.unused else "",
         }
+        if entry.file in facts.unused:
+            # Runs, watches and requests belong to the holder of the name.
+            row.update(last=None, watches=[], request="")
         if name == SCREEN_CLASSIFIER:
             default = snap.config.typesafe_screen_threshold
             value = settings.threshold if settings.threshold is not None else default
@@ -301,6 +314,8 @@ class ClassifierView:
         self, snap: Snapshot, facts: _Facts, rows: list[dict[str, Any]]
     ) -> list[str]:
         notices = []
+        # A file whose name another holds says nothing: the holder speaks for the name.
+        rows = [row for row in rows if not row["unused"]]
         if snap.problem:
             notices.append(
                 "Chief can't read config.yaml, so this page shows the config from "

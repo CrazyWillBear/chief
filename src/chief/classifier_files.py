@@ -20,9 +20,12 @@ from typing import Any
 from ruamel.yaml.comments import CommentedMap
 
 from chief import frontmatter
-from chief.classifier_defs import LabelSafeLoader, parse_definition
+from chief.classifier_defs import ClassifierRegistry, LabelSafeLoader, parse_definition
 from chief.config.write import edit_yaml, pinned, round_trip
+from chief.home import code_dir
+from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary
 from chief.private_file import write_private
+from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 
 logger = logging.getLogger(__name__)
 
@@ -477,6 +480,45 @@ def shipped_sources(
             if path.name != "README.md":
                 found[path.name] = (origin, path)
     return found
+
+
+def installed_sources(
+    code: Path, packages: Iterable[Package], installed: Path
+) -> dict[str, tuple[str, Path]]:
+    """Map each classifier core or an installed package ships to its source file.
+
+    Args:
+        code: The checkout, as for :func:`shipped_sources`.
+        packages: Every package found; only those named in the installed registry count.
+        installed: The installed-packages registry.
+
+    Returns:
+        As :func:`shipped_sources`, for core and the installed packages only.
+    """
+    names = load_installed(installed)
+    return shipped_sources(code, [p.path for p in packages if p.name in names])
+
+
+def instance_registry(
+    folder: Path,
+    packages_dir: Path,
+    *,
+    cloned: Path = CLONED_PACKAGES_DIR,
+    installed: Path = INSTALLED_REGISTRY,
+) -> ClassifierRegistry:
+    """The registry of an instance's classifiers folder, knowing what ships.
+
+    Args:
+        folder: The classifiers folder.
+        packages_dir: The bundled packages folder.
+        cloned: The cloned packages folder.
+        installed: The installed-packages registry.
+    """
+    packages = PackageLibrary((packages_dir, cloned))
+    return ClassifierRegistry(
+        folder,
+        lambda: installed_sources(code_dir(), packages.scan(), installed),
+    )
 
 
 def _checks_of(text: str) -> list[dict[str, Any]]:
