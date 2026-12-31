@@ -2,7 +2,7 @@
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
 description, optional tool_profile, tools and deny_tools globs, model and
-effort; body: its system prompt). A spawn's own tool lists only narrow the
+effort; body: its system prompt). A spawn's own lists only narrow the
 file's (``chief.subagents.tool_filter``).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
@@ -10,7 +10,9 @@ parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
 can never spawn further subagents.
 """
 
+import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING, TypeGuard
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
 from chief.config import OFF, ToolProfile
+from chief.private_file import write_private
 from chief.provider.base import ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -31,6 +34,7 @@ from chief.subagents.tool_filter import (
     resolve_tool_filter,
 )
 from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools.nofollow import read_no_link
 
 __all__ = [
     "DEFAULT_AGENT",
@@ -83,7 +87,7 @@ class AgentDef:
     effort: str | None = None
     tool_profile: str | None = None
     deny_tools: tuple[str, ...] = ()
-    #: Why the file can't run (a bad tool list); spawn_agent reports it.
+    #: Why the file can't run (a bad list of tools); spawn_agent reports it.
     invalid: str | None = None
 
 
@@ -117,6 +121,60 @@ class AgentRegistry:
             The definition, or None when no file declares that name.
         """
         return next((d for d in self.scan() if d.name == name), None)
+
+    def using(self, group: str) -> dict[Path, str]:
+        """Return the files whose ``tool_profile`` is a permission group.
+
+        Args:
+            group: The group's name.
+
+        Returns:
+            Each file, with its agent's name.
+        """
+        parsed = {path: _parse(path) for path in sorted(self._root.glob("*.md"))}
+        return {p: d.name for p, d in parsed.items() if d and d.tool_profile == group}
+
+    def set_profile(self, path: Path, group: str) -> None:
+        """Change the ``tool_profile`` line of one definition file, and only that.
+
+        Args:
+            path: A file from :meth:`using`.
+            group: The permission group it is to name.
+
+        Raises:
+            OSError: The file is a symlink, or it or the line can't be rewritten;
+                it is left as it was.
+        """
+        try:
+            text = read_no_link(path).decode()
+        except (OSError, UnicodeDecodeError) as error:
+            raise OSError(f"{path} could not be changed: {error}") from error
+        # JSON's quoting is YAML's too, and keeps a name like `yes` a string.
+        new = _PROFILE_LINE.sub(
+            lambda found: found[1] + json.dumps(group, ensure_ascii=False), text, 1
+        )
+        if not _only_profile_differs(text, new, group):
+            raise OSError(f"{path}: chief can't change its tool_profile line")
+        mode = path.stat().st_mode & 0o777
+        write_private(path, new.encode(), mode, follow_link=False)
+
+
+# A one-line ``tool_profile``, up to its value's end; a comment after it is kept.
+_PROFILE_LINE = re.compile(
+    r"""^(tool_profile[ \t]*:[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s"'#>|][^\n#]*?)"""
+    r"(?=[ \t]*(?:[ \t]#[^\n]*)?\r?$)",
+    re.MULTILINE,
+)
+
+
+def _only_profile_differs(before: str, after: str, group: str) -> bool:
+    """Whether a rewritten definition reads as it did, but for its group."""
+    try:
+        old, old_body = frontmatter.parse(before)
+        new, new_body = frontmatter.parse(after)
+    except frontmatter.FrontmatterError:
+        return False
+    return (new, new_body) == ({**old, "tool_profile": group}, old_body)
 
 
 def _parse(path: Path) -> AgentDef | None:
@@ -168,7 +226,7 @@ _SPAWN_SPEC = ToolSpec(
         "question, after which it runs on async. action=list shows your "
         "running subagents; action=cancel needs `id` and stops one of them. "
         "`model` and `effort` override the agent file's values for this spawn. "
-        "`tool_profile` (`readonly` or a configured one), `tools` (allow) and "
+        "`tool_profile` (`readonly` or a permission group's name), `tools` (allow) and "
         "`deny_tools` take globs and only narrow the agent's tools."
     ),
     parameters={
@@ -207,8 +265,8 @@ def register_spawn_tool(
         model_aliases: Configured aliases a spawn's ``model`` may name.
         default_model: The live default model, read at each spawn to validate
             a ``model`` against.
-        tool_profiles: The configured ``tool_profiles`` a ``tool_profile``
-            may name besides ``readonly``.
+        tool_profiles: The permission groups (live) a ``tool_profile`` may name
+            besides ``readonly``.
         mcp_servers: Each MCP tool's server name (live), for ``server:`` entries.
     """
 

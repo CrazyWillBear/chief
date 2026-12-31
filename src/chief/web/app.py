@@ -88,7 +88,8 @@ def build_web_app(
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
             in the sidebar's boot check.
         squad_routes: The sidebar's squad routes, behind the owner login.
-        settings_routes: The chat's tools-and-rules panel routes, behind the login.
+        settings_routes: The tools-and-rules panel's and the settings page's routes,
+            behind the login.
 
     Returns:
         The ASGI app.

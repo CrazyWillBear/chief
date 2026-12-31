@@ -26,11 +26,14 @@ from chief.persistence.session_files import SessionFiles, session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
 from chief.session_status import Board, SessionStatuses
+from chief.subagents import AgentRegistry
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
+from chief.web.permission_group_routes import build_permission_group_routes
+from chief.web.permission_groups import PermissionGroups
 from chief.web.settings_routes import build_settings_routes
 from chief.web.view import render_transcript
 from tests.agent.test_loop import echo_registry
@@ -103,8 +106,12 @@ def build_app(
     files: SessionFiles | None = None,
     audience: Audience = lambda _channel, _thread: True,
     profiles: Mapping[str, ToolProfile] | None = None,
+    root: Path = Path("no-instance"),
 ) -> tuple[Starlette, WebParts]:
-    """Build the web app over real core services, plus a client for it."""
+    """Build the web app over real core services, plus a client for it.
+
+    ``root`` holds the ``config.yaml`` and ``agents/`` of the permission groups page.
+    """
     hub = ObserverHub()
     adapter = WebAdapter(hub)
     factory = make_session_factory(engine)
@@ -126,6 +133,15 @@ def build_app(
     )
     approvals = ApprovalBroker()
     statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
+    tool_sets = ToolSets(manager.files, profiles, _tool_servers())
+    groups = PermissionGroups(
+        tool_sets,
+        manager.files,
+        AgentRegistry(root / "agents"),
+        _tool_names,
+        _tool_servers(),
+        root / "config.yaml",
+    )
     app = build_web_app(
         Auth("hunter2"),
         adapter,
@@ -143,13 +159,12 @@ def build_app(
         ("+15550009999",),
         statuses,
         oauth,
-        settings_routes=build_settings_routes(
-            manager,
-            ToolSets(manager.files, profiles),
-            _tool_names,
-            _tool_servers(),
-            audience,
-        ),
+        settings_routes=[
+            *build_settings_routes(
+                manager, tool_sets, _tool_names, _tool_servers(), audience
+            ),
+            *build_permission_group_routes(groups, manager, audience),
+        ],
     )
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://web"

@@ -294,7 +294,7 @@ def list_problem(allow: Sequence[str], deny: Sequence[str]) -> str | None:
 
 
 def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
-    """Coerce ``tool_profiles``: per name, ``allow`` and ``deny`` glob lists.
+    """Coerce ``tool_profiles``, the permission groups by name.
 
     Args:
         raw: The raw ``tool_profiles`` mapping.
@@ -303,29 +303,46 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
         The profiles by name.
 
     Raises:
-        ConfigError: If a profile is not a mapping, has a key other than
-            ``allow``/``deny``, a list that is not a list of names, a pattern
-            in both lists, a deny of ``send_msg``, or is named ``readonly`` or
-            ``full``.
+        ConfigError: If it is not a mapping, or an entry is bad
+            (:func:`tool_profile`).
     """
-    out: dict[str, ToolProfile] = {}
-    for name, spec in mapping(raw, "tool_profiles").items():
-        key = f"tool_profiles.{name}"
-        if name in (READONLY, FULL):
-            raise ConfigError(f"{key}: {name} is built in and can't be redefined")
-        spec = mapping(spec, key)
-        if unknown := sorted(set(spec) - {"allow", "deny"}):
-            raise ConfigError(f"{key}: unknown key {', '.join(map(str, unknown))}")
-        allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
-        if problem := list_problem(allow, deny):
-            raise ConfigError(f"{key}: {problem}")
-        if name == TEXTING and not allow:
-            raise ConfigError(
-                f"{key}: texting is the list chats with others use, "
-                "so it needs an allow"
-            )
-        out[str(name)] = ToolProfile(allow=allow, deny=deny)
-    return out
+    entries = mapping(raw, "tool_profiles").items()
+    return {str(name): tool_profile(str(name), spec) for name, spec in entries}
+
+
+def tool_profile(name: str, spec: Any) -> ToolProfile:
+    """Coerce one ``tool_profiles`` entry: its ``allow`` and ``deny`` glob lists.
+
+    Its ``color`` is only for the web page, so a bad one is not looked at.
+
+    Args:
+        name: The entry's name.
+        spec: Its raw value.
+
+    Returns:
+        The profile.
+
+    Raises:
+        ConfigError: If the entry is not a mapping, has a key other than
+            ``allow``/``deny``/``color``, a list that is not a list of names, a
+            pattern in both lists, a deny of ``send_msg``, or is named
+            ``readonly`` or ``full``.
+    """
+    key = f"tool_profiles.{name}"
+    if name in (READONLY, FULL):
+        raise ConfigError(f"{key}: {name} is built in and can't be redefined")
+    spec = mapping(spec, key)
+    if unknown := set(spec) - {"allow", "deny", "color"}:
+        raise ConfigError(f"{key}: unknown key {', '.join(sorted(map(str, unknown)))}")
+    allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
+    if problem := list_problem(allow, deny):
+        raise ConfigError(f"{key}: {problem}")
+    if name == TEXTING and not allow:
+        raise ConfigError(
+            f"{key}: texting is the permission group chats with others use, "
+            "so it needs an allow"
+        )
+    return ToolProfile(allow=allow, deny=deny)
 
 
 def _names(value: Any, key: str) -> tuple[str, ...]:

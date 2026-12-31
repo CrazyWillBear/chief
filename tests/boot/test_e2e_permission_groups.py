@@ -1,0 +1,203 @@
+"""The settings page's permission groups, in a real browser against a live daemon."""
+
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, Page, ViewportSize, expect
+
+from chief.boot.app import App
+from chief.config import load_raw
+from chief.persistence.session_files import SessionFiles
+from tests.boot.browser import live_config, login, serving
+from tests.boot.test_e2e_squads import browser
+from tests.boot.test_settings_panel import PHONE
+from tests.fakes import FakeProvider
+
+__all__ = ["browser"]  # fixture
+
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
+
+DESKTOP: ViewportSize = {"width": 1280, "height": 900}
+SPILLING = """() => [...document.querySelectorAll('#settingspage *, dialog[open] *')]
+  .filter((e) => e.getClientRects().length
+    && e.getBoundingClientRect().right > innerWidth + 1)
+  .map((e) => e.id || e.className || e.tagName)"""
+
+
+@asynccontextmanager
+async def _settings(
+    tmp_path: Path, sock_path: Path, browser: Browser, size: ViewportSize = DESKTOP
+) -> AsyncIterator[tuple[App, Page]]:
+    """A daemon with two chats, one of them a stranger's, and its settings page."""
+    config = live_config(tmp_path, sock_path)
+    async with serving(config, FakeProvider([])) as (app, base):
+        await app.store.ensure_session("web:Research", "web")
+        await app.store.ensure_session("+15550001111", "imessage")
+        page = await browser.new_page(viewport=size)
+        await login(page, base)
+        await _open(page)
+        yield app, page
+        await page.close()
+
+
+async def _open(page: Page) -> None:
+    if await page.locator("#menu").is_visible():
+        await page.click("#menu")
+    await page.click("#settings-open")
+    await expect(page.locator("#pg-list > li").first).to_be_visible()
+
+
+async def _names(page: Page) -> list[str]:
+    return await page.locator("#pg-list h3").all_text_contents()
+
+
+def _row(page: Page, name: str) -> str:
+    return f'#pg-list > li[data-name="{name}"]'
+
+
+async def _make(page: Page, name: str, *titles: str) -> None:
+    await page.click("#pg-new")
+    await page.fill("#pg-name", name)
+    for title in titles:
+        await page.locator(".pg-tool", has_text=title).locator("input").check()
+    await page.click("#pg-save")
+    await expect(page.locator("#pg-dialog")).to_be_hidden()
+    await expect(page.locator(_row(page, name))).to_be_visible()
+
+
+async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        await expect(page.locator("#title")).to_have_text("Settings")
+        await expect(page.locator("#input")).to_be_hidden()
+        names = await _names(page)
+        assert names[:3] == ["full", "developer", "file-ops"]
+        assert names[-2:] == ["basic", "texting"]
+        texting = page.locator(_row(page, "texting"))
+        await expect(texting).to_contain_text("Used by +15550001111")
+        full = page.locator(_row(page, "full"))
+        await expect(full).to_contain_text("Can use every tool.")
+        await expect(full.get_by_role("button", name="Change full")).to_have_count(0)
+
+        await page.locator('#buflist li[data-thread="web:Research"] .open').click()
+        await expect(page.locator("#settingspage")).to_be_hidden()
+        await expect(page.locator("#title")).to_have_text("Research")
+        await expect(page.locator("#input")).to_be_visible()
+
+
+async def test_a_group_is_made_moved_by_keyboard_renamed_and_deleted(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (app, page):
+        await page.click("#pg-new")
+        await page.fill("#pg-name", "notes")
+        await page.locator(".pg-choices label", has_text="Teal").click()
+        await page.fill("#pg-filter", "write_file")  # by its real name
+        await expect(page.locator(".pg-tool")).to_have_count(1)
+        await page.locator(".pg-tool input").check()
+        await expect(page.locator("#pg-says")).to_have_text("Can write files.")
+        place = page.locator("#pg-place")
+        await expect(place).to_contain_text("Starts above")
+        above = re.findall(r"above (\S+) in", await place.inner_text())[0]
+        await page.click("#pg-save")
+        await expect(page.locator(_row(page, "notes"))).to_contain_text("Not used")
+        names = await _names(page)
+        at = names.index("notes")
+        assert names[at + 1] == above
+        saved = load_raw(Path("config.yaml"))["tool_profiles"]["notes"]
+        assert saved == {"allow": ["write_file"], "color": "teal"}
+
+        await page.get_by_role("button", name="Move notes up").focus()
+        await page.keyboard.press("Enter")
+        await expect(page.locator("#pg-list h3").nth(at - 1)).to_have_text("notes")
+        await expect(page.get_by_role("button", name="Move notes up")).to_be_focused()
+
+        SessionFiles().set_tools_list("web:Research", ["notes"])
+        await page.get_by_role("button", name="Change notes").click()
+        await page.fill("#pg-name", "diary")
+        await page.click("#pg-save")
+        await expect(page.locator(_row(page, "diary"))).to_contain_text("Research")
+        assert (await _names(page)).index("diary") == at - 1
+        assert SessionFiles().naming("diary") == {"web:Research": ["diary"]}
+
+        await page.get_by_role("button", name="Delete diary").click()
+        await expect(page.locator("#pg-delete-body")).to_contain_text("Research")
+        await page.select_option("#pg-instead", "basic")
+        await page.click("#pg-delete-ok")
+        await expect(page.locator(_row(page, "diary"))).to_have_count(0)
+        assert SessionFiles().naming("basic") == {"web:Research": ["basic"]}
+
+
+async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_draft(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        await page.get_by_role("button", name="Change texting").click()
+        await expect(page.locator("#pg-name")).to_be_disabled()
+        shell = page.locator('[data-key="tool shell"]')
+        await shell.check()
+        await page.click("#pg-save")
+        await expect(page.locator("#ask-body")).to_contain_text("+15550001111")
+        await page.locator("#ask").get_by_role("button", name="Cancel").click()
+        await expect(page.locator("#pg-problem")).to_have_text("Nothing was changed.")
+        await expect(shell).to_be_checked()
+        assert not Path("config.yaml").exists() or "tool_profiles" not in load_raw(
+            Path("config.yaml")
+        )
+        await page.click("#pg-save")
+        await page.click("#ask-ok")
+        row = page.locator(_row(page, "texting"))
+        await expect(row).to_contain_text("run commands")
+
+        await page.click("#pg-new")
+        await page.fill("#pg-name", "Texting")
+        await page.locator('[data-key="tool reply"]').check()
+        await page.click("#pg-save")
+        problem = page.locator("#pg-problem")
+        await expect(problem).to_have_text("There is already a group named texting.")
+        await expect(page.locator('[data-key="tool reply"]')).to_be_checked()
+
+
+async def test_a_broken_entry_shows_and_a_pattern_survives_a_save(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        Path("config.yaml").write_text(
+            "tool_profiles: {odd: {allow: 3}, mine: {allow: ['read_*']}}\n"
+        )
+        await _open(page)
+        await expect(page.locator(_row(page, "odd"))).to_contain_text("must be a list")
+        await page.get_by_role("button", name="Delete odd").click()
+        await page.click("#pg-delete-ok")
+        await expect(page.locator(_row(page, "odd"))).to_have_count(0)
+        assert "odd" not in load_raw(Path("config.yaml"))["tool_profiles"]
+
+        await page.get_by_role("button", name="Change mine").click()
+        await expect(page.locator("#pg-hand")).to_have_text("Lets in read_*")
+        await page.locator('[data-key="tool read_file"]').uncheck()
+        await page.locator('[data-key="tool reply"]').check()
+        await page.click("#pg-save")
+        await expect(page.locator("#pg-dialog")).to_be_hidden()
+        saved = load_raw(Path("config.yaml"))["tool_profiles"]["mine"]
+        assert saved == {"allow": ["read_*", "reply"], "deny": ["read_file"]}
+
+
+async def test_on_a_phone_nothing_spills_and_save_stays_in_reach(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser, PHONE) as (_, page):
+        await _make(page, "a-group-with-a-name-as-long-as-can-be-40", "Reply")
+        assert await page.evaluate(SPILLING) == []
+        await page.get_by_role("button", name="Change a-group").click()
+        await page.evaluate("document.getElementById('pg-body').scrollTop = 1e6")
+        await expect(page.locator("#pg-save")).to_be_in_viewport()
+        await expect(page.locator(".pg-tool").last).to_be_in_viewport()
+        assert await page.evaluate(SPILLING) == []

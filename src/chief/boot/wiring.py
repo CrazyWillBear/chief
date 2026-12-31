@@ -54,11 +54,14 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
+from chief.subagents import AgentRegistry
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.live import mark_chat_read
+from chief.web.permission_group_routes import build_permission_group_routes
+from chief.web.permission_groups import PermissionGroups
 from chief.web.server import WebServer
 from chief.web.settings_routes import build_settings_routes
 
@@ -269,6 +272,11 @@ def build_adapters(
     dispatcher.register(web_adapter)
     web_server: WebServer | None = None
     if config.web_password:
+        audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+
+        def tool_names() -> list[str]:
+            return [spec.name for spec in core.registry.specs()]
+
         web_app = build_web_app(
             Auth(config.web_password, load_or_create_secret()),
             web_adapter,
@@ -288,13 +296,22 @@ def build_adapters(
             broker,
             shell_problem,
             squad_routes,
-            settings_routes=build_settings_routes(
-                core.manager,
-                core.tool_sets,
-                lambda: [spec.name for spec in core.registry.specs()],
-                tool_servers,
-                partial(owner_audience, owner_handles=config.imessage_owner_handles),
-            ),
+            settings_routes=[
+                *build_settings_routes(
+                    core.manager, core.tool_sets, tool_names, tool_servers, audience
+                ),
+                *build_permission_group_routes(
+                    PermissionGroups(
+                        core.tool_sets,
+                        core.manager.files,
+                        AgentRegistry(config.agents_dir),
+                        tool_names,
+                        tool_servers,
+                    ),
+                    core.manager,
+                    audience,
+                ),
+            ],
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
     return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server)
