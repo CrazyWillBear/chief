@@ -14,7 +14,7 @@ def mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
-def test_a_save_writes_into_the_file_there_is_and_keeps_its_mode(
+def test_a_save_replaces_the_file_there_is_and_keeps_its_mode(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "names.json"
@@ -26,8 +26,7 @@ def test_a_save_writes_into_the_file_there_is_and_keeps_its_mode(
 
     assert path.read_text() == '["a", "b"]'
     assert mode(path) == 0o640
-    # The shell's walls sit on the file itself, so it must stay that file.
-    assert path.stat().st_ino == old
+    assert path.stat().st_ino != old
     assert list(tmp_path.iterdir()) == [path]
 
 
@@ -35,6 +34,29 @@ def test_a_new_file_is_private(tmp_path: Path) -> None:
     path = tmp_path / "new" / "names.json"
     save_approved({"a"}, path)
     assert mode(path) == 0o600
+
+
+def test_a_link_swapped_in_during_a_save_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, path = tmp_path / "other", tmp_path / "names.json"
+    target.write_text("keep")
+    path.write_text("[]")
+    fsync = os.fsync
+
+    def swap(fd: int) -> None:
+        monkeypatch.setattr(os, "fsync", fsync)
+        path.unlink()
+        path.symlink_to(target)
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", swap)
+
+    save_approved({"a"}, path)
+
+    assert not path.is_symlink()
+    assert path.read_text() == '["a"]'
+    assert target.read_text() == "keep"
 
 
 @pytest.mark.parametrize("target_exists", [True, False])

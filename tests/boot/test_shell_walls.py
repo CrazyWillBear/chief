@@ -137,6 +137,17 @@ def test_prepare_read_only_keeps_what_is_there(
     assert not caplog.records
 
 
+def test_preparing_again_does_not_rewrite_the_approved_file(tmp_path: Path) -> None:
+    prepare_read_only(Config(), tmp_path)
+    approved = tmp_path / "data" / "gate_approved.json"
+    # A wall may sit on the file itself, which a replaced file would leave behind.
+    old = approved.stat().st_ino
+
+    prepare_read_only(Config(), tmp_path)
+
+    assert approved.stat().st_ino == old
+
+
 @pytest.mark.parametrize("target_exists", [True, False])
 def test_the_approved_file_is_chiefs_own(target_exists: bool, tmp_path: Path) -> None:
     data = tmp_path / "data"
