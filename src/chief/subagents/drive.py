@@ -31,6 +31,11 @@ async def _never_stopped(parent: str) -> bool:
     return False
 
 
+def _no_default(model: str) -> str | None:
+    """No default effort is set (the default)."""
+    return None
+
+
 async def _never_charged(parent: str) -> str | None:
     """Charge a run's calls to no squad (the default)."""
     return None
@@ -55,6 +60,8 @@ class RunDeps:
             whose parent is stopped makes no further call and ends.
         charged_to: Returns the squad a run's calls are charged to, given its
             parent thread; None charges none.
+        default_effort: Returns the effort of a run on a given model whose agent
+            names none, or None to leave it to the model.
     """
 
     provider: Provider
@@ -66,6 +73,7 @@ class RunDeps:
     member_slots: MemberSlots | None = None
     stopped: Callable[[str], Awaitable[bool]] = _never_stopped
     charged_to: Callable[[str], Awaitable[str | None]] = _never_charged
+    default_effort: Callable[[str], str | None] = _no_default
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
@@ -126,7 +134,7 @@ async def drive(
                     result = await run_turn(
                         provider=deps.provider,
                         model=model,
-                        effort=run.agent.effort,
+                        effort=run.agent.effort or deps.default_effort(model),
                         messages=run.messages,
                         tools=tools,
                         on_delta=_drop_delta,

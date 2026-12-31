@@ -220,3 +220,33 @@ async def test_a_row_is_one_line_with_a_plain_title_and_full_choice_names(
         await expect(row.get_by_role("radio", name="Ask me each time")).to_have_count(1)
         assert await row.evaluate("el => el.getBoundingClientRect().height") < 60
         await page.close()
+
+
+@pytest.mark.parametrize("by", ["mouse", "keyboard"])
+async def test_a_choice_far_down_leaves_the_panel_where_it_is(
+    tmp_path: Path, sock_path: Path, browser: Browser, by: str
+) -> None:
+    async with serving(live_config(tmp_path, sock_path), FakeProvider([])) as (
+        app,
+        base,
+    ):
+        await app.store.ensure_session("web:Research", "web")
+        page = await browser.new_page(viewport=DESKTOP)
+        await login(page, base)
+        await _open_panel(page, "Research")
+        row = page.locator("#set-tools .set-row", has=page.locator("input")).last
+        off = row.locator('input[value="off"]')
+
+        if by == "mouse":
+            await row.locator(".set-state", has_text="Off").click()
+        else:
+            await off.focus()
+            await page.keyboard.press("Space")
+
+        # saved and drawn again, with the same radio focused
+        await expect(off).to_be_checked()
+        await expect(off).to_be_focused()
+        assert await page.locator("#tools-panel").evaluate("d => d.scrollTop") == 0
+        await expect(page.locator("#tools-title")).to_be_in_viewport()
+        await expect(row).to_be_in_viewport()
+        await page.close()

@@ -20,8 +20,8 @@ Gather the parameters first (steps 1–2), run the deterministic install once
 
 Install does **not** ask about notify tiers or build any monitor. By default
 chief texts only the owner: no non-owner message wakes it. The owner can later
-ask chief to engage a specific person or group, and chief builds a monitor
-scoped to that one chat then (see the build-imessage skill).
+ask chief to engage a specific person or group, and chief sets that one chat up
+with `chat_setup` then (see the build-imessage skill).
 
 1. Confirm chief has its own Apple ID and that Messages is signed into it in
    chief's account. If not, stop and point the owner to docs/OPERATIONS.md:

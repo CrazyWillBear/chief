@@ -199,13 +199,13 @@ async def test_effort_command_shows_sets_and_clears_the_thread_level(
 ) -> None:
     factory = make_session_factory(engine)
     commands, *_ = make_commands(FakeProvider([]), store, factory)
-    assert await commands.run(msg("/effort")) == "effort: medium (default)"
+    assert await commands.run(msg("/effort")) == "effort: medium (built-in)"
     assert await commands.run(msg("/effort xhigh")) == (
         "effort set to xhigh for this thread"
     )
     assert await commands.run(msg("/effort")) == "effort: xhigh (this thread)"
     assert disk_settings("cli:t") == {"effort": "xhigh"}
-    assert await commands.run(msg("/effort default")) == "effort: medium (default)"
+    assert await commands.run(msg("/effort default")) == "effort: medium (built-in)"
     assert "effort" not in disk_settings("cli:t")
 
 
@@ -249,7 +249,7 @@ async def test_effort_command_says_when_config_keeps_effort_off(
     commands, *_ = make_commands(FakeProvider([]), store, factory, aliases)
     off = "config has default-model effort off"
     assert await commands.run(msg("/effort")) == (
-        f"effort: medium (default) — not sent: {off}"
+        f"effort: medium (built-in) — not sent: {off}"
     )
     assert await commands.run(msg("/effort high")) == (
         f"effort set to high for this thread — it applies after switching models: {off}"
@@ -269,7 +269,7 @@ async def test_effort_command_sees_an_off_learned_into_an_empty_table(
     commands, *_ = make_commands(FakeProvider([]), store, factory, aliases)
     aliases["default-model"] = AliasSpec("default", "default-model", effort="off")
     assert await commands.run(msg("/effort")) == (
-        "effort: medium (default) — not sent: config has default-model effort off"
+        "effort: medium (built-in) — not sent: config has default-model effort off"
     )
 
 
@@ -673,7 +673,7 @@ async def test_model_global_write_error_changes_nothing(
     def disk_full(*_: object, **__: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.commands.merge_config", disk_full)
+    monkeypatch.setattr("chief.model_settings.merge_config", disk_full)
     commands, manager, *_ = make_commands(
         FakeProvider([]), store, make_session_factory(engine)
     )
@@ -689,6 +689,144 @@ async def test_bare_model_global_shows_default(
 ) -> None:
     commands, *_ = make_commands(FakeProvider([]), store, make_session_factory(engine))
     assert await commands.run(msg("/model-global")) == "default model: default-model"
+
+
+async def test_effort_command_says_when_a_thread_follows_the_default(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    aliases = {"opus": AliasSpec("proxy", "real", effort="low")}
+    factory = make_session_factory(engine)
+    commands, manager, *_ = make_commands(FakeProvider([]), store, factory, aliases)
+    manager.defaults.effort = "high"
+    follows = "effort: high (follows the default)"
+    assert await commands.run(msg("/effort")) == follows
+    await commands.run(msg("/effort xhigh"))
+    assert await commands.run(msg("/effort")) == "effort: xhigh (this thread)"
+    assert await commands.run(msg("/effort default")) == follows
+    await commands.run(msg("/model opus"))
+    assert await commands.run(msg("/effort")) == "effort: low (config)"
+
+
+async def test_effort_global_applies_persists_and_clears(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "config.yaml"
+    path.write_text("# keep me\nmodels:\n  default: default-model\n")
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+    await commands.run(in_thread("/effort", "cli:u"))
+    await commands.run(in_thread("/effort low", "cli:own"))
+    await commands.run(in_thread("/model opus", "cli:other"))
+    unset = "default effort not set; default-model runs on medium (built-in)"
+    assert await commands.run(in_thread("/effort-global", "cli:u")) == unset
+
+    assert await commands.run(in_thread("/effort-global high", "cli:u")) == (
+        "default effort set to high for default-model\n1 of 3 chats follows it"
+    )
+    assert manager.defaults.effort == "high"
+    assert load_config(path).default_effort == "high"
+    assert "# keep me" in path.read_text()
+    assert await commands.run(in_thread("/effort-global", "cli:u")) == (
+        "default effort: high, for default-model"
+    )
+
+    assert await commands.run(in_thread("/effort-global default", "cli:u")) == (
+        "default effort cleared; default-model runs on medium (built-in)"
+    )
+    assert manager.defaults.effort is None
+    assert load_config(path).default_effort is None
+
+
+async def test_effort_global_off_is_kept_as_off_and_a_model_without_effort_is_named(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    aliases: dict[str, AliasSpec] = {}
+    factory = make_session_factory(engine)
+    commands, *_ = make_commands(FakeProvider([]), store, factory, aliases)
+    await commands.run(msg("/effort-global off"))
+    assert load_config(tmp_path / "config.yaml").default_effort == "off"
+    aliases["default-model"] = AliasSpec("default", "default-model", effort="off")
+    assert await commands.run(msg("/effort-global")) == (
+        "default effort: off, for default-model"
+        " — not sent: config has default-model effort off"
+    )
+
+
+async def test_effort_global_shows_what_is_set_after_a_refusal_and_retries_a_save(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+    await commands.run(msg("/effort-global xhigh"))
+    manager.defaults.refused("default-model", "xhigh")
+
+    shown = "default effort: xhigh, for default-model"
+    assert await commands.run(msg("/effort-global")) == shown
+    assert await commands.run(msg("/effort")) == "effort: medium (follows the default)"
+    await commands.run(msg("/model-global big/model"))
+    assert await commands.run(msg("/effort-global")) == (
+        "default effort: xhigh, for big/model"
+    )
+    assert await commands.run(msg("/effort")) == "effort: xhigh (follows the default)"
+
+    await commands.run(msg("/model-global default-model"))
+    await commands.run(msg("/effort-global xhigh"))
+    assert await commands.run(msg("/effort")) == "effort: xhigh (follows the default)"
+
+
+@pytest.mark.parametrize(
+    ("text", "sender", "reply"),
+    [
+        ("/effort-global high", "peer", "error: only the owner can "),
+        ("/effort-global", "system", "error: only the owner can "),
+        ("/effort-global very high", "owner", "error: an effort is one word"),
+    ],
+)
+async def test_effort_global_refuses_and_changes_nothing(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    text: str,
+    sender: str,
+    reply: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+    answer = await commands.run(replace(msg(text), sender=sender))
+    assert isinstance(answer, str) and answer.startswith(reply)
+    assert manager.defaults.effort is None
+    assert not (tmp_path / "config.yaml").exists()
+
+
+async def test_effort_global_write_error_changes_nothing(
+    engine: AsyncEngine, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def disk_full(*_: object, **__: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("chief.model_settings.merge_config", disk_full)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+    assert await commands.run(msg("/effort-global high")) == "error: disk full"
+    assert manager.defaults.effort is None
 
 
 async def test_the_owner_clears_a_guarded_thread(
