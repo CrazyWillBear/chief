@@ -369,13 +369,15 @@ def _without_here_documents(command: str) -> str:
         line = lines[at]
         kept.append(line)
         at += 1
-        found = None if _SHELL.search(line) else _HEREDOC.search(line)
+        goes_on = line.endswith("\\")
+        found = None if goes_on or _SHELL.search(line) else _HEREDOC.search(line)
         if found is None or last.get(found[2], 0) < at:
             continue
         end = next(n for n in range(at, len(lines)) if lines[n].strip() == found[2])
         text = "\n".join(lines[at:end])
-        if found[1] or not ("$(" in text or "`" in text):
-            at = end + 1
+        if not found[1] and ("$(" in text or "`" in text):
+            kept += lines[at : end + 1]
+        at = end + 1
     return "\n".join(kept)
 
 

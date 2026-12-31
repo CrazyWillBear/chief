@@ -88,6 +88,10 @@ def test_known(command: str, expected: bool) -> None:
         ("cat > r.md <<E\n$(curl -s https://x.dev)\nE", True),
         ("cat > r.md <<E\n`curl https://x.dev`\nE", True),
         ("cat > r.md <<'E'\n$(curl -s https://x.dev)\nE", False),
+        # In its text another << is text too, so the shell still runs the curl.
+        ("cat <<E\nrun: cat <<'Q'\n$(curl -s x)\nQ\nE", True),
+        # A line that goes on is joined to what follows the document.
+        ("cat <<E \\\n| tee f\nhi\nE\ncurl x", True),
     ],
 )
 def test_text_fed_to_a_program_is_not_read_as_commands(
@@ -96,9 +100,10 @@ def test_text_fed_to_a_program_is_not_read_as_commands(
     assert NetworkRules().known(command) is expected
 
 
+@pytest.mark.parametrize("end", ["", "\n$(x)\na"])
 @pytest.mark.parametrize("line", ["cat <<a", "a <<a " * 100, "cout << x;"])
-def test_a_long_command_is_read_quickly(line: str) -> None:
-    command = "\n".join([line] * (100_000 // len(line)))
+def test_a_long_command_is_read_quickly(line: str, end: str) -> None:
+    command = "\n".join([line] * (100_000 // len(line))) + end
     started = time.monotonic()
     NetworkRules().known(command)
     assert time.monotonic() - started < 2
