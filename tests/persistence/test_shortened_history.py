@@ -372,7 +372,8 @@ async def _steps(engine: AsyncEngine, read: Callable[[], Awaitable[Any]]) -> lis
     sql, values = asked[0]
     async with engine.connect() as conn:
         plan = await conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}", values)
-        return [step.detail for step in plan]
+        # Newer sqlite versions say so when the index alone answers the query.
+        return [step.detail.replace("COVERING INDEX", "INDEX") for step in plan]
 
 
 @pytest.mark.parametrize(
