@@ -1,5 +1,7 @@
 """Creating a session with its model and effort in one step."""
 
+from contextlib import nullcontext
+
 import pytest
 
 from chief.agent.manager import SessionManager
@@ -274,6 +276,34 @@ async def test_a_maker_with_a_bad_tools_block_makes_nothing(
         )
     assert await manager.channel("web:a") is None
     assert not session_dir("web:a").exists()
+
+
+@pytest.mark.parametrize(
+    ("asked", "made"),
+    [("web:maker", {}), ("web:a", {"tools": {"set": ["basic"]}})],
+)
+async def test_a_maker_whose_tools_turn_bad_meanwhile_passes_on_no_more(
+    manager: SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    made: dict[str, object],
+) -> None:
+    write_maker("tools: {set: basic}")
+    channel = manager.channel
+
+    async def then_bad(thread_key: str) -> str | None:
+        if thread_key == asked:
+            write_maker("tools: {set: []}")
+        return await channel(thread_key)
+
+    monkeypatch.setattr(manager, "channel", then_bad)
+    groups = ["basic", "developer"]
+    # Bad before its groups are read, it makes nothing; after, they count as read.
+    with nullcontext() if made else pytest.raises(OSError, match="not copied"):
+        await create_made(
+            manager, ALIASES, "web:a", "web", "web:maker", None, groups=groups
+        )
+    assert disk_settings("web:a") == made
 
 
 async def test_groups_leave_an_existing_session_alone(

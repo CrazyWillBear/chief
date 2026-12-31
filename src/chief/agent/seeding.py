@@ -150,7 +150,14 @@ async def create_made(
         OSError: If the maker's limits cannot be read or saved, or it may not make
             this chat (``PermissionError``); nothing is created.
     """
-    limits = {} if maker is None else manager.files.limits_of(maker)
+    limits: dict[str, object] = {}
+    has = [FULL]  # the owner is offered everything
+    if maker is not None:
+        guests = not await _owners_alone(manager, maker)
+        # No await between, and in this order: a bad block counts as ``full`` here, and
+        # ``limits_of`` then refuses it.
+        has = ToolSets(manager.files).chosen(maker, other_people=guests)
+        limits = manager.files.limits_of(maker)
     if (maker is None and not groups) or await manager.channel(thread_key) is not None:
         return await create_seeded(
             manager,
@@ -161,12 +168,7 @@ async def create_made(
             effort=effort,
             stream_policy=stream_policy,
         )
-    # The owner is offered everything; a maker is offered what its groups give.
-    has = [FULL]
     if maker is not None:
-        has = ToolSets(manager.files).chosen(
-            maker, other_people=not await _owners_alone(manager, maker)
-        )
         limits = await copied_limits(manager, limits, maker, thread_key, channel)
     if groups:
         limits = _with_groups(limits, groups, has, maker)
