@@ -56,13 +56,3 @@ def ended_note(chat: str, rows: Sequence[ScheduleRow]) -> str:
         rows: The schedules the delete ended.
     """
     return schedules_block(f"{chat}'s schedules that ended:", rows) if rows else ""
-
-
-def ending_refusal(ending: str, retry: str) -> str:
-    """The reason a delete is refused because it would end schedules.
-
-    Args:
-        ending: What ``SessionManager.ending_note`` named.
-        retry: The command that deletes them too.
-    """
-    return f"not deleted; {ending}\nTo delete it and end them too: {retry}"

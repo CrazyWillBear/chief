@@ -190,7 +190,7 @@ def sessions_question(
     note = "Answer no to keep them."
     if ending:  # the web card shows the note, the phone the question
         question += f"\n{ending}"
-        note = f"{ending}\n{note}"
+        note = f"{ending}\nAnswer no to keep the sessions and their schedules."
     return _card(
         question,
         card_id,

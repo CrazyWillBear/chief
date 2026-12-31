@@ -958,33 +958,62 @@ async def test_a_member_runs_three_subagents_at_a_time_and_others_keep_their_slo
             assert specs and all("squad" not in names for names in specs)
 
 
-@pytest.mark.parametrize(("sessions_answer", "kept"), [("yes", False), ("no", True)])
+@pytest.mark.parametrize(
+    ("sessions_answer", "keep_commands", "wake_kept", "command_kept"),
+    [
+        ("yes", False, False, False),
+        ("no", False, True, True),
+        ("yes", True, False, True),
+        ("no", True, True, True),
+    ],
+)
 async def test_a_squad_delete_card_names_the_schedules_its_sessions_end(
-    tmp_path: Path, sock_path: Path, sessions_answer: str, kept: bool
+    tmp_path: Path,
+    sock_path: Path,
+    sessions_answer: str,
+    keep_commands: bool,
+    wake_kept: bool,
+    command_kept: bool,
 ) -> None:
     provider = FakeProvider([])
-    provider.route(
-        "DELETE-GO",
-        [tool_turn("squad", {"action": "delete", "name": "site"}), text_turn("asked")],
-    )
+    args: dict[str, object] = {"action": "delete", "name": "site"}
+    if keep_commands:
+        args["keep_commands"] = True
+    provider.route("DELETE-GO", [tool_turn("squad", args), text_turn("asked")])
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         await on_web(app, "/squad add site made")  # a session made for the squad
-        await app.cron_service.create(
+        cron = app.cron_service
+        wake = await cron.create(
             description="digest",
             spec="@every 60",
             wake_channel="web",
             wake_thread="web:made",
             prompt="p",
         )
+        run_row = await cron.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:made",
+            command="ls",
+        )
         pending = turn(app, "web:lead", "DELETE-GO")
         first = await next_card(app, "web:lead")
         answer(app, "web:lead", f"yes {first}")
         second = await next_card(app, "web:lead", after=first)
         card = open_card(app, "web:lead", second)
+        commands = "stay" if keep_commands else "end with it"
         assert "web:made's schedules end with it:" in str(card.question)
+        assert f"web:made's scheduled commands {commands}:" in str(card.question)
         # The web card shows its note, not its question, so the schedules go there too.
         assert isinstance(card.shown_as, CallQuestion)
-        assert "web:made's schedules end with it:" in str(card.shown_as.parts["note"])
+        note = str(card.shown_as.parts["note"])
+        assert f"web:made's scheduled commands {commands}:" in note
         answer(app, "web:lead", f"{sessions_answer} {second}")
         await pending
-        assert bool(await app.store.schedules_of("web:made")) is kept
+        left = {row.id for row in await cron.list_enabled()}
+        assert (wake in left) is wake_kept
+        assert (run_row in left) is command_kept
+        if not wake_kept:  # the result names what ended
+            result = json.dumps(provider.calls[-1])
+            assert f"#{wake} [@every 60] digest -> wakes web:made" in result

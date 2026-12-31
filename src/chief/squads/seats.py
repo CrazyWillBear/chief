@@ -10,10 +10,12 @@ from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.agent.wipe import ShieldedError
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
+from chief.persistence.models import ScheduleRow
 from chief.persistence.session_dirs import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.schedule_text import ended_note
 from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
 from chief.squads.text import (
@@ -211,24 +213,33 @@ class Seats:
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
 
-    async def delete(self, threads: Iterable[str]) -> Deletion:
+    async def delete(
+        self, threads: Iterable[str], *, keep_commands: bool = False
+    ) -> Deletion:
         """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
+            keep_commands: Leave their own commands running; their wakes end either way.
 
         Returns:
-            Which sessions went, which could not be deleted, and which are guarded.
+            Which sessions went, which could not be deleted, which are guarded, and
+            the schedules that ended with each.
         """
         result = Deletion([], [])
         for thread_key in threads:
+            ended: list[ScheduleRow] = []
             try:
-                gone = await self._manager.delete(thread_key)
+                gone = await self._manager.delete(
+                    thread_key, keep_commands=keep_commands, ended=ended
+                )
             except DeleteRefusedError:  # it began leading another squad just now
                 gone = False
             except ShieldedError:
                 result.shielded.append(thread_key)
                 continue
+            if note := ended_note(short_name(thread_key), ended):
+                result.schedules.append(note)
             (result.sessions if gone else result.kept).append(thread_key)
         return result
 

@@ -388,10 +388,34 @@ async def test_a_delete_says_which_guarded_chats_it_skipped(
         assert "web:a" in left and "web:lead" not in left
 
 
+@pytest.mark.parametrize("keep", [True, False])
+async def test_a_squad_delete_ends_a_made_chats_command_unless_kept(
+    tmp_path: Path, sock_path: Path, keep: bool
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+        body = {"squad": "squad-1", "sessions": True, "keep_commands": keep}
+
+        assert (await client.post("/squads/delete", json=body)).status_code == 200
+
+        assert await app.store.channel("web:a") is None
+        remaining = [row.id for row in await app.cron_service.list_enabled()]
+        assert remaining == ([command] if keep else [])
+
+
 class _KeepsBusyChat:
     """Stands in for the service: the squad goes, but a busy made chat stayed."""
 
-    async def delete(self, squad: str, *, sessions: bool = False) -> Deletion:
+    async def delete(
+        self, squad: str, *, sessions: bool = False, keep_commands: bool = False
+    ) -> Deletion:
         return Deletion(sessions=[], kept=["web:beta"])
 
 

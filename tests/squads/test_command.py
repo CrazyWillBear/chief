@@ -650,33 +650,77 @@ async def test_a_temporary_session_must_be_new_and_have_a_job(
     assert await state(squads) == {"site": ("web:lead", ["web:b"])}
 
 
-async def test_delete_with_sessions_is_refused_while_their_schedules_would_end(
+async def test_delete_with_sessions_ends_their_schedules_and_names_them(
     command: SquadCommand,
     manager: SessionManager,
     cron: CronService,
     store: MessageStore,
 ) -> None:
     await run(command, "new site --leader lead --members one,two")
-    await cron.create(
+    wake = await cron.create(
         description="digest",
         spec="@every 60",
         wake_channel="web",
         wake_thread="web:two",
         prompt="p",
     )
-
-    refused = await run(command, "delete site --sessions")
-
-    assert refused.startswith("error: not deleted; web:two's schedules end with it:")
-    assert refused.endswith(
-        "To delete it and end them too: /squad delete site --sessions --end-schedules"
+    run_row = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:two",
+        command="ls",
     )
-    assert await manager.channel("web:two") == "web"
 
-    reply = await run(command, "delete site --sessions --end-schedules")
-    assert reply.startswith("squad site deleted, with the sessions made for it:")
+    reply = await run(command, "delete site --sessions")
+
+    assert reply == (
+        "squad site deleted, with the sessions made for it: one, two\n"
+        "two's schedules that ended:\n"
+        f"#{wake} [@every 60] digest -> wakes web:two\n"
+        f"#{run_row} [@every 60] backup -> runs `ls`"
+    )
     assert await manager.channel("web:two") is None
     assert await store.schedules_of("web:two") == []
+
+
+async def test_delete_with_keep_commands_keeps_the_command_and_ends_the_wake(
+    command: SquadCommand, cron: CronService
+) -> None:
+    await run(command, "new site --leader lead --members one,two")
+    wake = await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:two",
+        prompt="p",
+    )
+    run_row = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:two",
+        command="ls",
+    )
+
+    reply = await run(command, "delete site --sessions --keep-commands")
+
+    assert reply == (
+        "squad site deleted, with the sessions made for it: one, two\n"
+        "two's schedules that ended:\n"
+        f"#{wake} [@every 60] digest -> wakes web:two"
+    )
+    assert [row.id for row in await cron.list_enabled()] == [run_row]
+
+
+async def test_delete_with_sessions_and_no_schedules_gives_the_plain_reply(
+    command: SquadCommand,
+) -> None:
+    await run(command, "new site --leader lead --members one,two")
+    assert (
+        await run(command, "delete site --sessions")
+        == "squad site deleted, with the sessions made for it: one, two"
+    )
 
 
 async def test_delete_without_sessions_keeps_their_schedules(
@@ -695,11 +739,11 @@ async def test_delete_without_sessions_keeps_their_schedules(
     assert len(await store.schedules_of("web:one")) == 1
 
 
-async def test_the_retry_a_refused_delete_suggests_works_for_a_name_with_a_space(
+async def test_delete_of_a_name_with_a_space_ends_its_schedules(
     command: SquadCommand, manager: SessionManager, cron: CronService
 ) -> None:
     await run(command, 'new "big site" --leader lead --members one')
-    await cron.create(
+    wake = await cron.create(
         description="digest",
         spec="@every 60",
         wake_channel="web",
@@ -707,8 +751,11 @@ async def test_the_retry_a_refused_delete_suggests_works_for_a_name_with_a_space
         prompt="p",
     )
 
-    refused = await run(command, 'delete "big site" --sessions')
-    reply = await run(command, refused.partition("/squad ")[2])
+    reply = await run(command, 'delete "big site" --sessions')
 
-    assert reply.startswith("squad big site deleted, with the sessions made for it:")
+    assert reply == (
+        "squad big site deleted, with the sessions made for it: one\n"
+        "one's schedules that ended:\n"
+        f"#{wake} [@every 60] digest -> wakes web:one"
+    )
     assert await manager.channel("web:one") is None
