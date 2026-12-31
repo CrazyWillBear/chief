@@ -321,6 +321,9 @@ class ScheduleRow(_Stamped, Base):
     # before each fire, so every run starts clean (a daily brief). Nullable so
     # the additive column reconcile can add it to an existing database.
     fresh: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # The thread that made it, so that thread is told when it ends. Nullable so
+    # the column reconcile adds it to an existing database; old rows have none.
+    made_by: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SpendRow(_Stamped, Base):

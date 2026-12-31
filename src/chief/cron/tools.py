@@ -171,6 +171,7 @@ async def _create(
         prompt=prompt or "",
         command=command,
         fresh=fresh,
+        made_by=context.thread_key,
     )
     return f"schedule #{schedule_id} created"
 

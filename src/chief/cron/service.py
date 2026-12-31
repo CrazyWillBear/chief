@@ -90,6 +90,7 @@ class CronService:
         prompt: str = "",
         command: str | None = None,
         fresh: bool = False,
+        made_by: str | None = None,
     ) -> int:
         """Persist a new schedule.
 
@@ -101,6 +102,8 @@ class CronService:
             prompt: What to do each time it fires.
             command: Shell command to run instead of waking a session.
             fresh: Wipe the target session's transcript before each fire.
+            made_by: The thread that asked for it, if any; it is told when the
+                schedule ends with a deleted chat.
 
         Returns:
             The new schedule's id.
@@ -120,6 +123,7 @@ class CronService:
                 prompt=prompt,
                 command=command,
                 fresh=fresh,
+                made_by=made_by,
             )
             db.add(row)
             await db.flush()

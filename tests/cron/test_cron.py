@@ -197,6 +197,20 @@ async def test_fires_missed_while_asleep_or_down_are_not_made_up(rig: Rig) -> No
     assert await rig.tick(days=1) == ["cli:home"]
 
 
+async def test_a_schedule_made_through_the_tool_records_its_maker(rig: Rig) -> None:
+    await rig.store.ensure_session("cli:other", "cli")
+    reply = await rig.tool(
+        "create",
+        description="d",
+        spec="@every 60",
+        prompt="p",
+        target_session="cli:other",
+    )
+    assert reply == "schedule #1 created"
+    [schedule] = await rig.service.list_enabled()
+    assert (schedule.wake_thread, schedule.made_by) == ("cli:other", "cli:home")
+
+
 async def test_a_new_schedule_never_inherits_a_deleted_ones_clock(rig: Rig) -> None:
     rig.now = at(15, "08:00")
     old = await rig.add(spec="0 0 1 1 *")
