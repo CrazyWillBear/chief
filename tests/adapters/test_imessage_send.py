@@ -80,7 +80,16 @@ const makeAccount = (id) => ({
   chats: () => {
     at("chats");
     return (setup.chats[id] || []).map(
-      (chat) => ({ id: () => chat, to: id + " chat " + chat, real: true }));
+      (chat) => ({
+        id: () => chat,
+        account: () => {
+          const owner = chat in setup.chatAccounts ? setup.chatAccounts[chat] : id;
+          if (owner === null) fail(-1728);
+          return { id: () => owner };
+        },
+        to: id + " chat " + chat,
+        real: true,
+      }));
   },
   participants: {
     byName: (handle) => ({
@@ -109,6 +118,7 @@ def _send_through_script(handle: str, **setup: object) -> list[object]:
         "disabled": [],
         "participants": {"S:+1": "+1", "A:+1": "+1"},
         "chats": {},
+        "chatAccounts": {},
         "unreachable": [],
         "step": "none",
         "number": 0,
@@ -142,7 +152,27 @@ NOT_AT_ALL = f"{UNREACHABLE}: participant, chat, name"
         ("+1", {"chats": {"A": ["iMessage;-;+1"]}}, "sent", "A:+1"),
         # No participant, but a one-to-one chat, as newer macOS names it too.
         ("+2", {"chats": {"A": ["iMessage;-;+2"]}}, "sent", "A chat iMessage;-;+2"),
-        ("+2", {"chats": {"A": ["any;-;+2"]}}, "sent", "A chat any;-;+2"),
+        # An 'any' chat can still fail late.
+        ("+2", {"chats": {"A": ["any;-;+2"]}}, UNCONFIRMED, "A chat any;-;+2"),
+        # A chat on another account, or one whose account cannot be read.
+        (
+            "+2",
+            {
+                "chats": {"A": ["iMessage;-;+2"]},
+                "chatAccounts": {"iMessage;-;+2": "S"},
+            },
+            UNCONFIRMED,
+            "byName A:+2",
+        ),
+        (
+            "+2",
+            {
+                "chats": {"A": ["any;-;+2", "iMessage;-;+2"]},
+                "chatAccounts": {"any;-;+2": None},
+            },
+            "sent",
+            "A chat iMessage;-;+2",
+        ),
         # Neither: looked up by name, which Messages can still fail later.
         ("+2", {}, UNCONFIRMED, "byName A:+2"),
         ("a@example.com", {}, UNCONFIRMED, "byName A:a@example.com"),
@@ -170,7 +200,7 @@ NOT_AT_ALL = f"{UNREACHABLE}: participant, chat, name"
         (
             "+2",
             {"accounts": ["A", "B"], "chats": {"B": ["any;-;+2"]}},
-            "sent",
+            UNCONFIRMED,
             "B chat any;-;+2",
         ),
         ("+1", {"disabled": ["A"]}, "sent", "A:+1"),
