@@ -103,15 +103,31 @@ async def test_a_refused_default_effort_becomes_medium_and_the_owner_is_told_onc
     backend = Backend(refuse_effort_except("medium"))
     manager = _manager(store, SamplingPolicy(backend, {}, lambda *_: True), "xhigh")
 
-    assert await _turn(manager) == "sonnet rejected xhigh; using medium"
+    assert await _turn(manager) == (
+        "sonnet rejected xhigh; using medium\n"
+        "config.yaml still has models.default_effort: xhigh, so it is tried again "
+        "after a restart; /effort-global changes it"
+    )
     assert await _turn(manager) is None
 
     assert [s.effort for s in backend.sent] == ["xhigh", "medium", "medium"]
     assert manager.defaults.effort == "medium"
 
 
+async def test_a_chats_own_refused_level_leaves_the_default_and_its_notice_alone(
+    store: MessageStore,
+) -> None:
+    backend = Backend(refuse_effort_except("medium"))
+    manager = _manager(store, SamplingPolicy(backend, {}, lambda *_: True), "xhigh")
+    await manager.set_effort("cli:t", "cli", "xhigh")
+
+    assert await _turn(manager) == "sonnet rejected xhigh; using medium"
+    assert manager.defaults.effort == "xhigh"  # dropped, and said, once it is used
+
+
 def test_a_refusal_leaves_a_default_changed_since() -> None:
     defaults = ModelDefaults("sonnet", "high")
-    defaults.refused("sonnet", "xhigh")  # what the default was as the turn started
-    defaults.refused("haiku", "high")
+    # What the default was as the turn started, then another model's refusal.
+    assert not defaults.refused("sonnet", "xhigh")
+    assert not defaults.refused("haiku", "high")
     assert defaults.effort == "high"

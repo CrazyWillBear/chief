@@ -343,8 +343,9 @@ Notes on specific keys:
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
   the same call retries at `medium`; the thread's `/effort` is cleared (a refused
-  default effort counts as `medium` until a restart) and the owner told `<model> rejected <level>; using medium`. If `medium` is refused
-  too, it retries without effort and `turn_off` writes `effort: off` on that
+  default effort counts as `medium` until a restart, and the notice says that
+  `config.yaml` still has it) and the owner told `<model> rejected <level>; using
+  medium`. If `medium` is refused too, it retries without effort and `turn_off` writes `effort: off` on that
   model's alias (an unaliased model gets `{backend: default, model: <id>}`):
   `<model> doesn't take effort; turned it off in config.yaml` (or `… until
   restart` when the file could not be saved). A 400 naming `temperature` does

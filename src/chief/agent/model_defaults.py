@@ -31,7 +31,7 @@ class ModelDefaults:
         """
         return self.effort if model == self.model else None
 
-    def refused(self, model: str, level: str) -> None:
+    def refused(self, model: str, level: str) -> bool:
         """Go on at medium if a provider refused the default effort.
 
         Only live, as an alias's refused level is: config.yaml keeps what was set.
@@ -39,7 +39,12 @@ class ModelDefaults:
         Args:
             model: The model that refused.
             level: The level it refused.
+
+        Returns:
+            Whether that was the default effort, which is now medium.
         """
         # Keeping it would cost every later turn a refused call.
-        if self.effort_for(model) == level:
-            self.effort = MEDIUM
+        if self.effort_for(model) != level:
+            return False
+        self.effort = MEDIUM
+        return True

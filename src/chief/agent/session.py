@@ -924,15 +924,20 @@ class Session:
 
     async def _settle_sampling(self, result: TurnResult, model: str) -> TurnResult:
         """Drop a level ``model``'s provider refused; tell the owner what changed."""
-        if self._defaults is not None and result.rejected_effort is not None:
-            self._defaults.refused(model, result.rejected_effort)
-        if self.effort is not None and result.rejected_effort == self.effort:
+        notes = list(result.notes)
+        rejected = result.rejected_effort
+        if self.effort is None:
+            if rejected and self._defaults and self._defaults.refused(model, rejected):
+                notes.append(
+                    f"config.yaml still has models.default_effort: {rejected}, so it "
+                    "is tried again after a restart; /effort-global changes it"
+                )
+        elif rejected == self.effort:
             # Medium answered instead; keeping the level would cost every
             # later turn a refused call.
             self.effort = None
             if self._clear_effort is not None:
                 self._clear_effort()
-        notes = list(result.notes)
         if self._settings_problem is not None and (problem := self._settings_problem()):
             notes.append(problem)
         if not notes:
