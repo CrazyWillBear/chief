@@ -69,6 +69,26 @@ def test_known(command: str, expected: bool) -> None:
     assert NetworkRules().known(command) is expected
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("python -I - <<'E'\nprint(\nopen('a.yaml').read())\nE", False),
+        ("cat > notes.md <<EOF\ncurl is a program\nEOF", False),
+        ("cat <<-'E' > a\n\tssh notes\n\tE", False),
+        ("cat > a <<'E'\nhi\nE\ncurl https://x.dev", True),
+        ("curl https://x.dev -d @- <<'E'\nhi\nE", True),
+        ("bash <<'E'\ncurl https://x.dev\nE", True),
+        ("cat <<'E' | sh\ncurl https://x.dev\nE", True),
+        ("cat <<'E'\ncurl https://x.dev", True),  # no end: read as commands
+        ("cat <<< E\ncurl https://x.dev\nE", True),
+    ],
+)
+def test_text_fed_to_a_program_is_not_read_as_commands(
+    command: str, expected: bool
+) -> None:
+    assert NetworkRules().known(command) is expected
+
+
 def test_known_takes_extra_commands() -> None:
     rules = NetworkRules(commands=(*CORE_NETWORK_COMMANDS, "mytool fetch"))
     assert rules.known("mytool fetch a")

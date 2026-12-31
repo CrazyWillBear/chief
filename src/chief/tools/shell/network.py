@@ -66,6 +66,11 @@ APP_ERRORS = (
 # the command: comments are cut first (a trailing one only when it has no quote,
 # which could close a string).
 _COMMENT = re.compile(r"(?m)^[ \t]*#.*$|[ \t]#[^'\"\n]*$")
+# A here-document: its line, the word that ends it, and the text up to that word.
+_HEREDOC = re.compile(
+    r"^(.*(?<!<)<<-?[ \t]*(['\"]?)(\w+)\2(?!\w).*)\n(?:.*\n)*?[ \t]*\3$", re.MULTILINE
+)
+_SHELL = re.compile(r"\b(?:ba|da|k|z)?sh\b")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _SEPARATORS = frozenset("();&|")
 # Shell keywords that can stand between a separator and the program it runs.
@@ -347,6 +352,12 @@ def part_names_app(words: list[str]) -> bool:
 
 
 def _starts(command: str, entries: tuple[str, ...]) -> bool:
+    """Whether a part starts with one of ``entries``, leaving out here-documents.
+
+    Their text is input, not commands, unless a shell reads it. Wrongly left out, a
+    command still meets the walls, and asks once they stop it.
+    """
+    command = _HEREDOC.sub(lambda m: m[0] if _SHELL.search(m[1]) else m[1], command)
     return any(_matches(words, entries) for words in _segments(command) or ())
 
 
