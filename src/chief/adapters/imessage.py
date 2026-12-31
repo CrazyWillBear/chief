@@ -31,6 +31,7 @@ from chief.adapters.imessage_send import (
 )
 from chief.adapters.imessage_store import (
     TAPBACK_ANSWERS,
+    PolledRow,
     has_guid,
     own_text,
     read_up_to,
@@ -40,7 +41,7 @@ from chief.adapters.imessage_store import (
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
 from chief.agent.text_owner import Unconfirmed
 from chief.handover import DESKTOP_CLOSED
-from chief.persistence.stopping import end_tasks
+from chief.persistence.stopping import end_tasks, finish_tasks
 from chief.policy import owner_audience
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,7 @@ class IMessageAdapter(Adapter):
         # mid-turn goes to that turn, its leftover back through the FIFO.
         self._inject = inject
         self._tasks: list[asyncio.Task[None]] = []
+        self._in_hand: list[asyncio.Task[None]] = []  # the row being queued, if any
         self._closed = closed
         self._held = HeldTexts(state / HELD)
         self._tell_owner = tell_owner
@@ -185,9 +187,15 @@ class IMessageAdapter(Adapter):
         self._primed = True
 
     async def stop(self) -> None:
-        """Stop the poll loop and every thread worker."""
+        """Stop the poll loop and every thread worker.
+
+        The row in hand is queued first, unless that outlasts ``STOP_LIMIT``.
+        """
         await end_tasks(self._tasks)
         self._tasks = []
+        await finish_tasks(self._in_hand)
+        if any(row.cancelled() for row in self._in_hand):
+            logger.error("imessage: the stop cut off a text before it was queued")
         await self._fifo.stop()
 
     async def send(self, thread_key: str, text: str) -> None:
@@ -273,64 +281,65 @@ class IMessageAdapter(Adapter):
             await self._check_read()
 
     async def _queue_new_rows(self) -> None:
-        # The cursor is persisted at READ, before the turn runs: a crash drops
-        # that row rather than answering it twice (at-most-once); graceful
-        # restarts drain instead.
         for store in self._stores:
-            rows = await asyncio.to_thread(store.fetch)
-            for row in rows:
-                rowid, sender, text, group_chat, date, guid, kind, target, origin = row
-                store.advance(rowid)
-                if not store.mine and sender in self._self_handles:
-                    # Chief's own reply, seen from the owner's side as an
-                    # ordinary inbound row. Polling it would answer itself.
-                    continue
-                if kind:
-                    # A tapback answers a card or nothing: it never runs a turn.
-                    answer = TAPBACK_ANSWERS.get(kind)
-                    if not store.mine or answer is None:
-                        continue
-                    card = await _card_text(store.db_path, target_guid(target))
-                    reaction = self._message(sender, answer, group_chat, date)
-                    if card and self._resolve_approval is not None:
-                        self._resolve_approval(replace(reaction, replying_to=card))
-                    continue
-                if store.mine and group_chat is None and sender in self._owner_handles:
-                    # Writing to chief means the owner has read the chat up to here.
-                    newest = max(self._texted.get(sender, 0.0), sent_at(date))
-                    self._texted[sender] = newest
-                labelled = Labelled(text)
-                if self._stash is not None:
-                    owner = sender in self._owner_handles
-                    labelled = await asyncio.to_thread(
-                        self._stash.label, store.db_path, rowid, text, owner
-                    )
-                if not labelled.text:
-                    continue  # attachment-only row: attributedBody held no text
-                if guid and await self._read_before(store, guid):
-                    continue
-                message = replace(
-                    self._message(sender, labelled.text, group_chat, date),
-                    store=str(store.db_path),
-                    rowid=rowid,
-                )
-                if origin and (card := await _card_text(store.db_path, origin)):
-                    message = replace(message, replying_to=card)
-                photo = labelled.owner_photos and message.sender == OWNER
-                if photo:
-                    self._photo_rows.add((message.store, rowid))
-                if self._resolve_approval is not None and self._resolve_approval(
-                    message
-                ):
-                    continue  # answered a pending card — bypass the FIFO worker
-                # An injected turn carries text only: a photo turn queues.
-                if (
-                    not photo
-                    and self._inject is not None
-                    and await self._inject(message, self._fifo.put)
-                ):
-                    continue  # taken by the thread's running turn
-                self._fifo.put(message)
+            for row in await asyncio.to_thread(store.fetch):
+                # Its own task: a stop cancels this loop but lets the row finish.
+                self._in_hand = [asyncio.create_task(self._queue_row(store, row))]
+                await asyncio.shield(self._in_hand[0])
+
+    async def _queue_row(self, store: Store, row: PolledRow) -> None:
+        # The cursor is persisted at READ, before the turn runs: a crash drops
+        # that row rather than answering it twice (at-most-once).
+        rowid, sender, text, group_chat, date, guid, kind, target, origin = row
+        store.advance(rowid)
+        if not store.mine and sender in self._self_handles:
+            # Chief's own reply, seen from the owner's side as an
+            # ordinary inbound row. Polling it would answer itself.
+            return
+        if kind:
+            # A tapback answers a card or nothing: it never runs a turn.
+            answer = TAPBACK_ANSWERS.get(kind)
+            if not store.mine or answer is None:
+                return
+            card = await _card_text(store.db_path, target_guid(target))
+            reaction = self._message(sender, answer, group_chat, date)
+            if card and self._resolve_approval is not None:
+                self._resolve_approval(replace(reaction, replying_to=card))
+            return
+        if store.mine and group_chat is None and sender in self._owner_handles:
+            # Writing to chief means the owner has read the chat up to here.
+            newest = max(self._texted.get(sender, 0.0), sent_at(date))
+            self._texted[sender] = newest
+        labelled = Labelled(text)
+        if self._stash is not None:
+            owner = sender in self._owner_handles
+            labelled = await asyncio.to_thread(
+                self._stash.label, store.db_path, rowid, text, owner
+            )
+        if not labelled.text:
+            return  # attachment-only row: attributedBody held no text
+        if guid and await self._read_before(store, guid):
+            return
+        message = replace(
+            self._message(sender, labelled.text, group_chat, date),
+            store=str(store.db_path),
+            rowid=rowid,
+        )
+        if origin and (card := await _card_text(store.db_path, origin)):
+            message = replace(message, replying_to=card)
+        photo = labelled.owner_photos and message.sender == OWNER
+        if photo:
+            self._photo_rows.add((message.store, rowid))
+        if self._resolve_approval is not None and self._resolve_approval(message):
+            return  # answered a pending card — bypass the FIFO worker
+        # An injected turn carries text only: a photo turn queues.
+        if (
+            not photo
+            and self._inject is not None
+            and await self._inject(message, self._fifo.put)
+        ):
+            return  # taken by the thread's running turn
+        self._fifo.put(message)
 
     async def _check_read(self) -> None:
         """Move each owner's read mark to the newest point they have read.

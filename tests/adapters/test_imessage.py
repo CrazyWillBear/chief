@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ import pytest
 from chief.adapters import imessage, imessage_held, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
+from chief.adapters.imessage_attachments import ImageStash, Labelled
 from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
 from chief.adapters.imessage_store import GroupChat, group_chats, open_ro
@@ -27,6 +29,7 @@ from chief.agent.text_owner import Unconfirmed
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.dispatch import Dispatcher
 from chief.handover import DESKTOP_CLOSED
+from chief.persistence import stopping
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import ProviderError, ToolCall
@@ -36,7 +39,7 @@ from chief.restart.inflight import InflightLog
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 from tests.node_js import needs_node, run_js
-from tests.restart.test_inflight import leftovers, make_dispatcher, msg
+from tests.restart.test_inflight import boot, leftovers, make_dispatcher, msg
 from tests.test_dispatch import (
     FailingSend,
     HangingSend,
@@ -1029,9 +1032,10 @@ async def test_owner_text_mid_turn_injects_ahead_of_the_busy_worker(
 
 @pytest.mark.parametrize("dies", [False, True], ids=["fails", "cancelled"])
 async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
-    store: MessageStore, tmp_path: Path, dies: bool
+    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dies: bool
 ) -> None:
     """The iMessage cursor is already past the text when the lookup runs."""
+    monkeypatch.setattr(stopping, "STOP_LIMIT", 0.05)  # the hung lookup never ends
     looking = asyncio.Event()
 
     class LostLookup(NoSquads):
@@ -1077,6 +1081,113 @@ async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
 
     assert queued == ([] if dies else ["also this"])
     assert leftovers(tmp_path) == [("long job", True), ("also this", False)]
+
+
+class HeldLabel(ImageStash):
+    """A stash whose label step waits: a row is past the cursor, not yet queued."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(folder)
+        self.reached, self.release = asyncio.Event(), threading.Event()
+        self._loop = asyncio.get_running_loop()
+
+    def label(self, db_path: Path, rowid: int, text: str, owner: bool) -> Labelled:
+        self._loop.call_soon_threadsafe(self.reached.set)
+        assert self.release.wait(10)
+        return super().label(db_path, rowid, text, owner)
+
+
+def _wired(
+    texts: FakeStore,
+    tmp_path: Path,
+    dispatcher: Dispatcher,
+    stash: ImageStash | None = None,
+) -> IMessageAdapter:
+    """An adapter on a real dispatcher, as the app wires it."""
+
+    async def run_jxa(script: str, argv: tuple[str, ...]) -> str:
+        return "sent"
+
+    adapter = IMessageAdapter(
+        lambda m, t: dispatcher.handle(m, fire_restart=False, ticket=t),
+        db_path=texts.path,
+        cursor_path=tmp_path / "cursor",
+        owner_handles=(OWNER,),
+        state=tmp_path / "state",
+        tell_owner=_tell_nobody,
+        run_jxa=run_jxa,
+        inject=dispatcher.try_inject,
+        track=dispatcher.track,
+        stash=stash,
+    )
+    dispatcher.register(adapter)
+    return adapter
+
+
+async def test_a_stop_queues_the_row_in_hand_and_the_next_start_runs_it_once(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    texts = FakeStore(tmp_path / "chat.db")
+    texts.add_message(OWNER, "first")
+    texts.add_message(OWNER, "second")
+    (tmp_path / "cursor").write_text("0")
+    stash = HeldLabel(tmp_path / "stash")
+    dispatcher, _ = make_dispatcher(FakeProvider([]), store, InflightLog(tmp_path))
+    adapter = _wired(texts, tmp_path, dispatcher, stash)
+    await adapter.start()
+    async with asyncio.timeout(5):
+        await stash.reached.wait()
+    assert (tmp_path / "cursor").read_text() == "1"
+
+    await dispatcher.aclose()
+    poll = adapter._tasks[0]
+    stop = asyncio.create_task(adapter.stop())
+    async with asyncio.timeout(5):
+        await asyncio.wait({poll})  # the stop has reached the poll loop
+        stash.release.set()
+        await stop
+    await dispatcher.finish()
+    assert leftovers(tmp_path) == [("first", False)]
+    assert (tmp_path / "cursor").read_text() == "1"  # it takes no further row
+
+    log = InflightLog(tmp_path)
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    dispatcher, _ = make_dispatcher(provider, store, log)
+    adapter = _wired(texts, tmp_path, dispatcher)
+    async with asyncio.timeout(5):
+        await asyncio.gather(*await boot(dispatcher, log))
+        await adapter.start()
+        await adapter.stop()  # only the poll below may read
+        await adapter.poll_once()
+        await adapter.drain()
+    await adapter.stop()
+    said = [m["content"] for m in await store.load(OWNER) if m["role"] == "user"]
+    assert said == ["first", "second"]
+    assert leftovers(tmp_path) == []
+
+
+async def test_a_row_whose_step_hangs_does_not_hold_a_stop_past_its_limit(
+    store: MessageStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(stopping, "STOP_LIMIT", 0.05)
+    texts = FakeStore(tmp_path / "chat.db")
+    texts.add_message(OWNER, "stuck")
+    (tmp_path / "cursor").write_text("0")
+    stash = HeldLabel(tmp_path / "stash")
+    dispatcher, _ = make_dispatcher(FakeProvider([]), store, InflightLog(tmp_path))
+    adapter = _wired(texts, tmp_path, dispatcher, stash)
+    await adapter.start()
+    try:
+        async with asyncio.timeout(5):
+            await stash.reached.wait()
+            await adapter.stop()
+    finally:
+        stash.release.set()  # its thread would hold up the loop's end
+    assert leftovers(tmp_path) == []
+    assert "cut off a text" in caplog.text
 
 
 async def test_non_answer_still_runs_a_turn(tmp_path: Path) -> None:
