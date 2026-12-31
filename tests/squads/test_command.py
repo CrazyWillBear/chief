@@ -678,6 +678,7 @@ async def test_delete_with_sessions_ends_their_schedules_and_names_them(
         "squad site deleted, with the sessions made for it: one, two\n"
         "two's schedules that ended:\n"
         f"#{wake} [@every 60] digest -> wakes web:two\n"
+        "two's scheduled commands that ended:\n"
         f"#{run_row} [@every 60] backup -> runs `ls`"
     )
     assert await manager.channel("web:two") is None

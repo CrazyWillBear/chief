@@ -414,6 +414,7 @@ async def test_a_delete_ends_the_chats_schedules_and_names_them(
         "session bob deleted\n"
         "bob's schedules that ended:\n"
         f"#{wake} [@every 60] standup -> wakes web:bob\n"
+        "bob's scheduled commands that ended:\n"
         f"#{run_id} [@every 60] backup -> runs `ls`"
     )
     assert await manager.channel("web:bob") is None

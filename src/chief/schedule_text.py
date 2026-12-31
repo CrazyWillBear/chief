@@ -51,8 +51,19 @@ def schedules_block(
 def ended_note(chat: str, rows: Sequence[ScheduleRow]) -> str:
     """What a delete ended, for the one who deleted it; ``""`` when nothing did.
 
+    Wakes and commands are listed apart, each capped as :func:`schedules_block` caps.
+
     Args:
         chat: The chat's short name.
         rows: The schedules the delete ended.
     """
-    return schedules_block(f"{chat}'s schedules that ended:", rows) if rows else ""
+    wakes = [row for row in rows if row.command is None]
+    commands = [row for row in rows if row.command is not None]
+    blocks = []
+    if wakes:
+        blocks.append(schedules_block(f"{chat}'s schedules that ended:", wakes))
+    if commands:
+        blocks.append(
+            schedules_block(f"{chat}'s scheduled commands that ended:", commands)
+        )
+    return "\n".join(blocks)
