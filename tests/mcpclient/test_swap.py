@@ -196,4 +196,5 @@ async def test_the_groups_follow_which_servers_are_opt_in(
     rig.manager.swap([changed], [])
     assert sets.is_opt_in("mcp_mail_read") and not sets.all_of(["full"], "mail")
     rig.manager.swap([], ["mail"])
-    assert rig.opt_in == [] and sets.all_of(["full"], "mail")
+    assert rig.opt_in == [] and rig.opt_in_tools == set()
+    assert sets.all_of(["full"], "mail")
