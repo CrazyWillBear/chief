@@ -404,6 +404,14 @@ class ToolSets:
         """Return the names of the lists a chat can be given, sorted."""
         return sorted(name for name, profile in self._lists.items() if profile.allow)
 
+    def switched_on(self, thread_key: str) -> list[str]:
+        """Return the tools a session has on its own, on top of its lists.
+
+        Args:
+            thread_key: The session.
+        """
+        return _on(self._files.tools(thread_key))
+
     def off(self, thread_key: str) -> dict[str, str]:
         """Return the tools taken from a session, each with who took it.
 

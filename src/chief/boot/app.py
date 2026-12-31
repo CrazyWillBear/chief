@@ -14,7 +14,7 @@ deterministic fake (the one scripted fake CI allows, PRD #183).
 import logging
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
@@ -30,7 +30,7 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
-from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
+from chief.agent.tool_sets import FINISH, SEND_MSG, SQUAD_TASK, ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
@@ -91,6 +91,7 @@ from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
     between_owner_threads,
+    owner_send_rule,
     send_refusal,
     stores_as_lead,
 )
@@ -199,6 +200,12 @@ async def _build_agent_core(
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
         return await send_refusal(store, manager.squads, call, context)
 
+    async def owner_send(
+        call: ToolCall, context: ToolContext
+    ) -> Literal["ask", "on"] | None:
+        on = SEND_MSG in tool_sets.switched_on(context.thread_key)
+        return await owner_send_rule(store, audience, call, context, on=on)
+
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         cut_off = manager.squads.cut_off(context.thread_key)
         if not cut_off and in_shared_folder(await seat(context.thread_key), call):
@@ -267,6 +274,7 @@ async def _build_agent_core(
             scope=scope,
             outright=outright,
             refusal=refusal,
+            owner_send=owner_send,
             wipe_rule=session_wipe_rule(
                 manager,
                 fresh_schedule,

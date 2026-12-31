@@ -471,6 +471,12 @@ everywhere". A broad approval (`"*"`, or a bare `send_msg` or `reply` in
 chat's own "Always here", a `send_msg` only on a rule naming its recipients, and either
 when a `pre_tool` hook (auto mode's judge) allows it.
 
+A `send_msg` from such a chat to one of the owner's chats always asks: a hook can refuse
+it but not allow it (`peers.trust.owner_send_rule`), so an outsider can't talk its way
+past the judge into a chat with more tools. An "always" for those very recipients clears
+it, and so does setting Send message to On in that chat, for a send that reaches only the
+owner's chats. A thread chief doesn't know counts as the owner's.
+
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
   an approved `git push` would carry `python3 x.py` onto the network with it.
@@ -666,7 +672,7 @@ A group only offers tools, it approves nothing: the gate still judges every call
 `gate.never` refuses its calls whatever a group says. Groups add up, so a group's `deny`
 does not hold against another group, but `off` holds against all of them. `send_msg` has
 no path of its own here: the group decides it (`texting` has it), and the gate asks per
-recipient. A bad `tools` block, or no usable group, offers such a chat nothing.
+recipient, always when it goes to one of the owner's chats (Persisting "always", above). A bad `tools` block, or no usable group, offers such a chat nothing.
 
 A group may give such a chat any tool, so the panel asks once before it saves a group or a
 tool that could let the other people steer it. The Permission groups page asks too, and
