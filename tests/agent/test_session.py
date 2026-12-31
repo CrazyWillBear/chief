@@ -1374,6 +1374,21 @@ async def test_an_outcome_its_own_turn_could_not_store_is_read_by_the_next(
     assert (await store.load("cli:t"))[:-1] == [*_pair(), *_pair(2)]
 
 
+async def test_an_outcome_is_read_though_the_restart_before_its_turn_failed(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("read")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    session.queue_outcome(_pair())
+
+    async def failing() -> None:
+        raise OSError("exec failed")
+
+    result = await session.run_outcome_turn(noop_delta, "system", before=failing)
+    assert result is not None and len(provider.calls) == 1
+    assert not session.outcome_queued, "the chat would count as busy for good"
+
+
 @pytest.mark.parametrize("cancels", [1, 2])
 async def test_a_turn_that_never_begins_lets_go_once_an_outcome_is_stored(
     cancels: int, store: MessageStore, monkeypatch: pytest.MonkeyPatch

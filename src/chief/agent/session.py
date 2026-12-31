@@ -594,7 +594,11 @@ class Session:
             # just holds it there, like any turn: firing here would not wait for
             # the reply another turn is still sending.
             if before is not None and not mail_opens:
-                await before()
+                try:
+                    await before()
+                except Exception:
+                    # Chief goes on, so the outcome is still to be read.
+                    logger.exception("a restart due on %s failed", self.thread_key)
             return await self._admitted(
                 list,
                 "",
