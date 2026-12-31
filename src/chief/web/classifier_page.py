@@ -45,7 +45,7 @@ _WEAKER = {
     "score": "Raises the score that flags in {}, so less gets flagged.",
     "scoring": "Stops scoring in {}, so the thresholds there no longer apply.",
     "models": "Leaves {} with one model, so no backup answers if it fails.",
-    "wording": "Changes the wording of {}.",
+    "wording": "New wording in {} can miss what the old wording caught.",
 }
 
 
@@ -210,10 +210,11 @@ class ClassifierPage:
             "counts_as_yes": yes,
         }
         try:
-            cf.create_text(self._view.folder, f"{name}.md", cf.custom_text(meta, body))
+            text = cf.custom_text(meta, body)
+            self._record("create", name, models=model, wording=True)
+            cf.create_text(self._view.folder, f"{name}.md", text)
         except (ValueError, OSError) as exc:
             raise Refusal(f"{name} wasn't created: {exc}") from exc
-        self._record("create", name, models=model, wording=True)
         if model:
             try:
                 self._write_config({}, {name: ClassifierSettings(model=model)})
@@ -241,9 +242,7 @@ class ClassifierPage:
             )
         name = _name(file, loaded)
         body, labels, yes = wording_of(question, answers, yes)
-        broken = [
-            w for w in _watches_on(name, watches) if breaks(w, usable, labels, yes)
-        ]
+        broken = [w for w in _watches_on(name, watches) if breaks(w, usable, yes)]
         if broken:
             ids = ", ".join(f"#{w.id}" for w in broken)
             raise Refusal(
@@ -252,14 +251,17 @@ class ClassifierPage:
             )
         if model:
             _model(model, self._allowed())
-        text = cf.rewrite(loaded.text, lambda doc: set_meta(doc, labels, yes))
-        text = cf.with_body(text, body)
+        try:
+            text = cf.rewrite(loaded.text, lambda doc: set_meta(doc, labels, yes))
+            text = cf.with_body(text, body)
+        except ValueError as exc:
+            raise Refusal(f"{file} wasn't changed: {exc}") from exc
         valid(self._view.folder, file, text)
+        self._record("edit", name, models=model, wording=True)
         try:
             cf.save_text(self._view.folder, file, text, version=version)
         except (ValueError, OSError) as exc:
             raise Refusal(f"{file} wasn't saved: {exc}") from exc
-        self._record("edit", name, models=model, wording=True)
         now = self._config().classifiers.get(name, ClassifierSettings())
         if (model or None) != now.model:
             own = ClassifierSettings(

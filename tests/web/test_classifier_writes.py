@@ -288,22 +288,10 @@ def test_create_refuses_a_taken_or_bad_name_and_bad_answers(tmp_path: Path) -> N
         page.create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", None)
 
 
-def test_edit_only_changes_your_own_and_refuses_a_yes_that_breaks_a_watch(
-    tmp_path: Path,
-) -> None:
+def test_edit_only_changes_your_own(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=(SCREEN,))
     page = page_of(current)
     version = make_trip(current)
-    with pytest.raises(Refusal, match="#7"):
-        page.edit(
-            "trip-check.md",
-            version,
-            TRIP,
-            ["TRIP", "NONE"],
-            "NONE",
-            None,
-            [watch_on("trip-check", "TRIP")],
-        )
     shipped = row_of(read(current), SCREEN_FILE)["version"]
     with pytest.raises(Refusal, match="only yours"):
         page.edit(SCREEN_FILE, shipped, TRIP, ["TRIP", "NONE"], "TRIP", None, [])
@@ -311,6 +299,50 @@ def test_edit_only_changes_your_own_and_refuses_a_yes_that_breaks_a_watch(
     row = row_of(read(current), "trip-check.md")
     assert row["labels"] == ["GO", "STOP"]
     assert row["body"].strip() == "Is it a go?"
+
+
+def test_a_yes_answer_can_be_renamed_while_a_watch_uses_it(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    version = make_trip(current)
+    watch = watch_on("trip-check", "TRIP")
+    page_of(current).edit(
+        "trip-check.md", version, TRIP, ["TRAVEL", "NONE"], "TRAVEL", None, [watch]
+    )
+    # The watch gate reads this label over the one the watch was made with.
+    definition = current.classifier.definition("trip-check")
+    assert definition is not None and definition.counts_as_yes == "TRAVEL"
+
+
+def test_a_file_without_a_yes_answer_refuses_one_its_watch_does_not_wait_for(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path)
+    page, watch = page_of(current), watch_on("trip-check", "TRIP")
+    path = current.folder / "trip-check.md"
+    make_trip(current)
+    path.write_text(path.read_text().replace("counts_as_yes: TRIP\n", ""))
+    version = row_of(read(current), "trip-check.md")["version"]
+    answers = ["TRIP", "NONE"]
+    with pytest.raises(Refusal, match="#7"):
+        page.edit("trip-check.md", version, TRIP, answers, "NONE", None, [watch])
+    page.edit("trip-check.md", version, TRIP, answers, "TRIP", None, [watch])
+    assert "counts_as_yes: TRIP" in path.read_text()
+
+
+def test_an_answer_the_file_cannot_hold_is_refused_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path)
+    version = make_trip(current)
+    path = current.folder / "trip-check.md"
+    log = tmp_path / "audit.jsonl"
+    before = path.read_text(), log.read_text()
+    for answer in ("yes---x", "'---'"):
+        with pytest.raises(Refusal, match="wasn't changed"):
+            page_of(current).edit(
+                "trip-check.md", version, TRIP, [answer, "NONE"], answer, None, []
+            )
+    assert (path.read_text(), log.read_text()) == before
 
 
 def test_delete_names_the_watches_and_keeps_a_copy(tmp_path: Path) -> None:

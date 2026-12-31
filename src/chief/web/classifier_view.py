@@ -69,8 +69,8 @@ WORDS: dict[str, Words] = {
     ),
 }
 _FIRST = tuple(WORDS)
-_OWN_UNANSWERED = "A watch on it doesn't wake chief"
-_OTHER_UNANSWERED = "Whatever uses it gets no answer"
+_OWN_UNANSWERED = "A watch on it doesn't wake chief."
+_OTHER_UNANSWERED = "Whatever uses it gets no answer."
 _REQUEST = (
     "Set up a watch that uses the classifier `{name}` and wakes this chat when it "
     "answers `{yes}`. Ask me whose messages it may read."
@@ -352,12 +352,14 @@ class ClassifierView:
         latest = max(jev_runs, key=_when, default=None)
         if latest is not None and (latest["backup"] or latest["model"] is None):
             outcome = "its backup answered" if latest["backup"] else "no model answered"
-            notices.append(f"jev failed at {_when(latest):%Y-%m-%d %H:%M}; {outcome}.")
+            notices.append(
+                f"jev failed at {_when(latest):%Y-%m-%d %H:%M} UTC; {outcome}."
+            )
         for row in rows:
             run = facts.newest.get(row["name"])
             if run is not None and run["model"] is None:
                 notices.append(
-                    f"{row['title']} got no answer at {_when(run):%Y-%m-%d %H:%M}."
+                    f"{row['title']} got no answer at {_when(run):%Y-%m-%d %H:%M} UTC."
                 )
             if not facts.keyed and row["first"] == JEV and row["backup"] == JEV:
                 notices.append(
@@ -476,8 +478,8 @@ def _words(origin: str, name: str, base: ClassifierDef | None) -> Words:
         yes = base.counts_as_yes if base else None
         return Words(
             name,
-            base.description if base else "",
-            f"“{yes}” counts as yes and wakes a watch on it" if yes else "",
+            (base.prompt.strip().splitlines() or [base.description])[0] if base else "",
+            f"“{yes}” counts as yes and wakes a watch on it." if yes else "",
             _OWN_UNANSWERED,
         )
     if name in WORDS:

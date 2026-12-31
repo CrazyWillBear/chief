@@ -106,9 +106,9 @@ def _edited_text(
         f"`{instance_path}` has your edits, so this release kept your wording.{gained} "
         "Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
         f"{_diff_block(home / instance_path, shipped)}"
-        "To settle it, open Classifiers on the web page. **Use chief's version** puts "
-        "core's wording back and keeps yours under `classifiers/kept`. **Keep mine** "
-        "keeps yours and stops this notice."
+        "To settle it, open Settings, then Classifiers, on the web page. **Use "
+        "chief's version** puts core's wording back and keeps yours under "
+        "`classifiers/kept`. **Keep mine** keeps yours and stops this notice."
     )
 
 

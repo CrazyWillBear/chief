@@ -441,6 +441,19 @@ async def test_a_classifier_naming_its_yes_label_needs_no_fire_label(
     assert await rig.hears("the lease is up") == woke
 
 
+async def test_a_watch_wakes_on_the_yes_label_after_it_is_renamed(
+    rig: Rig, tmp_path: Path
+) -> None:
+    path = tmp_path / "relevance.md"
+    path.write_text(RELEVANCE)
+    rig.start(says("MATTERS"), classifiers=tmp_path)
+    scope = {"scope_sender": STRANGER}
+    await rig.tool("create", description="rel", classifier="relevance", **scope)
+    renamed = RELEVANCE.replace("[RELEVANT", "[MATTERS")
+    path.write_text(renamed.replace("yes: RELEVANT", "yes: MATTERS"))
+    assert await rig.hears("the lease is up") == ["home"]
+
+
 async def test_a_fire_label_other_than_the_yes_label_is_refused(
     rig: Rig, tmp_path: Path
 ) -> None:

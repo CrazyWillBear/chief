@@ -215,7 +215,7 @@ def test_another_packages_classifier_is_named_by_its_description(
     row = row_of(read(current), "x-other.md")
     assert row["origin"] == "x-pkg"
     assert row["title"] == "x-other"
-    assert row["unanswered"] == "Whatever uses it gets no answer"
+    assert row["unanswered"] == "Whatever uses it gets no answer."
 
 
 def test_an_own_classifier_takes_its_name_and_gets_a_watch_request(
@@ -226,9 +226,9 @@ def test_an_own_classifier_takes_its_name_and_gets_a_watch_request(
     row = row_of(read(current), "my-check.md")
     assert row["origin"] == "yours"
     assert row["title"] == "my-check"
-    assert row["decides"] == "Flags messages about a trip."
-    assert row["yes_does"] == "“TRIP” counts as yes and wakes a watch on it"
-    assert row["unanswered"] == "A watch on it doesn't wake chief"
+    assert row["decides"] == "Does the message mention a trip?"
+    assert row["yes_does"] == "“TRIP” counts as yes and wakes a watch on it."
+    assert row["unanswered"] == "A watch on it doesn't wake chief."
     assert row["request"].startswith(
         "Set up a watch that uses the classifier `my-check`"
     )
@@ -338,7 +338,7 @@ def test_notice_when_there_is_no_key_and_a_jev_first_classifier(tmp_path: Path) 
 def test_notice_when_jev_last_failed_and_its_backup_answered(tmp_path: Path) -> None:
     current = rig(tmp_path, copies=("core-classifiers/wake-judge.md",), keyed=True)
     notices = read(current, [run("wake-judge", DEFAULT, backup=True)])["notices"]
-    assert any("jev" in notice and "backup" in notice for notice in notices)
+    assert any("jev" in notice and "UTC; its backup" in notice for notice in notices)
 
 
 def test_notice_when_a_classifiers_newest_run_had_no_model(tmp_path: Path) -> None:

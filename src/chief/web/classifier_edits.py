@@ -27,17 +27,13 @@ def valid(folder: Path, file: str, text: str) -> ClassifierDef:
     return definition
 
 
-def breaks(
-    watch: MonitorRow, usable: ClassifierDef, labels: list[str], yes: str
-) -> bool:
-    """Whether an edit would change what a watch fires on.
+def breaks(watch: MonitorRow, usable: ClassifierDef, yes: str) -> bool:
+    """Whether naming ``yes`` as the yes answer would change what a watch fires on.
 
-    A watch fires on its fire label, or on the yes answer when it has none. Moving
-    the yes answer breaks a watch on it; so does removing the watch's label.
+    A watch follows the file's yes answer, also when it is renamed. Only one on a file
+    that names none yet waits for its own fire label, which naming another would drop.
     """
-    old = usable.counts_as_yes
-    fire = watch.predicate.get("fire_label") or old
-    return fire not in labels or (fire == old and yes != old)
+    return usable.counts_as_yes is None and watch.predicate.get("fire_label") != yes
 
 
 def in_range(value: float) -> None:

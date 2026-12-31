@@ -22,7 +22,8 @@ from tests.test_dispatch import make_manager
 NOTICE = (
     "`classifiers/tool-approval.md` has your edits, so this release kept your "
     "wording. Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
-    "To settle it, open Classifiers on the web page. **Use chief's version** puts "
+    "To settle it, open Settings, then Classifiers, on the web page. **Use chief's "
+    "version** puts "
     "core's wording back and keeps yours under `classifiers/kept`. **Keep mine** "
     "keeps yours and stops this notice."
 )
