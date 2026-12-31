@@ -746,6 +746,28 @@ async def test_every_other_setting_saves_at_once(cockpit: Open) -> None:
         await expect(page.locator("#cp-kept")).to_contain_text("can\u2019t be deleted")
 
 
+async def test_delete_asks_about_the_commands_a_chat_has_scheduled(
+    cockpit: Open,
+) -> None:
+    async with cockpit(thread="web:Trip") as (app, page):
+        kept = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:Trip",
+            command="ls",
+        )
+        await _panel(page)
+        await page.click("#cp-delete")
+        ask = page.locator("#ask")
+        await expect(ask.locator("#ask-question")).to_contain_text(
+            "Delete scheduled commands from this session?"
+        )
+        await ask.get_by_role("button", name="No", exact=True).click()
+        await expect(page.locator("#title")).to_have_text("Main")
+        assert [row.id for row in await app.cron_service.list_enabled()] == [kept]
+
+
 async def test_a_finished_chat_can_only_be_read(cockpit: Open) -> None:
     async with cockpit() as (app, page):
         member = ("web:Research", False)

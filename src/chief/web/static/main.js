@@ -61,13 +61,23 @@ function notice(text, kind){
   toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
 }
 
-/* a yes/no dialog; resolves to whether the owner went ahead */
-function ask(title, body, action){
+/* a yes/no dialog; resolves to the button the owner chose: "ok", "keep" (a schedules
+   question's No), or "" for Cancel. schedules is {question, list}: it asks what happens
+   to them, Yes being the answer that is focused */
+function ask(title, body, action, schedules = null){
   const d = el("ask");
   el("ask-title").textContent = title; el("ask-body").textContent = body;
-  el("ask-ok").textContent = action; d.returnValue = ""; d.showModal();
+  el("ask-schedules").hidden = !schedules; el("ask-no").hidden = !schedules;
+  el("ask-more").open = false;
+  if (schedules){
+    el("ask-question").textContent = schedules.question;
+    el("ask-list").textContent = schedules.list;
+  }
+  el("ask-ok").textContent = schedules ? "Yes" : action;
+  d.returnValue = ""; d.showModal();
+  if (schedules) el("ask-ok").focus();
   return new Promise((done) => {
-    d.onclose = () => done(d.returnValue === "ok");
+    d.onclose = () => done(d.returnValue);
   });
 }
 

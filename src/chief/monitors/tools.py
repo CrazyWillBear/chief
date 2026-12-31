@@ -42,7 +42,10 @@ _SPEC = ToolSpec(
         "live) — labels only, so scope and match on `sender`. "
         "action=list takes nothing. action=delete needs `monitor_id`. "
         "action=retarget needs `monitor_id` and re-points the wake to "
-        "`target_session` (default this thread)."
+        "`target_session` (default this thread). Aiming at another session asks "
+        "the owner first if other people are in either chat, or in the one it "
+        "wakes now; so does a new monitor for a chat with other people in it, "
+        "unless `scope_thread` is that chat."
     ),
     parameters={
         "type": "object",
@@ -210,7 +213,12 @@ def register_monitor_tools(
                 return closed
         if action == "retarget":
             return await retarget_reply(
-                "monitor", context, monitor_id, target_session, service.retarget, squads
+                "monitor",
+                context,
+                monitor_id,
+                target_session,
+                service.retarget,
+                squads,
             )
         if action == "list":
             return await _list(context)

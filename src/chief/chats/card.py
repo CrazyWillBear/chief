@@ -1,6 +1,7 @@
 """The card that asks the owner to set a chat up, and the same list once it is done."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import cast
 
 from chief.card_frame import CallQuestion
 from chief.chats.setup import ChatPlan
@@ -64,7 +65,11 @@ def _monitor(plan: ChatPlan) -> str:
         says = f"the usual words, no longer {says}"
     line += f"; each wake says {says}"
     if watch.judged:
-        line += "; it wakes only on the messages its judge picks"
+        predicate = cast(Mapping[str, object], watch.stored["predicate"])
+        name, label = (
+            quote(str(predicate.get(k, ""))) for k in ("classifier", "fire_label")
+        )
+        line += f"; it wakes only on the messages classifier {name} labels {label}"
         if watch.instruction:
             line += f", asked {quote(watch.instruction)}"
     if watch.everywhere:

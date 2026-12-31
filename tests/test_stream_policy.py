@@ -88,6 +88,15 @@ def test_owner_audience_internal_surfaces_and_owner_handles_only() -> None:
     assert owner_audience("signal", "+15550009999x", _OWNER) is False
 
 
+@pytest.mark.parametrize("channel", ["web", "cli", "imessage", "signal"])
+def test_a_key_that_names_a_person_is_the_owners_only_if_it_is_their_handle(
+    channel: str,
+) -> None:
+    for key in ("+15551234567", "(555) 123-4567", "someone@example.com", "0" * 32):
+        assert owner_audience(channel, key, _OWNER) is False
+    assert owner_audience(channel, "+15550009999", _OWNER) is True
+
+
 def test_from_dict_fills_what_is_missing() -> None:
     assert StreamPolicy.from_dict({"deltas": True}) == StreamPolicy(
         deltas=True, tools=False, results="off", send_guard=False

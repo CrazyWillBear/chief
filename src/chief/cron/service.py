@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,10 +13,16 @@ from chief.adapters.base import HandleMessage
 from chief.cron.firing import ClearSession, Firing, NotifyOwner, RunCommand
 from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import ScheduleRow
+from chief.persistence.models import ScheduleRow, Stored
 from chief.persistence.stopping import end_tasks
 from chief.persistence.store import MessageStore
-from chief.wake_target import RetargetStatus, delete_row, repoint, waking
+from chief.wake_target import (
+    RetargetStatus,
+    delete_row,
+    find_row,
+    repoint,
+    waking,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +75,7 @@ class CronService:
         self._task: asyncio.Task[None] | None = None
         self._clocks: dict[int, _Clock] = {}
         self._runs: set[asyncio.Task[None]] = set()
+        self._ending: set[asyncio.Task[None]] = set()  # what ends forgotten runs
 
     def start(self) -> None:
         """Start the schedule loop."""
@@ -79,6 +86,7 @@ class CronService:
         if self._task is not None:
             await end_tasks([self._task])
         await end_tasks(self._runs)
+        await end_tasks(self._ending)
 
     async def create(
         self,
@@ -90,6 +98,7 @@ class CronService:
         prompt: str = "",
         command: str | None = None,
         fresh: bool = False,
+        made_by: str | None = None,
     ) -> int:
         """Persist a new schedule.
 
@@ -101,6 +110,8 @@ class CronService:
             prompt: What to do each time it fires.
             command: Shell command to run instead of waking a session.
             fresh: Wipe the target session's transcript before each fire.
+            made_by: The thread that asked for it, if any; it is told when the
+                schedule ends with a deleted chat.
 
         Returns:
             The new schedule's id.
@@ -118,8 +129,9 @@ class CronService:
                 wake_channel=wake_channel,
                 wake_thread=wake_thread,
                 prompt=prompt,
-                command=command,
+                command=command or None,
                 fresh=fresh,
+                made_by=made_by,
             )
             db.add(row)
             await db.flush()
@@ -129,12 +141,21 @@ class CronService:
             await db.commit()
             return row.id
 
+    async def find(self, schedule_id: int) -> ScheduleRow | None:
+        """Load a schedule, enabled or not.
+
+        Args:
+            schedule_id: The schedule.
+        """
+        return await find_row(self._factory, ScheduleRow, schedule_id)
+
     async def retarget(
         self,
         schedule_id: int,
         target: str | None,
         default_channel: str,
         default_thread: str,
+        stored: Stored | None = None,
     ) -> tuple[RetargetStatus, str]:
         """Re-point a prompt schedule's wake.
 
@@ -143,6 +164,7 @@ class CronService:
             target: Thread key of the session to wake; None for the default.
             default_channel: Channel used when ``target`` is None.
             default_thread: Thread used when ``target`` is None.
+            stored: What the owner was shown the schedule holds, if they were asked.
 
         Returns:
             The status and the new wake thread (empty unless ``"ok"``).
@@ -160,7 +182,7 @@ class CronService:
                 if resolved is not None and await self.store.shielded(resolved[1]):
                     return "shielded", ""
             return await repoint(
-                db, self.store, row, target, default_channel, default_thread
+                db, self.store, row, target, default_channel, default_thread, stored
             )
 
     async def list_enabled(self) -> list[ScheduleRow]:
@@ -200,6 +222,27 @@ class CronService:
         if deleted:
             self._on_delete(schedule_id)
         return deleted
+
+    def forget(self, rows: Sequence[ScheduleRow]) -> None:
+        """Forget schedules that their chat's delete ended, and stop their commands.
+
+        A command that is running is ended, and one not yet running never starts.
+        The cancel waits for a run to leave the database, so it follows in a task of
+        its own. A prompt run goes on: cancelling a turn could replay it at boot.
+
+        Args:
+            rows: The schedules that ended, as the store deleted them.
+        """
+        runs: list[asyncio.Task[None]] = []
+        for row in rows:
+            clock = self._clocks.pop(row.id, None)
+            if row.command and clock is not None and clock.run is not None:
+                runs.append(clock.run)
+            self._on_delete(row.id)
+        if runs:
+            ending = asyncio.create_task(end_tasks(runs))
+            self._ending.add(ending)
+            ending.add_done_callback(self._ending.discard)
 
     async def delete_waking(self, thread_key: str) -> None:
         """Delete every schedule that wakes a session.
@@ -260,7 +303,10 @@ class CronService:
             # Still due when its last run ends, which wakes the loop.
             return now + timedelta(seconds=self._poll)
         clock.anchor = now
-        clock.run = asyncio.create_task(self._firing.run(schedule))
+        clock.run = asyncio.create_task(
+            # Forgetting a schedule drops its clock; a reused id gets another.
+            self._firing.run(schedule, lambda: self._clocks.get(schedule.id) is clock)
+        )
         self._runs.add(clock.run)
         clock.run.add_done_callback(self._runs.discard)
         return next_fire(schedule.spec, now, quiet)

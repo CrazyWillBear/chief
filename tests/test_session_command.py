@@ -8,6 +8,8 @@ import pytest
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import TurnTicket
+from chief.cron.service import CronService
+from chief.persistence.store import MessageStore
 from chief.session_command import SessionCommand
 from chief.squads.service import SquadService
 from tests.fakes import disk_settings
@@ -207,7 +209,7 @@ async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
             "the valid ones are --squad, --model, --effort, --message",
         ),
         ("delete nobody", "error: no session called 'nobody'"),
-        ("delete a --model opus", "it takes no flags"),
+        ("delete a --model opus", "the valid ones are --keep-commands"),
         ("list --json=yes", "--json takes no value"),
         ("dance", "usage: one of"),
         ("", "usage: one of"),
@@ -382,3 +384,109 @@ async def test_only_the_owner_verifies_even_a_lead(
     assert await run(command, "verify a", sender="lead") == refused
     assert await run(command, "verify a", sender="peer") == refused
     assert not await manager._store.verified("web:a")
+
+
+async def test_a_delete_ends_the_chats_schedules_and_names_them(
+    command: SessionCommand,
+    manager: SessionManager,
+    cron: CronService,
+    store: MessageStore,
+) -> None:
+    await run(command, "new bob")
+    wake = await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:bob",
+        prompt="p",
+    )
+    run_id = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:bob",
+        command="ls",
+    )
+
+    reply = await run(command, "delete bob")
+
+    assert reply == (
+        "session bob deleted\n"
+        "bob's schedules that ended:\n"
+        f"#{wake} [@every 60] standup -> wakes web:bob\n"
+        "bob's scheduled commands that ended:\n"
+        f"#{run_id} [@every 60] backup -> runs `ls`"
+    )
+    assert await manager.channel("web:bob") is None
+    assert await store.schedules_of("web:bob") == []
+
+
+@pytest.mark.parametrize("flag", ["--keep-commands", "\u2014keep-commands"])
+async def test_keep_commands_ends_the_wakes_and_keeps_the_commands(
+    command: SessionCommand, cron: CronService, flag: str
+) -> None:
+    await run(command, "new bob")
+    wake = await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:bob",
+        prompt="p",
+    )
+    run_id = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:bob",
+        command="ls",
+    )
+
+    reply = await run(command, f"delete bob {flag}")
+
+    assert reply == (
+        "session bob deleted\n"
+        f"bob's schedules that ended:\n#{wake} [@every 60] standup -> wakes web:bob"
+    )
+    assert [row.id for row in await cron.list_enabled()] == [run_id]
+
+
+async def test_a_chat_without_schedules_gets_the_plain_reply(
+    command: SessionCommand,
+) -> None:
+    await run(command, "new bob")
+
+    assert await run(command, "delete bob") == "session bob deleted"
+
+
+async def test_a_guarded_chat_with_schedules_still_says_to_unguard_it(
+    command: SessionCommand, cron: CronService
+) -> None:
+    await run(command, "guard a")
+    await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:a",
+        prompt="p",
+    )
+    refused = "error: it is guarded; unguard it first"
+    assert await run(command, "delete a") == refused
+    assert await run(command, "delete a --keep-commands") == refused
+
+
+async def test_a_name_with_a_space_deletes_with_its_schedules(
+    command: SessionCommand, manager: SessionManager, cron: CronService
+) -> None:
+    await run(command, 'new "big bob"')
+    await cron.create(
+        description="standup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:big bob",
+        prompt="p",
+    )
+
+    reply = await run(command, 'delete "big bob"')
+
+    assert reply.startswith("session big bob deleted\n")
+    assert await manager.channel("web:big bob") is None

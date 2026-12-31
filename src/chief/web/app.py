@@ -23,6 +23,7 @@ from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
+from chief.persistence.chat_schedules import SchedulesChangedError
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.session_status import SessionStatuses
@@ -34,6 +35,7 @@ from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes, readable_override
 from chief.web.send_route import build_send_routes
+from chief.web.squad_routes import shown_schedules
 from chief.web.status_routes import build_status_routes
 from chief.web.view import has_news, render_transcript, tool_call_response
 
@@ -195,18 +197,30 @@ def build_web_app(
         return JSONResponse(tool_call_response(messages, call_id, running))
 
     async def delete(request: Request) -> Response:
-        thread = str((await request.json()).get("thread", ""))
+        body = await request.json()
+        thread = str(body.get("thread", ""))
         if not thread:
             return PlainTextResponse("no chat named", status_code=400)
+        shown = shown_schedules(body)
         try:
-            deleted = await manager.delete(thread)
-        except DeleteRefusedError as refusal:
+            deleted = await manager.delete(
+                thread,
+                keep_commands=body.get("keep_commands") is True,
+                shown=None if shown is None else shown.get(thread, []),
+            )
+        except (DeleteRefusedError, SchedulesChangedError) as refusal:
             return PlainTextResponse(str(refusal), status_code=409)
         except ShieldedError:
             return PlainTextResponse(UNGUARD_FIRST, status_code=409)
         if not deleted:
             return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)
+
+    async def ending(request: Request) -> Response:
+        """Name the schedules a delete of the chats in the query would end, by kind."""
+        threads = request.query_params.getlist("thread")
+        notes = await manager.schedule_notes(threads)
+        return JSONResponse(notes._asdict())
 
     async def pin(request: Request) -> Response:
         body = await request.json()
@@ -279,6 +293,7 @@ def build_web_app(
                     ),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
+                    Route("/delete", ending, methods=["GET"]),
                     Route("/pin", pin, methods=["POST"]),
                     Route(
                         "/shield",

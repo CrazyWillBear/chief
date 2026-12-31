@@ -55,7 +55,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Sessions / transcripts** — sqlite at `data/state/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
   method on `MessageStore` in `src/chief/persistence/store.py` (its base
-  classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
+  classes: a chat's schedules in `persistence/chat_schedules.py`, unread mail in
+  `persistence/mail.py`, the per-thread settings columns in
   `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
   Agents read old messages through `src/chief/chat_history.py`, asked by the

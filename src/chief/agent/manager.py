@@ -6,7 +6,7 @@ per-thread overrides it owns); splitting it would scatter one lifecycle.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -33,10 +33,12 @@ from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry
 from chief.owner import deletable
+from chief.persistence.models import ScheduleRow
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import Provider
+from chief.schedule_text import ScheduleNotes, schedules_block
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -147,6 +149,9 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._on_clear: list[Callable[[str], None]] = []
         self._on_delete: list[Callable[[str], None]] = []
+        self._on_schedules_ended: list[
+            Callable[[str, list[ScheduleRow]], Awaitable[None]]
+        ] = []
         self._on_new: Callable[[str], None] = lambda thread_key: None
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
@@ -572,6 +577,19 @@ class SessionManager:
         """
         self._on_delete.append(callback)
 
+    def set_on_schedules_ended(
+        self, callback: Callable[[str, list[ScheduleRow]], Awaitable[None]]
+    ) -> None:
+        """Add a callback awaited after each delete with the schedules it ended.
+
+        Async because telling a schedule's maker is a write. It runs after the
+        sync delete listeners, and stops the commands that ended.
+
+        Args:
+            callback: Called with the deleted thread key and the schedules that ended.
+        """
+        self._on_schedules_ended.append(callback)
+
     def set_on_new(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a thread's row is made, before its first turn.
 
@@ -744,11 +762,22 @@ class SessionManager:
             self.mcp.load(thread_key)
         return cleared
 
-    async def delete(self, thread_key: str) -> bool:
+    async def delete(
+        self,
+        thread_key: str,
+        *,
+        keep_commands: bool = False,
+        ended: list[ScheduleRow] | None = None,
+        shown: Sequence[str] | None = None,
+    ) -> bool:
         """Delete a thread entirely.
 
         Args:
             thread_key: Thread to delete.
+            keep_commands: Leave its own commands running; its wakes end either way.
+            ended: Filled with the schedules this delete ends, if given.
+            shown: The identities of its schedules that were listed when the delete was
+                asked for (:class:`ScheduleNotes`), if they were.
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
@@ -756,18 +785,81 @@ class SessionManager:
         Raises:
             DeleteRefusedError: If it is Main, or leads a squad that still has members.
             ShieldedError: If it is guarded, whoever asks.
+            SchedulesChangedError: If its schedules are no longer the ones ``shown``.
         """
         if not deletable(thread_key):
             raise DeleteRefusedError(MAIN_STAYS)
+        gone: list[ScheduleRow] = [] if ended is None else ended
+
+        async def erase(key: str) -> None:
+            gone.extend(
+                await self._store.delete_session(
+                    key, keep_commands=keep_commands, shown=shown
+                )
+            )
+
         async with self._squads.deleting(thread_key):
-            deleted = await self._wipe(thread_key, self._store.delete_session)
+            deleted = await self._wipe(thread_key, erase)
             if deleted:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
                 for callback in self._on_delete:
                     callback(thread_key)
+                for listener in self._on_schedules_ended:
+                    await listener(thread_key, gone)
             return deleted
+
+    async def schedule_notes(
+        self, thread_keys: Iterable[str], *, commands: str = "scheduled commands"
+    ) -> ScheduleNotes:
+        """Name the schedules that deleting these chats would end, by kind.
+
+        Main and guarded chats are never deleted, so they name nothing.
+
+        Args:
+            thread_keys: The chats a delete would take.
+            commands: How the commands are named in their header.
+
+        Returns:
+            The schedules that wake the chats, and their commands: one block per chat
+            that has any, each capped by :func:`schedules_block`. The ids, each
+            schedule's identity, name all.
+        """
+        wakes: list[str] = []
+        runs: list[str] = []
+        ids: dict[str, list[str]] = {}
+        for thread_key in thread_keys:
+            if not deletable(thread_key) or await self.shielded(thread_key):
+                continue
+            if rows := await self._store.schedules_of(thread_key):
+                ids[thread_key] = [row.identity for row in rows]
+            if woken := [row for row in rows if not row.command]:
+                wakes.append(
+                    schedules_block(f"{thread_key}'s schedules end with it:", woken)
+                )
+            if ran := [row for row in rows if row.command]:
+                runs.append(schedules_block(f"{thread_key}'s {commands}:", ran))
+        return ScheduleNotes("\n".join(wakes), "\n".join(runs), ids)
+
+    async def ending_note(
+        self, thread_keys: Iterable[str], *, keep_commands: bool = False
+    ) -> ScheduleNotes:
+        """Name the schedules that deleting these chats would end or keep.
+
+        Args:
+            thread_keys: The chats a delete would take.
+            keep_commands: Whether the commands stay rather than end.
+
+        Returns:
+            :meth:`schedule_notes`, saying of the commands which it is.
+        """
+        commands = (
+            "scheduled commands stay"
+            if keep_commands
+            else "scheduled commands end with it"
+        )
+        return await self.schedule_notes(thread_keys, commands=commands)
 
     async def _wipe(
         self, thread_key: str, op: StoreWipe, *, despite_guard: bool = False

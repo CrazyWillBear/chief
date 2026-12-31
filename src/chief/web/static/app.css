@@ -202,7 +202,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
   border-radius:12px; font-size:.8rem; color:var(--muted); text-align:center;}
 #dragout.over{color:var(--ink);}
 #status{padding:.8rem .2rem 0; font-size:.82rem; color:var(--muted);}
-:is(#status,#finished) summary{cursor:pointer;}
+:is(#status,#finished,#ask-more) summary{cursor:pointer;}
 #monitors ul{padding:.25rem 0 .25rem 1.1rem; max-height:9rem; overflow-y:auto;}
 #posture{color:var(--bad); margin-bottom:.4rem; overflow-wrap:anywhere;}
 .dot{display:inline-block; width:8px; height:8px; border-radius:50%;
@@ -326,6 +326,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 /* a yes asked in place, and a warning that stays */
 .cp-ask,.cp-warn{margin-top:.6rem; padding:.65rem .75rem; border:2px solid var(--need);
   border-radius:12px; font-size:.88rem; line-height:1.45;}
+.cp-ask p{white-space:pre-line; overflow-wrap:anywhere;}  /* a delete's lines name schedules */
 .cp-ask .row{margin-top:.55rem; justify-content:flex-end;}
 #cp-steers li{display:flex; align-items:baseline; gap:.5rem; margin-top:.4rem;}
 #cp-steers .swatch{width:.7rem; height:.7rem;}
@@ -466,6 +467,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 dialog{padding:1.4rem; width:min(27rem,calc(100vw - 2rem));}
 dialog::backdrop{background:rgb(0 0 0/.45);}
 dialog .row{justify-content:flex-end; margin-top:1.2rem;}
+#ask-body,#ask-question,#ask-list,#sq-body,#sq-ending{white-space:pre-line; overflow-wrap:anywhere;}  /* lines name schedules */
 :is(#squad-ask, #task-dialog) fieldset{border:0; margin:.6rem 0 0; padding:0;}
 :is(#squad-ask, #task-dialog) label{display:flex; align-items:center; justify-content:space-between;
   gap:.75rem; padding:.3rem 0; line-height:1.4;}

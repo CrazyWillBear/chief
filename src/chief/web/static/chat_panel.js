@@ -402,12 +402,17 @@ function drawEnd({finished}, thread){
     : "This chat is guarded, so it can\u2019t be deleted.";
   setItems(el("cp-delete-ask"), askAt("delete"));
 }
-el("cp-delete").onclick = () => {
+el("cp-delete").onclick = async () => {
   const thread = state.current, home = squadOf(state.squads, thread);
   /* a leader's chat is a question about its squad too, which has a dialog of its own */
   if (home?.leader === thread && home.members.length) return delBuf(thread);
+  const got = await endingSchedules([thread]);
+  if (!got || thread !== state.current) return;
+  /* scheduled commands are a question with two yeses, in the dialog the list asks it in */
+  if (got.commands) return delBuf(thread);
   waitForYes({where: "delete", from: "delete", title: `Delete \u201c${threadTitle(thread)}\u201d?`,
-    words: deleteWords(thread), yes: "Delete", run: () => eraseChat(thread)});
+    words: deleteWords(thread, got.wakes), yes: "Delete",
+    run: () => eraseChat(thread, got.ids)});
 };
 
 /* ---- the instructions ---- */
