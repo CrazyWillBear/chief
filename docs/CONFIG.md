@@ -229,7 +229,8 @@ Notes on specific keys:
   The owner sees, makes and changes groups under Settings on the web page
   (`chief.web.permission_groups`). `full` can't be changed; a change to another
   built-in group is saved as a whole entry, so it no longer follows new releases.
-  A rename or delete there updates every chat and agent file that names the group.
+  A rename or delete there updates every chat and agent file that names the group. A
+  running subagent keeps a renamed group and loses a deleted one's tools.
 
   Groups add up: a tool is offered if any of them allows it, and a `deny` counts only
   inside its own group. A tool switched off stays off whatever the groups say. A group
@@ -242,7 +243,8 @@ Notes on specific keys:
   stored messages a chat with that group may read (the `chat-history` skill): only its
   own, or every chat's. Of the built-in groups only `full` has `all`; one without the
   block has `own`, and a bad block counts as `own` with a boot warning. `all` in any of
-  a chat's groups is enough. The same block in a chat's `Settings.yaml` beats its
+  a chat's groups is enough. It counts only for chats: a subagent may read what its chat
+  may, whatever groups it is given. The same block in a chat's `Settings.yaml` beats its
   groups either way; there is no switch for it in the panel yet. The Permission groups
   page shows which groups have `all` and keeps the block as written, but can't change it.
   On a Mac, `imsg` reads Messages' own files, so in the shell it needs `all`

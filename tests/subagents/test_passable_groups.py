@@ -56,6 +56,21 @@ def test_readonly_and_full_are_always_passable(tmp_path: Path) -> None:
     assert {"readonly", "full"} <= set(groups.names(CONTEXT))
 
 
+def test_no_list_takes_the_place_of_readonly(tmp_path: Path) -> None:
+    # config.yaml can't define it; this is one a package registered.
+    fake = {"readonly": ToolProfile(allow=("shell",))}
+    files = SessionFiles(tmp_path / "chats")
+    groups = PassableGroups(
+        ToolSets(files, PROFILES, package_lists=fake),
+        lambda: SPECS,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+    )
+    admits = groups.layer(["readonly"], (), ())
+    assert [s.name for s in SPECS if admits(s)] == ["read_file"]
+    assert groups.names(CONTEXT).count("readonly") == 1
+
+
 def test_a_list_the_chat_names_is_passable_even_with_a_tool_off(tmp_path: Path) -> None:
     groups, _, files = passable(tmp_path)
     files.set_tools_list(THREAD, ["lean"])

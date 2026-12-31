@@ -409,7 +409,8 @@ A session is offered what any of its permission groups allows, less what is off
 (`agent/tool_sets.py`; the groups and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 `HookRegistry.tool_lists` holds the groups packages register. The owner changes groups on
-the web UI's Settings page: `web/permission_groups.py` has every rule, saves with
+the web UI's Settings page: `web/permission_groups.py` has every rule (the order shown is
+in `web/group_order.py`), saves with
 `config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
 subagent spawns read too.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
@@ -787,9 +788,11 @@ refuses a bad `tool_profiles` at boot).
 `PassableGroups` (`subagents/passable.py`) decides which permission groups a chat
 can pass on, writes the `spawn_agent` description's group lines (through
 `OfferScope`'s `notes`, re-read on each `specs()`) and words the refusals.
-`SubagentPool.spawn` admits only the tools the chat offers at the spawn, so the
-chat's groups and Off switches, read at each of the run's calls, only take tools
-away.
+`FilteredTools` holds a run to the tools it had when it was made, `send_msg` included,
+so the chat's groups and Off switches and the run's own groups, all read at each of its
+calls, only take tools away. A deleted group admits nothing. The run keeps the names its
+layers read (`SubagentRun.groups`): the Settings page lists it under those groups, and a
+rename there changes them (`SubagentPool.using`, `rename_group`).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
 `group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the

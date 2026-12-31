@@ -984,10 +984,12 @@ is. A spawn's groups, `tools` and `deny_tools` are a second filter on the defini
 so a parent can narrow a subagent's tools but never widen them past its agent file, and
 a file that names no groups leaves the choice to the parent, capped at what the parent's
 own chat is offered; a `readonly` agent never gets a shell. The chat's groups and Off
-switches are read at each of the run's tool calls, and a tool the chat did not offer at
-the spawn never appears, so a change to the chat while the run goes on only takes tools
-away. A subagent's own
-`finish` never reaches the gate (it only ends the run).
+switches, and the groups the run was given, are read at each of its tool calls, and a
+tool it did not have at its start never appears. So a change to either while it runs, on
+the Settings page too, only takes tools away; a deleted group admits nothing. A group's
+`permissions` count only for chats, so naming one with `chats: all` lets a subagent read
+no more than its chat may. A subagent's own `finish` never reaches the gate (it only
+ends the run).
 
 ## Audit — `audit.py`
 

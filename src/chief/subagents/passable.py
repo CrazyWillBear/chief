@@ -3,9 +3,9 @@
 A chat passes on a group when it is offered what the group admits: ``readonly`` and
 ``full`` always, a list the chat names (a tool the chat has since taken away is
 still left out of the subagent by its live filter), and any other list whose every
-tool the chat is offered now, MCP visibility included. Nothing is fixed when the
-spawn is made: a subagent's tools are read at each call, so a change to its chat
-only takes tools away from it.
+tool the chat is offered now, MCP visibility included. A group's ``permissions`` pass
+nothing on: a subagent may read what its chat may. This is asked at the spawn alone;
+``FilteredTools`` then reads the chat and the groups at each call.
 """
 
 from collections.abc import Callable, Mapping, Sequence

@@ -241,8 +241,8 @@ body is its system prompt. A `spawn_agent` call's own `model` or `effort` overri
 the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
 narrow the file's tools, and a file that names no groups leaves them to the spawn.
 
-A tool is the agent's when one of its groups admits it (`readonly`, or a
-`tool_profiles` entry in `config.yaml`; see CONFIG.md), or `tools` names it, and no
+A tool is the agent's when one of its groups admits it (`readonly`, or any
+permission group: built in, a package's or the owner's; see CONFIG.md), or `tools` names it, and no
 deny list matches it. With groups, `tools` adds single tools to them; without, it
 narrows to the tools it matches (empty means all). A pattern in both `tools` and
 `deny_tools`, an unknown group, a deny matching `send_msg`, or a list that isn't a
@@ -255,7 +255,8 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-No profile and no lists grants every tool **minus `SUBAGENT_NEVER`** — hardcoded
+A file with no groups and no lists caps nothing itself. No subagent gets more than its
+chat has, nor anything in **`SUBAGENT_NEVER`** — hardcoded
 ahead of the filters, so no definition can grant those. SUBSYSTEMS.md, "Subagents",
 lists them and says why.
 
