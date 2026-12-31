@@ -18,7 +18,8 @@ from chief.boot.app import App
 from chief.card_frame import card_frame
 from chief.config import ToolProfile
 from chief.peers.envelope import CHIEF
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
 from chief.squads.instructions import save_instructions

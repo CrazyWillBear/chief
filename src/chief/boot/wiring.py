@@ -55,12 +55,17 @@ from chief.restart.inflight import InflightLog
 from chief.screen_outage import ScreenOutage
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
+from chief.subagents import AgentRegistry
+from chief.subagents.passable import PassableGroups
+from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.chat_names import ChatNames
 from chief.web.live import mark_chat_read
+from chief.web.permission_group_routes import build_permission_group_routes
+from chief.web.permission_groups import PermissionGroups
 from chief.web.server import WebServer
 from chief.web.settings_routes import build_settings_routes
 
@@ -100,6 +105,8 @@ class Core:
     outage: ScreenOutage
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
+    # What a spawn may be given; reads the same live state as tool_sets.
+    spawn_groups: PassableGroups
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.
@@ -218,6 +225,7 @@ def build_adapters(
     squad_routes: list[Route],
     statuses: SessionStatuses,
     tool_servers: Mapping[str, str],
+    pool: SubagentPool,
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -232,6 +240,7 @@ def build_adapters(
         squad_routes: The web sidebar's squad routes.
         statuses: Each chat's status, for the sidebar.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
+        pool: The running subagents.
         shell_problem: Why the shell is unsandboxed (None = sandboxed).
 
     Returns:
@@ -272,6 +281,11 @@ def build_adapters(
     dispatcher.register(web_adapter)
     web_server: WebServer | None = None
     if config.web_password:
+        audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+
+        def tool_names() -> list[str]:
+            return [spec.name for spec in core.registry.specs()]
+
         # Messages is read only where iMessage is on; the owner's own db is optional.
         chat_dbs = [config.imessage_db_path, config.imessage_owner_db_path]
         chat_names = ChatNames(
@@ -297,13 +311,23 @@ def build_adapters(
             broker,
             shell_problem,
             squad_routes,
-            settings_routes=build_settings_routes(
-                core.manager,
-                core.tool_sets,
-                lambda: [spec.name for spec in core.registry.specs()],
-                tool_servers,
-                partial(owner_audience, owner_handles=config.imessage_owner_handles),
-            ),
+            settings_routes=[
+                *build_settings_routes(
+                    core.manager, core.tool_sets, tool_names, tool_servers, audience
+                ),
+                *build_permission_group_routes(
+                    PermissionGroups(
+                        core.tool_sets,
+                        core.manager.files,
+                        AgentRegistry(config.agents_dir),
+                        pool,
+                        tool_names,
+                        tool_servers,
+                    ),
+                    core.manager,
+                    audience,
+                ),
+            ],
             chat_names=chat_names,
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)

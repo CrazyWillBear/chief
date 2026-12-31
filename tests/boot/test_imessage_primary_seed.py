@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from chief.home import code_dir
-from chief.persistence.session_files import INSTRUCTIONS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import INSTRUCTIONS_FILE
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import boot, carding_config, shutdown
 from tests.boot.test_imessage_approvals_boot import fake_messages

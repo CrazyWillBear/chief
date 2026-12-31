@@ -11,8 +11,7 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 import contextlib
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -28,7 +27,7 @@ from chief.approval_tools import (
 )
 from chief.approvals import ApprovalBroker
 from chief.audit import AuditLog
-from chief.config import Config, ToolProfile
+from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
@@ -38,19 +37,17 @@ from chief.hooks.pretool import SessionMadeHook
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
-from chief.peers.envelope import PeerMessage, new_id
+from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.persistence.session_files import (
-    INSTRUCTIONS_FILE,
-    SETTINGS_FILE,
-    session_dir,
-)
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SETTINGS_FILE
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
-from chief.restart.notice import RestartNotice
+from chief.restart.controller import RestartController
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
+from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
@@ -146,16 +143,14 @@ def register_native_tools(
     manager: SessionManager,
     monitor_service: MonitorService,
     cron_service: CronService,
-    restart_request: Callable[[RestartNotice | None], None],
-    outside_turn: Callable[[], AbstractContextManager[None]],
+    restart: RestartController,
     audit: AuditLog,
     skills: SkillLibrary,
     shell_service: ShellService,
     agents_dir: Path,
     root: Path,
     tool_sets: ToolSets,
-    tool_profiles: Mapping[str, ToolProfile],
-    mcp_servers: Mapping[str, str],
+    spawn_groups: PassableGroups,
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
@@ -178,17 +173,14 @@ def register_native_tools(
         manager: Session manager the session and model tools drive.
         monitor_service: Backs the ``monitor`` tool.
         cron_service: Backs the ``schedule`` tool.
-        restart_request: Asks for the deferred restart ``restart`` and ``update``
-            want.
-        outside_turn: Keeps a restart that can wait from cutting ``update``.
+        restart: Holds the deferred restart ``restart`` and ``update`` ask for.
         audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
         tool_sets: Answers which tools each session is offered.
-        tool_profiles: Configured ``tool_profiles`` for ``spawn_agent``.
-        mcp_servers: Each MCP tool's server name (live), for ``spawn_agent``.
+        spawn_groups: The permission groups ``spawn_agent`` offers and checks.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
         private: What they keep from a chat that may not read the others.
@@ -253,12 +245,18 @@ def register_native_tools(
         reads_all=shell_service.reads_all,
     )
     register_shell_tool(registry, shell_service, network=network)
-    register_restart_tool(registry, restart_request, audit)
+    register_restart_tool(registry, restart.request, audit)
+
+    async def tell_chat(context: ToolContext, text: str, wake: bool) -> None:
+        if router is not None:
+            message = PeerMessage(new_id(), CHIEF, context.thread_key, text)
+            await router.deliver(message, context.channel, text, wake=wake)
+
     register_update_tool(
         registry,
         repo_dir=code_dir(),
-        request=restart_request,
-        outside_turn=outside_turn,
+        restart=restart,
+        tell=tell_chat,
     )
     register_skill_tools(registry, skills)
     if approvals is not None:
@@ -274,6 +272,5 @@ def register_native_tools(
             pool,
             model_aliases=model_aliases,
             default_model=lambda: manager.default_model,
-            tool_profiles=tool_profiles,
-            mcp_servers=mcp_servers,
+            groups=spawn_groups,
         )

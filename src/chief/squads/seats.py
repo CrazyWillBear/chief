@@ -11,7 +11,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe import ShieldedError
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
-from chief.persistence.session_files import tidy_key
+from chief.persistence.session_dirs import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError, validate_model_name

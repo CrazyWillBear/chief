@@ -26,14 +26,15 @@ def renamable_ancestors(walled: Sequence[Path]) -> list[Path]:
         Their ancestors whose parent is writable, shallowest first, leaving out
         any already inside a walled path.
     """
-    found = {
+    walls = set(walled)
+    ancestors = {ancestor for wall in walls for ancestor in wall.parents}
+    found = [
         ancestor
-        for path in walled
-        for ancestor in path.parents
+        for ancestor in ancestors
         if ancestor.parent != ancestor
         and os.access(ancestor.parent, os.W_OK)
-        and not any(ancestor.is_relative_to(wall) for wall in walled)
-    }
+        and walls.isdisjoint((ancestor, *ancestor.parents))
+    ]
     return sorted(found, key=lambda p: (len(p.parts), p))
 
 

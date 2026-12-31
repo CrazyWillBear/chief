@@ -17,7 +17,8 @@ import httpx
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.entrypoint import report_restart
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.images import NOTICE_KEY
 from chief.restart.notice import RestartNotice, write_restart_notice
 from chief.web.view import render_transcript

@@ -23,6 +23,7 @@ SCRIPT_PARTS = (
     "settings.js",  # the tools-and-rules panel: each tool, its rules and auto mode
     "stream_pure.js",
     "stream.js",  # the SSE stream client, kept in step with history
+    "older.js",  # the folded rows above the transcript, loaded a step at a time
     "pointer.js",  # the ripple and magnet hover effects
     "tools_pure.js",
     "tools.js",  # expandable steps and approval cards
@@ -31,6 +32,8 @@ SCRIPT_PARTS = (
     "squad_page.js",  # the squad page: one squad's members, settings and refreshes
     "squad_page_tasks.js",  # its task columns and task dialog
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
+    "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
+    "permission_groups.js",  # the settings page and its permission groups
     "markdown.js",  # the markdown renderer
 )
 

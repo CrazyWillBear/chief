@@ -1,7 +1,7 @@
 """The ``permissions`` block: what a chat may reach, beside which tools it has.
 
-A tool list and a chat's Settings.yaml hold the same block. A chat's own entry beats
-its lists; among the lists the widest wins (``chief.agent.tool_sets``).
+A permission group and a chat's Settings.yaml hold the same block. A chat's own entry
+beats its groups; among the groups the widest wins (``chief.agent.tool_sets``).
 """
 
 from collections.abc import Awaitable, Callable

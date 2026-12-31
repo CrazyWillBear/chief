@@ -19,7 +19,8 @@ import yaml
 from chief.adapters.base import Message
 from chief.handover import BOOT, DESKTOP_CLOSED, JOB_ENV
 from chief.persistence.db import init_schema, make_engine, make_session_factory
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
 from chief.pkg import McpServerSpec, PackageLibrary
 from tests.boot.test_app import boot, make_config, read_finals, send_frame, shutdown

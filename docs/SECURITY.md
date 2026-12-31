@@ -15,9 +15,10 @@ system. Three places mint it:
 - `adapters/socket.py` — unconditional. The local Unix socket *is* the trust
   boundary.
 - `web/app.py` — unconditional, gated only by the session cookie check. Its state-changing
-  routes (the chat's Tools and rules panel under `/settings*` included) take JSON bodies
-  and are not behind any Origin check: the cookie is `SameSite=Strict`, so a cross-site
-  page sends none of them. A change through the panel counts as the owner typing in that
+  routes (the chat's Tools and rules panel under `/settings*` included) take JSON bodies,
+  only as `application/json` (`Auth.guard`: else a 415), and are not behind any Origin
+  check: the cookie is `SameSite=Strict`, so a cross-site page sends none of them, and a
+  browser asks before it sends another origin's JSON. A change through the panel counts as the owner typing in that
   chat (`mark_owner_typed`), so it is not an agent's unasked chat.
 
 Everything downstream trusts that string. If you add a channel, you are adding a
@@ -105,7 +106,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
   folder. Turning it off drops what is unread in the group chat and between members. An iMessage
   chat with someone else is a member only while it is off, and turning it on is refused
   while one is. Such a member's messages, stop notices and held calls reach the leader as
-  untrusted text, and it keeps its own tool lists and its own auto mode setting (below).
+  untrusted text, and it keeps its own permission groups and its own auto mode setting (below).
   **An agent that adds one always raises the owner's card,** with or without a message:
   it says that others are in that chat and that the leader's messages will direct it, and
   shows the first message. Neither auto mode, `approved` nor `"*"` skips it. The owner's
@@ -656,24 +657,30 @@ queues behind the very turn it would unblock.
 ## Chats with other people — tools (`tool_sets.py`, `settings_routes.py`)
 
 A chat whose audience is not the owner has no owner-only floor on its tools. What it is
-offered is the chat's `tools` block: `set` names one or more lists (`texting` unless the
-owner names another; CONFIG.md, "Tool lists"), `on` adds tools and `off` removes them.
+offered is the chat's `tools` block: `set` names one or more permission groups (`texting`
+unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them.
 Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
 rule, so each call is carded.
 
-A list only offers tools, it approves nothing: the gate still judges every call, and
-`gate.never` refuses its calls whatever a list says. Lists add up, so a list's `deny`
-does not hold against another list, but `off` holds against all of them. `send_msg` has
-no path of its own here: the list decides it (`texting` has it), and the gate asks per
-recipient. A bad `tools` block, or no usable list, offers such a chat nothing.
+A group only offers tools, it approves nothing: the gate still judges every call, and
+`gate.never` refuses its calls whatever a group says. Groups add up, so a group's `deny`
+does not hold against another group, but `off` holds against all of them. `send_msg` has
+no path of its own here: the group decides it (`texting` has it), and the gate asks per
+recipient. A bad `tools` block, or no usable group, offers such a chat nothing.
 
-A list may give such a chat any tool, so the panel asks once before it saves a list or a
-tool that could let the other people steer it. That is every tool but `reply`,
+A group may give such a chat any tool, so the panel asks once before it saves a group or a
+tool that could let the other people steer it. The Permission groups page asks too, and
+names the chats, when a change to a group would let them steer more (`newly_steerable`):
+also by a pattern or a server no tool of which is registered now, and also in a chat made
+later, which starts on `texting`. A yes counts only for the question it answered. While a
+chat's `Settings.yaml` can't be used, so its groups can't be told, that page refuses every
+rename, delete and widening save.
+Only the owner's login reaches that page's routes. That is every tool but `reply`,
 `send_msg` and the exa server's, other MCP tools and ones added later included: a
 `schedule` or `monitor` can wake another of the owner's chats. A few have words of their
 own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
-`load_skill`); the rest share one general warning, as does any list with a pattern
-(`mcp_*`) in it. A chat with several lists shows what they let people steer together.
+`load_skill`); the rest share one general warning, as does any group with a pattern
+(`mcp_*`) in it. A chat with several groups shows what they let people steer together.
 
 The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
 `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
@@ -684,17 +691,17 @@ Such a chat makes only chats with other people: `session create` and `squad` ref
 make an owner's chat (web, cli or an owner handle) from it, or one keyed `web:` or
 `cli:` on any channel. A chat's tools are built for its stored channel, whichever
 channel opens it. A chat it does make gets its
-tool lists by name, the default `texting` included, along with its other limits
+permission groups by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
-that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`. No tool
-adds a list to a chat: the owner does it in the panel or the file, and an agent's write
+that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
+adds a group to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
 
 Whose messages a chat may read is a permission of its own: `own` or `all`. The chat's
-own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
-tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
+own `permissions: {chats: …}` decides, else `all` if any of its permission groups
+says so (built in, only `full`), else `own`. Groups only add: `own` in one
 takes nothing away that another gives. A member of a squad with members' talk off gets
 `all` only from its own setting. That includes every member whose chat has other people
 in it, as it can only be in such a squad. Its leader may still read everything: that it
@@ -706,7 +713,9 @@ the owner's card. A chat an agent makes never gets more than its maker, and an e
 the ones its maker also has, all of them only if the maker has `full`, and an add that has
 none of them is refused. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
-them the owner's other chats.
+them the owner's other chats. The Permission groups page asks too, in the same question
+as for tools, when a save, rename or delete there would newly give such a chat `all`,
+unless the chat's own setting decides. It never gives a group `all` itself.
 
 The messages are asked for over a private line (`tools/shell/line.py`): each chat's
 shell starts with one end of a socket pair, so chief knows who asks by the end it
@@ -973,9 +982,22 @@ notice does not.
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
-is. A spawn's tool lists are a second filter on the definition's, so a parent can only
-narrow a subagent's tools, never hand a `readonly` agent a shell. A subagent's own
-`finish` never reaches the gate (it only ends the run).
+is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
+so a parent can narrow a subagent's tools but never widen them past its agent file, and
+a file that names no groups leaves the choice to the parent, capped at what the parent's
+own chat is offered. An agent whose file names only `readonly`, and no `tools`, never gets
+a shell. An older file with `tool_profile` and `tools` runs nothing: its `tools` narrowed
+the profile and would now add to it. A spawn's `tools` with no groups named is refused
+too, since the caller meant to limit the run. In a chat with other people, the
+description and errors of `spawn_agent` name no groups but the chat's own, `readonly` and
+`full`, and in every chat a group's line leaves out the tools the chat isn't offered, so
+it gives no hint of a hidden MCP tool. The chat's groups and Off
+switches, and the groups the run was given, are read at each of its tool calls, and a
+tool it did not have at its start never appears. So a change to either while it runs, on
+the Settings page too, only takes tools away; a deleted group admits nothing. A group's
+`permissions` count only for chats, so naming one with `chats: all` lets a subagent read
+no more than its chat may. A subagent's own `finish` never reaches the gate (it only
+ends the run).
 
 ## Audit — `audit.py`
 
@@ -1061,6 +1083,17 @@ Ordering: acquired before the update check, `load_config()`, `build_app` and
 `app.start()`. Nothing that touches the DB or polls a channel may
 run before it. `AlreadyRunning` exits with a plain message rather than a
 traceback.
+
+## Shortened chats — `persistence/store.py`
+
+Shortening a chat (at its limit, `/compact`, or once idle) does not delete the
+older messages. They stay in `chief.db` marked `only_for = 'page'`, and the
+signed-in owner's web page loads them above a line that opens to the summary
+chief works from. A kept message whose long tool output or arguments chief now
+reads trimmed stays in full the same way, below the line. They stay until the chat is cleared (`/clear`), pruned
+(`/prune`) or deleted. The model, packages, other sessions and the `chat-history` skill
+are never given them. Anything that can read the database file can read them, so the full
+older text sits on disk until one of those removes it.
 
 ## Web auth — `web/auth.py`
 

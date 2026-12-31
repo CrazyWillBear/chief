@@ -23,6 +23,12 @@ into `data/packages/`; with `packages_only` it does just that and restarts nothi
    - **`already up to date (vX.Y.Z)`** — stop here. Nothing to do.
    - **`updated to vX.Y.Z` … `restarting`** — do nothing more. Do not call
      `restart`.
+   - **`vX.Y.Z is out; nothing has changed yet`** — the update waits for running
+     subagents, up to `subagents.restart_wait_s` (600 seconds by default), and no new
+     subagent starts meanwhile. Tell the owner what it waits for and end your turn: it
+     goes on by itself, restarts you, and its outcome comes to the chat that asked
+     first as a `[chief]` message, which you read like the answers here. If the owner
+     wants it sooner, call `update` with `now=true`.
    - **`was tried here and reverted`** — stop. Tell the owner why, unless you have
      already told them about that release.
    - **`reverted`**, **`local commits`**, or any other error — stop and tell the

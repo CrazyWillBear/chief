@@ -14,6 +14,7 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
+from chief.persistence.session_dirs import session_dir, sweep_orphans
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     LOCKED_TOOLS,
@@ -23,8 +24,6 @@ from chief.persistence.session_files import (
     SETTINGS_MAX_CHARS,
     SessionFiles,
     read_instructions,
-    session_dir,
-    sweep_orphans,
 )
 from chief.private_file import write_private
 
@@ -288,8 +287,8 @@ def test_sweep_logs_and_skips_an_orphan_it_cannot_remove(
     def refuse(path: str, *args: object, **kwargs: object) -> None:
         raise OSError("permission denied")
 
-    monkeypatch.setattr("chief.persistence.session_files.shutil.rmtree", refuse)
-    with caplog.at_level(logging.WARNING, logger="chief.persistence.session_files"):
+    monkeypatch.setattr("chief.persistence.session_dirs.shutil.rmtree", refuse)
+    with caplog.at_level(logging.WARNING, logger="chief.persistence.session_dirs"):
         assert sweep_orphans(set(), tmp_path) == []
     assert orphan.exists()
     assert "could not remove orphan dir" in caplog.text
@@ -1231,3 +1230,46 @@ def test_a_plain_write_replaces_a_bad_value_of_its_own_key(tmp_path: Path) -> No
     _write_settings(tmp_path, 'model: ""\n')
     SessionFiles(tmp_path).set("cli:t", "model", "opus")
     assert SessionFiles(tmp_path).model("cli:t") == "opus"
+
+
+def test_unread_lists_every_chat_whose_groups_cannot_be_told(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("web:fine", ["mine"])
+    for key, text in (("web:Broken", "a: ["), ("+1", "tools: 3"), ("+2", "ask: 3")):
+        files.settings_path(key).parent.mkdir()
+        files.settings_path(key).write_text(text)
+    files.settings_path("web:gone").parent.symlink_to(tmp_path / "nowhere")
+
+    assert sorted(files.unread()) == ["+1", "web:Broken", "web:gone"]
+
+
+def test_naming_finds_every_chat_whose_file_picks_a_list(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("web:One Chat", ["mine"])
+    files.set_tools_list("cli:two", ["basic", "mine"])
+    files.set_tools_list("cli:other", ["basic"])
+    files.set_auto("cli:none", True)
+    for key, text in (("cli:bad", "tools: {set: mine, x: 1}"), ("cli:cut", "[")):
+        folder = session_dir(key, tmp_path)
+        folder.mkdir()
+        (folder / SETTINGS_FILE).write_text(text)
+
+    assert files.naming("mine") == {
+        "cli:two": ["basic", "mine"],
+        "web:One Chat": ["mine"],
+    }
+    assert SessionFiles(tmp_path / "none").naming("mine") == {}
+
+
+def test_changing_a_chats_lists_keeps_what_is_on_and_off(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    folder = session_dir("cli:a", tmp_path)
+    folder.mkdir()
+    (folder / SETTINGS_FILE).write_text(
+        "tools: {set: mine, on: [shell], off: {reply: owner}}\n"
+    )
+
+    files.set_tools_list("cli:a", ["yours"])
+
+    block = {"set": "yours", "on": ["shell"], "off": {"reply": "owner"}}
+    assert files.tools("cli:a") == block

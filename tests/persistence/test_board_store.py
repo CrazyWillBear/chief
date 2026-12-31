@@ -156,7 +156,7 @@ async def test_read_instructions_include_posts_until_a_clear(
     await box.read(A, "p-1", "p-2", "p-3", "p-4")
     assert await told() == ["p-1", "p-2", "p-3"]
     assert await told(2) == ["p-2", "p-3"]
-    await box.mail.replace(A, [])
+    await box.mail.shorten(A, [], tail=0)
     assert await told(2) == ["p-2", "p-3"] and await box.unread(A) == []
     await box.post(squad, "p-5", author=LEAD, a="lead")
     await box.mail.clear(A)

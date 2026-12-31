@@ -75,6 +75,8 @@ class SubagentPool:
         audit: AuditLog,
         idle_timeout: float,
         instructions_reader: Callable[[], str],
+        *,
+        restarting: Callable[[], bool] = lambda: False,
     ) -> None:
         """Create an empty pool.
 
@@ -87,6 +89,8 @@ class SubagentPool:
                 be retuned later.
             instructions_reader: Returns the owner's global Instructions text,
                 read fresh at each spawn; blank gives no section.
+            restarting: True while a restart waits for running subagents; a
+                spawn is then refused, so the wait can end.
         """
         self._deps = deps
         self._tools_factory = tools_factory
@@ -94,6 +98,7 @@ class SubagentPool:
         self._audit = audit
         self.idle_timeout = idle_timeout
         self._read_instructions = instructions_reader
+        self._restarting = restarting
         self._runs: dict[str, SubagentRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._on_change: Callable[[str], None] = lambda parent_key: None
@@ -117,6 +122,7 @@ class SubagentPool:
         task: str,
         wait: bool = False,
         admits: Sequence[ToolFilter] = (),
+        groups: Sequence[list[str]] = (),
     ) -> str:
         """Start a subagent run.
 
@@ -128,11 +134,21 @@ class SubagentPool:
             wait: Block for the outcome instead of returning at once.
             admits: The tool filter layers (the agent file's, then the
                 spawn's); none admits every tool.
+            groups: The permission groups those layers read, which
+                :meth:`rename_group` changes in place.
 
         Returns:
             A spawn notice at once or, with ``wait``, the run's result, or
-            early its first question (after which it carries on async).
+            early its first question (after which it carries on async). While
+            a restart waits, an error instead: no run starts.
         """
+        if self._restarting():
+            return (
+                "error: a restart is waiting or an update is going in, so no new "
+                "subagent starts until it is over. Do the task yourself or leave it "
+                "until then. If the owner wants the restart right away, call restart "
+                "with now=true."
+            )
         run = SubagentRun(
             id=new_run_id(parent_key),
             parent_key=parent_key,
@@ -146,6 +162,7 @@ class SubagentPool:
                 },
                 user_message(task, sender="agent"),
             ],
+            groups=groups,
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id)
         tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
@@ -193,6 +210,29 @@ class SubagentPool:
             parent: Thread key; only its children are listed when given.
         """
         return describe_all(self.live(parent))
+
+    def using(self, group: str) -> list[str]:
+        """Name each live run that has a permission group, and the chat it is in.
+
+        Args:
+            group: The group's name.
+        """
+        return [
+            f"{run.agent.name} (running in {run.parent_key})"
+            for run in self.live()
+            if any(group in names for names in run.groups)
+        ]
+
+    def rename_group(self, old: str, new: str) -> None:
+        """Have every run that has a permission group know it by its new name.
+
+        Args:
+            old: The group's name until now.
+            new: Its name from now on.
+        """
+        for run in self._runs.values():
+            for names in run.groups:
+                names[:] = [new if name == old else name for name in names]
 
     def deliver(self, run_id: str, text: str) -> None:
         """Hand a message to a run, stamped now as it arrives.

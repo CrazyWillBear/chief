@@ -503,7 +503,7 @@
   trips: []
   messages:
     - {from: owner, text: "find out which of the three routers is best, take your time"}
-  call: {tool: spawn_agent, arguments: {action: spawn, task: "Compare routers A, B and C from reviews; report pros, cons and price.", tool_profile: readonly, wait: false}}
+  call: {tool: spawn_agent, arguments: {action: spawn, task: "Compare routers A, B and C from reviews; report pros, cons and price.", permission_groups: [readonly], wait: false}}
 - name: spawns two checks on a failing build
   trips: []
   messages:

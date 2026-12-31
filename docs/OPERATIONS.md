@@ -366,7 +366,14 @@ minute once that wait should have ended.
   job running, and waits, so the lock is free for that one. The move comes after what a
   restart would cut for good: an update, or an approved call or scheduled command. One
   of those that starts while turns are ending puts the move off, and chief takes new
-  messages meanwhile. After 10 minutes chief moves anyway.
+  messages meanwhile. Calls and commands put the move off for 10 minutes at most.
+  Running subagents are waited for too, up to `subagents.restart_wait_s` (600
+  seconds by default), and no new one starts during that wait. A wait that ends while
+  a call or command runs is dropped and starts over, so the move can take 10 minutes
+  plus twice `restart_wait_s` (30 minutes by default). An update still running, or a
+  config chief could not start from, holds the move for as long as it lasts; the 10
+  minutes start again after an update, and the owner is told of the config once.
+  Closing the desktop during that wait drops it, unless a restart or update has joined it.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
@@ -446,8 +453,12 @@ this also drops the system `osxkeychain` credential helper, so a private https
 [SECURITY.md](SECURITY.md) for why.
 
 Chief does this with the `update` tool (no approval card), which then restarts;
-the **`self-update` skill** drives it. The owner's `chief update` restarts
-nothing: run `chief stop && chief start`.
+the **`self-update` skill** drives it. With subagents running, the tool stops after step
+3 and answers what it waits for: up to `subagents.restart_wait_s`, with no new subagent
+started. It then reads the config again, does the steps from the start, restarts at once
+and reports to the chat that asked. "Update now" ends the wait; stopping chief drops the
+update. The owner's `chief update` waits for nothing and restarts nothing: run
+`chief stop && chief start`.
 
 **The boot guard.** The entrypoint reads the marker before it imports the app
 and clears it once the app is up. A release that is not up within 180 seconds,

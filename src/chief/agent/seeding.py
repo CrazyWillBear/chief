@@ -124,9 +124,9 @@ async def create_made(
     The new session gets the maker's limits (:func:`copied_limits`), then the maker
     is recorded and the ``session_made`` hooks run. Without a maker, it is only
     created. A maker with other people in its chat makes only chats with other
-    people, each held to the tool lists the maker is held to. An owner's chat makes
-    one with other people on ``texting`` alone. With ``groups``, the new session is
-    offered only those its maker has too (:func:`_with_groups`); without a maker,
+    people, each held to the permission groups the maker is held to. An owner's chat
+    makes one with other people on ``texting`` alone. With ``groups``, the new session
+    is offered only those its maker has too (:func:`_with_groups`); without a maker,
     all of them.
 
     Args:
@@ -161,7 +161,7 @@ async def create_made(
             effort=effort,
             stream_policy=stream_policy,
         )
-    # The owner is offered everything; a maker is offered what its lists give.
+    # The owner is offered everything; a maker is offered what its groups give.
     has = [FULL]
     if maker is not None:
         has = ToolSets(manager.files).chosen(
@@ -201,7 +201,7 @@ def _with_groups(
     has: list[str],
     maker: str | None,
 ) -> dict[str, object]:
-    """Replace a made session's tool lists with the groups its maker has too.
+    """Replace a made session's permission groups with those its maker has too.
 
     Its ``off`` entries stay; its ``on`` tools go, as they are not the groups'.
 

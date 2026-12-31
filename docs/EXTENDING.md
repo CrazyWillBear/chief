@@ -126,7 +126,7 @@ in that thread's `Settings.yaml` under `mcp: {hidden: [...]}` (same
 full-name globs, same `thread_key` default, `[]` clears, leaving `mcp` out
 reports). Hide wins over opt-in: a tool a thread both
 opted into and hides stays hidden. A hidden tool is invisible: it is missing
-from the thread's tool list and a call by name is refused as unavailable,
+from the tools the thread is offered and a call by name is refused as unavailable,
 without saying how to get it back. Hide globs only ever match registered MCP
 tools, so a native tool (`session` itself) can't be hidden. Changing a hide
 list, for any thread including the caller's own, raises an owner approval card
@@ -234,17 +234,20 @@ core services call classifiers by name.
 ## Add a subagent
 
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
-`tool_profile`, `tools` (allow globs), `deny_tools` (deny globs), `model` and
-`effort` (a reasoning level such as `high`; a bare `off` sends none); the body
-is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
-the file's for that spawn; its `tool_profile`, `tools` and `deny_tools` only
-narrow the file's tools.
+`permission_groups` (a list such as `[readonly]`; the older `tool_profile: x` means
+`[x]`, and is invalid beside `permission_groups` or `tools`), `tools` (allow globs),
+`deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a
+bare `off` sends none); the body is its system prompt. A `spawn_agent` call's own
+`model` or `effort` overrides the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
+narrow the file's tools, and a file that names no groups leaves them to the spawn. A
+spawn that gives `tools` must name `permission_groups` for them to add to.
 
-A tool is the agent's when the profile admits it (`readonly`, or a
-`tool_profiles` entry in `config.yaml`; see CONFIG.md), `tools` admits it
-(empty means all), and no deny list matches it. A pattern in both `tools` and
-`deny_tools`, an unknown profile, a deny matching `send_msg`, or a list that
-isn't a list makes the file invalid: a spawn of it returns
+A tool is the agent's when one of its groups admits it (`readonly`, or any
+permission group: built in, a package's or the owner's; see CONFIG.md), or `tools`
+names it, and no deny list matches it. With groups, `tools` adds single tools to them; without, it
+narrows to the tools it matches (empty means all). A pattern in both `tools` and
+`deny_tools`, an unknown group, a deny matching `send_msg`, or a list that isn't a
+list makes the file invalid: a spawn of it returns
 `error: agent '<name>' is invalid: …`.
 
 `agents/general.md` is seeded from `core-agents/` and is what a spawn with no
@@ -253,7 +256,8 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-No profile and no lists grants every tool **minus `SUBAGENT_NEVER`** — hardcoded
+A file with no groups and no lists caps nothing itself. No subagent gets more than its
+chat has, nor anything in **`SUBAGENT_NEVER`** — hardcoded
 ahead of the filters, so no definition can grant those. SUBSYSTEMS.md, "Subagents",
 lists them and says why.
 
@@ -363,9 +367,9 @@ A package can also add owner slash commands: `@hooks.command("name")` on an
 package) is refused and logged, never replaced. Commands only ever reach the
 owner — strangers never get past the dispatcher.
 
-A package can also offer a tool list a chat may be given (CONFIG.md, "Tool lists"):
+A package can also offer a permission group a chat may be given (CONFIG.md, "Permission groups"):
 `hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
-configured list of the same name wins.
+configured group of the same name wins.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,

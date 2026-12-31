@@ -81,8 +81,8 @@ overrides the steps below and every package doc**: run no `install.sh`,
 
 ## When a restart is needed
 
-A `restart` cuts off running subagents and open approval cards, so do one only
-for what loads at boot.
+A `restart` cuts off open approval cards. It waits for running subagents first, but
+only up to a limit, and none starts meanwhile. So do one only for what loads at boot.
 
 - **Needed**, at install and removal: a package with hooks, an MCP server, gate
   entries or any other change to `config.yaml`, or one named in
