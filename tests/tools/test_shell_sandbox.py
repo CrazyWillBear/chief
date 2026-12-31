@@ -300,6 +300,57 @@ def test_macos_prefix_walls(tmp_path: Path) -> None:
             assert f"{name}{i}" in defined
     assert f"A0={renamable_ancestors([tmp_path / 'code'])[0]}" in prefix
 
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_the_walls_of_the_owners_chats_are_these_and_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    # Byte for byte: what is walled for other people's chats must not reach these.
+    _resolvers(monkeypatch)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(
+        "chief.tools.shell.walls.renamable_ancestors", lambda walled: []
+    )
+    home = tmp_path.resolve()
+    hidden, kept, sock = home / "secrets", home / "kept", home / "s.sock"
+    hidden.mkdir()
+    kept.mkdir()
+    sock.touch()
+
+    prefix = sandbox_prefix(
+        (hidden,), (sock,), ("KEY",), platform, _which, read_only=(kept,)
+    )
+
+    mark = ("/usr/bin/env", "-u", "KEY", "CHIEF_SANDBOXED=1", "UV_NO_SYNC=1")
+    linux = (
+        "/usr/bin/bwrap",
+        *("--dev-bind", "/", "/", "--unshare-pid", "--unshare-net"),
+        *("--die-with-parent", "--proc", "/proc"),
+        *("--ro-bind", str(kept), str(kept)),
+        *("--tmpfs", str(hidden), "--remount-ro", str(hidden)),
+        *("--ro-bind", "/dev/null", str(sock)),
+        "--",
+    )
+    darwin = (
+        "/usr/bin/sandbox-exec",
+        *("-D", f"P0={hidden}", "-D", f"S0={sock}", "-D", f"R0={kept}"),
+        "-p",
+        '(version 1)(allow default)'
+        '(deny file-read-data file-write* file-link file-clone (subpath (param "P0")))'
+        "(deny signal (target others))"
+        "(deny mach-priv-task-port (target others))"
+        "(allow mach-priv-task-port (target same-sandbox))"
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
+        "(deny process-info-pidinfo)"
+        "(allow process-info-pidinfo (target same-sandbox))"
+        "(deny job-creation)"
+        '(deny file-write* file-link (subpath (param "R0")))'
+        "(deny network-outbound)"
+        '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
+        "(deny appleevent-send)(deny lsopen)"
+        '(deny network-outbound (remote unix-socket (path-literal (param "S0"))))',
+    )
+    assert prefix == (*mark, *(linux if platform == "linux" else darwin))
+
 
 def test_renamable_ancestors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
