@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
+from playwright.async_api import Browser, Locator, Page, Route, ViewportSize, expect
 
 from chief.boot.app import App, build_app
 from chief.contacts import CONTACTS_NAME
@@ -288,6 +288,30 @@ async def test_other_people_getting_powerful_tools_waits_for_a_yes_and_is_boxed(
         await ask.get_by_role("button", name="Cancel").click()
         await _saved(page, "Nothing was changed")
         await expect(page.get_by_role("radio", name="Its own")).to_be_checked()
+
+
+async def test_a_refused_choice_is_taken_back_when_another_read_overtakes(
+    cockpit: Open,
+) -> None:
+    async with cockpit(thread=ANA) as (_, page):
+        await _panel(page)
+        await page.evaluate("loadPanel()")  # so the read of its opening is done with
+        chosen = page.get_by_role("radio", name="All chats")
+        await chosen.check(force=True)
+        held: list[Route] = []
+
+        async def hold_the_first(route: Route) -> None:
+            if held:
+                await route.continue_()
+            held.append(route)
+
+        await page.route("**/settings?*", hold_the_first)
+        async with page.expect_request("**/settings?*"):
+            await page.get_by_role("button", name="Cancel").click()
+        await expect(chosen).to_be_checked()
+        await page.evaluate("loadPanel()")  # as any news of the chats does
+        await expect(page.get_by_role("radio", name="Its own")).to_be_checked()
+        await held[0].continue_()
 
 
 async def test_a_group_that_is_gone_shows_dashed_and_can_be_removed(

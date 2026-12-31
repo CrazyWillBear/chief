@@ -10,6 +10,7 @@ const DECLINED = "Nothing was changed.";
 let panelView = null;    /* the open chat's settings as last read, with all the groups */
 let panelSig = "";       /* what the panel last drew */
 let panelAsked = 0;      /* the newest read: an older answer changes nothing */
+let panelStale = false;  /* a redraw is due: only a read that has drawn clears it */
 let panelFailed = false;  /* the newest read got no answer */
 let panelLevel = "main", panelFrom = null;  /* the button that opened the level */
 let panelSeat = "";      /* the chat and squad its "Reach me through" was read for */
@@ -105,6 +106,7 @@ function renderRank(){
    back a choice that was refused */
 async function loadPanel(redraw = false){
   const thread = state.current, asked = ++panelAsked;
+  panelStale ||= redraw;
   if (covered() || !thread) return;
   if (panelView?.thread !== thread){
     panelView = null; panelFailed = false; showLevel("main"); renderPanelIcon(); drawPanel();
@@ -122,8 +124,8 @@ async function loadPanel(redraw = false){
   }
   const sig = JSON.stringify([panelView, state.models, threadTitle(thread),
     !!sessionOf(thread)?.shielded]);
-  if (sig === panelSig && !redraw) return;
-  panelSig = sig; renderPanelIcon(); drawPanel();
+  if (sig === panelSig && !panelStale) return;
+  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel();
 }
 
 /* whether it was saved; either way the owner is told, and the panel shows what counts */
