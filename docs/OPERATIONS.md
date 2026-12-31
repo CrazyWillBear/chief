@@ -399,9 +399,9 @@ detached HEAD or a failed done-check, bumps the version in `pyproject.toml` and
 `vX.Y.Z`, pushes branch and tag, and publishes a GitHub Release. Its notes are `FILE`,
 or else the subject lines since the previous tag.
 
-The done-check isn't run twice. When HEAD is what origin's branch has, CI's check run on
-that commit decides: the script waits for one still running and refuses one that didn't
-pass. With no check run, or when GitHub can't be asked, it runs `scripts/check.sh`.
+The done-check isn't run twice. When HEAD is what origin's branch has, CI's run on that
+commit decides: the script waits for one queued or still running, and refuses one that
+didn't pass. If CI never ran on it, or GitHub can't be asked, it runs `scripts/check.sh`.
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,
