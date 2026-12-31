@@ -116,3 +116,48 @@ async def test_the_ending_note_names_what_a_delete_would_end(
         f"web:b's schedules end with it:\n#{wake_b} [@every 60] d -> wakes web:b"
     )
     assert await manager.ending_note(["web:main", "web:c", "web:d"]) == ""
+
+
+async def test_keeping_commands_hands_the_listeners_only_the_wakes(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    _, manager = make_registry(store)
+    heard: list[int] = []
+
+    async def listen(thread_key: str, rows: list[ScheduleRow]) -> None:
+        heard.extend(row.id for row in rows)
+
+    manager.set_on_schedules_ended(listen)
+    await manager.get_or_create("web:a", "web")
+    now = datetime.now(UTC)
+    wake = await schedule(engine, wake="web:a", created=now)
+    command = await schedule(engine, wake="web:a", created=now, command="ls")
+
+    ended: list[ScheduleRow] = []
+    assert await manager.delete("web:a", keep_commands=True, ended=ended)
+
+    assert [row.id for row in ended] == [wake]
+    assert heard == [wake]
+    assert await remaining(engine) == [command]
+
+
+async def test_the_ending_note_names_commands_as_ending_or_staying(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    _, manager = make_registry(store)
+    await manager.get_or_create("web:a", "web")
+    command = await schedule(
+        engine, wake="web:a", created=datetime.now(UTC), command="ls"
+    )
+
+    assert await manager.ending_note(["web:a"]) == (
+        f"web:a's scheduled commands end with it:\n"
+        f"#{command} [@every 60] d -> runs `ls`"
+    )
+    assert await manager.ending_note(["web:a"], keep_commands=True) == (
+        f"web:a's scheduled commands stay:\n#{command} [@every 60] d -> runs `ls`"
+    )
+    assert await manager.schedule_notes(["web:a"]) == (
+        "",
+        f"web:a's scheduled commands:\n#{command} [@every 60] d -> runs `ls`",
+    )

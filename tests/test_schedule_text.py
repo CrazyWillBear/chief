@@ -1,7 +1,7 @@
 """How schedules read to the owner: one line each, and a block that caps them."""
 
 from chief.persistence.models import ScheduleRow
-from chief.schedule_text import schedule_line, schedules_block
+from chief.schedule_text import ended_note, schedule_line, schedules_block
 
 
 def schedule(schedule_id: int, command: str | None = None) -> ScheduleRow:
@@ -72,3 +72,10 @@ def test_line_names_what_a_schedule_does() -> None:
     )
 
     assert schedule_line(fresh) == "#3 [@every 60] brief -> wakes web:other (fresh)"
+
+
+def test_an_ended_note_names_what_ended_and_is_empty_for_none() -> None:
+    assert ended_note("web:a", []) == ""
+    assert ended_note("web:a", [schedule(7)]) == (
+        "web:a's schedules that ended:\n#7 [0 9 * * *] job 7 -> wakes web:chat"
+    )

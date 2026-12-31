@@ -48,6 +48,16 @@ def schedules_block(
     return "\n".join(lines)
 
 
+def ended_note(chat: str, rows: Sequence[ScheduleRow]) -> str:
+    """What a delete ended, for the one who deleted it; ``""`` when nothing did.
+
+    Args:
+        chat: The chat's short name.
+        rows: The schedules the delete ended.
+    """
+    return schedules_block(f"{chat}'s schedules that ended:", rows) if rows else ""
+
+
 def ending_refusal(ending: str, retry: str) -> str:
     """The reason a delete is refused because it would end schedules.
 
