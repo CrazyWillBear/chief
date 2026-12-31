@@ -6,10 +6,31 @@ same wherever the owner meets it.
 
 import textwrap
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from chief.persistence.models import ScheduleRow
 
 _LINE_WIDTH = 120
+
+
+class ScheduleNotes(NamedTuple):
+    """What a delete of some chats would end or keep, as it is shown.
+
+    Attributes:
+        wakes: The schedules that wake the chats, or ``""``.
+        commands: The chats' commands, or ``""``.
+        ids: Every schedule behind the text by its chat, in id order; the delete is
+            given them, so it refuses to take one that was not there to be shown.
+    """
+
+    wakes: str
+    commands: str
+    ids: dict[str, list[int]]
+
+    @property
+    def text(self) -> str:
+        """Both lists as one text, or ``""`` when there are none."""
+        return "\n".join(part for part in (self.wakes, self.commands) if part)
 
 
 def schedule_line(row: ScheduleRow) -> str:

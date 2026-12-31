@@ -26,6 +26,7 @@ from chief.entrypoint import tell_after_resumes
 from chief.gate_text import pending_text
 from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
+from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
@@ -1289,3 +1290,39 @@ async def test_the_session_tools_keep_commands_ends_only_the_wake_once_approved(
         remaining = [row.id for row in await app.cron_service.list_enabled()]
         assert remaining == ([command] if approved else [wake, command])
         assert ended_in_audit(app) == ([(wake, "web:a")] if approved else [])
+
+
+@pytest.mark.parametrize("listed", [0, 1])
+async def test_an_approved_delete_is_refused_when_its_card_misses_a_schedule(
+    tmp_path: Path, sock_path: Path, listed: int
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a"}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+
+        async def add_command() -> None:
+            await app.cron_service.create(
+                description="backup",
+                spec="@every 60",
+                wake_channel="web",
+                wake_thread="web:a",
+                command="ls",
+            )
+
+        for _ in range(listed):
+            await add_command()
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert card["question"].count("backup") == listed
+        await add_command()
+
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        assert SCHEDULES_CHANGED in json.dumps(provider.calls[-1])
+        assert await app.store.channel("web:a") == "web"
+        assert len(await app.cron_service.list_enabled()) == listed + 1

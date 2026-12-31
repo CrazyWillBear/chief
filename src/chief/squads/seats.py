@@ -11,6 +11,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe import ShieldedError
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
+from chief.persistence.chat_schedules import SchedulesChangedError
 from chief.persistence.models import ScheduleRow
 from chief.persistence.session_dirs import tidy_key
 from chief.persistence.squads import Squad
@@ -246,13 +247,19 @@ class Seats:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
 
     async def delete(
-        self, threads: Iterable[str], *, keep_commands: bool = False
+        self,
+        threads: Iterable[str],
+        *,
+        keep_commands: bool = False,
+        shown: Mapping[str, Sequence[int]] | None = None,
     ) -> Deletion:
         """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
             keep_commands: Leave their own commands running; their wakes end either way.
+            shown: The ids of each one's schedules that were listed, if they were;
+                a session with others is not deleted.
 
         Returns:
             Which sessions went, which could not be deleted, which are guarded, and
@@ -263,9 +270,13 @@ class Seats:
             ended: list[ScheduleRow] = []
             try:
                 gone = await self._manager.delete(
-                    thread_key, keep_commands=keep_commands, ended=ended
+                    thread_key,
+                    keep_commands=keep_commands,
+                    ended=ended,
+                    shown=None if shown is None else shown.get(thread_key, ()),
                 )
-            except DeleteRefusedError:  # it began leading another squad just now
+            # Just now it began leading another squad, or got or lost a schedule.
+            except (DeleteRefusedError, SchedulesChangedError):
                 gone = False
             except ShieldedError:
                 result.shielded.append(thread_key)

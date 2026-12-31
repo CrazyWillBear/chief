@@ -221,10 +221,11 @@ class SquadTool:
         made = [key for key in made_by(squad) if key != context.thread_key]
         shielded = [key for key in made if await self._manager.shielded(key)]
         made = [key for key in made if key not in shielded]
-        sessions = False
+        sessions, shown = False, None
         if made:
             ending = await self._manager.ending_note(made, keep_commands=keep_commands)
-            question = partial(cards.sessions_question, squad, made, ending)
+            question = partial(cards.sessions_question, squad, made, ending.text)
+            shown = ending.ids
             sessions = await self._approved(
                 context, question, "delete sessions a squad made"
             )
@@ -235,6 +236,7 @@ class SquadTool:
             keep=(context.thread_key, *shielded),
             approved=squad,
             keep_commands=keep_commands,
+            shown=shown,
         )
         return deletion_report(squad, deletion, shielded)
 

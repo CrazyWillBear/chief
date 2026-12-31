@@ -94,7 +94,8 @@ async def _wipe_card(
     a guarded one, a squad's refusal, or one the caller made and the owner never
     typed into. A delete passes ``loses_limits``, and also gets a card when
     ``target`` has limits a chat the caller makes again would not get, or schedules
-    the delete would end or keep (``keep_commands``); the card names both.
+    the delete would end or keep (``keep_commands``); the card names both, and the
+    delete then takes no schedule the card did not name.
     """
     channel = await manager.channel(target)
     if channel is None:
@@ -106,9 +107,10 @@ async def _wipe_card(
     if loses_limits is not None:
         lacks = await loses_limits(caller, target, channel)
         ending = await manager.ending_note([target], keep_commands=keep_commands)
-        if lacks or ending:
-            reason = "\n".join(filter(None, (LIMITS_REASON if lacks else "", ending)))
-            return WipeCard(WIPE_RULE, reason)
+        if lacks or ending.text:
+            reasons = (LIMITS_REASON if lacks else "", ending.text)
+            named = tuple(ending.ids.get(target, ()))
+            return WipeCard(WIPE_RULE, "\n".join(filter(None, reasons)), named)
     if await manager.made_unasked(target, caller):
         return None
     return WipeCard(WIPE_RULE)

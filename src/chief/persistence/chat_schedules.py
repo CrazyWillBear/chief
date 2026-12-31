@@ -7,6 +7,18 @@ from sqlalchemy import Select, or_, select
 from chief.persistence.mail import MailStore
 from chief.persistence.models import NO_COMMAND, ScheduleRow, SessionRow
 
+#: What the owner or agent is told; the page asks anew on it (``buffers.js``).
+SCHEDULES_CHANGED = "the schedules changed since they were listed"
+
+
+class SchedulesChangedError(Exception):
+    """A delete was asked for with other schedules listed than it would take."""
+
+    def __init__(self) -> None:
+        """Say so, as :data:`SCHEDULES_CHANGED`."""
+        super().__init__(SCHEDULES_CHANGED)
+
+
 # A command schedule is its chat's only if the chat is at least as old as it: a
 # chat made later under the same name must not inherit the command.
 _OWN_CHAT = SessionRow.created_at <= ScheduleRow.created_at

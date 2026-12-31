@@ -108,14 +108,14 @@ async def test_the_ending_note_names_what_a_delete_would_end(
     await schedule(engine, wake="web:main", created=now)
     await schedule(engine, wake="web:c", created=now)
 
-    assert await manager.ending_note(["web:a"]) == (
+    assert (await manager.ending_note(["web:a"])).text == (
         f"web:a's schedules end with it:\n#{wake_a} [@every 60] d -> wakes web:a"
     )
-    assert await manager.ending_note(["web:a", "web:b"]) == (
+    assert (await manager.ending_note(["web:a", "web:b"])).text == (
         f"web:a's schedules end with it:\n#{wake_a} [@every 60] d -> wakes web:a\n"
         f"web:b's schedules end with it:\n#{wake_b} [@every 60] d -> wakes web:b"
     )
-    assert await manager.ending_note(["web:main", "web:c", "web:d"]) == ""
+    assert (await manager.ending_note(["web:main", "web:c", "web:d"])).text == ""
 
 
 async def test_keeping_commands_hands_the_listeners_only_the_wakes(
@@ -151,6 +151,7 @@ async def test_a_stored_empty_command_is_named_with_the_wakes(
     assert await manager.schedule_notes(["web:a"]) == (
         f"web:a's schedules end with it:\n#{wake} [@every 60] d -> wakes web:a",
         "",
+        {"web:a": [wake]},
     )
 
 
@@ -163,14 +164,15 @@ async def test_the_ending_note_names_commands_as_ending_or_staying(
         engine, wake="web:a", created=datetime.now(UTC), command="ls"
     )
 
-    assert await manager.ending_note(["web:a"]) == (
+    assert (await manager.ending_note(["web:a"])).text == (
         f"web:a's scheduled commands end with it:\n"
         f"#{command} [@every 60] d -> runs `ls`"
     )
-    assert await manager.ending_note(["web:a"], keep_commands=True) == (
+    assert (await manager.ending_note(["web:a"], keep_commands=True)).text == (
         f"web:a's scheduled commands stay:\n#{command} [@every 60] d -> runs `ls`"
     )
     assert await manager.schedule_notes(["web:a"]) == (
         "",
         f"web:a's scheduled commands:\n#{command} [@every 60] d -> runs `ls`",
+        {"web:a": [command]},
     )

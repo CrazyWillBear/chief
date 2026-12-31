@@ -24,6 +24,7 @@ from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
+from chief.persistence.chat_schedules import SchedulesChangedError
 from chief.persistence.models import ScheduleRow
 from chief.persistence.session_dirs import tidy_key
 from chief.persistence.session_files import OWNER_HOLDER
@@ -236,7 +237,15 @@ def register_session_tools(
         ended: list[ScheduleRow] = []
         try:
             deleted = await manager.delete(
-                thread_key, keep_commands=keep_commands, ended=ended
+                thread_key,
+                keep_commands=keep_commands,
+                ended=ended,
+                shown=context.schedules,
+            )
+        except SchedulesChangedError as refusal:
+            return (
+                f"error: '{thread_key}' not deleted: {refusal} on the owner's card; "
+                "call delete again for a card with the ones it has now"
             )
         except DeleteRefusedError as refusal:
             return f"error: '{thread_key}' can't be deleted: {refusal}"

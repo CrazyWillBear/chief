@@ -6,7 +6,7 @@ per-thread overrides it owns); splitting it would scatter one lifecycle.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -37,7 +37,7 @@ from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import Provider
-from chief.schedule_text import schedules_block
+from chief.schedule_text import ScheduleNotes, schedules_block
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -760,6 +760,7 @@ class SessionManager:
         *,
         keep_commands: bool = False,
         ended: list[ScheduleRow] | None = None,
+        shown: Sequence[int] | None = None,
     ) -> bool:
         """Delete a thread entirely.
 
@@ -767,6 +768,8 @@ class SessionManager:
             thread_key: Thread to delete.
             keep_commands: Leave its own commands running; its wakes end either way.
             ended: Filled with the schedules this delete ends, if given.
+            shown: The ids of its schedules that were listed when the delete was
+                asked for (:class:`ScheduleNotes`), if they were.
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
@@ -774,6 +777,7 @@ class SessionManager:
         Raises:
             DeleteRefusedError: If it is Main, or leads a squad that still has members.
             ShieldedError: If it is guarded, whoever asks.
+            SchedulesChangedError: If its schedules are no longer the ones ``shown``.
         """
         if not deletable(thread_key):
             raise DeleteRefusedError(MAIN_STAYS)
@@ -781,7 +785,9 @@ class SessionManager:
 
         async def erase(key: str) -> None:
             gone.extend(
-                await self._store.delete_session(key, keep_commands=keep_commands)
+                await self._store.delete_session(
+                    key, keep_commands=keep_commands, shown=shown
+                )
             )
 
         async with self._squads.deleting(thread_key):
@@ -798,7 +804,7 @@ class SessionManager:
 
     async def schedule_notes(
         self, thread_keys: Iterable[str], *, commands: str = "scheduled commands"
-    ) -> tuple[str, str]:
+    ) -> ScheduleNotes:
         """Name the schedules that deleting these chats would end, by kind.
 
         Main and guarded chats are never deleted, so they name nothing.
@@ -809,25 +815,27 @@ class SessionManager:
 
         Returns:
             The schedules that wake the chats, and their commands: one block per chat
-            that has any, each capped by :func:`schedules_block`.
+            that has any, each capped by :func:`schedules_block`. The ids name all.
         """
         wakes: list[str] = []
         runs: list[str] = []
+        ids: dict[str, list[int]] = {}
         for thread_key in thread_keys:
             if not deletable(thread_key) or await self.shielded(thread_key):
                 continue
-            rows = await self._store.schedules_of(thread_key)
+            if rows := await self._store.schedules_of(thread_key):
+                ids[thread_key] = [row.id for row in rows]
             if woken := [row for row in rows if not row.command]:
                 wakes.append(
                     schedules_block(f"{thread_key}'s schedules end with it:", woken)
                 )
             if ran := [row for row in rows if row.command]:
                 runs.append(schedules_block(f"{thread_key}'s {commands}:", ran))
-        return "\n".join(wakes), "\n".join(runs)
+        return ScheduleNotes("\n".join(wakes), "\n".join(runs), ids)
 
     async def ending_note(
         self, thread_keys: Iterable[str], *, keep_commands: bool = False
-    ) -> str:
+    ) -> ScheduleNotes:
         """Name the schedules that deleting these chats would end or keep.
 
         Args:
@@ -835,15 +843,14 @@ class SessionManager:
             keep_commands: Whether the commands stay rather than end.
 
         Returns:
-            The text of :meth:`schedule_notes`, or ``""`` when there are none.
+            :meth:`schedule_notes`, saying of the commands which it is.
         """
         commands = (
             "scheduled commands stay"
             if keep_commands
             else "scheduled commands end with it"
         )
-        wakes, runs = await self.schedule_notes(thread_keys, commands=commands)
-        return "\n".join(part for part in (wakes, runs) if part)
+        return await self.schedule_notes(thread_keys, commands=commands)
 
     async def _wipe(
         self, thread_key: str, op: StoreWipe, *, despite_guard: bool = False

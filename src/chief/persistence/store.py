@@ -17,7 +17,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.chat_schedules import ChatScheduleStore, schedules_query
+from chief.persistence.chat_schedules import (
+    ChatScheduleStore,
+    SchedulesChangedError,
+    schedules_query,
+)
 from chief.persistence.mail import forget_read, mark_read
 from chief.persistence.membership import leave
 from chief.persistence.models import (
@@ -347,7 +351,11 @@ class MessageStore(ChatScheduleStore):
             await db.commit()
 
     async def delete_session(
-        self, thread_key: str, *, keep_commands: bool = False
+        self,
+        thread_key: str,
+        *,
+        keep_commands: bool = False,
+        shown: Sequence[int] | None = None,
     ) -> list[ScheduleRow]:
         """Delete a thread's session row, transcript, mail, squad place and schedules.
 
@@ -358,12 +366,27 @@ class MessageStore(ChatScheduleStore):
         Args:
             thread_key: The thread's key.
             keep_commands: Keep the chat's own commands running.
+            shown: The ids of the schedules that were listed when this was asked
+                for, in id order; None checks nothing.
 
         Returns:
             The schedules that ended, so their makers can be told.
+
+        Raises:
+            SchedulesChangedError: If the chat's schedules are not the ones shown;
+                nothing is deleted then.
         """
         async with self._factory() as db:
+            # A write first: it locks the database, so no schedule can be added
+            # between this list of them and the commit.
+            await db.execute(
+                delete(MessageRow).where(MessageRow.thread_key == thread_key)
+            )
             found = list(await db.scalars(schedules_query(thread_key)))
+            if shown is not None and [row.id for row in found] != list(shown):
+                # A chat that is gone already has none left to end unlisted.
+                if await db.get(SessionRow, thread_key) is not None:
+                    raise SchedulesChangedError
             if keep_commands:
                 await db.execute(
                     update(ScheduleRow)
@@ -378,9 +401,6 @@ class MessageStore(ChatScheduleStore):
                 update(ScheduleRow)
                 .where(ScheduleRow.made_by == thread_key)
                 .values(made_by=None)
-            )
-            await db.execute(
-                delete(MessageRow).where(MessageRow.thread_key == thread_key)
             )
             await db.execute(
                 delete(PeerMessageRow).where(PeerMessageRow.recipient == thread_key)

@@ -8,13 +8,13 @@ let dragged = null;
 
 /* a squad request: a refusal's text is shown, as is what a success has to say; the
    chats the server deleted, of those it may have (`gone`), leave the page. The sidebar
-   then reloads, so it shows what stayed. True when it went through */
+   then reloads, so it shows what stayed. Resolves to the refusal, or null */
 async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body, notice);
   if (reason) notice(reason, "bad");
   gone = await unlisted(gone);  /* a guarded or busy one stayed */
   gone.forEach((tk) => forgetChat(tk));
-  await loadSessions(); return !reason;
+  await loadSessions(); return reason;
 }
 
 /* those of the threads the server no longer lists; none when it can't be asked */
@@ -216,11 +216,9 @@ async function newInSquad(name){
 }
 
 /* the owner's answer on the commands of these chats, which a delete would take: null when
-   cancelled or the schedules can't be read, true when they stay, false when they end (or
-   none is asked about) */
-async function askCommands(threads, title){
-  const got = await endingSchedules(threads);
-  if (!got) return null;
+   cancelled, true when they stay, false when they end (or none is asked about). got is
+   what endingSchedules() said of the chats */
+async function askCommands(got, threads, title){
   const schedules = scheduleQuestion(got, threads);
   if (!schedules) return false;
   const answer = await ask(title,
@@ -232,6 +230,7 @@ async function askCommands(threads, title){
    then the owner also says what happens to their commands */
 async function deleteSquad(name){
   const squad = state.squads.find((g) => g.name === name);
+  if (!squad) return;  /* gone since it was asked about */
   const got = await endingSchedules(squad.made);
   if (!got) return;
   const title = `Delete squad ${name}?`;
@@ -239,17 +238,20 @@ async function deleteSquad(name){
     "Its chats stay, unless you tick the box for the ones made for it. "
       + "The squad's Instructions.md is deleted with it.", "delete", [], got.wakes);
   if (!a) return;
-  const keep = a.chats ? await askCommands(squad.made, title) : false;
-  if (keep !== null) await deleteSquadNow(squad, a.chats, keep);
+  const keep = a.chats ? await askCommands(got, squad.made, title) : false;
+  if (keep === null) return;
+  const refusal = await deleteSquadNow(squad, a.chats, got.ids, keep);
+  if (refusal === SCHEDULES_CHANGED) await deleteSquad(name);
 }
-const deleteSquadNow = (squad, chats, keep) => sendSquad("/squads/delete",
-  {squad: squad.name, sessions: chats, keep_commands: keep}, chats ? squad.made : []);
+const deleteSquadNow = (squad, chats, shown, keep) => sendSquad("/squads/delete",
+  {squad: squad.name, sessions: chats, keep_commands: keep, schedules: shown},
+  chats ? squad.made : []);
 
 /* the leader leaves: a member or a new session leads the rest, or the squad goes.
    With erase its chat is deleted too, as the owner's × asked */
 async function leaderOut(squad, erase){
   const who = threadTitle(squad.leader);
-  const leader = erase ? await endingSchedules([squad.leader]) : {wakes: ""};
+  const leader = await endingSchedules(erase ? [squad.leader] : []);
   /* an erased leader's chat is named in the body, its schedules with it; the box
      names the made chats the squad delete takes */
   const made = erase ? squad.made.filter((tk) => tk !== squad.leader) : squad.made;
@@ -262,13 +264,22 @@ async function leaderOut(squad, erase){
   const a = await askSquad(title, body, "leader", squad.members, ending.wakes);
   if (!a) return;
   /* the commands of every chat this asks to delete, asked once before anything changes */
-  const threads = [...(erase ? [squad.leader] : []),
-    ...(a.how === "delete" && a.chats ? made : [])];
-  const keep = await askCommands(threads, title);
+  const taken = a.how === "delete" && a.chats;
+  const threads = [...(erase ? [squad.leader] : []), ...(taken ? made : [])];
+  const got = taken ? bothSchedules(leader, ending) : leader;
+  const keep = await askCommands(got, threads, title);
   if (keep === null) return;
-  const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats, keep)
+  const refusal = a.how === "delete" ? await deleteSquadNow(squad, a.chats, got.ids, keep)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
       session: a.how === "create" ? a.name : a.member,
       model: a.model, effort: a.effort});
-  if (done && erase) await eraseChat(squad.leader, keep);
+  if (refusal === SCHEDULES_CHANGED)  /* nothing changed: ask it all again */
+    return erase ? delBuf(squad.leader) : doMove(squad.leader, {out: true});
+  if (!refusal && erase) await eraseChat(squad.leader, got.ids, keep);
 }
+
+/* two answers of endingSchedules() as one */
+const bothSchedules = (a, b) => ({
+  wakes: [a.wakes, b.wakes].filter(Boolean).join("\n"),
+  commands: [a.commands, b.commands].filter(Boolean).join("\n"),
+  ids: {...a.ids, ...b.ids}});

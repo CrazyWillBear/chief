@@ -588,9 +588,9 @@ async def test_deleting_a_session_whose_schedules_would_end_is_carded_with_them(
     )
     ending = await manager.ending_note(["web:mine"])
     rule = wipe_rule(manager)
-    assert ending.startswith("web:mine's schedules end with it:")
+    assert ending.text.startswith("web:mine's schedules end with it:")
     assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
-        WIPE_RULE, ending
+        WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
     )
     assert await rule(session_call("clear", "web:mine"), AGENT) is None
 
@@ -608,9 +608,9 @@ async def test_deleting_a_session_with_commands_names_them_as_ending(
         command="ls",
     )
     ending = await manager.ending_note(["web:mine"])
-    assert ending.startswith("web:mine's scheduled commands end with it:")
+    assert ending.text.startswith("web:mine's scheduled commands end with it:")
     assert await wipe_rule(manager)(session_call("delete", "web:mine"), AGENT) == (
-        WipeCard(WIPE_RULE, ending)
+        WipeCard(WIPE_RULE, ending.text, tuple(ending.ids["web:mine"]))
     )
 
 
@@ -627,9 +627,11 @@ async def test_keeping_commands_cards_them_as_staying(
         command="ls",
     )
     ending = await manager.ending_note(["web:mine"], keep_commands=True)
-    assert ending.startswith("web:mine's scheduled commands stay:")
+    assert ending.text.startswith("web:mine's scheduled commands stay:")
     kept = session_call("delete", "web:mine", keep_commands=True)
-    assert await wipe_rule(manager)(kept, AGENT) == WipeCard(WIPE_RULE, ending)
+    assert await wipe_rule(manager)(kept, AGENT) == WipeCard(
+        WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
+    )
 
 
 async def test_limits_and_schedules_that_would_end_share_one_card(
@@ -648,5 +650,7 @@ async def test_limits_and_schedules_that_would_end_share_one_card(
     ending = await manager.ending_note(["web:mine"])
     rule = wipe_rule(manager)
     assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
-        WIPE_RULE, f"{LIMITS_REASON}\n{ending}"
+        WIPE_RULE,
+        f"{LIMITS_REASON}\n{ending.text}",
+        tuple(ending.ids["web:mine"]),
     )

@@ -128,6 +128,7 @@ def build_squad_routes(
             text_of(body, "squad"),
             sessions=body.get("sessions") is True,
             keep_commands=body.get("keep_commands") is True,
+            shown=shown_schedules(body),
         )
         skipped = skipped_note(gone.shielded)
         if gone.kept:  # the squad is deleted; these chats stayed, as they were busy
@@ -183,6 +184,24 @@ def _sentence(note: str) -> str:
 def text_of(body: Body, key: str) -> str:
     """Read a string field of a JSON body; empty when it is absent."""
     return str(body.get(key) or "")
+
+
+def shown_schedules(body: Body) -> dict[str, list[int]] | None:
+    """Read the schedules a delete's question listed: each chat's ids, in id order.
+
+    Args:
+        body: The delete's JSON body.
+
+    Returns:
+        None when the body names none, so nothing is checked. What can't be read
+        counts as nothing listed, so a chat that has schedules is refused.
+    """
+    if "schedules" not in body:
+        return None
+    given = body["schedules"]
+    if not isinstance(given, dict):
+        return {}
+    return {chat: ids for chat, ids in given.items() if isinstance(ids, list)}
 
 
 def _seat(body: Body) -> tuple[str | None, str | None]:

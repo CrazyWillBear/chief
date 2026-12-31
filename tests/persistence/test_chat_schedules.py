@@ -2,9 +2,11 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.persistence.chat_schedules import SchedulesChangedError
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import MessageRow, ScheduleRow, SessionRow
 from chief.persistence.store import MessageStore
@@ -75,6 +77,39 @@ async def test_a_delete_ends_the_wake_and_command_rows_of_that_chat_only(
 
     assert [row.id for row in ended] == [wake_a, command_a]
     assert await remaining(engine) == [other]
+
+
+@pytest.mark.parametrize("shown", [[], [1], [1, 2, 3], [2, 9]])
+async def test_a_delete_is_refused_whole_when_other_schedules_were_shown(
+    engine: AsyncEngine, store: MessageStore, shown: list[int]
+) -> None:
+    await chat(engine, "web:a", OLD)
+    rows = [
+        await schedule(engine, wake="web:a", created=NEW, made_by="web:a"),
+        await schedule(engine, wake="web:a", created=NEW, command="ls"),
+    ]
+    assert rows == [1, 2]
+
+    with pytest.raises(SchedulesChangedError):
+        await store.delete_session("web:a", shown=shown)
+
+    assert await store.channel("web:a") == "web"
+    assert await remaining(engine) == rows
+    assert await made_by_of(engine, rows[0]) == "web:a"
+
+
+async def test_a_delete_goes_ahead_when_the_shown_schedules_are_still_the_ones(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    wake = await schedule(engine, wake="web:a", created=NEW)
+    command = await schedule(engine, wake="web:a", created=NEW, command="ls")
+
+    await store.delete_session("web:a", keep_commands=True, shown=[wake, command])
+
+    assert await remaining(engine) == [command]
+    # Gone already: another page deleted it, so there is nothing left to refuse.
+    assert await store.delete_session("web:a", shown=[wake, command]) == []
 
 
 async def test_a_command_made_under_an_earlier_chat_of_the_name_stays(

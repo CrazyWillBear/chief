@@ -293,6 +293,42 @@ async def test_a_wipe_cards_multi_line_reason_shows_every_line(tmp_path: Path) -
         assert line in str(question.parts["note"])
 
 
+@pytest.mark.parametrize("always_asked", [False, True])
+async def test_an_approved_call_is_told_which_schedules_its_card_named(
+    tmp_path: Path, always_asked: bool
+) -> None:
+    async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        return WipeCard("test_wipe", "ends #7", (7,))
+
+    async def told(context: ToolContext) -> str:
+        return f"named {context.schedules}"
+
+    questions: list[str] = []
+
+    async def approve(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
+        questions.append(question(1))
+        return Approval.ONCE
+
+    registry = ToolRegistry()
+    spec = ToolSpec(name="told", description=".", parameters={})
+    registry.register(Tool(spec, told, wants_context=True))
+    asked = frozenset({"told"}) if always_asked else frozenset()
+    gated = GatedTools(
+        registry=registry,
+        policy=GatePolicy(rules=CoreRules(always_ask=asked)),
+        audit=AuditLog(tmp_path / "audit.jsonl"),
+        context=CONTEXT,
+        ask=approve,
+        wipe_rule=wipes,
+    )
+    reply = await gated.dispatch(ToolCall(id="1", name="told", arguments={}))
+    assert reply == "named (7,)"
+    [question] = questions
+    assert "ends #7" in question
+
+
 async def test_a_card_its_lead_rule_names_counts_always_once(tmp_path: Path) -> None:
     seen: list[str] = []
     promoted: list[str] = []

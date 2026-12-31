@@ -18,6 +18,7 @@ from chief.boot.app import App
 from chief.card_frame import CallQuestion, card_frame
 from chief.config import ToolProfile
 from chief.peers.envelope import CHIEF
+from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import Completion, Usage
@@ -1056,3 +1057,31 @@ async def test_a_squad_delete_card_names_the_schedules_its_sessions_end(
         if not wake_kept:  # the result names what ended
             result = json.dumps(provider.calls[-1])
             assert f"#{wake} [@every 60] digest -> wakes web:made" in result
+
+
+async def test_a_squad_delete_is_refused_when_its_card_misses_a_schedule(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    delete = {"action": "delete", "name": "site"}
+    provider.route("DELETE-GO", [tool_turn("squad", delete), text_turn("asked")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad add site made")  # a session made for the squad
+        pending = turn(app, "web:lead", "DELETE-GO")
+        first = await next_card(app, "web:lead")
+        answer(app, "web:lead", f"yes {first}")
+        second = await next_card(app, "web:lead", after=first)
+        await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:made",
+            command="ls",
+        )
+        answer(app, "web:lead", f"yes {second}")
+        await pending
+
+        assert SCHEDULES_CHANGED in json.dumps(provider.calls[-1])
+        assert await app.store.channel("web:made") == "web"
+        assert len(await app.cron_service.list_enabled()) == 1
+        assert "site" in await on_web(app, "/squad list")
