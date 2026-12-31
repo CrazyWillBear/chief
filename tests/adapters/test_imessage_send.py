@@ -78,8 +78,6 @@ const makeAccount = (id, service) => ({
       to: "byName " + id + ":" + handle,
       real: !setup.unreachable.includes(handle),
     }),
-    // The old lookup: its id is a chat's, so nothing resolves to it.
-    byId: (name) => ({ to: name, real: false }),
   },
 });
 const existing = ["S:+1", "A:+1"].map((id) => ({ id: () => id, to: id, real: true }));
@@ -129,6 +127,9 @@ def _send_through_script(handle: str, **setup: object) -> list[object]:
         ("+1", {}, "sent", [["A:+1", "hi"]]),
         # No participant yet: looked up by name on the iMessage account only.
         ("+2", {}, "sent", [["byName A:+2", "hi"]]),
+        ("friend@example.com", {}, "sent", [["byName A:friend@example.com", "hi"]]),
+        # An SMS sender ID can spell a contact's name, which a name lookup would match.
+        ("Mom", {}, UNREACHABLE, []),
         ("+2", {"unreachable": ["+2"]}, UNREACHABLE, []),
         ("+1", {"services": ["SMS"]}, UNREACHABLE, []),
         # -1712 is what macOS answers when an app stays silent for two minutes.
