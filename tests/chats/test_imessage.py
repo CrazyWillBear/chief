@@ -1,0 +1,115 @@
+"""How iMessage finds the person or group a chat is set up with."""
+
+from pathlib import Path
+
+import pytest
+
+from chief.chats.channel import ChatError, ChatTarget
+from chief.chats.imessage import IMessageChats
+from chief.contacts import Roster
+from tests.adapters.test_imessage import FakeStore
+
+OWNER = "+15559990000"
+MIA = "+15550001111"
+BO = "bo@example.com"
+FAMILY = "0123456789abcdef0123456789abcdef"
+WORK = "fedcba9876543210fedcba9876543210"
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> FakeStore:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_group(FAMILY, "Family", [MIA, BO])
+    store.add_group(FAMILY, "Family", [MIA])  # Messages keeps a row per service
+    store.add_group(WORK, None, [MIA, "+15550003333"])
+    return store
+
+
+@pytest.fixture
+def roster(tmp_path: Path) -> Roster:
+    path = tmp_path / "contacts.yaml"
+    path.write_text(f'"{MIA}": Mia\n{BO}: Bo\n"{OWNER}": Me\n')
+    return Roster(path)
+
+
+def chats(store: FakeStore, roster: Roster, owner_db: bool = False) -> IMessageChats:
+    return IMessageChats(store.path, roster, (OWNER,), reads_owners=owner_db)
+
+
+@pytest.mark.parametrize(
+    ("who", "found"),
+    [
+        ("+1 (555) 000-1111", ChatTarget(MIA, "Mia", False)),
+        ("mia", ChatTarget(MIA, "Mia", False)),
+        ("Bo@Example.com", ChatTarget(BO, "Bo", False)),
+        ("+15550007777", ChatTarget("+15550007777", "", False)),
+        ("family", ChatTarget(FAMILY, "Family", True)),
+        (FAMILY.upper(), ChatTarget(FAMILY, "Family", True)),
+        (WORK, ChatTarget(WORK, "Mia and +15550003333", True)),
+    ],
+)
+async def test_a_person_or_group_is_found(
+    store: FakeStore, roster: Roster, who: str, found: ChatTarget
+) -> None:
+    assert await chats(store, roster).find(who) == found
+
+
+@pytest.mark.parametrize(
+    ("who", "problem"),
+    [
+        ("nobody", "no contact or group"),
+        ("  ", "say who"),
+        ("555-000-1111", "country code"),
+        (OWNER, "your own|owner"),
+        ("me", "owner"),
+        ("a" * 32, "not in"),
+    ],
+)
+async def test_who_cannot_be_set_up_is_refused(
+    store: FakeStore, roster: Roster, who: str, problem: str
+) -> None:
+    with pytest.raises(ChatError, match=problem):
+        await chats(store, roster).find(who)
+
+
+async def test_a_name_two_chats_share_is_refused_and_both_are_listed(
+    store: FakeStore, roster: Roster
+) -> None:
+    store.add_group(WORK, "MIA", [MIA])
+    with pytest.raises(ChatError) as refused:
+        await chats(store, roster).find("Mia")
+    assert MIA in str(refused.value)
+    assert WORK in str(refused.value)
+
+
+async def test_a_group_reply_cannot_reach_is_refused(
+    store: FakeStore, roster: Roster
+) -> None:
+    store.add_group("chat123456789012", "Club", [MIA])
+    with pytest.raises(ChatError, match="can't send"):
+        await chats(store, roster).find("Club")
+
+
+async def test_messages_that_cannot_be_read_are_an_error_not_a_crash(
+    tmp_path: Path, roster: Roster
+) -> None:
+    missing = IMessageChats(tmp_path / "none.db", roster, (OWNER,), reads_owners=False)
+    with pytest.raises(ChatError, match="can't read Messages"):
+        await missing.find("Family")
+    # A number needs no look into Messages.
+    assert (await missing.find(MIA)).name == "Mia"
+
+
+async def test_the_owners_own_texts_with_a_person_are_pointed_out(
+    store: FakeStore, roster: Roster
+) -> None:
+    both = chats(store, roster, owner_db=True)
+    assert "own account" in (await both.find("Mia")).note
+
+
+async def test_a_name_is_saved_and_forgotten(store: FakeStore, roster: Roster) -> None:
+    channel = chats(store, roster)
+    await channel.save_name("+15550007777", "Ann")
+    assert (await channel.find("Ann")).thread_key == "+15550007777"
+    await channel.forget_name("+15550007777", "Ann")
+    assert (await channel.find("+15550007777")).name == ""
