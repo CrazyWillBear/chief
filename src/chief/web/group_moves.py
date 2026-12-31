@@ -84,6 +84,32 @@ def left_bare(
     ]
 
 
+def stranded(
+    gone: str,
+    left: Mapping[str, ToolProfile],
+    chats: Mapping[str, Sequence[str]],
+    squads: Squads,
+    default: Sequence[str],
+    agents: Sequence[str],
+) -> list[str]:
+    """Name, for the owner, all that needs a replacement for a group that is to go.
+
+    Args:
+        gone: The group.
+        left: The groups :func:`without` it.
+        chats: The groups each chat has now.
+        squads: Those each squad starts its new members on.
+        default: The default groups for new squad members.
+        agents: The subagents it is the only group of.
+    """
+    return [
+        *left_bare(chats, gone, left),
+        *(f"squad {squad}" for squad in left_bare(squads, gone, left)),
+        *left_bare({"the default for new squad members": default}, gone, left),
+        *(f"subagent {agent}" for agent in agents),
+    ]
+
+
 def moves_from(
     naming: Mapping[str, Sequence[str]],
     old: str,

@@ -19,23 +19,25 @@ from chief.agent.steering import POWERFUL
 from chief.agent.tool_sets import ToolSets
 from chief.config import ConfigError, ToolProfile, edit_tool_profiles
 from chief.config.coerce import READONLY, tool_profile
-from chief.config.schema import TEXTING
+from chief.config.schema import FULL, TEXTING
+from chief.permissions import Permissions, read_permissions
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.subagents import AgentRegistry
 from chief.subagents.pool import SubagentPool
 from chief.tools.registry import group_admits, matches
+from chief.web.group_file import COLORS, GroupsFile, read_groups
 from chief.web.group_moves import (
     NO_SQUADS,
     Squads,
     SquadsFirstError,
-    left_bare,
     moved,
     moves_from,
     pickable,
+    stranded,
     without,
 )
 from chief.web.group_order import Weight, group_choices, ordered, starting_place
-from chief.web.groups_file import COLORS, GroupsFile, read_groups
+from chief.web.group_questions import ONLINE, GroupQuestions, gives_net
 from chief.web.new_members import default_groups, default_notices, moved_default
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,15 @@ _NAME_MAX = 40
 
 class GroupError(ValueError):
     """Why a change to a group was refused, in words for the owner."""
+
+
+def _permissions(given: Mapping[str, object]) -> Permissions:
+    """Read the permissions the page sent, each one of its choices or None."""
+    block = {name: value for name, value in given.items() if value is not None}
+    permissions, problem = read_permissions(block)
+    if problem:
+        raise GroupError(problem)
+    return permissions
 
 
 class PermissionGroups:
@@ -81,6 +92,7 @@ class PermissionGroups:
         self._tool_names = tool_names
         self._servers = tool_servers
         self._path = config_path
+        self._questions = GroupQuestions(tool_sets, files, tool_names)
 
     def read(
         self, chats: Mapping[str, bool], squads: Squads = NO_SQUADS
@@ -160,9 +172,10 @@ class PermissionGroups:
         color: str,
         others: Sequence[str],
         agreed: str,
+        permissions: Mapping[str, object] | None = None,
         squads: Squads = NO_SQUADS,
     ) -> str | None:
-        """Make, change or rename a group. Its ``permissions`` stay as they are.
+        """Make, change or rename a group.
 
         Args:
             name: What it is to be called.
@@ -175,6 +188,8 @@ class PermissionGroups:
             others: The chats with other people in them.
             agreed: The question the owner said yes to, "" for none yet; one that
                 reads differently now is asked again.
+            permissions: Each of ``permissions.CHOICES`` it is to have, None for one
+                it is not to; None for all leaves them as they are.
             squads: As for :meth:`read`.
 
         Returns:
@@ -194,16 +209,27 @@ class PermissionGroups:
             self._check_name(name, was, disk)
         if color not in COLORS:
             raise GroupError(f"The color must be one of {', '.join(COLORS)}.")
+        held = current.permissions if current else Permissions()
+        given = held if permissions is None else _permissions(permissions)
         # A group without an allow is made by hand (ToolProfile.subagent_allow).
-        if not allow and (current is None or current.allow):
-            raise GroupError("Pick at least one tool.")
+        if not allow and current and current.for_subagents:
+            if given != held:
+                raise GroupError(
+                    "This group is only for subagents, which get no permissions of "
+                    "their own. Pick a tool to make it a group for chats."
+                )
+        elif not allow:
+            if name in (TEXTING, FULL):
+                raise GroupError(f"{name} needs at least one tool.")
+            if not given.entries():
+                raise GroupError("Pick at least one tool or permission.")
+            deny = []  # with one, it would be a group for subagents
         spec: dict[str, Any] = {"allow": allow, "deny": deny}
         try:
             profile = tool_profile(name, spec)
         except ConfigError as error:
             raise GroupError(str(error)) from error
-        if current:
-            profile = replace(profile, permissions=current.permissions)
+        profile = replace(profile, permissions=given)
         lists = {**self._lists(disk), name: profile}
         order = self._order(disk)
         if was:
@@ -216,11 +242,13 @@ class PermissionGroups:
             lists.pop(was, None)
         moves = moves_from(self._files.naming(was), was, name, None) if renamed else {}
         self._check_files(None if renamed else lists)
-        if question := self._question(moves, lists, others, agreed):
+        online = [ONLINE] if gives_net(profile) and not gives_net(current) else []
+        if question := self._questions.ask(moves, lists, others, agreed, online):
             return question
         spec["color"] = None if color == COLORS[0] else color
-        if current and was not in disk.profiles:  # its first entry, over a shipped one
-            spec["permissions"] = current.permissions.entries()
+        # Also in the first entry over a shipped group, whose permissions it keeps.
+        if given != held or was not in disk.profiles:
+            spec["permissions"] = asdict(given)
         if renamed:
             if first := moves_from(squads, was, name, None):
                 raise SquadsFirstError(first)
@@ -271,7 +299,11 @@ class PermissionGroups:
             left = {n: p for n, p in disk.profiles.items() if n != name}
             back = self._sets.with_profiles(left)  # with the shipped group
             self._check_files(back)
-            if question := self._question({}, back, others, agreed):
+            now = self._lists(disk).get(name)
+            online = (
+                [ONLINE] if gives_net(back.get(name)) and not gives_net(now) else []
+            )
+            if question := self._questions.ask({}, back, others, agreed, online):
                 return question
             self._write({name: None}, order, disk)
             self._apply()
@@ -279,17 +311,19 @@ class PermissionGroups:
         lists = without(self._lists(disk), name)
         if replacement and replacement not in lists:
             raise GroupError(f"Pick another group to take the place of {name}.")
-        if not replacement and (stranded := self._stranded(name, lists, squads, disk)):
+        if not replacement and (bare := self._stranded(name, lists, squads, disk)):
             # One a line, where the page puts each chat's name beside its key.
             raise GroupError(
                 f"{name} is the only group of these. Pick a group to take its place:\n"
-                + "\n".join(stranded)
+                + "\n".join(bare)
             )
         self._check_files()
         moves = moves_from(self._files.naming(name), name, replacement, lists)
-        if question := self._question(moves, lists, others, agreed):
+        first = moves_from(squads, name, replacement, lists)
+        online = self._questions.newly_online(moves, first, squads, lists, others)
+        if question := self._questions.ask(moves, lists, others, agreed, online):
             return question
-        if first := moves_from(squads, name, replacement, lists):
+        if first:
             raise SquadsFirstError(first)
         order.remove(name)
         default = moved_default(self._new_members(disk), name, replacement, lists)
@@ -467,19 +501,10 @@ class PermissionGroups:
         disk: GroupsFile,
     ) -> list[str]:
         """Name each chat, squad, default and subagent with no group ``left``."""
-        default = {"the default for new squad members": self._new_members(disk)}
-        chats, crews, bare = (
-            left_bare(naming, name, left)
-            for naming in (self._files.naming(name), squads, default)
-        )
         agents = self._agents.using(name).values()
         only = [a.name for a in agents if {*a.permission_groups} == {name}]
-        return [
-            *chats,
-            *(f"squad {squad}" for squad in crews),
-            *bare,
-            *(f"subagent {agent}" for agent in only),
-        ]
+        chats, default = self._files.naming(name), self._new_members(disk)
+        return stranded(name, left, chats, squads, default, only)
 
     def _check_files(self, lists: Mapping[str, ToolProfile] | None = None) -> None:
         """Refuse a change that could pass by a chat whose groups can't be told.
@@ -494,33 +519,6 @@ class PermissionGroups:
                 "A chat's Settings.yaml can't be used, so chief can't tell what this "
                 "would change there. Fix it first, for:\n" + "\n".join(unread)
             )
-
-    def _question(
-        self,
-        moves: Mapping[str, list[str]],
-        lists: Mapping[str, ToolProfile],
-        others: Sequence[str],
-        agreed: str,
-    ) -> str | None:
-        """Ask about each chat whose other people could newly steer or read more.
-
-        A chat made later starts on the default group, so it is asked about too. None
-        when there is no such chat, or ``agreed`` is this very question.
-        """
-        lines = []
-        for thread in (*others, None):
-            if thread is None:
-                names = [TEXTING]
-            else:
-                names = moves.get(thread) or self._sets.chosen(
-                    thread, other_people=True
-                )
-            words = self._sets.newly_steerable(thread, names, lists, self._tool_names())
-            if words:
-                who = thread or "New chats with other people"
-                lines.append(f"{who}: {', '.join(words)}")
-        question = "\n".join(["Other people in these chats could newly steer:", *lines])
-        return question if lines and question != agreed else None
 
     def _write(
         self,

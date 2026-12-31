@@ -5,7 +5,7 @@ import re
 import pytest
 
 from chief.web.assets import STYLES
-from chief.web.groups_file import COLORS
+from chief.web.group_file import COLORS
 
 PAIR = r"light-dark\((#[0-9a-f]{6}),(#[0-9a-f]{6})\)"
 LEAST = 3.0  # WCAG 2.2, 1.4.11: a graphic against what is beside it

@@ -1,4 +1,4 @@
-"""What config.yaml says of the permission groups now, broken entries included."""
+"""The permission groups as config.yaml has them now, for the Permission groups page."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -38,10 +38,10 @@ class GroupsFile:
 
 
 def read_groups(path: Path) -> GroupsFile:
-    """Read config.yaml's groups, one entry at a time.
+    """Read the groups a config.yaml has, one entry at a time.
 
     Args:
-        path: The config file.
+        path: The file.
     """
     disk = GroupsFile()
     try:

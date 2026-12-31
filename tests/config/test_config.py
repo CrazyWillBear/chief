@@ -1297,3 +1297,52 @@ def test_a_lists_permissions_are_narrow_when_bad(
     path.write_text(f"tool_profiles: {{p: {{allow: [shell], permissions: {block}}}}}\n")
     assert load_config(path).tool_profiles["p"].permissions.chats == chats
     assert ("tool_profiles.p" in caplog.text) is warned
+
+
+def test_a_block_changed_in_place_keeps_what_stands_around_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n  p:\n    permissions:\n      # mine\n      chats: all\n"
+        "\n    # below\n    allow: [reply]\n  q:\n    allow: [reply]\n"
+        "    permissions: {internet: 'yes'}\n# end\n"
+    )
+    given = {"chats": "all", "internet": "yes", "files": None}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    assert path.read_text().startswith(
+        "tool_profiles:\n  p:\n    permissions:\n      # mine\n      chats: all\n"
+        "      internet: 'yes'\n\n    # below\n    allow: [reply]\n"
+    )
+    edit_tool_profiles({"q": {"permissions": dict.fromkeys(given)}}, path=path)
+    assert path.read_text().endswith("  q:\n    allow: [reply]\n# end\n")
+
+
+def test_a_changed_last_block_keeps_the_comments_in_and_below_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    text = (
+        "tool_profiles:\n  p:\n    allow: [reply]\n"
+        "    permissions:  # mine\n      # why\n      chats: own  # note\n# below\n"
+    )
+    path.write_text(text)
+    given = {"chats": "own", "internet": None, "files": "any"}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    changed = text.replace("# note\n", "# note\n      files: any\n")
+    assert path.read_text() == changed
+    edit_tool_profiles({"p": {"permissions": {**given, "files": None}}}, path=path)
+    assert path.read_text() == text
+    edit_tool_profiles({"p": {"permissions": dict.fromkeys(given)}}, path=path)
+    assert path.read_text() == "tool_profiles:\n  p:\n    allow: [reply]\n# below\n"
+
+
+def test_a_block_with_a_comment_above_each_entry_keeps_them_all(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    text = (
+        "tool_profiles:\n  p:\n    allow: [reply]\n    permissions:\n"
+        "      # one\n      chats: all\n      # two\n      internet: ask\n"
+        "      # three\n      files: own\n"
+    )
+    path.write_text(text)
+    given = {"chats": "all", "internet": "ask", "files": "any"}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    assert path.read_text() == text.replace("files: own", "files: any")

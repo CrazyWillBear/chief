@@ -261,9 +261,17 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
 
 
 def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
-    """Set an entry's keys, dropping an empty one and editing a list in place."""
+    """Set an entry's keys, dropping an empty one, a list or mapping in place."""
     for key, value in spec.items():
         current = entry.get(key)
+        if isinstance(current, CommentedMap) and isinstance(value, Mapping):
+            if any(value.values()):
+                # What rides on its last item stays above the key after it.
+                below = _cut_below(current, [*current][-1]) if current else ""
+                _set_keys(current, value)
+                _put_above(entry, _next_key(entry, key), below)
+                continue
+            value = None
         # The lines above the key after it ride on its last item, which may go.
         below = _cut_below(entry, key) if key in entry else ""
         following = _next_key(entry, key) if key in entry else None
@@ -273,7 +281,9 @@ def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
                     _drop(current, index)
             added = [item for item in value if item not in current]
             current.extend(_pinned(added))
-        elif value:
+        elif isinstance(value, Mapping) and any(value.values()):
+            entry[key] = _pinned({name: v for name, v in value.items() if v})
+        elif value and not isinstance(value, Mapping):
             entry[key] = _pinned(value)
         elif key in entry:
             del entry[key]
@@ -296,21 +306,32 @@ def _next_key(node: CommentedMap | CommentedSeq, key: Any) -> Any:
 
 def _cut_below(node: CommentedMap | CommentedSeq, key: Any) -> str:
     """Take away and return the comment lines between an item and what follows it."""
-    # They ride on the last thing inside the item, after its own line's comment.
+    # They ride on the last thing inside the item, after its own line's comment. What
+    # rides on the line that opens a block is above the first thing in it instead.
     while True:
-        item = node.ca.items.get(key)
-        token = item[0 if isinstance(node, CommentedSeq) else 2] if item else None
+        child = node[key]
+        if (
+            isinstance(child, CommentedMap | CommentedSeq)
+            and child
+            and not child.fa.flow_style()
+        ):
+            node, key = (
+                child,
+                len(child) - 1 if isinstance(child, list) else [*child][-1],
+            )
+            continue
+        item, slot = node.ca.items.get(key), 0 if isinstance(node, CommentedSeq) else 2
+        token = item[slot] if item else None
         if token is not None:
             line, _, below = token.value.partition("\n")
             if line.strip():
                 token.value = line + "\n"
             else:
-                del node.ca.items[key]
+                item[slot] = None  # what stands above the item stays
+                if not any(item):
+                    del node.ca.items[key]
             return str(below)
-        child = node[key]
-        if not isinstance(child, CommentedMap | CommentedSeq) or not child:
-            return ""
-        node, key = child, len(child) - 1 if isinstance(child, list) else [*child][-1]
+        return ""
 
 
 def _put_above(node: CommentedMap | CommentedSeq, key: Any, lines: str) -> None:

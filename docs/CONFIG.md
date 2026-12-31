@@ -281,8 +281,9 @@ Notes on specific keys:
   block has `own`, and a bad block counts as `own` with a boot warning. `all` in any of
   a chat's groups is enough. It counts only for chats: a subagent may read what its chat
   may, whatever groups it is given. The same block in a chat's `Settings.yaml` beats its
-  groups either way; there is no switch for it in the panel yet. The Permission groups
-  page shows which groups have `all` and keeps the block as written, but can't change it.
+  groups either way. The Permission groups page has a switch for each of the three
+  permissions; one you don't touch keeps its entry as written. Turning the internet on
+  there always asks first.
   On a Mac, `imsg` reads Messages' own files, so in the shell it needs `all`
   ([SECURITY.md](./SECURITY.md), "Reading chats").
 - **`permissions: {internet: no|ask|yes}`**, in the same two places, says whether the

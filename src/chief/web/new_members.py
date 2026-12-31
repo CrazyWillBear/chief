@@ -3,8 +3,8 @@
 from collections.abc import Mapping, Sequence
 
 from chief.config import ToolProfile
+from chief.web.group_file import GroupsFile
 from chief.web.group_moves import moves_from
-from chief.web.groups_file import GroupsFile
 
 
 def default_groups(disk: GroupsFile, live: tuple[str, ...]) -> tuple[str, ...]:

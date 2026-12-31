@@ -117,7 +117,9 @@ async function sendGroup(action, body){
   let question = "";
   const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
-  if (!await ask("Give other people more?", withNames(question), "Allow it"))
+  const others = question.startsWith("Other people");
+  if (!await ask(others ? "Give other people more?" : "Give these chats the internet?",
+    withNames(question), "Allow it"))
     return "Nothing was changed.";
   return sendGroup(action, {...body, agreed: question});
 }
@@ -140,7 +142,8 @@ el("pg-default-form").onsubmit = async (e) => {
 /* ---- the editor ---- */
 function editGroup(group){
   pgWas = group; pgSome = new Set();
-  pgDraft = {allow: [...group?.allow ?? []], deny: [...group?.deny ?? []]};
+  pgDraft = {allow: [...group?.allow ?? []], deny: [...group?.deny ?? []],
+    permissions: {...group?.permissions}};
   el("pg-title").textContent = group ? `Change ${group.name}` : "New permission group";
   pgName.value = group?.name ?? ""; pgName.disabled = !!group?.shipped;
   el("pg-name-note").hidden = !group?.shipped;
@@ -181,16 +184,37 @@ function drawEditor(){
     const box = section("Written by hand", "Kept as they are. Change them in config.yaml.");
     box.append(list); sections.push(box);
   }
+  const forChats = pgDraft.allow.length > 0 || !pgWas || !forSubagents(pgWas);
+  setItems(el("pg-gives"), forChats ? [permissionSection()] : []);
   const shown = sections.filter(Boolean);
   setItems(pgTools, shown); body.scrollTop = scroll;
   el("pg-nothing").hidden = !!shown.length;
-  const chosen = pgDraft.allow.length > 0;
-  el("pg-subagents").hidden = chosen || !pgWas || !forSubagents(pgWas);
-  el("pg-says").textContent = chosen
-    ? groupSentence(pgPage, {...pgDraft, permissions: pgWas?.permissions}) : "";
+  el("pg-subagents").hidden = forChats;
+  el("pg-says").textContent = pgDraft.allow.length || GIVES.some((g) => gives(pgDraft.permissions, g))
+    ? groupSentence(pgPage, {...pgDraft, deny: pgDraft.allow.length ? pgDraft.deny : []}) : "";
   sayPlace();
 }
-function redraft(draft){ pgDraft = draft; drawEditor(); }
+function redraft(draft){ pgDraft = {...pgDraft, ...draft}; drawEditor(); }
+
+/* what the chats with the group may do, beside its tools. A group only gives, so each
+   is a switch */
+function permissionSection(){
+  const box = section("Permissions", "");
+  box.append(...GIVES.map((give) => {
+    const row = make("div", "pg-gives"), label = make("label"), input = make("input", "switch");
+    input.type = "checkbox"; input.dataset.key = "gives " + give.name;
+    input.checked = gives(pgDraft.permissions, give);
+    input.onchange = () => redraft({
+      permissions: switched(pgDraft.permissions, pgWas?.permissions, give, input.checked)});
+    label.append(span(null, give.label), input); row.append(label);
+    if (give.note){
+      const note = make("p", "meta", give.note); note.id = "pg-note-" + give.name;
+      input.setAttribute("aria-describedby", note.id); row.append(note);
+    }
+    return row;
+  }));
+  return box;
+}
 
 function section(title, note){
   const box = make("fieldset"); box.append(make("legend", null, title));

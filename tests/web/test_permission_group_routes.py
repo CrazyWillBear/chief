@@ -336,3 +336,31 @@ async def test_a_rename_reaches_the_default_and_the_squads_together(
     assert (await _post(web, "save", RENAME)).text == ""
     assert load_raw(tmp_path / "config.yaml")["new_member_groups"] == ["yours"]
     assert await _starting(squads) == {"crew": ("yours",), "site": ("yours", "basic")}
+
+
+async def test_a_groups_permissions_are_saved_through_the_page(
+    web: WebParts, squads: SquadStore
+) -> None:
+    given = {"chats": None, "internet": None, "files": "any"}
+    body = {**RENAME, "name": "mine", "permissions": given}
+    assert (await _post(web, "save", body)).text == ""
+    assert (await _groups(web))["mine"]["permissions"] == given
+    refused = await _post(web, "save", {**body, "permissions": "all"})
+    assert refused.status_code == 400
+
+
+async def test_a_squads_new_members_get_the_internet_only_once_it_is_agreed(
+    web: WebParts, squads: SquadStore
+) -> None:
+    given = {"chats": None, "internet": "yes", "files": None}
+    body = {**NEW, "name": "net", "permissions": given, "agreed": ""}
+    asked = (await _post(web, "save", body)).text
+    assert (await _post(web, "save", {**body, "agreed": asked})).text == ""
+
+    before = await _starting(squads)
+    gone = {"name": "mine", "replacement": "net", "agreed": ""}
+    asked = (await _post(web, "delete", gone)).text
+    assert "\nNew members of squad crew" in asked and "squad site" not in asked
+    assert await _starting(squads) == before
+    assert (await _post(web, "delete", {**gone, "agreed": asked})).text == ""
+    assert (await _starting(squads))["crew"] == ("net",)
