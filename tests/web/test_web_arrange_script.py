@@ -249,3 +249,11 @@ def test_a_dragged_squad_is_known_by_its_key_through_a_rename() -> None:
     renamed = {**SHOP, "name": "store"}
     moved = drop("#shop", "x", 0.4, squads=[SITE, renamed])
     assert moved == move("2@shop", "web:x")
+
+
+def test_in_latest_message_a_member_is_promised_no_place_and_no_pin() -> None:
+    """Leaving is all a drop does there: no order is saved and no pin changed."""
+    taken = {"web:a": {"join": "taken", "join_closed": "taken"}}
+    said = words("a", mine=False, problems=taken)
+    assert said == ["Take out of site", "Place last in site"]
+    assert drop("a", "main", TOP, mine=False) == _out("web:a")

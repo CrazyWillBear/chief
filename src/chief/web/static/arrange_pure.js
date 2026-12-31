@@ -80,7 +80,8 @@ function moveUnit(view, units, own, unit, below){
 function takeOut(view, squad, session, line, mark){
   const drop = {kind: "out", squad: squad.key, session,
     mark: line ? line.mark : mark, words: `Take out of ${squad.name}`};
-  if (!line) return drop;
+  /* in Latest message it only leaves: no place and no pin to promise */
+  if (!line || !view.mine) return drop;
   drop.line = {before: line.before}; drop.slot = line.slot;
   /* its own pin was idle in the squad, and counts again outside it */
   const pinned = !!view.sessions.find((s) => s.thread === session)?.pinned;
