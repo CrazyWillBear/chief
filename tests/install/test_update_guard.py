@@ -297,6 +297,24 @@ def test_a_boot_still_running_at_its_revert_keeps_its_read_position(
     update_guard.mark_healthy(switched.instance, switched.box)
 
 
+def test_a_revert_cut_short_leaves_the_next_upgrade_the_newer_files(
+    switched: Switched,
+) -> None:
+    data, state = _taken_in(switched)
+
+    def sync(repo: Path) -> str | None:
+        raise RuntimeError("chief died")
+
+    switched.sync = sync  # type: ignore[assignment]
+    with pytest.raises(RuntimeError, match="chief died"):
+        switched.boot()
+    (data / private_files.IMESSAGE_CURSOR).write_text("60")  # the older one read on
+    private_files.take_over(Path("data/chief.db"), switched.instance)
+
+    assert (state / private_files.IMESSAGE_CURSOR).read_text() == "60"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
 def test_the_older_release_has_its_files_before_the_checkout_moves_back(
     switched: Switched, monkeypatch: pytest.MonkeyPatch
 ) -> None:

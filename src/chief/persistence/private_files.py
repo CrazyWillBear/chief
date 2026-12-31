@@ -110,7 +110,21 @@ def hand_back(db_path: Path, root: Path, *, keep: bool = False) -> None:
         except OSError:
             logger.exception("could not hand back %s", old)
     if not keep:
-        (state_dir(root / db_path) / _TAKEN).unlink(missing_ok=True)
+        forget_take_over(db_path, root)
+
+
+def forget_take_over(db_path: Path, root: Path) -> None:
+    """Have the next :func:`take_over` bring the old files in again. Never raises.
+
+    Args:
+        db_path: ``config.db_path``.
+        root: The instance dir.
+    """
+    marker = state_dir(root / db_path) / _TAKEN
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        logger.exception("could not remove %s", marker)
 
 
 def _copy_out(new: Path, old: Path) -> None:

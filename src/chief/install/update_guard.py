@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TextIO
 
 from chief.install import checkout
-from chief.persistence.private_files import hand_back
+from chief.persistence.private_files import forget_take_over, hand_back
 from chief.persistence.state_dir import state_dir
 from chief.private_file import write_private
 from chief.restart.notice import take_restart_notice, write_restart_notice
@@ -464,6 +464,9 @@ def _revert(
         )
         path.unlink(missing_ok=True)
         return False
+    if older:
+        # Now, not after the sync: chief may die there, and the older release runs.
+        forget_take_over(db_path, instance_dir)
     _note_old_layout(repo_dir, pending.previous)
     why = pending.reason or "it did not come up"
     _note_reverted(repo_dir, pending.target_commit, why)
