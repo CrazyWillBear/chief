@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +21,8 @@ from chief.pkg.sync import CloneError, sync_clone
 from chief.pkg.update import update_packages
 from chief.provider.base import ToolCall
 from chief.registry_apply import INSTALLED_REGISTRY
-from chief.restart.notice import RestartNotice
-from chief.tools import ToolRegistry
+from chief.restart.controller import RestartController
+from chief.tools import ToolContext, ToolRegistry
 from tests.boot.test_app import make_config
 from tests.fakes import FakeProvider
 from tests.install.test_update import SyncSpy, _head, _release, box, git, upstream
@@ -557,19 +556,24 @@ def test_what_the_server_says_is_cut_and_framed(
 
 async def call(
     box: Path, config: Config, sync: SyncSpy, **arguments: object
-) -> tuple[str, list[RestartNotice | None]]:
+) -> tuple[str, bool]:
+    """Call the tool; return its answer and whether it asked for a restart."""
     registry = ToolRegistry()
-    requests: list[RestartNotice | None] = []
+    restart = RestartController(lambda: None)
+
+    async def tell(context: ToolContext, text: str, wake: bool) -> None:
+        raise AssertionError("nothing waited, so the answer is the report")
+
     register_update_tool(
         registry,
         repo_dir=box,
-        request=requests.append,
-        outside_turn=nullcontext,
+        restart=restart,
+        tell=tell,
         load=lambda: config,
         sync=sync,
     )
     said = await registry.dispatch(ToolCall(id="1", name="update", arguments=arguments))
-    return said, requests
+    return said, restart.requested()
 
 
 async def test_the_tool_does_core_and_then_the_packages(
@@ -580,21 +584,21 @@ async def test_the_tool_does_core_and_then_the_packages(
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     commit(packages, hooked__hooks_dot_py="two = 2\n")
     before = _head(box)
-    said, requests = await call(box, config, SyncSpy(), packages_only=True)
+    said, restarts = await call(box, config, SyncSpy(), packages_only=True)
     assert "moved from" in said and "v0.4.0" not in said
-    assert _head(box) == before and requests == []
+    assert _head(box) == before and not restarts
 
     newest = commit(packages, hooked__hooks_dot_py="three = 3\n")
-    said, requests = await call(box, config, SyncSpy())
+    said, restarts = await call(box, config, SyncSpy())
     assert said.index("updated to v0.4.0") < said.index("packages: moved")
-    assert said.endswith("restarting into it after this turn") and len(requests) == 1
+    assert said.endswith("restarting into it after this turn") and restarts
     assert _head(CLONED_PACKAGES_DIR) == newest
 
     # Packages alone never restart.
     update_guard.marker_path(box).unlink()
     commit(packages, hooked__hooks_dot_py="four = 4\n")
-    said, requests = await call(box, config, SyncSpy())
-    assert "already up to date" in said and "restart" in said and requests == []
+    said, restarts = await call(box, config, SyncSpy())
+    assert "already up to date" in said and "restart" in said and not restarts
 
 
 async def test_packages_that_break_the_code_do_not_keep_core_from_restarting(
@@ -610,8 +614,8 @@ async def test_packages_that_break_the_code_do_not_keep_core_from_restarting(
     monkeypatch.setattr("chief.pkg.update.sync_clone", broken)
     config = Config(update_source=str(upstream), packages_repo=f"file://{packages}")
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    said, requests = await call(box, config, SyncSpy())
-    assert "packages: failed" in said and len(requests) == 1
+    said, restarts = await call(box, config, SyncSpy())
+    assert "packages: failed" in said and restarts
 
 
 async def test_packages_wait_while_a_release_is_on_trial(
@@ -635,8 +639,8 @@ async def test_packages_that_fail_do_not_fail_core(
 ) -> None:
     config = Config(update_source=str(upstream), packages_repo=f"file://{packages}x")
     release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    said, requests = await call(box, config, SyncSpy())
-    assert _head(box) == release and len(requests) == 1
+    said, restarts = await call(box, config, SyncSpy())
+    assert _head(box) == release and restarts
     assert "packages: data/packages left as it is" in said
 
 

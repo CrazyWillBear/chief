@@ -75,6 +75,8 @@ class SubagentPool:
         audit: AuditLog,
         idle_timeout: float,
         instructions_reader: Callable[[], str],
+        *,
+        restarting: Callable[[], bool] = lambda: False,
     ) -> None:
         """Create an empty pool.
 
@@ -87,6 +89,8 @@ class SubagentPool:
                 be retuned later.
             instructions_reader: Returns the owner's global Instructions text,
                 read fresh at each spawn; blank gives no section.
+            restarting: True while a restart waits for running subagents; a
+                spawn is then refused, so the wait can end.
         """
         self._deps = deps
         self._tools_factory = tools_factory
@@ -94,6 +98,7 @@ class SubagentPool:
         self._audit = audit
         self.idle_timeout = idle_timeout
         self._read_instructions = instructions_reader
+        self._restarting = restarting
         self._runs: dict[str, SubagentRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._on_change: Callable[[str], None] = lambda parent_key: None
@@ -131,8 +136,16 @@ class SubagentPool:
 
         Returns:
             A spawn notice at once or, with ``wait``, the run's result, or
-            early its first question (after which it carries on async).
+            early its first question (after which it carries on async). While
+            a restart waits, an error instead: no run starts.
         """
+        if self._restarting():
+            return (
+                "error: a restart is waiting or an update is going in, so no new "
+                "subagent starts until it is over. Do the task yourself or leave it "
+                "until then. If the owner wants the restart right away, call restart "
+                "with now=true."
+            )
         run = SubagentRun(
             id=new_run_id(parent_key),
             parent_key=parent_key,

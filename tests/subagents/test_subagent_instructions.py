@@ -45,7 +45,10 @@ RESEARCHER = AgentDef(
 
 
 def make_pool(
-    tmp_path: Path, provider: FakeProvider, instructions: Callable[[], str]
+    tmp_path: Path,
+    provider: FakeProvider,
+    instructions: Callable[[], str],
+    restarting: Callable[[], bool] = lambda: False,
 ) -> SubagentPool:
     return SubagentPool(
         RunDeps(provider, lambda: "m", asyncio.Semaphore(1)),
@@ -54,6 +57,7 @@ def make_pool(
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
         instructions,
+        restarting=restarting,
     )
 
 
@@ -144,3 +148,16 @@ async def test_a_booted_subagent_gets_the_global_instructions_not_the_soul(
     assert "SOUL-NOTE" not in json.dumps(sub_calls(provider))
     # Positive control: the parent does get its soul, so the patch took effect.
     assert "SOUL-NOTE" in json.dumps(parent_calls(provider, "SPAWN-IT")[0])
+
+
+async def test_a_spawn_is_refused_while_a_restart_waits(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("done")])
+    subagents = make_pool(tmp_path, provider, lambda: "", restarting=lambda: True)
+    try:
+        result = await subagents.spawn("cli:a", "cli", RESEARCHER, "dig in")
+        assert result.startswith("error: a restart is waiting")
+        assert "restart with now=true" in result
+        assert subagents.live() == []
+    finally:
+        await subagents.aclose()
+    assert provider.calls == []

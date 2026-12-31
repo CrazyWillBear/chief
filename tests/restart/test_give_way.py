@@ -12,6 +12,7 @@ from chief.restart import give_way
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
+from chief.restart.notice import RestartNotice
 
 
 def _no_update() -> bool:
@@ -137,4 +138,137 @@ async def test_a_command_that_starts_while_turns_end_puts_the_move_off(
     assert not restarts
     command.__exit__(None, None, None)
     await move.tick()
+    assert restarts == [True]
+
+
+async def _ready(asked: bool) -> bool:
+    return True
+
+
+async def test_chief_waits_for_running_subagents_before_it_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _desktop_waits(tmp_path, monkeypatch)
+    caplog.set_level("INFO")
+    running = ["sub:cli:t1: researching"]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart.set_subagent_wait(
+        lambda: "\n".join(running),
+        600,
+        answering=lambda: False,
+        updating=_no_update,
+        ready=_ready,
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    await move.tick()
+    assert restart.waiting() and not restarts
+    assert caplog.text.count("chief's desktop is open") == 1  # asked once
+    running.clear()
+    await asyncio.sleep(0.3)
+    assert restarts == [True]
+
+
+async def test_a_handover_is_not_asked_again_while_the_config_is_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _desktop_waits(tmp_path, monkeypatch)
+    startable = [False]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+
+    async def check(asked: bool) -> bool:
+        return startable[0]
+
+    restart.set_subagent_wait(
+        lambda: "", 600, answering=lambda: False, updating=_no_update, ready=check
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    await move.tick()
+    assert restarts == [] and not restart.requested()
+    await asyncio.wait_for(restart.enter_turn(), 1)  # turns are still admitted
+    restart.leave_turn()
+    startable[0] = True
+    await move.tick()
+    assert restarts == [True]
+
+
+@pytest.mark.parametrize("late", [False, True])
+async def test_a_handover_wait_ends_when_the_desktop_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    if late:
+        monkeypatch.setattr(give_way, "OUTSIDE_SECONDS", -1.0)
+    _desktop_waits(tmp_path, monkeypatch)
+    running = ["sub:cli:t1: researching"]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart.set_subagent_wait(
+        lambda: "\n".join(running),
+        600,
+        answering=lambda: False,
+        updating=_no_update,
+        ready=_ready,
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    assert restart.waiting()
+    (tmp_path / WAITING).unlink()  # the owner closes the desktop
+    await move.tick()
+    assert not restart.waiting() and not restart.holds_spawns()
+    running.clear()
+    await asyncio.sleep(0.3)
+    assert restarts == []
+    (tmp_path / WAITING).touch()  # the desktop opens again
+    await move.tick()
+    assert restarts == [True]
+
+
+async def test_a_closed_desktop_ends_a_handover_wait_before_it_restarts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _desktop_waits(tmp_path, monkeypatch)
+    running = ["sub:cli:t1: researching"]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart.set_subagent_wait(
+        lambda: "\n".join(running),
+        600,
+        answering=lambda: False,
+        updating=_no_update,
+        ready=_ready,
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    assert restart.waiting()
+    (tmp_path / WAITING).unlink()  # closed, but no tick comes before the subagents end
+    running.clear()
+    await asyncio.sleep(0.3)
+    assert restarts == [] and not restart.holds_spawns()
+
+
+async def test_a_restart_that_joins_a_handover_wait_keeps_it_when_the_desktop_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _desktop_waits(tmp_path, monkeypatch)
+    running = ["sub:cli:t1: researching"]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart.set_subagent_wait(
+        lambda: "\n".join(running),
+        600,
+        answering=lambda: False,
+        updating=_no_update,
+        ready=_ready,
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    assert restart.request(RestartNotice("cli", "cli:t", "reload")) != ""  # joins
+    (tmp_path / WAITING).unlink()
+    await move.tick()
+    assert restart.waiting()
+    running.clear()
+    await asyncio.sleep(0.3)
     assert restarts == [True]
