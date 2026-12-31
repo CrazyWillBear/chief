@@ -212,6 +212,44 @@ async def test_a_server_that_lists_a_bad_tool_is_never_prepared(
     assert rig.tools() == before and await rig.call("mcp_mail_read") == "one"
 
 
+@pytest.mark.parametrize("mail_first", [True, False], ids=["holder", "newcomer"])
+async def test_a_changed_server_keeps_the_names_it_had_in_any_order(
+    rig: Rig, mail_first: bool
+) -> None:
+    rig.manager.swap([await rig.manager.prepare(rig.config("mail", "box_open"))], [])
+    mail = await rig.manager.prepare(rig.config("mail", "box_open", says="two"))
+    other = await rig.manager.prepare(rig.config("mail_box", "open", says="other"))
+    rig.manager.swap([mail, other] if mail_first else [other, mail], [])
+    assert await rig.call("mcp_mail_box_open") == "two"
+
+
+async def test_a_freed_name_goes_to_the_running_server_that_lists_it_too(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.manager.swap([await rig.manager.prepare(rig.config("mail", "box_open"))], [])
+    other = await rig.manager.prepare(rig.config("mail_box", "open", says="two"))
+    rig.manager.swap([other], [])
+    rig.manager.swap([], ["cal"])  # it is looked at again, and not warned of again
+    assert caplog.text.count("another server has the name") == 1
+    rig.manager.swap([], ["mail"])
+    assert await rig.call("mcp_mail_box_open") == "two"
+    assert rig.server_of["mcp_mail_box_open"] == "mail_box"
+    assert "mcp_mail_box_open" in rig.tools()
+
+
+async def test_a_reconnect_drops_the_tools_the_server_no_longer_lists(
+    rig: Rig,
+) -> None:
+    mail = await rig.manager.prepare(rig.config("mail", "box_open", "read"))
+    rig.manager.swap([mail], [])
+    mail.take(mail.config, SimpleNamespace(tools=[_listed("read")]))
+    assert rig.tools() == ["mcp_cal_list", "mcp_mail_read"]
+    assert rig.opt_in_tools == set()
+    other = await rig.manager.prepare(rig.config("mail_box", "open", says="two"))
+    rig.manager.swap([other], [])
+    assert await rig.call("mcp_mail_box_open") == "two"
+
+
 async def test_the_groups_follow_which_servers_are_opt_in(
     rig: Rig, tmp_path: Path
 ) -> None:

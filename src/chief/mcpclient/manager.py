@@ -8,7 +8,7 @@ reconnects with backoff when it dies. Discovered tools register as
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from chief.agent.mcp_globs import mcp_hidden, mcp_offered
@@ -202,6 +202,8 @@ class McpManager:
         # Every supervising task, those of prepared and of ending servers too.
         self._tasks: set[asyncio.Task[None]] = set()
         self._on_oauth = on_oauth
+        # The names each server was last warned it can't have.
+        self._told: dict[str, list[str]] = {}
         #: Why each server that could not start did not, by its name.
         self.failed: dict[str, str] = {}
 
@@ -288,8 +290,8 @@ class McpManager:
         """Show prepared servers and take away others, in one step.
 
         Nothing here waits, so no call sees half of it. A prepared server replaces the
-        running one of its name; any other server and its tools are left alone, so a
-        tool name another server has stays with that one.
+        running one of its name; any other server keeps its tools. A tool name a server
+        has stays with it. One that comes free goes to a server that lists it too.
 
         Args:
             prepared: From :meth:`prepare`.
@@ -301,11 +303,22 @@ class McpManager:
         """
         new = {server.config.name: server.config for server in prepared}
         leaving = sorted({*removed, *new})
+        had = {t for t, server in self._server_of.items() if server in new}
+        held = {(self._server_of[tool], tool) for tool in had}
         ending = [
             task for name in leaving if (task := self._take_away(name, new.get(name)))
         ]
+        # First what each had before, or the list's order would say who gets it.
+        for server in prepared:
+            name = server.config.name
+            own = [t for t in server.tools if (name, t.spec.name) in held]
+            self._register_tools(server.config, own)
         for server in prepared:
             self._adopt(server)
+        # Those left alone, for the names that came free.
+        for name, server in self._servers.items():
+            if name not in new:
+                self._register_tools(server.config, server.tools)
         return ending
 
     async def stop(self) -> None:
@@ -334,11 +347,8 @@ class McpManager:
     ) -> asyncio.Task[None] | None:
         """Drop a server with all that is recorded of it; its task, if it ran."""
         self.failed.pop(name, None)
-        for tool in [tool for tool, owner in self._server_of.items() if owner == name]:
-            self._registry.unregister(tool)
-            del self._server_of[tool]
-            self._names.discard(tool)
-            self._opt_in.discard(tool)
+        self._unregister(name)
+        self._told.pop(name, None)
         if name in self._opt_in_servers:
             self._opt_in_servers.remove(name)
         if successor is None:
@@ -353,6 +363,16 @@ class McpManager:
             return None
         server.task.cancel()
         return server.task
+
+    def _unregister(self, server: str, keep: Collection[str] = ()) -> None:
+        """Take a server's tools away, except those named in ``keep``."""
+        owned = [t for t, owner in self._server_of.items() if owner == server]
+        for tool in owned:
+            if tool not in keep:
+                self._registry.unregister(tool)
+                del self._server_of[tool]
+                self._names.discard(tool)
+                self._opt_in.discard(tool)
 
     def _forget_login(self, name: str, why: str) -> None:
         if self._broker is not None:
@@ -406,6 +426,7 @@ class McpManager:
         "always" for that name would go to it unasked.
         """
         server, taken = config.name, []
+        self._unregister(server, {tool.spec.name for tool in tools})  # not listed now
         for tool in tools:
             name = tool.spec.name
             if not last_wins and self._server_of.get(name, server) != server:
@@ -416,7 +437,8 @@ class McpManager:
             if config.opt_in:
                 self._opt_in.add(name)
             self._registry.register(tool, replace=True)
-        if taken:
+        if taken and self._told.get(server) != taken:
+            self._told[server] = taken
             logger.warning(
                 "mcp server %s: not registered, another server has the name: %s",
                 server,
