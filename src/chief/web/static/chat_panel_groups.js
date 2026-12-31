@@ -46,7 +46,7 @@ function groupChip({name, color, adds, gone}, page, finished){
 
 const adding = () => panelWaits?.where === "groups" ? panelWaits.group : null;
 
-function drawGroups(settings, page){
+function drawChips(settings, page){
   const rows = groupRows({settings, page}), waits = adding();
   const chips = rows.map((row) => groupChip(row, page, settings.finished));
   if (waits){

@@ -99,6 +99,14 @@ def test_undoing_an_undo_all_puts_back_every_change() -> None:
     assert said("picksNow", tools, {"maps": "owner"}) == picks
 
 
+def test_the_filter_matches_a_title_or_a_raw_name_whatever_the_case() -> None:
+    assert call('matchesFilter("read_file", "FILE")') is True
+    assert call('matchesFilter("read_file", "  read ")') is True
+    assert call('matchesFilter("read_file", "read files")') is True
+    assert call('matchesFilter("shell", "file")') is False
+    assert call('matchesFilter("shell", "")') is True
+
+
 def test_a_tool_taken_by_another_chat_names_that_chat() -> None:
     assert call('takenBy("web:notes")') == "Taken by notes"
     assert call('takenBy("owner")') == ""

@@ -415,6 +415,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .set-words{display:flex; flex-direction:column; flex:1 1 8rem; min-width:0;}
 .set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
   overflow-wrap:anywhere;}
+.set-name{overflow-wrap:anywhere;}
 .set-note{color:var(--muted); font-size:.85rem;}
 /* relative: holds the hidden radio, else focusing it scrolls the dialog around it */
 .set-state{position:relative; cursor:pointer; padding:.25rem .6rem;

@@ -231,7 +231,7 @@ function drawPanel(){
   const {settings, page, thread} = view;
   if (settings.finished) el("cp-notices").append(make("p", "meta",
     "This chat is finished, so its settings can only be read."));
-  drawName(settings, thread); drawGroups(settings, page); drawEach(settings.tools);
+  drawName(settings, thread); drawChips(settings, page); drawEach(settings.tools);
   drawPermissions(settings, page); drawInstructions(); drawModel(settings);
   drawRules(settings); drawTools(settings, page); drawEnd(settings, thread);
   lockControls(settings);

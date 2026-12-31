@@ -38,13 +38,16 @@ const servicesHere = (tools, servicesOff) => [...new Set([
   ...tools.map((t) => t.group).filter((g) => g !== "Built in" && g !== "MCP tools"),
   ...Object.keys(servicesOff)])].sort((a, b) => a.localeCompare(b));
 
-/* the search finds a tool by its title, its raw name or its service, in any case */
-function findsTool(tool, search){
-  const text = search.trim().toLowerCase();
-  const service = tool.group === "Built in" ? "" : serviceName(tool.group);
-  return [tool.name, toolTitle(tool.name), titleIn(tool), service]
-    .some((part) => part.toLowerCase().includes(text));
-}
+/* one of these texts holds the search, in any case */
+const holds = (search, ...parts) =>
+  parts.some((part) => part.toLowerCase().includes(search.trim().toLowerCase()));
+
+/* the filter matches a tool's title or its raw name (the Permission groups page too) */
+const matchesFilter = (name, filter) => holds(filter, name, toolTitle(name));
+
+/* the panel's search finds a tool by its service too */
+const findsTool = (tool, search) => matchesFilter(tool.name, search)
+  || holds(search, titleIn(tool), tool.group === "Built in" ? "" : serviceName(tool.group));
 
 /* how many tools are in each state: [state, count] from On to Off */
 const stateCounts = (tools) => ["on", "ask", "off"].map((state) =>

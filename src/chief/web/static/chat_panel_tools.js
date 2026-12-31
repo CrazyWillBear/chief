@@ -46,7 +46,7 @@ function countsLine(counts){
     `${n} ${state}`));
 }
 
-function serviceSection(service, {tools, services_off: servicesOff}, page){
+function serviceRows(service, {tools, services_off: servicesOff}, page){
   const all = tools.filter((t) => t.group === service), rows = all.filter(shows);
   if (searching() && !rows.length) return null;
   const title = serviceName(service), where = "service " + service, key = "server:" + service;
@@ -110,7 +110,7 @@ function drawTools(settings, page){
     return section;
   });
   const services = servicesHere(tools, servicesOff);
-  const sections = services.map((s) => serviceSection(s, settings, page)).filter(Boolean);
+  const sections = services.map((s) => serviceRows(s, settings, page)).filter(Boolean);
   const title = make("h3", null, "Connected services");
   title.id = "cp-services"; title.tabIndex = -1;
   setItems(toolList, [...own, ...sections.length ? [title, ...sections] : []]);
