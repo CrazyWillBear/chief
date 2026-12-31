@@ -1,7 +1,8 @@
 /* arranging the sidebar: dragging a row by mouse or finger, "Move…" by keyboard, and
    sending what a drop asks for. What a place does is arrange_pure.js's to say */
 const navEl = el("buffers"), dragout = el("dragout"), label = el("draglabel");
-const labelWords = el("drag-words"), moveBar = el("movebar");
+const labelWords = el("drag-words"), labelSub = el("drag-sub"), moveBar = el("movebar");
+const card = el("dragghost");
 
 /* ms on a box before it takes effect, ms a finger holds a row before it moves, px a
    mouse goes before it is a drag, px a finger may drift in its hold, and px from the
@@ -75,9 +76,10 @@ function homeNow(key, session){
    with it */
 const mayLeave = async (squad, session) =>
   squad.leader === session || squad.members.length > 1 || await ask(
-    `Take \u201c${threadTitle(session)}\u201d out of ${squad.name}?`,
-    "It is the last member, so the squad is deleted, with its group chat, its tasks "
-      + "and its Instructions.md. Its chats stay.", "Take out");
+    `Delete squad ${squad.name}?`,
+    `\u201c${threadTitle(session)}\u201d is its last member. Taking it out deletes `
+      + "the squad, with its group chat, its tasks and its Instructions.md. "
+      + "Its chats stay.", "Take out and delete");
 
 async function placeMember({squad, session, before}){
   const home = homeNow(squad, session);
@@ -134,10 +136,19 @@ async function takeOutOf(drop){
 /* ---- showing where a drop would go ---- */
 const markOf = ({mark}) => mark.out ? dragout
   : mark.squad ? headOf[mark.squad] : rowOf[mark.thread];
-function clearMark(){
-  for (const x of navEl.querySelectorAll("[data-drop]")) delete x.dataset.drop;
+/* a squad's header and the rows of its chats that are on screen */
+function squadRows(name){
+  const squad = state.squads.find((g) => g.name === name);
+  const chats = squad ? [squad.leader, ...squad.members] : [];
+  return [headOf[name], ...chats.map((tk) => rowOf[tk])].filter(Boolean);
 }
-/* lights the line or box of one drop, and no other. A box waits until it is `ready` */
+function clearMark(){
+  for (const x of navEl.querySelectorAll("[data-drop], [data-tint]")){
+    delete x.dataset.drop; delete x.dataset.tint;
+  }
+}
+/* lights the line or box of one drop, and no other. A box waits until it is `ready`,
+   and then the whole of a squad that would be joined is tinted */
 function lightMark(drop, ready){
   clearMark();
   const node = drop && markOf(drop);
@@ -145,26 +156,86 @@ function lightMark(drop, ready){
   const side = drop.mark.side ?? "box";
   node.dataset.drop = side !== "box" ? side : !ready ? "waiting"
     : drop.problem ? "no" : "ready";
+  if (ready && drop.kind === "add" && !drop.problem)
+    for (const row of squadRows(drop.squad)) row.dataset.tint = "";
 }
-function showLabel(text, refused, left, top){
-  labelWords.textContent = text; label.classList.toggle("no", refused);
-  label.hidden = false; placePopover(label, left, top);
+function fillLabel(text, sub, refused){
+  labelWords.textContent = text; labelSub.textContent = sub || "";
+  labelSub.hidden = !sub; label.classList.toggle("no", refused); label.hidden = false;
 }
 
 /* the row being moved: {from, li, drop, ready}. While one is, the list holds still */
 let moving = null;
 function startMoving(from, li, more){
   moving = {from, li, drop: null, ready: false, ...more};
-  li.classList.add("moving");
-  dragout.hidden = !(from.thread && squadOf(state.squads, from.thread));
+  for (const row of from.squad ? squadRows(from.squad) : [li])
+    row.classList.add("moving");
+  const home = from.thread && squadOf(state.squads, from.thread);
+  dragout.hidden = !home;
+  if (home) dragout.textContent = `Drop here to take it out of ${home.name}`;
+  markPinnedEdge();
+}
+/* "pinned above", on the first row under the pinned ones */
+function markPinnedEdge(){
+  const units = sidebarUnits(state.sessions, state.squads,
+    state.view === "mine" ? state.order : []);
+  const first = units.find((u) => !u.pinned);
+  if (!first || first === units[0]) return;
+  const row = first.squad ? headOf[first.squad.name] : rowOf[first.key];
+  if (row) row.dataset.edge = "";
 }
 function stopMoving(){
   const was = moving;
   clearTimeout(was.boxTimer); cancelAnimationFrame(was.frame);
-  moving = null; was.li.classList.remove("moving");
-  clearMark(); label.hidden = moveBar.hidden = dragout.hidden = true;
+  moving = null;
+  for (const x of navEl.querySelectorAll(".moving")) x.classList.remove("moving");
+  for (const x of navEl.querySelectorAll("[data-edge]")) delete x.dataset.edge;
+  clearMark(); label.hidden = moveBar.hidden = dragout.hidden = card.hidden = true;
   renderBuffers();  /* what came while it held still */
   return was;
+}
+
+/* ---- the card and the label that go with a pointer ---- */
+function fillCard({squad}, li){
+  if (!squad){
+    card.replaceChildren(li.querySelector(".icon").cloneNode(true),
+      span("name", li.querySelector(".name").textContent));
+    return;
+  }
+  const {members} = state.squads.find((g) => g.name === squad);
+  card.replaceChildren(make("b", "", squad),
+    make("span", "", `squad, ${members.length + 1} chats`));
+}
+function moveCard(){
+  const {x, y, finger} = moving;
+  Object.assign(card.style, {left: `${Math.max(4, x + (finger ? -90 : 16))}px`,
+    top: `${y + (finger ? -86 : 10)}px`});
+}
+/* beside the sidebar where there is room, where it hides no row; else above the
+   pointer and the card, and clear of the row the drop is shown on */
+function placeLabel(row){
+  const {x, y, finger} = moving, height = label.offsetHeight;
+  const side = navEl.getBoundingClientRect().right;
+  if (!finger && innerWidth - side > 280){
+    placePopover(label, side + 8, y - height / 2 - 8);
+    return;
+  }
+  let top = Math.max(8, y - height - (finger ? 92 : 30));
+  if (top < row.bottom && top + height > row.top)
+    top = row.top - height - 6 >= 8 ? row.top - height - 6 : row.bottom + 6;
+  placePopover(label, x - 60, top);
+}
+/* lights the drop under the pointer and says what it does */
+function paintDrag(){
+  const {drop, ready} = moving;
+  lightMark(drop, ready);
+  label.hidden = !drop;
+  if (!drop) return;
+  const waiting = !ready && drop.mark.side === "box";
+  fillLabel(drop.problem ?? drop.label ?? drop.words,
+    drop.problem || waiting ? "" : drop.sub, !!drop.problem);
+  const node = markOf(drop);
+  if (node) placeLabel(node.getBoundingClientRect());
 }
 
 /* ---- by mouse or finger ---- */
@@ -189,8 +260,10 @@ navEl.addEventListener("pointerdown", (e) => {
 
 function startDrag(){
   const {li, id, x, y, finger} = press;
-  dropPress(); startMoving(rowAt(li), li, {id, x, y, finger}); dragId = id;
-  aimDrag(); moving.frame = requestAnimationFrame(scrollList);
+  const from = rowAt(li);
+  fillCard(from, li);
+  dropPress(); startMoving(from, li, {id, x, y, finger}); dragId = id;
+  card.hidden = false; moveCard(); aimDrag(); moving.frame = requestAnimationFrame(scrollList);
 }
 
 document.addEventListener("pointermove", (e) => {
@@ -200,7 +273,7 @@ document.addEventListener("pointermove", (e) => {
     else if (press.finger && gone > DRIFT_PX) dropPress();  /* it scrolls */
   }
   if (moving?.id !== e.pointerId) return;
-  moving.x = e.clientX; moving.y = e.clientY; aimDrag();
+  moving.x = e.clientX; moving.y = e.clientY; moveCard(); aimDrag();
 });
 
 /* what the pointer is over now, and the pause a box asks for */
@@ -222,13 +295,10 @@ function aimDrag(){
     clearTimeout(moving.boxTimer);
     moving.place = place; moving.ready = !!drop && (drop.mark.side ?? "box") !== "box";
     if (drop && !moving.ready) moving.boxTimer = setTimeout(() => {
-      moving.ready = true; lightMark(moving.drop, true);
+      moving.ready = true; paintDrag();
     }, BOX_MS);
   }
-  moving.drop = drop; lightMark(drop, moving.ready);
-  /* above a finger, which would cover it */
-  showLabel(drop?.problem ?? drop?.words ?? rowTitle(moving.from), !!drop?.problem,
-    moving.x + 14, moving.y + (moving.finger ? -56 : 14));
+  moving.drop = drop; paintDrag();
 }
 
 /* near the list's top or bottom a drag scrolls it, faster the closer it gets */
@@ -283,7 +353,8 @@ function startMove(from, li){
   const at = (below < 0 ? places.length : below) - .5;
   startMoving(from, li, {places, at}); moveBar.hidden = false;
   const r = li.getBoundingClientRect();
-  showLabel(`Move ${rowTitle(from)}`, false, r.left + 24, r.bottom + 4);
+  fillLabel(`Move ${rowTitle(from)}`, "", false);
+  placePopover(label, r.left + 24, r.bottom + 4);
   say(`Moving ${rowTitle(from)}. Up and down arrows choose a place, Enter drops it `
     + "there, Escape cancels.");
 }
@@ -293,7 +364,11 @@ function stepMove(by){
   const drop = moving.drop = places[moving.at], node = markOf(drop);
   lightMark(drop, true); node.scrollIntoView({block: "nearest"});
   const r = node.getBoundingClientRect();
-  showLabel(drop.words, false, r.left + 24, r.bottom + 4); say(drop.words);
+  fillLabel(drop.label ?? drop.words, drop.sub, false);
+  placePopover(label, r.left + 24, r.bottom + 4);
+  /* a member's place already names its squad */
+  say(drop.words.endsWith(drop.sub) ? drop.words
+    : [drop.words, drop.sub].filter(Boolean).join(". "));
 }
 /* a keyboard move ends where it began: on the moved row's ⋯ */
 const focusRow = ({thread, squad}) =>

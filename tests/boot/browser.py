@@ -84,7 +84,7 @@ async def hold_over(page: Page, source: Locator, target: Locator, at: float) -> 
     await page.mouse.down()
     await page.mouse.move(start["x"] + 50, start["y"] + start["height"] / 2 + 3)
     # Read once the drag is on: the take-out box shows only then, and moves the rest.
-    await expect(page.locator("#draglabel")).to_be_visible()
+    await expect(page.locator("#dragghost")).to_be_visible()
     end = await target.bounding_box()
     assert end
     x, y = end["x"] + 60, end["y"] + end["height"] * at

@@ -540,7 +540,7 @@ async def test_by_touch_a_held_chat_moves_and_undo_is_in_reach(
     app, base_url = live
     page, finger = await _phone(app, browser, base_url)
     await finger.down(_chat(page, "a"))
-    await expect(page.locator("#draglabel")).to_be_visible()
+    await expect(page.locator("#dragghost")).to_be_visible()
     await finger.to(_chat(page, "d"), 0.1)
     await expect(_chat(page, "d")).to_have_attribute("data-drop", "top")
     await finger.up()
@@ -556,7 +556,7 @@ async def test_by_touch_a_held_chat_makes_a_squad(
     app, base_url = live
     page, finger = await _phone(app, browser, base_url)
     await finger.down(_chat(page, "a"))
-    await expect(page.locator("#draglabel")).to_be_visible()
+    await expect(page.locator("#dragghost")).to_be_visible()
     await finger.to(_chat(page, "c"), 0.5)
     await expect(_chat(page, "c")).to_have_attribute("data-drop", "ready")
     await finger.up()
