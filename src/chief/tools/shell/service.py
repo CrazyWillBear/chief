@@ -74,7 +74,8 @@ class ShellService:
     #: Answers what a thread's own shell asks over its line; set before the first run.
     answer: Answer | None = None
     _host: ShellHost | None = field(default=None, init=False, repr=False)
-    #: The runs still looking up their shell's place and walls; a drop takes them out.
+    #: The runs still looking up their shell's place and walls; a drop takes them out,
+    #: and a kept command's run loses its chat.
     _looking: dict[object, ShellKey] = field(default_factory=dict, init=False)
 
     def _ensure_host(self) -> ShellHost:
@@ -179,9 +180,13 @@ class ShellService:
             start = await self._start(key)
             argv = await self._argv(key, network=network_cwd is not None, apps=apps)
         finally:
-            dropped = self._looking.pop(run, None) is None
-        if dropped:  # its shell may not exist yet, so the host can't refuse it
+            now = self._looking.pop(run, None)
+        if now is None:  # its shell may not exist yet, so the host can't refuse it
             return DROPPED.as_dict()
+        if now != key:  # its chat went meanwhile, and those walls were that chat's
+            return await self.run(
+                now, command, timeout=timeout, network_cwd=network_cwd, apps=apps
+            )
         result = await self._ensure_host().execute(
             key,
             command,
@@ -193,12 +198,25 @@ class ShellService:
         return result.as_dict()
 
     def forget_chat(self, thread: str) -> None:
-        """Close every shell of a chat that is gone, its subagents' and schedules' too.
+        """Close the shells of a chat that is gone, its subagents' too.
+
+        A command schedule's shell stays, as the delete may have kept it: one that
+        ended is closed by :meth:`forget_schedule`. It gets no more answers.
 
         Args:
-            thread: The chat; a later one by its name must find nothing of it running.
+            thread: The chat; a later one by its name must not be asked for by a
+                program of this one.
         """
-        self._drop(lambda key: key.thread == thread)
+
+        def kept(key: ShellKey) -> bool:
+            return key.thread == thread and key.schedule is not None
+
+        self._drop(lambda key: key.thread == thread and not kept(key))
+        for run, key in self._looking.items():
+            if kept(key):
+                self._looking[run] = key._replace(thread=None)
+        if self._host is not None:
+            self._host.mute(kept)
 
     def forget_schedule(self, schedule_id: int) -> None:
         """Close the shell of a schedule that is gone.

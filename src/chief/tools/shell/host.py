@@ -389,6 +389,11 @@ class _Shell:
     def drop(self) -> None:
         """Answer and run nothing from now on; :meth:`close` ends what still runs."""
         self._dropped = True
+        self.mute()
+
+    def mute(self) -> None:
+        """Answer nothing from now on, while what runs goes on."""
+        self._open_line = None
         if self._line is not None:
             self._line.cut()
 
@@ -514,6 +519,16 @@ class ShellHost:
             closing = asyncio.create_task(shell.close())
             self._closing.add(closing)
             closing.add_done_callback(self._closing.discard)
+
+    def mute(self, unheard: Callable[[Any], bool]) -> None:
+        """Answer nothing more over shells' lines, while what runs in them goes on.
+
+        Args:
+            unheard: Tells of a shell's key whether to mute it.
+        """
+        for key, shell in self._shells.items():
+            if unheard(key):
+                shell.mute()
 
     async def aclose(self) -> None:
         """Terminate every live shell."""

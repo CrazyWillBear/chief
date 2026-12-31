@@ -190,7 +190,6 @@ async def lines_of(file: Path) -> list[str]:
     [
         ShellKey("web:a"),
         ShellKey("web:a", subagents=True),
-        ShellKey("web:a", schedule=3),
     ],
 )
 async def test_a_program_left_in_a_gone_chats_shell_ends_and_hears_nothing_more(
@@ -315,6 +314,45 @@ async def test_a_command_still_picking_its_walls_never_runs_once_it_is_gone(
         assert result["exit_code"] == 137 and "deleted" in result["stderr"]
     assert kept["exit_code"] == 0
     assert [path.name for path in tmp_path.glob("web:*")] == ["web:c"]
+
+
+async def test_a_kept_commands_run_goes_on_unheard_when_its_chat_goes(
+    shells: ShellService, tmp_path: Path
+) -> None:
+    heard, go = tmp_path / "heard", tmp_path / "go"
+    command = (
+        f"{ask('{}')} > {heard}; while [ ! -e {go} ]; do sleep 0.05; done; {ask('{}')}"
+    )
+    kept = asyncio.create_task(shells.run(ShellKey("web:a", schedule=3), command))
+    assert '"you": "web:a"' in (await lines_of(heard))[0]
+
+    shells.forget_chat("web:a")
+    go.touch()
+
+    result = await kept
+    assert result["exit_code"] == 0
+    # A new chat by that name must not be asked for through the old one's command.
+    assert "you" not in result["stdout"]
+
+
+async def test_a_kept_command_still_picking_its_walls_runs_as_no_chat(
+    shells: ShellService,
+) -> None:
+    release = asyncio.Event()
+
+    async def reads_all(thread: str) -> bool:
+        await release.wait()
+        return True
+
+    shells.argv, shells.own_argv, shells.reads_all = ("false",), ("sh",), reads_all
+    key = ShellKey("web:a", schedule=3)
+    run = asyncio.create_task(shells.run(key, ask("{}")))
+    await asyncio.sleep(0)
+    shells.forget_chat("web:a")
+    release.set()
+
+    result = await run
+    assert result["exit_code"] == 0 and "belongs to no chat" in result["stdout"]
 
 
 async def test_a_schedules_shell_goes_with_the_schedule_alone(

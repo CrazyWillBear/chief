@@ -575,7 +575,7 @@ class SessionManager:
         """Add a callback awaited after each delete with the schedules it ended.
 
         Async because telling a schedule's maker is a write. It runs after the
-        sync delete listeners, so a stopped command is already stopped by then.
+        sync delete listeners, and stops the commands that ended.
 
         Args:
             callback: Called with the deleted thread key and the schedules that ended.
