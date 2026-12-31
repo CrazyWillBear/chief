@@ -4,13 +4,18 @@ The real daemon, package and MCP servers; Messages.app and the model are the fak
 """
 
 import json
+import shlex
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
-from tests.boot.test_app import web_cockpit
+from chief.boot.app import build_app
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
+from chief.tools.shell.service import ShellKey
+from tests.boot.test_app import make_config, web_cockpit
 from tests.boot.test_chat_setup_boot import MAIN, MIA, offered
 from tests.boot.test_imessage_approvals_boot import fake_messages
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -142,6 +147,54 @@ async def test_setting_up_a_chat_that_is_there_already_ties_it(
         block = yaml.safe_load(Path("config.yaml").read_text())["obsidian_memory"]
         assert block["chat_folders"] == {MIA: "people/Mia"}
         assert (vault / "people/Mia").is_dir()
+
+
+async def test_a_chat_with_other_people_cannot_read_the_vault_in_its_shell(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    # Made after boot: the walls must hide what the package writes later too.
+    index = tmp_path / "data/hooks/obsidian-memory/index"
+    index.mkdir(parents=True)
+    (index / "canary.db").write_text("INDEX-CANARY")
+    (vault / "private.md").write_text("SECRET-PLAN")
+    (vault / "people/Mia").mkdir(parents=True, exist_ok=True)
+    (vault / "people/Mia/about.md").write_text("ALLERGIC to nuts")
+    notes = [vault / "private.md", vault / "people/Mia/about.md", index / "canary.db"]
+    secrets = ["SECRET-PLAN", "ALLERGIC", "INDEX-CANARY"]
+    names = ["private.md", "about.md", "canary.db"]
+
+    async def shown(key: str | ShellKey, network_cwd: str | None = None) -> list[str]:
+        """The notes, by content or name, that a shell at this key prints."""
+        reading = shlex.join(["cat", *map(str, notes)])
+        listing = shlex.join(["ls", "-AR", str(vault), str(index)])
+        said = ""
+        for command in (reading, listing):
+            ran = await app.shell_service.run(key, command, network_cwd=network_cwd)
+            said += ran["stdout"]
+        return [text for text in (*secrets, *names) if text in said]
+
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        assert await shown(MAIN) == [*secrets, *names]
+        for key in (MIA, ShellKey(MIA, subagents=True), ShellKey(MIA, schedule=1)):
+            assert await shown(key) == [], key
+        assert await shown(MIA, network_cwd=str(tmp_path)) == []
+        # A permission that lets a chat read the others does not unhide the notes.
+        path = session_dir(MIA) / SETTINGS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("permissions: {chats: all}\n")
+        assert await shown(MIA) == []
+        # The owner's own chat, with the other chats cut off, still reads them.
+        path = session_dir(MAIN) / SETTINGS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("permissions: {chats: own}\n")
+        assert await shown(MAIN) == [*secrets, *names]
+    finally:
+        await app.stop()
 
 
 def _with_value(found: object, value: str) -> list[dict[str, object]]:

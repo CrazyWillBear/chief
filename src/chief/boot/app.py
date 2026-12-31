@@ -39,7 +39,7 @@ from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
 from chief.boot.chats import build_chats
-from chief.boot.hooks import build_hooks
+from chief.boot.hooks import build_hooks, package_private_folders
 from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
@@ -376,7 +376,12 @@ async def _build_agent_core(
             return None
         return permissions(channel, thread_key).chats == "all"
 
+    async def has_guests(thread_key: str) -> bool:
+        channel = await manager.channel(thread_key)
+        return channel is None or not audience(channel, thread_key)
+
     shell_service.reads_all = reads_all_chats
+    shell_service.has_guests = has_guests
     shell_service.answer = ChatHistory(factory, reads_all_chats).answer
     dispatcher = Dispatcher(
         manager,
@@ -483,7 +488,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     sealed = prepare_hidden(config, root)
     private = private_paths(config, root)
     blocked, sandbox, shell_service = await build_shell(
-        config, root, read_only, sealed, private
+        config,
+        root,
+        read_only,
+        sealed,
+        private,
+        guest_hidden=package_private_folders(config, root),
     )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's
