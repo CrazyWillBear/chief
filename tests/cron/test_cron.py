@@ -867,6 +867,49 @@ async def test_forget_ends_a_running_command_and_never_starts_one_not_begun(
     assert waiting not in started
 
 
+async def test_forget_never_cuts_off_a_run_in_the_database_nor_lets_it_start(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inside, release = asyncio.Event(), asyncio.Event()
+    cut: list[str] = []
+    started: list[int] = []
+
+    async def chat_behind(self: MessageStore, thread_key: str, at: datetime) -> str:
+        async with rig.factory():
+            inside.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cut.append(thread_key)
+                raise
+        return thread_key
+
+    async def run_command(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
+        started.append(schedule)
+        return {}
+
+    monkeypatch.setattr(MessageStore, "chat_behind", chat_behind)
+    rig.boot(run_command=run_command)
+    await rig.add(command="ls")
+    await rig.service._tick()
+    rig.now += timedelta(seconds=60)
+    await rig.service._tick()  # past its re-read, the run looks up its chat
+    await asyncio.wait_for(inside.wait(), 5)
+
+    rig.service.forget(await rig.service.list_enabled())
+    await asyncio.sleep(0.05)
+    assert cut == []
+
+    release.set()
+    await asyncio.wait_for(
+        asyncio.gather(*rig.service._runs, return_exceptions=True), 5
+    )
+    assert (cut, started) == ([], [])
+    await rig.service.stop()
+
+
 async def test_forget_leaves_a_prompt_run_going(rig: Rig) -> None:
     finish = rig.slow["briefs"] = asyncio.Event()
     await rig.add("briefs")
@@ -891,5 +934,5 @@ async def test_a_command_deleted_after_it_came_due_never_runs(rig: Rig) -> None:
     schedule = await rig.add(command="ls")
     [due] = await rig.service.list_enabled()
     assert await rig.service.delete(schedule)
-    await rig.service._firing.run(due)
+    await rig.service._firing.run(due, lambda: True)
     assert ran == []

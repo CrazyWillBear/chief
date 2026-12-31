@@ -36,7 +36,6 @@ ENCODING = "utf-8"
 TIMEOUT_EXIT_CODE = 124
 #: Shell died mid-command (EOF before the sentinel): distinct non-zero, never a bogus 0.
 SHELL_DIED_EXIT_CODE = 137
-_DROPPED = "this shell is closed: its chat or schedule was deleted"
 #: Rejected by the pre-flight parse check (the shell's own syntax-error convention).
 SYNTAX_ERROR_EXIT_CODE = 2
 #: Per-line buffer for the stream readers; the output cap is far smaller anyway.
@@ -89,6 +88,15 @@ class CommandResult:
             "exit_code": self.exit_code,
             "truncated": self.truncated,
         }
+
+
+#: The result of a command whose chat or schedule was deleted before it could run.
+DROPPED = CommandResult(
+    "",
+    "this shell is closed: its chat or schedule was deleted",
+    SHELL_DIED_EXIT_CODE,
+    False,
+)
 
 
 def _rstrip_newlines(text: str) -> str:
@@ -297,7 +305,7 @@ class _Shell:
         proc = await self._ensure()
         if self._dropped:  # while this command waited, or its shell started
             await self._terminate()
-            return CommandResult("", _DROPPED, SHELL_DIED_EXIT_CODE, False)
+            return DROPPED
         assert proc.stdin is not None and proc.stdout is not None
         assert proc.stderr is not None
         marker = self._sentinel

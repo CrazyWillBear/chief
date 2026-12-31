@@ -63,31 +63,33 @@ class Firing:
         # wipe is refused while another's turn is running there.
         self._threads: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def run(self, schedule: ScheduleRow) -> None:
+    async def run(self, schedule: ScheduleRow, live: Callable[[], bool]) -> None:
         """Fire a schedule once; a failure is logged and never retried.
 
         Args:
             schedule: The schedule to fire.
+            live: Whether the schedule is still there, asked right before its
+                command runs.
         """
         # The turn may have run and spent before it failed (say, on sending its
         # reply), so a retry could do the same work twice.
         try:
-            await self._fire(schedule)
+            await self._fire(schedule, live)
         except Exception:
             logger.exception(
                 "schedule %s run failed: %s", schedule.id, schedule.description
             )
 
-    async def _fire(self, schedule: ScheduleRow) -> None:
+    async def _fire(self, schedule: ScheduleRow, live: Callable[[], bool]) -> None:
         logger.info("schedule %s fired: %s", schedule.id, schedule.description)
         if schedule.command:
             # Deleted after it came due, its chat's delete ended it: it must not run.
-            if await self._reread(schedule) is None:
+            row = await self._reread(schedule)
+            chat = await self._chat_of(schedule)
+            if row is None or not live():  # not live: deleted during those reads
                 logger.info("schedule %s was deleted before its run", schedule.id)
                 return
-            await self._run_scheduled_command(
-                await self._chat_of(schedule), schedule.id, schedule.command
-            )
+            await self._run_scheduled_command(chat, schedule.id, schedule.command)
             return
         # The wait for a thread can outlast the row as it was when it came due:
         # the owner may since have deleted it, or moved it to another thread.

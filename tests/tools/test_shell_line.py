@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from chief.tools import ToolContext
+from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.line import ASK_LIMIT
 from chief.tools.shell.service import ShellKey, ShellService
 
@@ -287,6 +288,33 @@ async def test_a_command_waiting_for_a_gone_chats_shell_never_runs(
     late = await second
     assert late["exit_code"] == 137 and "deleted" in late["stderr"]
     assert not (tmp_path / "ran").exists()
+
+
+async def test_a_command_still_picking_its_walls_never_runs_once_it_is_gone(
+    shells: ShellService, tmp_path: Path
+) -> None:
+    release = asyncio.Event()
+
+    async def reads_all(thread: str) -> bool:
+        await release.wait()
+        return False
+
+    shells.own_argv, shells.reads_all = resolve_shell(), reads_all
+    keys = [ShellKey("web:a", schedule=3), ShellKey("web:b"), ShellKey("web:c")]
+    runs = [
+        asyncio.create_task(shells.run(key, f"touch {tmp_path}/{key.thread}"))
+        for key in keys
+    ]
+    await asyncio.sleep(0)
+    shells.forget_schedule(3)
+    shells.forget_chat("web:b")
+    release.set()
+
+    scheduled, gone, kept = await asyncio.gather(*runs)
+    for result in (scheduled, gone):
+        assert result["exit_code"] == 137 and "deleted" in result["stderr"]
+    assert kept["exit_code"] == 0
+    assert [path.name for path in tmp_path.glob("web:*")] == ["web:c"]
 
 
 async def test_a_schedules_shell_goes_with_the_schedule_alone(

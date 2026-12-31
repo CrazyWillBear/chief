@@ -21,7 +21,7 @@ from chief.home import chief_home
 from chief.permissions import ReadsAll
 from chief.provider.base import ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
-from chief.tools.shell.host import ShellHost
+from chief.tools.shell.host import DROPPED, ShellHost
 from chief.tools.shell.line import Answer
 from chief.tools.shell.network import NetworkRules, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
@@ -71,6 +71,8 @@ class ShellService:
     #: Answers what a thread's own shell asks over its line; set before the first run.
     answer: Answer | None = None
     _host: ShellHost | None = field(default=None, init=False, repr=False)
+    #: The runs still looking up their shell's place and walls; a drop takes them out.
+    _looking: dict[object, ShellKey] = field(default_factory=dict, init=False)
 
     def _ensure_host(self) -> ShellHost:
         if self._host is None:
@@ -161,13 +163,22 @@ class ShellService:
             ``truncated``).
         """
         key = shell if isinstance(shell, ShellKey) else ShellKey(shell)
+        run = object()
+        self._looking[run] = key
+        try:
+            start = await self._start(key)
+            argv = await self._argv(key, network=network_cwd is not None)
+        finally:
+            dropped = self._looking.pop(run, None) is None
+        if dropped:  # its shell may not exist yet, so the host can't refuse it
+            return DROPPED.as_dict()
         result = await self._ensure_host().execute(
             key,
             command,
             timeout=timeout,
             network_cwd=network_cwd,
-            start=await self._start(key),
-            argv=await self._argv(key, network=network_cwd is not None),
+            start=start,
+            argv=argv,
         )
         return result.as_dict()
 
@@ -177,8 +188,7 @@ class ShellService:
         Args:
             thread: The chat; a later one by its name must find nothing of it running.
         """
-        if self._host is not None:
-            self._host.drop(lambda key: key.thread == thread)
+        self._drop(lambda key: key.thread == thread)
 
     def forget_schedule(self, schedule_id: int) -> None:
         """Close the shell of a schedule that is gone.
@@ -186,8 +196,14 @@ class ShellService:
         Args:
             schedule_id: The schedule.
         """
+        self._drop(lambda key: key.schedule == schedule_id)
+
+    def _drop(self, gone: Callable[[ShellKey], bool]) -> None:
+        """Close the shells of the keys that are gone, and start none for them."""
+        for run in [run for run, key in self._looking.items() if gone(key)]:
+            del self._looking[run]
         if self._host is not None:
-            self._host.drop(lambda key: key.schedule == schedule_id)
+            self._host.drop(gone)
 
     async def aclose(self) -> None:
         """Terminate every live shell (clean teardown)."""
