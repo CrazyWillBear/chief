@@ -216,6 +216,12 @@ NOT_AT_ALL = f"{UNREACHABLE}: participant, chat, name"
         ("Mom", {}, NOT_BY_NAME, None),
         # A contact's name can look like a handle.
         ("+2", {"participants": {"A:+19": "+2"}}, NOT_BY_NAME, None),
+        (
+            "a@example.com",
+            {"participants": {"A:+19": "A@Example.com"}},
+            NOT_BY_NAME,
+            None,
+        ),
         ("+2", {"participants": {"S:+19": "+2"}}, UNCONFIRMED, "byName A:+2"),
         ("+2", {"unreachable": ["+2"]}, NOT_AT_ALL, None),
         (
