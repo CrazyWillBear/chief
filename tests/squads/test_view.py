@@ -580,6 +580,26 @@ async def test_a_task_shows_its_text_for_a_stranger_who_may_join_while_the_call_
     assert not await two.briefs_outside("web:lead", call)
 
 
+async def test_a_web_member_of_the_same_name_does_not_hide_a_stranger(
+    two: SquadService, stranger_site: str, long_task: SquadTask, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    closed = replace(long_task, status="cancelled", assignees=(STRANGER,))
+    await task_store.save(site.id, [closed])
+    await two.remove("site", STRANGER)
+    await two._manager.create(f"web:{STRANGER}", "web")
+    await two.add("site", f"web:{STRANGER}")
+
+    # The stranger's chat may still join while the call waits.
+    arguments = {"action": "update", "number": 1, "assignees": [STRANGER]}
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
+    assert shown.arguments["task_description"] == long_task.description
+
+    await two._manager.delete(STRANGER)
+    note = {"action": "update", "number": 1, "note": "new"}
+    assert await two.briefs_outside("web:lead", ToolCall("1", "squad_task", note))
+
+
 @pytest.mark.parametrize(
     "call",
     [

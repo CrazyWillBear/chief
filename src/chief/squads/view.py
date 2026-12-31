@@ -444,14 +444,13 @@ class SquadView(HeldSquads):
             keys = [member for member in squad.members if member in assignees]
         else:  # the tool refuses it
             return False
-        return await self._any_outside(squad, keys)
+        return await self._any_outside(keys)
 
-    async def _any_outside(self, squad: Squad, keys: Sequence[str]) -> bool:
+    async def _any_outside(self, keys: Sequence[str]) -> bool:
         """Whether anyone but the owner is in one of these chats, or may yet be."""
         for key in keys:
             # A deleted chat returns under its key once someone writes there.
-            web = key.startswith(WEB_PREFIX) or WEB_PREFIX + key in squad.members
-            if await self._seats.outside(key, gone=not web):
+            if await self._seats.outside(key, gone=not key.startswith(WEB_PREFIX)):
                 return True
         return False
 
@@ -482,7 +481,11 @@ class SquadView(HeldSquads):
             return call
         # Members or not: one may join while the call waits on its card or the judge.
         keys = [key for key in assignees if isinstance(key, str)]
-        if not await self._any_outside(squad, keys):
+        for i, key in enumerate(keys):
+            # A web member's short name, unless a chat with others has it as its key.
+            if WEB_PREFIX + key in squad.members and not await self.outside(key):
+                keys[i] = WEB_PREFIX + key
+        if not await self._any_outside(keys):
             return call
         task = next(
             (t for t in await self.tasks(squad) if t.number == args.get("number")), None
