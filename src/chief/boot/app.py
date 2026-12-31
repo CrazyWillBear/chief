@@ -37,6 +37,7 @@ from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
+from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.squads import build_squads
@@ -86,7 +87,6 @@ from chief.install.update_guard import switching
 from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
-from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,

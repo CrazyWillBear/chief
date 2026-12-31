@@ -88,7 +88,7 @@ Everything it would run is printed first, with what it makes less safe in plain
 words, then run step by step, stopping at the first failure. Saying no ends the
 install with nothing changed. `sudo` prompts on the **terminal**, not on stdin, which
 is what lets this work through `curl … | bash`. Passwords never appear in an argv;
-they go in on stdin. The plan is pure data in `install/account.py` + `install/account_steps.py`, pinned in
+they go in on stdin. The plan is pure data in `install/account.py`, pinned in
 `tests/install/test_account.py`.
 
 What the plan covers: the account; a group with both of you in it, for the
@@ -500,7 +500,7 @@ tracking them made every release collide with that. Tracked *sources* live in
 core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
-A core skill listed in `_RETIRED` (`src/chief/home.py`) is removed if unedited, else
+A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if unedited, else
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
@@ -530,13 +530,15 @@ start. An MCP server that starts again before that already runs the new files.
 - It only moves forward. A clone with changed tracked files, commits of its own, or a
   setting in its `.git/config` that a plain clone doesn't have is left alone, and the
   answer names the reason. So is one whose newest commit would leave an installed
-  package with a manifest.yaml that doesn't load. To start over, move `data/packages` away, make an empty
-  folder there while chief is stopped, and update again.
+  package with a manifest.yaml that doesn't load. To start over, move `data/packages`
+  away, make an empty folder there while chief is stopped, and update again.
 - With no network the old clone stays, and core's update doesn't fail because of it.
 - Packages are fetched whatever became of core, but not while another update is running
   or a release has yet to come up. A core release that is reverted later does not take
   the packages back with it.
 - A move that is cut off is undone at once, or by the next start before any hook loads.
+  If that fails, chief starts without the hooks of cloned packages and logs why; the
+  next update or start tries again.
 
 Like core's, this git ignores `~/.gitconfig` and the system config, and the clone may
 not name a credential helper: a private `packages_repo` needs `ssh://` or `git@`.

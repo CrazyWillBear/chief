@@ -27,7 +27,8 @@ from chief.agent.tool_sets import (
 from chief.config.schema import FULL
 from chief.mcpclient.manager import mcp_offered
 from chief.permissions import ChatScope
-from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
+from chief.persistence.session_files import LOCKED_TOOLS
+from chief.persistence.session_settings import RULE_LISTS
 from chief.policy import Audience
 
 STATES = ("on", "ask", "off")

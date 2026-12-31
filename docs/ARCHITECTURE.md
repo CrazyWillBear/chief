@@ -154,7 +154,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
-  `packages/*/skills/`. A core skill listed in `_RETIRED` (`src/chief/home.py`) is
+  `packages/*/skills/`. A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is
   removed if unedited, else kept and reported to the owner once; any other core
   skill no longer shipped stays installed.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
@@ -215,8 +215,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   with your file tools, record installs in `data/installed.yaml` (a sandboxed
   shell can't run `chief.registry_apply`), then `restart` if the package
   [needs one](#restart).
-- **Chief's own account and service** — `src/chief/install/`: `account.py` +
-  `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
+- **Chief's own account and service** — `src/chief/install/`: `account.py`
+  (the pure, pinned plan), `account_ask.py` + `account_setup.py`
   (ask, show, run), `identity.py` (which account may be chief's, and the boot refusal),
   `record.py` (the installer's sealed record of it, which uninstall goes by),
   `session.py` (a Mac's desktop login), `window.py` (the window to that desktop at the

@@ -27,6 +27,7 @@ from chief.agent.windows import WindowResolver
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, CardLedger
 from chief.audit import AUDIT_NAME, AuditLog
+from chief.boot.monitors import contacts_roster, photo_stash
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface
@@ -44,7 +45,6 @@ from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
-from chief.monitors.build import contacts_roster, photo_stash
 from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience

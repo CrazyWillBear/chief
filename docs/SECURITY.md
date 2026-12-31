@@ -163,7 +163,7 @@ The post-reboot restart notice (`entrypoint.report_restart`) goes to the
 requesting thread only when it is an owner thread; a restart asked for from a
 non-owner thread is reported on the primary surface instead, naming the thread —
 its text carries a model-authored rationale. An MCP login link
-(`mcpclient/auth_tools.build_broker`) is held to the same rule: asked for in a
+(`boot/mcp.build_broker`) is held to the same rule: asked for in a
 non-owner thread, it goes to the primary surface, naming the thread.
 
 ## The gate — `gate.py` (decides), `gate_cards.py` (cards), `gate_policy.py` (the lists), `gate_text.py` (what it says)
@@ -1218,7 +1218,7 @@ does not keep the model out, so two mechanisms do:
   makes the daemon the only writer), and so does the timeout itself.
   `rollback` never restores a path behind the walls, even from a forged
   commit; a wall is matched both as written and resolved, so a symlinked one
-  still counts. The seeding check in `home.py` (`_shipped_before`) runs git in
+  still counts. The seeding check in `instance_seed.py` (`_shipped_before`) runs git in
   the code checkout with the same isolation, and so does every git `update`
   and the update check run (`ls-remote`, `fetch`, the fast-forward), since a
   `~/.gitconfig` the shell wrote could otherwise allow an `ext::` source or

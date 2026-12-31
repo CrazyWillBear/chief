@@ -10,6 +10,7 @@ as package-registered tools, and ``text_owner`` is registered in ``boot/app.py``
 beside the dispatcher it sends through; this is only the always-on core set.
 """
 
+import contextlib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import partial
@@ -82,6 +83,9 @@ async def build_shell(
         The blocked dirs (the file tools refuse them too), the sandbox, and
         the shell service spawning its argv.
     """
+    # Only a folder that is there can be hidden, and ssh reads one made later.
+    with contextlib.suppress(OSError):  # say, a home that can't be written
+        Path("~/.ssh").expanduser().mkdir(mode=0o700, exist_ok=True)
     blocked = blocked_dirs(config.shell_blocked_paths, config.shell_unblocked_paths)
     # bwrap masks only a socket that exists when the argv is built, and the
     # adapter binds it later (App.start), so leave a placeholder to mask now.
