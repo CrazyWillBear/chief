@@ -20,6 +20,10 @@ jobs:
           - daemon2 squads2 rest2 top
           - daemon3 squads3 rest3 web
           - daemon4 boot1 boot2
+          # One browser group a job: these tests are timing-sensitive.
+          - browser1
+          - browser2
+          - browser3
 
     steps:
       # Full history: the judge-replacement tests read older versions of files.
@@ -41,11 +45,23 @@ jobs:
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # The browser group is not in the matrix: cockpit-e2e.yml runs those tests.
+      - name: Cache the browser
+        if: contains(matrix.groups, 'browser')
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      # Only the headless shell, which is what the tests launch.
+      - name: Install Chromium
+        if: contains(matrix.groups, 'browser')
+        run: uv run playwright install --with-deps --only-shell chromium
+
       - name: scripts/check.sh
         run: scripts/check.sh ${{ matrix.groups }}
         env:
           CHIEF_REQUIRE_SANDBOX: "1"
+          CHIEF_REQUIRE_BROWSER: "1"
 
       - name: logs of what failed
         if: failure()
