@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 _LOADER = yaml.resolver.Resolver()
 _STR_TAG = "tag:yaml.org,2002:str"
 _ORDER = "tool_list_order"
+_NEW_MEMBERS = "new_member_groups"
 
 
 def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> None:
@@ -60,8 +61,9 @@ def edit_tool_profiles(
     path: Path = Path("config.yaml"),
     *,
     copied: str | None = None,
+    new_members: Sequence[str] | None = None,
 ) -> None:
-    """Set or remove ``tool_profiles`` entries, and ``tool_list_order``, in one write.
+    """Change ``tool_profiles`` entries and the lists naming them, in one write.
 
     Entries not named, and every comment outside a removed line, are kept.
 
@@ -72,6 +74,7 @@ def edit_tool_profiles(
         path: The config file.
         copied: The entry a new one starts as a copy of, comments too; None
             starts it empty.
+        new_members: The new ``new_member_groups``; None leaves it alone.
 
     Raises:
         ConfigError: When the result would not load, an entry to remove or copy
@@ -92,11 +95,12 @@ def edit_tool_profiles(
                     "settings through a YAML anchor; write each one out in the "
                     "file first"
                 )
-        if order is not None:
-            after = _next_key(document, _ORDER) if _ORDER in document else None
-            below = _cut_below(document, _ORDER) if _ORDER in document else ""
-            document[_ORDER] = _pinned(list(order))
-            _put_above(document, after, below)
+        for key, names in ((_ORDER, order), (_NEW_MEMBERS, new_members)):
+            if names is not None:
+                after = _next_key(document, key) if key in document else None
+                below = _cut_below(document, key) if key in document else ""
+                document[key] = _pinned(list(names))
+                _put_above(document, after, below)
 
     try:
         _edit(path, change)

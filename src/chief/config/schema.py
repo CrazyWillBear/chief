@@ -97,6 +97,8 @@ TEXTING = "texting"
 # The built-in group an owner's chat takes when it names none: every tool, unless
 # config's tool_profiles redefines it, which also needs an allow.
 FULL = "full"
+# The groups a new squad member starts on, where the squad has none of its own.
+NEW_MEMBER_GROUPS = ("developer",)
 
 
 @dataclass(frozen=True)
@@ -281,6 +283,9 @@ class Config:
     # in an agent file or a spawn); ``readonly`` is built in
     # (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
+    # The default groups for new squad members. A name that is no group still loads:
+    # new members are refused until it is fixed (chief.squads.seats).
+    new_member_groups: tuple[str, ...] = NEW_MEMBER_GROUPS
     # Peer messaging loop guard: past this many messages between one pair of
     # sessions inside the rolling window, both sides get a warning (never refused).
     peers_loop_warn_count: PositiveInt = 8

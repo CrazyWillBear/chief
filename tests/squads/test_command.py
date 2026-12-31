@@ -76,7 +76,11 @@ async def test_the_whole_family(command: SquadCommand, squads: SquadService) -> 
         await run(command, "add site api --model opus --effort high")
         == "api joined squad site (new session)"
     )
-    assert disk_settings("web:api") == {"model": "opus", "effort": "high"}
+    assert disk_settings("web:api") == {
+        "model": "opus",
+        "effort": "high",
+        "tools": {"set": ["developer"]},
+    }
     assert (
         await run(command, "list")
         == "squad site: led by lead; members: a, api; spent $0.00, no limit"
@@ -204,7 +208,7 @@ async def test_flag_spellings_a_phone_produces(
 ) -> None:
     await run(command, "new site")
     assert "joined" in await run(command, f"add site api {flag}")
-    assert disk_settings("web:api") == {"model": "opus"}
+    assert disk_settings("web:api")["model"] == "opus"
 
 
 @pytest.mark.parametrize(

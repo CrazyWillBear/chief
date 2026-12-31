@@ -356,6 +356,33 @@ async def test_a_maker_with_none_of_the_groups_makes_nothing(
     assert not session_dir("web:a").exists()
 
 
+@pytest.mark.parametrize(
+    ("maker", "tools"),
+    [
+        (
+            "tools: {set: [basic], on: [shell], off: {web_fetch: owner}}",
+            {"set": ["basic"], "off": {"web_fetch": "owner"}},
+        ),
+        ("tools: {set: gone, on: [shell]}", {"set": ["gone"]}),  # never every tool
+    ],
+)
+async def test_a_maker_with_none_of_the_default_groups_passes_on_its_own(
+    manager: SessionManager, maker: str, tools: dict[str, object]
+) -> None:
+    write_maker(maker)
+    assert await create_made(
+        manager,
+        ALIASES,
+        "web:a",
+        "web",
+        "web:maker",
+        None,
+        groups=["developer"],
+        or_makers=True,
+    )
+    assert disk_settings("web:a") == {"tools": tools}
+
+
 async def test_a_maker_with_a_bad_tools_block_makes_nothing(
     manager: SessionManager,
 ) -> None:
@@ -480,5 +507,51 @@ async def test_a_squad_gets_from_full_only_what_full_offers(
     groups = ["basic", "mail"]
     await create_made(
         manager, ALIASES, "web:a", "web", "web:maker", None, groups=groups
+    )
+    assert disk_settings("web:a")["tools"] == {"set": kept}
+
+
+@pytest.mark.parametrize(
+    ("maker", "default", "kept"),
+    [
+        # What it may pass on comes first, even if its own groups are more.
+        ("{set: [basic, file-ops]}", ["basic", "mail"], ["basic"]),
+        # Only with none of the default does it pass on its own.
+        ("{set: [basic, file-ops], on: [shell]}", ["mail"], ["basic", "file-ops"]),
+        # On ``full``, that is ``full`` alone, without what is on top of it.
+        ("{set: [notes, full], on: [mcp_mail_send]}", ["mail"], ["full"]),
+        ("{on: [mcp_mail_send]}", ["mail"], ["full"]),
+        # A default its groups together offer all of counts as one it has.
+        ("{set: [basic, file-ops, terminal]}", ["developer"], ["developer"]),
+        ("{set: [basic, terminal]}", ["developer"], ["basic", "terminal"]),
+        # Permissions alone do no work, so they neither count nor come on top.
+        ("{set: basic}", ["developer", "online"], ["basic"]),
+        ("{set: [basic, online]}", ["developer", "online"], ["basic", "online"]),
+        ("{set: full}", ["mail", "online"], ["full"]),
+        ("{set: [full, online]}", ["mail", "online"], ["full"]),
+        # Unless the default is just that, and the maker has all of it.
+        ("{set: [basic, online]}", ["online"], ["online"]),
+        ("{set: basic}", ["online"], ["basic"]),
+    ],
+)
+async def test_a_maker_passes_on_the_default_it_is_offered_or_else_its_own(
+    manager: SessionManager, maker: str, default: list[str], kept: list[str]
+) -> None:
+    more = {
+        "notes": ToolProfile(("read_file",)),
+        "terminal": ToolProfile(("shell", "spawn_agent")),
+        "online": ToolProfile(permissions=Permissions(internet="yes")),
+    }
+    manager.tool_sets.set_profiles({**LEFT_OUT, **more})
+    write_maker(f"tools: {maker}\n")
+    assert await create_made(
+        manager,
+        ALIASES,
+        "web:a",
+        "web",
+        "web:maker",
+        None,
+        groups=default,
+        or_makers=True,
     )
     assert disk_settings("web:a")["tools"] == {"set": kept}

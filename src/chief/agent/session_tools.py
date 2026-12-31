@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from typing import Any
 
+from chief.agent.built_in_lists import REPORTING_TOOLS
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
 from chief.agent.mcp_hide import (
@@ -18,7 +19,7 @@ from chief.agent.mcp_hide import (
 from chief.agent.seeding import create_made, left_behind
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
-from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
+from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe import ShieldedError
 from chief.audit import AuditLog
 from chief.gate import AskApproval

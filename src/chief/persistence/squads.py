@@ -47,8 +47,8 @@ class Squad:
         origin: The chat or leader whose auto-mode setting the squad was made with.
         members_talk: Whether its members may talk to each other; see
             :attr:`members_isolated`.
-        permission_groups: The permission group names a new member starts with;
-            empty for none.
+        permission_groups: The permission group names the owner picked for new
+            members; empty follows the default (``new_member_groups``).
     """
 
     id: int

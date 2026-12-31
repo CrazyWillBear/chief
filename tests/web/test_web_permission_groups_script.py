@@ -177,12 +177,14 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
         "chats": ["web:b", "web:main", "web:lead"],
         "squads": ["Idle"],
         "agents": ["helper"],
+        "default": True,
     }
     main, b, lead = (
         {"name": name, "key": key}
         for name, key in (("Main", "web:main"), ("b", "web:b"), ("lead", "web:lead"))
     )
     assert call("usersOf", used, page=squads) == [
+        ["new squad members, by default"],
         [main],
         ["squad Crew (", b, ", ", lead, ")"],
         ["new members of squad Idle"],

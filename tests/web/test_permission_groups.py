@@ -8,11 +8,12 @@ import pytest
 
 from chief.agent.steering import PERMISSION_WORDS
 from chief.agent.tool_sets import ToolSets
-from chief.config import load_config, load_raw
+from chief.config import edit_tool_profiles, load_config, load_raw
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.subagents import AgentRegistry
+from chief.web import permission_groups
 from chief.web.group_moves import SquadsFirstError
 from chief.web.group_order import ordered, starting_place
 from chief.web.permission_groups import GroupError, PermissionGroups
@@ -33,6 +34,12 @@ tool_profiles:
 
 # the port
 web_port: 9000
+"""
+PERMISSIONS_ONLY = """\
+tool_profiles:
+  notes: {allow: [read_file]}
+  online: {permissions: {internet: yes}}
+  safe: {deny: [shell]}
 """
 BUILT_IN = ["full", "developer", "file-ops", "basic", "texting"]
 
@@ -55,6 +62,15 @@ class Page:
             *(self.sets, self.files, agents, self.pool),
             *(lambda: TOOLS, SERVERS, self.config),
         )
+
+    def default(self) -> tuple[list[str] | None, tuple[str, ...]]:
+        """The default for new squad members: in the file, and as chief runs it."""
+        return load_raw(self.config).get("new_member_groups"), self.sets.new_members
+
+    def agree_default(self, names: list[str]) -> None:
+        """Save the default for new squad members, saying yes to what is asked."""
+        if asked := self.groups.set_new_members(names):
+            assert self.groups.set_new_members(names, agreed=asked) is None
 
     def names(self) -> list[str]:
         return [group["name"] for group in self.groups.read({})["groups"]]
@@ -421,6 +437,29 @@ def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
     assert page.files.naming("file-ops") == {"web:one": ["file-ops"]}
     assert page.files.naming("basic") == {"web:two": ["basic"]}
     assert "tool_profiles" not in load_raw(page.config)
+
+
+def test_a_group_with_only_permissions_is_not_enough_to_stay_on(tmp_path: Path) -> None:
+    page = Page(tmp_path, PERMISSIONS_ONLY)
+    page.files.set_tools_list("web:one", ["notes", "online"])
+    page.agree_default(["notes", "online"])
+    squads = {"crew": ("notes", "online")}
+    left = "web:one\nsquad crew\nthe default for new squad members"
+    before = page.config.read_text()
+
+    with pytest.raises(GroupError, match=f"take its place:\n{left}$"):
+        page.groups.delete("notes", None, others=[], agreed="", squads=squads)
+    with pytest.raises(GroupError, match="another group"):
+        page.groups.delete("notes", "online", others=[], agreed="", squads=squads)
+    assert page.config.read_text() == before
+    assert page.files.naming("notes") == {"web:one": ["notes", "online"]}
+
+    with pytest.raises(SquadsFirstError) as first:
+        page.groups.delete("notes", "basic", others=[], agreed="", squads=squads)
+    assert first.value.moves == {"crew": ["basic", "online"]}
+    page.groups.delete("notes", "basic", others=[], agreed="", squads=first.value.moves)
+    assert page.files.naming("basic") == {"web:one": ["basic", "online"]}
+    assert page.default() == (["basic", "online"], ("basic", "online"))
 
 
 def test_an_agent_never_loses_its_group_without_a_replacement(page: Page) -> None:
@@ -883,6 +922,136 @@ def test_a_built_in_group_coming_back_wider_is_refused_past_such_a_file(
         page.groups.delete("file-ops", None, others=[], agreed="")
 
 
+def _notices(page: Page) -> str:
+    return "\n".join(page.groups.read({})["notices"])
+
+
+def test_the_default_for_new_squad_members_is_saved_and_used_at_once(
+    page: Page,
+) -> None:
+    assert page.group("developer")["default"] and not page.group("notes")["default"]
+
+    page.groups.set_new_members(["notes", "basic", "notes"])
+
+    assert page.default() == (["notes", "basic"], ("notes", "basic"))
+    choices = page.groups.read({})["new_members"]
+    assert [c["name"] for c in choices if c["chosen"]] == ["basic", "notes"]
+    assert load_config(page.config).new_member_groups == ("notes", "basic")
+    assert "# the port\nweb_port: 9000" in page.config.read_text()
+
+
+@pytest.mark.parametrize("names", [[], ["gone"], ["basic", "readonly"]])
+def test_a_default_that_cannot_be_used_is_refused(page: Page, names: list[str]) -> None:
+    before = page.config.read_text()
+    with pytest.raises(GroupError):
+        page.groups.set_new_members(names)
+    assert page.config.read_text() == before
+    assert page.default() == (None, ("developer",))
+
+
+def test_a_rename_and_a_delete_follow_into_the_default(page: Page) -> None:
+    page.groups.set_new_members(["notes", "terminal"])
+
+    page.save("papers", was="notes")
+    assert page.default() == (["papers", "terminal"], ("papers", "terminal"))
+
+    page.groups.delete("terminal", None, others=[], agreed="")
+    assert page.default() == (["papers"], ("papers",))
+
+    assert page.group("papers")["stranded"] == ["the default for new squad members"]
+    with pytest.raises(GroupError, match="default for new squad members"):
+        page.groups.delete("papers", None, others=[], agreed="")
+    page.groups.delete("papers", "basic", others=[], agreed="")
+    assert page.default() == (["basic"], ("basic",))
+
+
+@pytest.mark.parametrize("name", ["developer", "full"])
+def test_a_built_in_group_put_back_stays_the_default(page: Page, name: str) -> None:
+    page.groups.set_new_members([name])
+    page.save(name, was=name, deny=["server:mail"])
+    assert page.group(name)["changed"]
+
+    assert page.groups.delete(name, None, others=[], agreed="") is None
+    assert not page.group(name)["changed"]
+    assert page.default() == ([name], (name,))
+
+
+def test_a_change_of_another_group_leaves_an_unset_default_unset(page: Page) -> None:
+    page.save("papers", was="notes")
+    page.groups.delete("papers", None, others=[], agreed="")
+    assert page.default() == (None, ("developer",))
+
+
+@pytest.mark.parametrize("change", ["rename", "delete"])
+def test_a_change_that_fails_leaves_the_default(
+    page: Page, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    page.groups.set_new_members(["notes"])
+    write = edit_tool_profiles
+
+    def fail_last(entries: Any, *args: Any, **kwargs: Any) -> None:
+        if entries == {"notes": None}:
+            raise OSError("disk full")
+        write(entries, *args, **kwargs)
+
+    monkeypatch.setattr(permission_groups, "edit_tool_profiles", fail_last)
+    with pytest.raises(GroupError, match="Nothing was changed"):
+        if change == "rename":
+            page.save("papers", was="notes")
+        else:
+            page.groups.delete("notes", "basic", others=[], agreed="")
+    assert page.default() == (["notes"], ("notes",))
+    assert "notes" in page.names() and "papers" not in page.names()
+
+
+def test_a_default_that_is_gone_is_said_until_it_is_fixed(page: Page) -> None:
+    page.config.write_text(CONFIG + "new_member_groups: [gone, basic]\n")
+    page.save("notes", was="notes")  # a save applies the hand edit
+    assert page.sets.new_members == ("gone", "basic")
+    assert "names gone" in _notices(page)
+    missing = [c for c in page.groups.read({})["new_members"] if c["missing"]]
+    assert missing == [{"name": "gone", "chosen": True, "missing": True}]
+
+    page.groups.set_new_members(["basic"])
+    assert _notices(page) == ""
+
+
+def test_the_owner_is_told_to_untick_a_default_that_is_gone(page: Page) -> None:
+    page.config.write_text(CONFIG + "new_member_groups: [gone, basic]\n")
+    assert "untick gone" in _notices(page)
+    with pytest.raises(GroupError, match="Untick gone") as refused:
+        page.groups.set_new_members(["gone", "basic", "notes"])
+    assert "Open the page again" not in str(refused.value)
+
+
+def test_a_group_with_only_permissions_can_be_the_default(tmp_path: Path) -> None:
+    page = Page(tmp_path, PERMISSIONS_ONLY)
+    page.agree_default(["notes", "online"])
+    assert page.default() == (["notes", "online"], ("notes", "online"))
+    page.groups.set_new_members(["online"])
+    assert page.default() == (["online"], ("online",))
+    assert _notices(page) == ""
+
+    with pytest.raises(GroupError, match="safe"):  # only for subagents
+        page.groups.set_new_members(["safe"])
+
+
+def test_a_malformed_default_is_said_and_can_be_saved_over(page: Page) -> None:
+    page.config.write_text(CONFIG + "new_member_groups: []\n")
+    assert "must be a list" in _notices(page)
+    assert page.sets.new_members == ("developer",)
+
+    page.groups.set_new_members(["basic"])
+    assert page.default() == (["basic"], ("basic",))
+    assert _notices(page) == ""
+
+
+def test_a_default_changed_by_hand_is_not_running_yet(page: Page) -> None:
+    page.config.write_text(CONFIG + "new_member_groups: [basic]\n")
+    assert "changed by hand" in _notices(page)
+    assert page.sets.new_members == ("developer",)
+
+
 def test_the_page_says_which_tools_are_off_by_default(page: Page) -> None:
     tools = page.groups.read({})["tools"]
     assert [tool["name"] for tool in tools if tool["opt_in"]] == ["mcp_mail_send"]
@@ -1031,6 +1200,54 @@ def test_a_replacement_that_gives_the_internet_asks_for_who_newly_gets_it(
     moved = {**squads, "crew": ["net"], "site": ["net"]}
     done = page.groups.delete("notes", "net", others=others, agreed=asked, squads=moved)
     assert done is None and "notes" not in page.profiles()
+
+
+def test_a_replacement_that_gives_new_squad_members_the_internet_asks(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    page.groups.set_new_members(["notes"])
+
+    asked = page.groups.delete("notes", "net", others=[], agreed="")
+    assert asked is not None
+    assert asked.split("\n")[1:] == ["New squad members, by default"]
+    assert page.default() == (["notes"], ("notes",))
+    assert page.groups.delete("notes", "net", others=[], agreed=asked) is None
+    assert page.default() == (["net"], ("net",))
+
+
+def test_a_default_that_gives_the_internet_is_saved_only_once_it_is_agreed(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    before = page.default()
+    asked = page.groups.set_new_members(["basic", "net"])
+    assert asked is not None
+    first, *lines = asked.split("\n")
+    assert "internet" in first and lines == ["New squad members, by default"]
+    assert page.default() == before
+    assert page.groups.set_new_members(["basic", "net"], agreed="yes") == asked
+
+    assert page.groups.set_new_members(["basic", "net"], agreed=asked) is None
+    assert page.default() == (["basic", "net"], ("basic", "net"))
+    # They have it already.
+    assert page.groups.set_new_members(["net"]) is None
+    assert page.default() == (["net"], ("net",))
+
+
+def test_a_default_without_the_internet_is_saved_at_once(tmp_path: Path) -> None:
+    page = Page(tmp_path, ONLINE)
+    assert page.groups.set_new_members(["notes", "basic"]) is None
+    assert page.default() == (["notes", "basic"], ("notes", "basic"))
+
+
+@pytest.mark.parametrize("default", [["basic"], ["notes", "net"], ["notes", "basic"]])
+def test_a_default_that_gets_no_new_internet_is_not_asked_about(
+    tmp_path: Path, default: list[str]
+) -> None:
+    page = Page(tmp_path, ONLINE)
+    page.agree_default(default)
+    assert page.groups.delete("notes", "net", others=[], agreed="") is None
 
 
 def test_an_agreement_to_less_does_not_cover_more(tmp_path: Path) -> None:

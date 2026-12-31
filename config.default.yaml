@@ -303,6 +303,9 @@ subagents:
 #     deny: [shell]
 # The order that page shows them in, top to bottom; it changes nothing they allow.
 # tool_list_order: [full, researcher]
+# The groups a new squad member starts on, unless you picked others on its squad's
+# page. At least one; [full] is every tool.
+# new_member_groups: [developer]
 
 # Session-to-session messaging (`send_msg`). Past `loop_warn_count` messages
 # between the same two sessions within `loop_window_s` seconds, both get a

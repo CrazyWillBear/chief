@@ -4,11 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from chief.agent.built_in_lists import REPORTING_TOOLS
 from chief.agent.steering import STEERS_OTHER, steer_words
-from chief.agent.tool_sets import (
-    REPORTING_TOOLS,
-    ToolSets,
-)
+from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_dirs import session_dir
@@ -633,6 +631,13 @@ def test_a_group_that_only_leaves_tools_out_gives_a_chat_no_permission(
     assert sets.skipped("web:a", other_people=False) == ["most"]
     held = sets.permissions("web:a", other_people=False, cut_off=False)
     assert held == Permissions("own", "ask", "any")
+
+
+def test_the_default_for_new_squad_members_can_change_live(tmp_path: Path) -> None:
+    sets = ToolSets(SessionFiles(tmp_path))
+    assert sets.new_members == ("developer",)
+    sets.set_new_members(["full"])
+    assert sets.new_members == ("full",)
 
 
 MAIL_OUT = ("server:mail",)

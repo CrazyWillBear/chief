@@ -20,6 +20,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
+from chief.agent.built_in_lists import BUILT_IN_LISTS, REPORTING_TOOLS
 from chief.agent.group_compare import (
     has_glob,
     names_tool,
@@ -28,9 +29,7 @@ from chief.agent.group_compare import (
     servers_named,
     servers_of,
 )
-from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.steering import (
-    EXA,
     PERMISSION_WORDS,
     STEERS,
     STEERS_OTHER,
@@ -38,35 +37,12 @@ from chief.agent.steering import (
     steer_words,
 )
 from chief.agent.tool_blocks import Block, added_tools, off_tools, set_names
-from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
-from chief.config.schema import FULL, TEXTING, ToolProfile
+from chief.config.schema import FULL, NEW_MEMBER_GROUPS, ToolProfile
 from chief.permissions import Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
-from chief.recipients import REPLY
-from chief.skills import LOAD_SKILL
 from chief.tools.registry import group_admits, matches
 
-# Tools an owner's session always keeps: reporting back, and talking to the owner or
-# a peer. Taking one away would leave a session unable to report.
-REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
-
 _Lists = Mapping[str, ToolProfile]
-_BASIC = (
-    EXA,
-    LOAD_SKILL,
-    "text_owner",
-    "withdraw_approval",
-    *sorted(REPORTING_TOOLS),
-)
-_FILE_OPS = ("read_file", "write_file", "edit_file")
-# The built-in lists. config's tool_profiles may redefine any (config/coerce.py).
-BUILT_IN_LISTS = {
-    TEXTING: ToolProfile(allow=(REPLY, EXA, SEND_MSG)),
-    "basic": ToolProfile(allow=_BASIC),
-    "file-ops": ToolProfile(allow=_FILE_OPS),
-    "developer": ToolProfile(allow=(*_BASIC, *_FILE_OPS, "shell", "spawn_agent")),
-    FULL: ToolProfile(allow=("*",), permissions=Permissions(chats="all")),
-}
 
 
 def always_offered(name: str, *, other_people: bool) -> bool:
@@ -89,6 +65,7 @@ class ToolSets:
         servers: Mapping[str, str] | None = None,
         package_lists: Mapping[str, ToolProfile] | None = None,
         opt_in: Collection[str] = (),
+        new_members: Sequence[str] = NEW_MEMBER_GROUPS,
     ) -> None:
         """Create the answerer over a chat's settings.
 
@@ -101,12 +78,14 @@ class ToolSets:
                 built-in or configured list is not used.
             opt_in: The MCP servers whose tools only a list that names them gives
                 (live).
+            new_members: The lists a new squad member starts on by default.
         """
         self._files = files
         self._servers = {} if servers is None else servers
         self._opt_in = opt_in
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
+        self._new_members = tuple(new_members)
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
 
@@ -128,6 +107,19 @@ class ToolSets:
     def lists(self) -> Mapping[str, ToolProfile]:
         """Every list by name, kept up to date in place."""
         return self._lists
+
+    @property
+    def new_members(self) -> tuple[str, ...]:
+        """The lists a new member of a squad with none of its own starts on."""
+        return self._new_members
+
+    def set_new_members(self, names: Sequence[str]) -> None:
+        """Replace the default lists for squad members made from now on.
+
+        Args:
+            names: The list names.
+        """
+        self._new_members = tuple(names)
 
     def with_profiles(self, profiles: Mapping[str, ToolProfile]) -> _Lists:
         """Return every list by name as it would be with other ``tool_profiles``.

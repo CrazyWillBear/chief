@@ -901,7 +901,7 @@ async def test_the_members_talk_switch_saves_and_takes_the_group_chat_with_it(
     await expect(switch).to_be_checked()
 
 
-async def test_the_owner_ticks_a_squads_permission_groups_and_they_stay_ticked(
+async def test_a_squad_follows_the_default_until_the_owner_picks_groups_for_it(
     live: tuple[App, str], browser: Browser
 ) -> None:
     app, base_url = live
@@ -910,22 +910,38 @@ async def test_the_owner_ticks_a_squads_permission_groups_and_they_stay_ticked(
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
     await _tab(page, "Settings")
+    follow = page.get_by_role("radio", name="Follows the default (developer)")
+    pick = page.get_by_role("radio", name="Groups picked for this squad")
     basic = page.get_by_role("checkbox", name="basic", exact=True)
+    save = page.get_by_role("button", name="Save permission groups")
+    await expect(follow).to_be_checked()
+    await expect(basic).to_be_hidden()
+
+    async def saved(*groups: str) -> None:
+        async with page.expect_response(lambda r: r.request.method == "POST"):
+            await save.click()
+        await expect(pick if groups else follow).to_be_checked()
+        [crew] = await _squads(app).all()
+        assert crew.permission_groups == groups
+
+    await pick.check()
     await expect(basic).not_to_be_checked()
+    await save.click()
+    await expect(page.locator("#toast")).to_contain_text("Tick at least one group")
+    [crew] = await _squads(app).all()
+    assert crew.permission_groups == ()
 
     await basic.check()
-    async with page.expect_response(lambda r: r.request.method == "POST"):
-        await page.locator("#sp-groups-form button").click()
+    await saved("basic")
     await expect(basic).to_be_checked()
-    [crew] = await _squads(app).all()
-    assert crew.permission_groups == ("basic",)
+    await saved("basic")  # unchanged, and it stays ticked
+    await expect(basic).to_be_checked()
 
-    # Saving again unchanged leaves it ticked, and it is still what is stored.
-    async with page.expect_response(lambda r: r.request.method == "POST"):
-        await page.locator("#sp-groups-form button").click()
-    await expect(basic).to_be_checked()
-    [crew] = await _squads(app).all()
-    assert crew.permission_groups == ("basic",)
+    await follow.check()
+    await expect(basic).to_be_hidden()
+    await saved()
+    await pick.check()
+    await expect(basic).not_to_be_checked()
 
 
 async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(

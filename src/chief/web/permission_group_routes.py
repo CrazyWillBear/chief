@@ -1,6 +1,6 @@
 """Routes behind the Permission groups page; the rules are in ``permission_groups``.
 
-A refusal is a 409 with its reason. A save or delete that must be agreed to first
+A refusal is a 409 with its reason. A change that must be agreed to first
 answers a 200 whose text is the question, and has changed nothing: the page asks the
 owner, then sends it again with that text as ``agreed``.
 """
@@ -100,7 +100,17 @@ def build_permission_group_routes(
         groups.reorder(_strings(body, "names"))
         return PlainTextResponse("")
 
-    actions = {"place": place, "save": save, "delete": delete, "order": order}
+    async def new_members(body: dict[str, Any]) -> Response:
+        names, agreed = _strings(body, "groups"), _string(body, "agreed")
+        return PlainTextResponse(groups.set_new_members(names, agreed=agreed) or "")
+
+    actions = {
+        "place": place,
+        "save": save,
+        "delete": delete,
+        "order": order,
+        "new-members": new_members,
+    }
     return [
         Route("/permission-groups", show, methods=["GET"]),
         *(

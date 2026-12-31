@@ -54,7 +54,7 @@ file-length cap):
 | `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
-| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
+| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), `default_groups` (each `{name, missing}`: what a squad with none chosen follows), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
@@ -63,7 +63,7 @@ file-length cap):
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
-| `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list clears them. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
+| `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list makes it follow the default. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
 | `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a symlinked folder) |
@@ -274,7 +274,7 @@ talk is off); Settings (the [members talk](#members-talk) switch, the starting p
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
 
-**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
+**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. A squad with none of its own (`permission_groups` is empty) follows `new_member_groups` in config.yaml (`developer` unless changed), so a later change of the default reaches it too. In its Settings the owner follows the default or picks groups for it; both that and the default's own form on the Permission groups page say a change is for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the groups as its `set`. A member an agent makes gets only those its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`. Under the default, a maker that lacks some of the groups and could pass on none that gives a tool (only permissions, or nothing) gives the member its own groups instead, or `full` alone if it is on that. Where the owner picked groups for the squad, a maker with none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is fixed, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad and the default; a delete that takes the only group of either puts the page's replacement there. No agent tool changes the default.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another
@@ -460,8 +460,9 @@ reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 the web UI's Settings page: `web/permission_groups.py` has every rule (the order shown is
 in `web/group_order.py`), saves with
 `config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
-subagent spawns read too. A rename or delete moves chats, agent files and squads
-(`web/group_moves.py`). Squads are in the database, so the route writes them first, with
+subagent spawns read too. A rename or delete moves chats, agent files, squads
+(`web/group_moves.py`) and the default for new squad members (`web/new_members.py`),
+which the page also saves on its own (`POST /permission-groups/new-members`, `{groups}`). Squads are in the database, so the route writes them first, with
 the squad lock held, then runs the file changes, and puts the squads back if those fail.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
@@ -476,7 +477,7 @@ whose file cannot be read, holds a bad limit, or a limits copy that cannot be sa
 never written into). A maker with other people in its chat makes only chats with other
 people, and its permission groups, even the default, are written into the new chat's `set`.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
-block. A member a squad makes under starting permission groups gets its maker's ticked ones as its `set`, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
+block. A member a squad makes gets [starting permission groups](#squad-page) instead, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
 (`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,

@@ -182,6 +182,10 @@ class SquadService(SquadCreation):
         """Return the permission group names a squad's new members may start with."""
         return self._tool_sets.list_names()
 
+    def default_groups(self) -> tuple[str, ...]:
+        """Return the groups new members of a squad with none of its own start on."""
+        return self._tool_sets.new_members
+
     async def set_permission_groups(self, squad: str, names: Sequence[str]) -> None:
         """Set the permission groups a squad's new members start with.
 
@@ -189,7 +193,8 @@ class SquadService(SquadCreation):
 
         Args:
             squad: The squad's name.
-            names: The group names; empty clears them. A repeat is dropped.
+            names: The group names; empty follows the default for new squad
+                members, whatever it is then. A repeat is dropped.
 
         Raises:
             SquadError: If a name is not a usable group, or there is no such squad.

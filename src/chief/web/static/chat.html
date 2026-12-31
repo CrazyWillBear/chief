@@ -150,15 +150,18 @@
         <form id="sp-groups-form" class="sp-form">
           <fieldset>
             <legend>Starting permission groups</legend>
-            <div id="sp-groups"></div>
+            <label class="check"><input id="sp-groups-follow" type="radio" name="from">
+              <span id="sp-groups-default">Follows the default</span></label>
+            <label class="check"><input id="sp-groups-pick" type="radio" name="from">
+              Groups picked for this squad</label>
+            <div id="sp-groups" role="group" aria-label="Groups for this squad"></div>
           </fieldset>
-          <p id="sp-groups-problem" class="meta" hidden>New members are refused until you
-            untick what no longer exists, or restore it.</p>
+          <p id="sp-groups-problem" class="meta" hidden></p>
           <p class="meta">For new members only. Those in the squad now, and a chat you
-            already have and add, keep what they have. A tool is offered if any ticked
-            group allows it. A member an agent makes gets only the ticked groups its maker
-            has too, plus what the maker has switched off. With none ticked, one you make
-            gets every tool and an agent's gets what its maker has.</p>
+            already have and add, keep what they have. A tool is offered if any of the
+            groups allows it. A member an agent makes gets only the groups its maker has
+            too, plus what the maker has switched off. If the maker has none of them, the
+            member gets the maker's own under the default, and is refused otherwise.</p>
           <button class="box" type="submit">Save permission groups</button>
         </form>
         <form id="sp-instructions-form" class="sp-form">
@@ -229,6 +232,15 @@
             showing: moving a group changes nothing a chat may do.</p>
           <button id="pg-new" class="box" type="button">New group</button></div>
         <ol id="pg-list" class="sp-list"></ol>
+        <form id="pg-default-form" class="sp-form">
+          <fieldset>
+            <legend>Default for new squad members</legend>
+            <div id="pg-default"></div>
+          </fieldset>
+          <p class="meta">For every squad you picked no groups for. Only for members made
+            after you save. Those already in a squad keep what they have.</p>
+          <button class="box" type="submit">Save default</button>
+        </form>
       </section>
     </section>
     <div id="dock">

@@ -12,6 +12,7 @@ from chief.adapters.base import SYSTEM, Message
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
 from chief.budget import Budget
+from chief.home import chief_home
 from chief.peers.envelope import direct_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
@@ -546,6 +547,39 @@ async def test_the_owner_saves_permission_groups_and_clears_them(
         assert chosen_groups(await page_of(client)) == []
 
 
+async def test_a_squad_page_names_the_default_and_a_new_member_gets_it(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(chief_home())  # the save writes the instance's config.yaml
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        page = await page_of(client)
+        assert page["default_groups"] == [{"name": "developer", "missing": False}]
+
+        # A group's save applies a hand edit of the default too.
+        Path("config.yaml").write_text("new_member_groups: [gone]\n")
+        notes = {"name": "notes", "was": "", "allow": ["read_file"], "deny": []}
+        saved = await client.post(
+            "/permission-groups/save", json=notes | {"before": None, "color": "teal"}
+        )
+        assert saved.status_code == 200, saved.text
+        page = await page_of(client)
+        assert page["default_groups"] == [{"name": "gone", "missing": True}]
+        added = {"squad": "squad-1", "session": "b"}
+        refused = await client.post("/squads/add", json=added)
+        assert refused.status_code == 409 and "gone" in refused.text
+
+        # The page's save reaches the squads with no restart.
+        fixed = await client.post(
+            "/permission-groups/new-members", json={"groups": ["basic"]}
+        )
+        assert fixed.status_code == 200
+        page = await page_of(client)
+        assert page["default_groups"] == [{"name": "basic", "missing": False}]
+        assert (await client.post("/squads/add", json=added)).status_code == 200
+        assert disk_settings("web:b") == {"tools": {"set": ["basic"]}}
+
+
 async def test_permission_groups_must_be_a_list_of_usable_names_and_change_nothing(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -578,7 +612,7 @@ async def test_after_a_save_a_new_member_gets_the_groups_and_the_old_ones_keep_t
         )
         assert added.status_code == 200
         assert disk_settings("web:b") == {"tools": {"set": ["basic"]}}
-        assert disk_settings("web:a") == {}
+        assert disk_settings("web:a") == {"tools": {"set": ["developer"]}}
 
 
 async def test_a_stored_group_that_is_gone_is_marked_missing_and_refuses_a_new_member(

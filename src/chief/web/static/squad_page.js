@@ -41,6 +41,7 @@ function clearPage(){
     el("sp-instructions-outside"), el("sp-groups-problem"), el("sp-outside-spend"),
     el("sp-mail-waiting"), spForm.proxy])
     box.hidden = true;
+  for (const from of [el("sp-groups-follow"), el("sp-groups-pick")]) from.defaultChecked = false;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
   lockPage(true);
@@ -65,15 +66,33 @@ function setSettings(repo, landing, limit, talk, instructions){
   el("sp-limit").defaultValue = limit;
 }
 
-/* one box per usable permission group, ticked as the squad gives it. A group the squad
-   gives that no longer exists is marked, and it refuses a new member until unticked */
-function paintGroups(groups){
-  checks(el("sp-groups"), "group",
-    groups.map((g) => [g.name, g.missing ? `${g.name} (no longer exists)` : g.name]),
+const pickLabel = (g) => g.missing ? `${g.name} (no longer exists)` : g.name;
+/* one box per usable permission group, ticked where chosen. A chosen one that no longer
+   exists is marked, and it refuses a new member until unticked */
+function tickGroups(box, groups){
+  checks(box, "group", groups.map((g) => [g.name, pickLabel(g)]),
     groups.filter((g) => g.chosen).map((g) => g.name));
-  const boxes = [...el("sp-groups").querySelectorAll("input")];
-  for (const box of boxes) box.defaultChecked = box.checked;
-  el("sp-groups-problem").hidden = !groups.some((g) => g.chosen && g.missing);
+}
+/* what the boxes and the radio buttons go back to on a reset: the groups as saved */
+function keepGroups(names){
+  for (const box of el("sp-groups").querySelectorAll("input"))
+    box.defaultChecked = names.includes(box.value);
+  el("sp-groups-follow").defaultChecked = !names.length;
+  el("sp-groups-pick").defaultChecked = !!names.length;
+}
+/* a squad with no groups of its own follows the default, which is named */
+function paintGroups(groups, defaults){
+  const own = groups.filter((g) => g.chosen);
+  tickGroups(el("sp-groups"), groups); keepGroups(own.map((g) => g.name));
+  el(own.length ? "sp-groups-pick" : "sp-groups-follow").checked = true;
+  el("sp-groups-default").textContent =
+    `Follows the default (${defaults.map(pickLabel).join(", ")})`;
+  const problem = el("sp-groups-problem");
+  problem.hidden = !(own.length ? own : defaults).some((g) => g.missing);
+  problem.textContent = own.length
+    ? "New members are refused until you untick what no longer exists, or restore it."
+    : "New members are refused until you fix the default in Settings, under Permission "
+      + "groups, or pick groups for this squad.";
 }
 
 /* back to the chat in view: the page and its dialog go (switchTo redraws the chrome) */
@@ -177,8 +196,8 @@ function paintPage(view){
   el("sp-instructions-outside").hidden = !view.outside;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
-  if (sectionChanged("groups", view.permission_groups))
-    paintGroups(view.permission_groups);
+  if (sectionChanged("groups", [view.permission_groups, view.default_groups]))
+    paintGroups(view.permission_groups, view.default_groups);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
 }
 
@@ -343,14 +362,17 @@ spForm.talk.onchange = async () => {
     {squad: state.page, talk});
   if (!saved && open === pageOpens) box.checked = !talk;
 };
-/* the ticked groups are saved as a whole; each box then keeps what was saved, since the
-   save's reset would otherwise untick it */
+/* the groups are saved as a whole, none when the squad follows the default; the form then
+   keeps what was saved, since the save's reset would otherwise undo it */
 spForm.groups.onsubmit = (e) => {
   e.preventDefault();
-  const boxes = [...el("sp-groups").querySelectorAll("input")];
-  const groups = boxes.filter((box) => box.checked).map((box) => box.value);
+  const picks = el("sp-groups-pick").checked;
+  const groups = picks
+    ? [...el("sp-groups").querySelectorAll("input:checked")].map((box) => box.value) : [];
+  if (picks && !groups.length)
+    return notice("Tick at least one group, or let the squad follow the default.", "bad");
   savePage(spForm.groups, "/squads/permission-groups", {squad: state.page, groups},
-    () => { for (const box of boxes) box.defaultChecked = groups.includes(box.value); });
+    () => keepGroups(groups));
 };
 spForm.instructions.onsubmit = (e) => {
   e.preventDefault();

@@ -6,7 +6,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.config import ToolProfile
 from chief.config.schema import TEXTING
 from chief.persistence.session_files import SessionFiles
-from chief.web.group_moves import Squads
+from chief.web.group_moves import NO_SQUADS, Squads
 
 #: What is asked before a group gives the internet, whoever is in its chats.
 ONLINE = (
@@ -91,10 +91,25 @@ class GroupQuestions:
         lines = [*online, *lines]
         return "\n".join(lines) if {*lines} - {*agreed.split("\n")} else None
 
+    def ask_default(
+        self, names: Sequence[str], lists: Mapping[str, ToolProfile], agreed: str
+    ) -> str | None:
+        """Ask about the internet where a new default for squad members newly gives it.
+
+        Args:
+            names: The new default groups.
+            lists: The groups as the file has them.
+            agreed: As for :meth:`ask`.
+        """
+        online = self.newly_online({}, {}, names, NO_SQUADS, lists, [])
+        # No group changes, so there is nothing else to ask.
+        return self.ask({}, self._sets.lists, [], agreed, online)
+
     def newly_online(
         self,
         chats: Mapping[str, list[str]],
         squads: Mapping[str, list[str]],
+        default: Sequence[str] | None,
         had: Squads,
         lists: Mapping[str, ToolProfile],
         others: Sequence[str],
@@ -104,14 +119,15 @@ class GroupQuestions:
         Args:
             chats: The groups each chat to move is to have.
             squads: Those each squad to move is to start new members on.
+            default: The new default for new squad members, None if it stays.
             had: Those each squad has now.
             lists: The groups as the change leaves them.
             others: The chats with other people, which are asked about one by one.
         """
 
-        def newly(before: object, after: list[str]) -> bool:
+        def newly(before: object, after: Sequence[str]) -> bool:
             now = self._sets.given({"set": before}, other_people=False)
-            then = self._sets.given({"set": after}, other_people=False, lists=lists)
+            then = self._sets.given({"set": [*after]}, other_people=False, lists=lists)
             return then.internet == "yes" != now.internet
 
         # So that no chat's key reads like the line of a squad, which is agreed apart.
@@ -127,4 +143,6 @@ class GroupQuestions:
             for squad, names in squads.items()
             if newly([*had[squad]], names)
         ]
+        if default and newly([*self._sets.new_members], default):
+            found.append("New squad members, by default")
         return [MOVED_ONLINE, *found] if found else []

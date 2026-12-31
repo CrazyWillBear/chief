@@ -2,7 +2,8 @@
 
 A permission group is a built-in tool list, a package's, or an entry of config.yaml's
 ``tool_profiles``. The page reads the file each time, so an entry broken by hand shows
-with its reason. A save writes the file, then applies its groups to the running chief.
+with its reason. A save writes the file, then applies its groups to the running chief,
+and the default groups for new squad members (``new_member_groups``) with them.
 ``color`` and ``tool_list_order`` are only for showing: nothing that decides what a
 chat is offered reads them.
 """
@@ -24,16 +25,25 @@ from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.subagents import AgentRegistry
 from chief.subagents.pool import SubagentPool
 from chief.tools.registry import group_admits, matches
-from chief.web.group_file import COLORS, GroupsFile, read_groups
+from chief.web.group_file import COLORS, GroupsFile, as_shown, read_groups
 from chief.web.group_moves import (
     NO_SQUADS,
     Squads,
     SquadsFirstError,
     moved,
     moves_from,
+    pickable,
+    stranded,
+    without,
 )
-from chief.web.group_order import Weight, ordered, starting_place
+from chief.web.group_order import Weight, group_choices, ordered, starting_place
 from chief.web.group_questions import ONLINE, GroupQuestions, gives_net
+from chief.web.new_members import (
+    default_groups,
+    default_notices,
+    default_problem,
+    moved_default,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +61,6 @@ def _permissions(given: Mapping[str, object]) -> Permissions:
     if problem:
         raise GroupError(problem)
     return permissions
-
-
-def _without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfile]:
-    """The groups a chat can be on, but for one that is to go."""
-    return {n: p for n, p in lists.items() if n != gone and p.allow}
 
 
 class PermissionGroups:
@@ -113,11 +118,14 @@ class PermissionGroups:
             for name in dict.fromkeys(chosen):
                 used.setdefault(name, []).append(thread)
         notices = [disk.problem] if disk.problem else []
-        if not disk.problem and not disk.broken and lists != self._sets.lists:
+        default, usable = self._new_members(disk), self._usable(disk)
+        live = (self._sets.lists, self._sets.new_members)
+        if not disk.problem and not disk.broken and (lists, default) != live:
             notices.append(
                 "config.yaml was changed by hand. What it says now applies at the "
                 "next save here, or when chief restarts."
             )
+        notices += default_notices(disk, default, usable)
         tools = self._tool_names()
         entries = {e for p in lists.values() for e in (*p.allow, *p.deny)}
         by_hand = {e for e in entries - {*tools} if not e.startswith("server:")}
@@ -140,6 +148,7 @@ class PermissionGroups:
                 entry: [name for name in tools if matches(name, (entry,))]
                 for entry in sorted(by_hand)
             },
+            "new_members": group_choices(default, usable),
             "colors": list(COLORS),
             "notices": notices,
         }
@@ -248,10 +257,11 @@ class PermissionGroups:
         if renamed:
             if first := moves_from(squads, was, name, None):
                 raise SquadsFirstError(first)
-            self._replace(was, {name: spec}, moves, name, order, disk)
+            default = moved_default(self._new_members(disk), was, name, None)
+            self._replace(was, {name: spec}, moves, name, order, disk, default)
         else:
             self._write({name: spec}, order, disk)
-            self._sets.set_profiles(read_groups(self._path).profiles)
+            self._apply()
         return None
 
     def delete(
@@ -270,8 +280,9 @@ class PermissionGroups:
 
         Args:
             name: The group.
-            replacement: The group for each chat and squad it is the only one of,
-                and for each subagent; None when there is none of these.
+            replacement: The group for each chat and squad it is the only one of, for
+                each subagent, and for the default for new squad members if it is the
+                only one there; None when there is none of these.
             others: The chats with other people in them.
             agreed: The question the owner said yes to, "" for none yet; one that
                 reads differently now is asked again.
@@ -300,27 +311,30 @@ class PermissionGroups:
             if question := self._questions.ask({}, back, others, agreed, online):
                 return question
             self._write({name: None}, order, disk)
-            self._sets.set_profiles(read_groups(self._path).profiles)
+            self._apply()
             return None
-        lists = _without(self._lists(disk), name)
+        lists = without(self._lists(disk), name)
         if replacement and replacement not in lists:
             raise GroupError(f"Pick another group to take the place of {name}.")
-        if not replacement and (stranded := self._stranded(name, lists, squads)):
+        if not replacement and (bare := self._stranded(name, lists, squads, disk)):
             # One a line, where the page puts each chat's name beside its key.
             raise GroupError(
                 f"{name} is the only group of these. Pick a group to take its place:\n"
-                + "\n".join(stranded)
+                + "\n".join(bare)
             )
         self._check_files()
         moves = moves_from(self._files.naming(name), name, replacement, lists)
         first = moves_from(squads, name, replacement, lists)
-        online = self._questions.newly_online(moves, first, squads, lists, others)
+        default = moved_default(self._new_members(disk), name, replacement, lists)
+        online = self._questions.newly_online(
+            moves, first, default, squads, lists, others
+        )
         if question := self._questions.ask(moves, lists, others, agreed, online):
             return question
         if first:
             raise SquadsFirstError(first)
         order.remove(name)
-        self._replace(name, {}, moves, replacement or "", order, disk)
+        self._replace(name, {}, moves, replacement or "", order, disk, default)
         return None
 
     def reorder(self, names: list[str]) -> None:
@@ -338,6 +352,32 @@ class PermissionGroups:
             raise GroupError("The groups changed meanwhile. Open the page again.")
         self._write({}, names, disk)
 
+    def set_new_members(self, names: Sequence[str], *, agreed: str = "") -> str | None:
+        """Save the default groups for new squad members, and use them at once.
+
+        Members made before keep what they have.
+
+        Args:
+            names: The groups; a repeat is dropped.
+            agreed: As for :meth:`save`.
+
+        Returns:
+            As for :meth:`save`.
+
+        Raises:
+            GroupError: None is given, one can't be used, or the file can't be
+                written; nothing changed.
+        """
+        disk = read_groups(self._path)
+        unique = list(dict.fromkeys(names))
+        if problem := disk.problem or default_problem(unique, self._usable(disk)):
+            raise GroupError(problem)
+        if question := self._questions.ask_default(unique, self._lists(disk), agreed):
+            return question
+        self._write({}, self._order(disk), disk, new_members=unique)
+        self._sets.set_new_members(unique)
+        return None
+
     @property
     def _shipped(self) -> Mapping[str, ToolProfile]:
         """The groups that come with chief or a package."""
@@ -352,6 +392,20 @@ class PermissionGroups:
         if disk.problem:
             return self._sets.lists
         return self._sets.with_profiles(disk.profiles)
+
+    def _new_members(self, disk: GroupsFile) -> tuple[str, ...]:
+        """The default for new squad members as the file has it, else as it runs."""
+        return default_groups(disk, self._sets.new_members)
+
+    def _usable(self, disk: GroupsFile) -> list[str]:
+        """The groups a chat can be given now that the file keeps too, sorted."""
+        return pickable(self._sets.list_names(), self._lists(disk))
+
+    def _apply(self) -> None:
+        """Take the groups and the default for new squad members from the file."""
+        disk = read_groups(self._path)
+        self._sets.set_profiles(disk.profiles)
+        self._sets.set_new_members(self._new_members(disk))
 
     def _order(self, disk: GroupsFile) -> list[str]:
         """Every group from top to bottom, broken ones too."""
@@ -385,9 +439,7 @@ class PermissionGroups:
         return {
             "name": name,
             "color": disk.colors.get(name, COLORS[0]),
-            "allow": list(profile.allow),
-            "deny": list(profile.deny),
-            "permissions": asdict(profile.permissions),
+            **as_shown(profile),
             "shipped": self._comes_with_chief(name),
             # An entry over what comes with chief, which can go again.
             "changed": self._comes_with_chief(name) and name in disk.profiles,
@@ -399,7 +451,8 @@ class PermissionGroups:
                 *self._runs.using(name),
             ],
             "squads": [squad for squad, names in squads.items() if name in names],
-            "stranded": self._stranded(name, _without(lists, name), squads),
+            "default": name in self._new_members(disk),
+            "stranded": self._stranded(name, without(lists, name), squads, disk),
         }
 
     def _known(self, name: str, disk: GroupsFile) -> None:
@@ -417,12 +470,7 @@ class PermissionGroups:
         if problem := disk.broken.get(was):
             raise GroupError(f"{problem}. Fix it in config.yaml, or delete it.")
         current = self._lists(disk)[was]
-        now = {
-            "allow": list(current.allow),
-            "deny": list(current.deny),
-            "permissions": asdict(current.permissions),
-        }
-        if before != now:
+        if before != as_shown(current):
             raise GroupError(
                 f"{was} changed since this page showed it. Open it again, so that "
                 "nothing added meanwhile is lost."
@@ -444,24 +492,17 @@ class PermissionGroups:
                 raise GroupError(f"There is already a group named {taken}.")
 
     def _stranded(
-        self, name: str, left: Mapping[str, ToolProfile], squads: Squads
+        self,
+        name: str,
+        left: Mapping[str, ToolProfile],
+        squads: Squads,
+        disk: GroupsFile,
     ) -> list[str]:
-        """Name each chat, squad and subagent that would have no group ``left``."""
-        chats, crews = (
-            [
-                who
-                for who, names in naming.items()
-                if name in names and not any(n in left for n in names)
-            ]
-            for naming in (self._files.naming(name), squads)
-        )
+        """Name each chat, squad, default and subagent with no group ``left``."""
         agents = self._agents.using(name).values()
         only = [a.name for a in agents if {*a.permission_groups} == {name}]
-        return [
-            *chats,
-            *(f"squad {squad}" for squad in crews),
-            *(f"subagent {agent}" for agent in only),
-        ]
+        chats, default = self._files.naming(name), self._new_members(disk)
+        return stranded(name, left, chats, squads, default, only)
 
     def _check_files(self, lists: Mapping[str, ToolProfile] | None = None) -> None:
         """Refuse a change that could pass by a chat whose groups can't be told.
@@ -484,6 +525,7 @@ class PermissionGroups:
         disk: GroupsFile,
         *,
         copied: str | None = None,
+        new_members: Sequence[str] | None = None,
     ) -> None:
         """Write entries and the whole order, keeping saved names not known now.
 
@@ -497,7 +539,9 @@ class PermissionGroups:
                 above = [n for n in saved[:at] if n in kept]
                 kept.insert(kept.index(above[-1]) + 1 if above else 0, name)
         try:
-            edit_tool_profiles(entries, kept, self._path, copied=copied)
+            edit_tool_profiles(
+                entries, kept, self._path, copied=copied, new_members=new_members
+            )
         except (ConfigError, OSError) as error:
             raise GroupError(f"Not saved: {error}") from error
 
@@ -509,8 +553,12 @@ class PermissionGroups:
         agents_get: str,
         order: Sequence[str],
         disk: GroupsFile,
+        default: Sequence[str] | None,
     ) -> None:
         """Move a group's chats and subagents, then drop it; all of it or nothing.
+
+        ``default`` is the new default for new squad members, if that changes. It is
+        saved in the write that drops the group.
 
         A crash part-way leaves the old entry and the new one, so no chat or
         subagent ever names a group that is gone.
@@ -534,7 +582,7 @@ class PermissionGroups:
                 kept = moved(had, old, agents_get if new else None)
                 self._agents.set_groups(path, kept or [agents_get])
                 undo.append(partial(self._agents.set_groups, path, had))
-            self._write({old: None}, order, disk)
+            self._write({old: None}, order, disk, new_members=default)
         except (GroupError, OSError) as error:
             for step in reversed(undo):
                 try:
@@ -543,6 +591,6 @@ class PermissionGroups:
                     logger.exception("could not undo a change of group %s", old)
             self._sets.set_profiles(lists)
             raise GroupError(f"Nothing was changed: {error}") from error
-        self._sets.set_profiles(read_groups(self._path).profiles)
+        self._apply()
         if new:
             self._runs.rename_group(old, agents_get)

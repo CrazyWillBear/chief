@@ -130,6 +130,7 @@ _JUDGED: dict[str, Callable[[Any], Any]] = {
     "gate_always_scope": coerce.always_scope,
     "stream_channel_defaults": coerce.stream_channel_defaults,
     "tool_profiles": coerce.tool_profiles,
+    "new_member_groups": coerce.new_member_groups,
 }
 _MISSING = object()
 _VALIDATOR = TypeAdapter(Config)

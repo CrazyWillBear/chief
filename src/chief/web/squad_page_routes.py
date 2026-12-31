@@ -35,6 +35,7 @@ from chief.squads.task_rules import TaskChange, unfinished
 from chief.squads.task_tool import names, numbers, task_number
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError, repo_text, short_name
+from chief.web.group_order import group_choices
 from chief.web.squad_routes import Body, answering, refusing, text_of
 
 _POSTS_DEFAULT = 50
@@ -82,13 +83,17 @@ def build_squad_page_routes(
         instructions, instructions_problem = read_instructions(
             squad_instructions_file(squad.key)
         )
-        groups = _permission_groups(squad, squads.group_names())
+        usable = squads.group_names()
         return {
             "name": squad.name,
             "leader": squad.leader,
             "stopped": squad.stopped,
             "members_talk": squad.members_talk,
-            "permission_groups": groups,
+            "permission_groups": group_choices(squad.permission_groups, usable),
+            "default_groups": [
+                {"name": name, "missing": name not in usable}
+                for name in squads.default_groups()
+            ],
             "outside": any([await squads.outside(key) for key in squad.members]),
             "repo": squad.repo,
             "landing": squad.landing,
@@ -170,7 +175,7 @@ def build_squad_page_routes(
 
     async def permission_groups(body: Body) -> None:
         names = body.get("groups")
-        # Never guess: a missing list would clear the groups a squad gives its members.
+        # Never guess: a missing list would put the squad back on the default.
         if not isinstance(names, list) or not all(
             isinstance(name, str) and name for name in names
         ):
@@ -211,22 +216,6 @@ def build_squad_page_routes(
         Route("/squads/stop", answering(stop), methods=["POST"]),
         Route("/squads/resume", answering(resume), methods=["POST"]),
         Route("/squads/resume-pair", answering(resume_pair), methods=["POST"]),
-    ]
-
-
-def _permission_groups(squad: Squad, known: Sequence[str]) -> list[dict[str, Any]]:
-    """Each permission group the page shows: the known ones and the squad's own.
-
-    A group the squad gives that is no longer known is shown as missing, and it
-    refuses a new member until the owner unticks it.
-    """
-    return [
-        {
-            "name": name,
-            "chosen": name in squad.permission_groups,
-            "missing": name not in known,
-        }
-        for name in sorted({*known, *squad.permission_groups})
     ]
 
 

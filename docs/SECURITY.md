@@ -790,7 +790,7 @@ nothing restarts when it changes; a run that has begun isn't stopped.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
 The Permission groups page asks before any group gives `yes`, the owner's own chats
-included. The panel and that page ask before other people's chats get `yes`
+included, and before the default for new squad members newly does. The panel and that page ask before other people's chats get `yes`
 through a group, as they do for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
@@ -807,8 +807,12 @@ the chat's groups or in the files: no tool does, and an agent's write to them is
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
 `all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
 the ones its maker also has, or is offered every tool of (`ToolSets.all_of`; tools a
-server adds later count, and a doubt is a no), and an add that has none of them is
-refused. Its permissions are held to its maker's apart from that. A member made this way is always a web chat, never one with
+server adds later count, and a doubt is a no). A maker with none
+of them is refused where the owner picked them for that squad. Where the squad follows the
+default (`new_member_groups`), a maker that lacks some of it and could pass on no group with a
+tool, only permissions, passes on its own groups instead (`full` alone if it is on that). Only the owner changes that
+default: on the Permission groups page, or in `config.yaml`, which no agent can write
+without the owner's card. Its permissions are held to its maker's apart from that. A member made this way is always a web chat, never one with
 other people in it. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question

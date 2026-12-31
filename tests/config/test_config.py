@@ -57,6 +57,7 @@ provider_aliases: {opus: {backend: proxy, model: m, effort: xhigh}}
 tool_profiles:
   reviewer: {allow: [read_file, 'mcp_docs_*'], deny: [shell]}
   quiet: {deny: [shell]}
+new_member_groups: [reviewer]
 gate:
   never: [a]
   approved: [b]
@@ -128,6 +129,7 @@ EVERY_FIELD = {
     "classifiers": {"wake-judge": "jev"},
     "provider_backends": {"proxy": BackendSpec(base_url="http://b", api_key="")},
     "provider_aliases": {"opus": AliasSpec("proxy", "m", effort="xhigh")},
+    "new_member_groups": ("reviewer",),
     "tool_profiles": {
         "reviewer": ToolProfile(allow=("read_file", "mcp_docs_*"), deny=("shell",)),
         "quiet": ToolProfile(deny=("shell",)),
@@ -1123,6 +1125,43 @@ def test_a_new_order_keeps_the_comment_below_the_old_one(
     edit_tool_profiles({}, ["b", "a"], path)
 
     assert load_raw(path) == {"tool_list_order": ["b", "a"], "web_port": 9}
+    assert "\n# about\nweb_port" in path.read_text()
+
+
+@pytest.mark.parametrize(
+    ("line", "groups"),
+    [
+        ("", ("developer",)),
+        ("new_member_groups:\n", ("developer",)),
+        ("new_member_groups: [basic, gone, basic]\n", ("basic", "gone")),
+    ],
+)
+def test_new_member_groups_default_to_developer(
+    tmp_path: Path, line: str, groups: tuple[str, ...]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(line)
+    assert load_config(path).new_member_groups == groups
+
+
+@pytest.mark.parametrize("value", ["[]", "basic", "[5]", "['']", "{a: b}"])
+def test_new_member_groups_must_be_a_list_of_names(tmp_path: Path, value: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"new_member_groups: {value}\n")
+    with pytest.raises(ConfigError, match="new_member_groups"):
+        load_config(path)
+
+
+def test_new_member_groups_change_in_the_write_that_removes_a_group(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n  a: {allow: [x]}\n"
+        "new_member_groups: [a, basic]\n# about\nweb_port: 9\n"
+    )
+    edit_tool_profiles({"a": None}, path=path, new_members=["basic"])
+    assert load_raw(path) == {"new_member_groups": ["basic"], "web_port": 9}
     assert "\n# about\nweb_port" in path.read_text()
 
 

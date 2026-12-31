@@ -86,7 +86,7 @@ const handWritten = (page, group) => [["allow", "Lets in"], ["deny", "Leaves out
     .filter((e) => e !== "*" && !isService(e) && !page.tools.some((t) => t.name === e))
     .map((entry) => ({entry, words})));
 
-/* who uses a group: loose chats, then each squad with its chats, then the squads that
+/* who uses a group: new squad members if it is a default, loose chats, then each squad with its chats, then the squads that
    start new members on it, then subagents. Each is its pieces in a row: words, or a chat
    as {name, key} */
 function usersOf(squads, group){
@@ -97,7 +97,7 @@ function usersOf(squads, group){
     return chats.length
       ? [`squad ${squad.name} (`, ...withCommas(chats.map((tk) => [chat(tk)])), ")"] : [];
   });
-  return [...loose, ...teams.filter((t) => t.length),
+  return [...(group.default ? [["new squad members, by default"]] : []), ...loose, ...teams.filter((t) => t.length),
     ...group.squads.map((name) => [`new members of squad ${name}`]),
     ...group.agents.map((a) => [`subagent ${a}`])];
 }
