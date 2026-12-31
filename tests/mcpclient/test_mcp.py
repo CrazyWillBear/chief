@@ -9,6 +9,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -100,6 +101,12 @@ async def test_stdio_server_tools_register_and_dispatch(tmp_path: Path) -> None:
         assert result == "3"
     finally:
         await manager.stop()
+
+
+def _register(manager: McpManager, config: ServerConfig, listing: Any) -> int:
+    """What a connect at boot does with a server's listing."""
+    tools = manager._build_tools(config, listing)
+    return manager._register_tools(config, tools, last_wins=True)
 
 
 async def test_declared_env_var_is_visible_in_child_process(tmp_path: Path) -> None:
@@ -379,8 +386,10 @@ def test_filtered_tools_are_never_registered() -> None:
         include_tools=("get_*",),
         exclude_tools=("get_bank*",),
     )
-    count = manager._register_tools(
-        config, _listing("get_portfolio", "get_bank_accounts", "place_equity_order")
+    count = _register(
+        manager,
+        config,
+        _listing("get_portfolio", "get_bank_accounts", "place_equity_order"),
     )
     assert count == 1
     assert [spec.name for spec in registry.specs()] == ["mcp_rh_get_portfolio"]
@@ -398,7 +407,7 @@ def test_a_filter_glob_matching_no_tool_warns(
         exclude_tools=("plce_*",),
     )
     with caplog.at_level("WARNING"):
-        manager._register_tools(config, _listing("get_portfolio", "place_equity_order"))
+        _register(manager, config, _listing("get_portfolio", "place_equity_order"))
     warned = " ".join(
         r.getMessage() for r in caplog.records if r.levelname == "WARNING"
     )
@@ -414,8 +423,8 @@ def test_a_filter_glob_matching_no_tool_warns(
 def test_an_unfiltered_server_registers_every_tool() -> None:
     registry = ToolRegistry()
     manager = McpManager(registry)
-    count = manager._register_tools(
-        ServerConfig(name="s", command=("x",)), _listing("a", "b")
+    count = _register(
+        manager, ServerConfig(name="s", command=("x",)), _listing("a", "b")
     )
     assert count == 2
     assert len(registry.specs()) == 2
@@ -424,9 +433,7 @@ def test_an_unfiltered_server_registers_every_tool() -> None:
 def test_registered_tools_record_their_server() -> None:
     owners: dict[str, str] = {}
     manager = McpManager(ToolRegistry(), server_of=owners)
-    manager._register_tools(
-        ServerConfig(name="exa", command=("x",)), _listing("search")
-    )
+    _register(manager, ServerConfig(name="exa", command=("x",)), _listing("search"))
     assert owners == {"mcp_exa_search": "exa"}
 
 
@@ -436,12 +443,8 @@ async def test_a_colliding_name_belongs_to_the_last_registrant() -> None:
     owners: dict[str, str] = {}
     registry = ToolRegistry()
     manager = McpManager(registry, server_of=owners)
-    manager._register_tools(
-        ServerConfig(name="exa", command=("x",)), _listing("admin_x")
-    )
-    manager._register_tools(
-        ServerConfig(name="exa_admin", command=("x",)), _listing("x")
-    )
+    _register(manager, ServerConfig(name="exa", command=("x",)), _listing("admin_x"))
+    _register(manager, ServerConfig(name="exa_admin", command=("x",)), _listing("x"))
     assert owners["mcp_exa_admin_x"] == "exa_admin"
     result = await registry.dispatch(
         ToolCall(id="1", name="mcp_exa_admin_x", arguments={})
@@ -452,10 +455,10 @@ async def test_a_colliding_name_belongs_to_the_last_registrant() -> None:
 def test_an_opt_in_servers_tools_are_recorded_as_opt_in() -> None:
     opt_in: set[str] = set()
     manager = McpManager(ToolRegistry(), opt_in_tools=opt_in)
-    manager._register_tools(
-        ServerConfig(name="big", command=("x",), opt_in=True), _listing("a")
+    _register(
+        manager, ServerConfig(name="big", command=("x",), opt_in=True), _listing("a")
     )
-    manager._register_tools(ServerConfig(name="small", command=("x",)), _listing("b"))
+    _register(manager, ServerConfig(name="small", command=("x",)), _listing("b"))
     assert opt_in == {"mcp_big_a"}
 
 
@@ -463,10 +466,12 @@ async def test_opt_in_tools_hide_and_refuse_unlisted_opt_in_tools() -> None:
     registry = ToolRegistry()
     opt_in: set[str] = set()
     manager = McpManager(registry, opt_in_tools=opt_in)
-    manager._register_tools(
-        ServerConfig(name="big", command=("x",), opt_in=True), _listing("a", "b")
+    _register(
+        manager,
+        ServerConfig(name="big", command=("x",), opt_in=True),
+        _listing("a", "b"),
     )
-    manager._register_tools(ServerConfig(name="small", command=("x",)), _listing("c"))
+    _register(manager, ServerConfig(name="small", command=("x",)), _listing("c"))
     globs: tuple[str, ...] = ("mcp_big_a",)
     tools = McpVisibility(
         registry, opt_in=opt_in, shown=lambda: globs, registered=set(opt_in)
@@ -484,12 +489,12 @@ def _hide_setup() -> tuple[ToolRegistry, set[str], set[str]]:
     opt_in: set[str] = set()
     names: set[str] = set()
     manager = McpManager(registry, opt_in_tools=opt_in, mcp_tools=names)
-    manager._register_tools(
-        ServerConfig(name="big", command=("x",), opt_in=True), _listing("a", "b")
+    _register(
+        manager,
+        ServerConfig(name="big", command=("x",), opt_in=True),
+        _listing("a", "b"),
     )
-    manager._register_tools(
-        ServerConfig(name="exa", command=("x",)), _listing("x", "y")
-    )
+    _register(manager, ServerConfig(name="exa", command=("x",)), _listing("x", "y"))
     return registry, opt_in, names
 
 

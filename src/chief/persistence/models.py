@@ -29,6 +29,11 @@ PEER = "peer"
 GATED_CALL = " (gated call #"
 
 
+def mail_author(sender: str) -> str:
+    """Name the session a mail's sender is: a member's notice is ``member (reason)``."""
+    return sender.partition(" (")[0]
+
+
 class Base(DeclarativeBase):
     """Declarative base for all chief tables."""
 
@@ -361,8 +366,9 @@ class SpendRow(_Stamped, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_key: Mapped[str] = mapped_column(String)
     cost: Mapped[float] = mapped_column(Float)
-    # The squad's key the cost is charged to, if any. Nullable so the column
-    # reconcile adds it to an existing database.
+    # The squad's key the cost is charged to, its ``outside_key`` for a chat with
+    # others, or None. Nullable so the column reconcile adds it to an existing
+    # database.
     squad: Mapped[str | None] = mapped_column(String, default=None)
 
 

@@ -48,8 +48,9 @@ def _board(
     cards: list[Card] | None = None,
     busy: frozenset[str] = frozenset(),
     subagents: frozenset[str] = frozenset(),
+    held: dict[str, list[str]] | None = None,
 ) -> Board:
-    return Board(squads or [], cards or [], busy, subagents)
+    return Board(squads or [], cards or [], busy, subagents, held or {})
 
 
 async def test_an_idle_chat_with_nothing_going_on_is_idle() -> None:
@@ -103,6 +104,27 @@ async def test_a_held_card_waits_for_the_leader_to_decide() -> None:
 async def test_a_chat_with_subagents_running_waits_for_them() -> None:
     board = _board(subagents=frozenset({LEAD}))
     assert status_of(LEAD, board, None) == (WAITING, "its subagents are running")
+
+
+async def test_a_leader_with_mail_waiting_from_a_member_at_its_limit_is_waiting() -> (
+    None
+):
+    board = _board(held={LEAD: [MEMBER]})
+    assert status_of(LEAD, board, None) == (WAITING, "mail from member is waiting")
+
+
+async def test_waiting_mail_names_each_member_it_waits_from() -> None:
+    board = _board(held={LEAD: ["web:a", MEMBER]})
+    assert status_of(LEAD, board, None) == (WAITING, "mail from a, member is waiting")
+
+
+async def test_waiting_mail_loses_to_needs_you_error_and_working() -> None:
+    held = {LEAD: [MEMBER]}
+    needs = _board(held=held, cards=[_card(LEAD, shown_in=LEAD)])
+    assert status_of(LEAD, needs, None)[0] == NEEDS_YOU
+    assert status_of(LEAD, _board(held=held), "boom") == (ERROR, "boom")
+    working = _board(held=held, busy=frozenset({LEAD}))
+    assert status_of(LEAD, working, None) == (WORKING, "")
 
 
 def test_cut_line_makes_one_line_and_cuts_to_the_given_limit() -> None:

@@ -75,6 +75,15 @@ class Squad:
         """
         return not self.members_talk
 
+    @property
+    def outside_key(self) -> str:
+        """The key its chats with others are charged under, apart from its limit.
+
+        It is stored as the squad's spend, so the spend total and the limit never
+        count it, and it matches no squad.
+        """
+        return f"{self.key} outside"
+
 
 def _squad(row: SquadRow) -> Squad:
     # SQLite drops the zone, so a row just made must be written without it too.

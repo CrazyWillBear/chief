@@ -137,10 +137,12 @@ async def _build_agent_core(
     shell_service: ShellService,
     history: InstanceHistory,
     closed: Sequence[Path],
+    opt_in_servers: list[str],
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
 
-    ``closed`` is where a chat with other people never writes.
+    ``closed`` is where a chat with other people never writes, and ``opt_in_servers``
+    the MCP servers whose tools only a group that names them gives (live).
     """
     # The trio stays in one scope so ``tools_factory``'s late binding of
     # ``dispatcher`` (created below it) resolves at call time; splitting them
@@ -182,12 +184,7 @@ async def _build_agent_core(
         config.tool_profiles,
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
-        # Only a real boolean counts, as in mcpclient/config.py.
-        [
-            name
-            for name, spec in config.mcp_servers.items()
-            if isinstance(spec, dict) and spec.get("opt_in") is True
-        ],
+        opt_in_servers,
         config.new_member_groups,
     )
 
@@ -467,6 +464,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's
+    # Only a real boolean counts, as in mcpclient/config.py.
+    opt_in_servers = [
+        name
+        for name, spec in config.mcp_servers.items()
+        if isinstance(spec, dict) and spec.get("opt_in") is True
+    ]
     rules = core_rules(
         config,
         root,
@@ -492,6 +495,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service,
         history,
         (root / "secrets", *blocked, *sealed),
+        opt_in_servers,
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -546,7 +550,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases=model_aliases,
         pool=peers.pool,
         alias_settings=alias_settings,
-        idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
+        idle=IdleCompactCommand(
+            core.idle, core.manager, store, config.compaction_idle_default_s
+        ),
     )
     commands.register("rollback", rollback_command(history, shell_service.reads_all))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))
@@ -582,7 +588,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)
     mcp_manager, mcp_configs, broker = build_mcp(
-        config, core, commands, gate.audit, mcp_servers
+        config, core, commands, gate.audit, mcp_servers, opt_in_servers
     )
     # The shells last: a turn cut short sees its command die, and must not get far.
     core.restart.add_closer(mcp_manager.stop)

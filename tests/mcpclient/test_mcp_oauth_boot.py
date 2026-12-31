@@ -14,6 +14,7 @@ import pytest
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.config import Config
+from chief.mcpclient.config import ServerConfig
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from tests.boot.test_app import (
@@ -274,3 +275,20 @@ async def test_a_login_asked_from_the_owners_own_thread_is_sent_right_there(
         assert [thread for thread, _ in links] == [OWNER_HANDLE]
         assert "[asked in thread" not in links[0][1]
         assert web.sent == []
+
+
+async def test_the_first_server_with_a_login_brings_the_sign_in_with_it(
+    tmp_path: Path, sock_path: Path, fake: FakeOAuth
+) -> None:
+    app, streams = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
+    try:
+        config = ServerConfig(name="rh", url=fake.mcp_url, auth="oauth")
+        for _ in range(2):  # the second time it is all there already
+            app.mcp_manager.swap([await app.mcp_manager.prepare(config)], [])
+            send_frame(streams, "/login nosuch")
+            (reply,) = await read_finals(streams, 1)
+            assert "is not an OAuth MCP server" in reply["text"]
+            [closing] = app.mcp_manager.swap([], ["rh"])
+            await asyncio.wait([closing], timeout=5)
+    finally:
+        await shutdown(app, streams)

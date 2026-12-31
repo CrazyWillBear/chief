@@ -38,7 +38,8 @@ function clearPage(){
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
-    el("sp-instructions-outside"), el("sp-groups-problem"), spForm.proxy])
+    el("sp-instructions-outside"), el("sp-groups-problem"), el("sp-outside-spend"),
+    el("sp-mail-waiting"), spForm.proxy])
     box.hidden = true;
   for (const from of [el("sp-groups-follow"), el("sp-groups-pick")]) from.defaultChecked = false;
   Object.values(spForm).forEach((f) => f.reset());
@@ -114,12 +115,30 @@ function pageHeader(){
   el("sp-stop").hidden = false;
 }
 
+/* a dollar amount as the page shows it */
+const money = (n) => `$${n.toFixed(2)}`;
+
 /* "Stopped · Spent $1.00 of $5.00 limit": the header's words about the spend */
 function spendLine(view){
-  const money = (n) => `$${n.toFixed(2)}`;
   return [view.stopped && "Stopped", `Spent ${money(view.spent)}`
     + (view.limit == null ? "" : ` of ${money(view.limit)} limit`)
     + (view.uncosted ? ", with some runs not costed" : "")].filter(Boolean).join(" \u00b7 ");
+}
+
+/* what chats with others cost, apart from the limit: its own line, shown when there is any */
+function paintOutside(view){
+  const line = el("sp-outside-spend");
+  line.textContent = `Chats with others, outside the limit: ${money(view.outside_spent)}`
+    + (view.outside_uncosted ? ", with some runs not costed" : "");
+  line.hidden = !(view.outside || view.outside_spent || view.outside_uncosted);
+}
+
+/* whose mail the leader's wake limit holds back, named: it is read once the limit lifts */
+function paintMailWaiting(view){
+  const line = el("sp-mail-waiting");
+  line.textContent = `Mail waiting from ${view.mail_waiting.join(", ")}, `
+    + "read once the hourly wake limit lifts";
+  line.hidden = !view.mail_waiting.length;
 }
 
 /* re-reads the open squad. A call while a read runs makes the read go once more, so
@@ -160,6 +179,8 @@ function paintPage(view){
   if (sectionChanged("head",
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
   paintWaiting(view);
+  paintOutside(view);
+  paintMailWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   if (sectionChanged("direct", [view.direct, view.direct_older])) paintDirect(view);

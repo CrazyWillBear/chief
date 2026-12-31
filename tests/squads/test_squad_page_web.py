@@ -62,6 +62,7 @@ async def test_the_page_gives_one_squad_its_members_and_settings(
         }
         assert page["landing"] is None and page["limit"] is None
         assert (page["spent"], page["uncosted"], page["proxy"]) == (0, False, None)
+        assert (page["outside_spent"], page["outside_uncosted"]) == (0, False)
         idle = {"status": "idle", "reason": ""}
         assert page["members"] == [
             {"thread": "web:lead", "name": "lead", "role": "leader", **idle},

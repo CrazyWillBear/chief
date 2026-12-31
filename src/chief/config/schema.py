@@ -274,6 +274,8 @@ class Config:
     squads_max_subagents: PositiveInt = 6
     # Minutes a member may go without output before its leader is told; 0 is off.
     squads_quiet_minutes: NonNegativeInt = 10
+    # Wakes an outside member's mail may make of its leader in an hour, then it waits.
+    squads_outside_wakes_per_hour: PositiveInt = 6
     # The owner's permission groups, for chats and subagents (``permission_groups``
     # in an agent file or a spawn); ``readonly`` is built in
     # (chief.subagents.tool_filter).
