@@ -324,7 +324,7 @@ Notes on specific keys:
     delete its line here and restart chief.
   - `apps: python3 a.py`: on a Mac, the same for a command that may also make other
     apps act; "Always" on a card that asked for that saves it. A `shell: …` rule is
-    enough for a command that says so itself (`osascript`, `imsg send`).
+    enough for a part that says so itself (`osascript`, `imsg send`).
   - `t(item="A", command="x")`: a tool with an argument scope, the arguments in
     the scope's order, each JSON-encoded; a missing one is `null`.
   - `t(site=github.com)`: a tool with a hook scope, whatever its hook answered.

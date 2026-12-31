@@ -309,10 +309,11 @@ path the shell can write and then opens it must do the same, resolving with
    cover network**; ❤️ on that card saves one `shell:` rule per part. An owner who already approved
    the call on its own card has seen the command, so that approval covers it
    (`network:owner-card`). On a Mac a grant opens other apps only where the question
-   said so: a known app command says it itself, and a run that turns out to want an app
-   is asked about again, on a card that says that. "Always" on such a card saves an
+   said so: a command says it itself if every part of it is a known app command. Any other
+   run that turns out to want an app is asked about again, on a card that says that and
+   without asking the hooks, which would see the same command as before. "Always" on such a card saves an
    `apps: …` rule, which covers the network too; a `shell: …` rule opens apps only for a
-   command that names one of those above. A granted run is one-shot: a fresh shell in the
+   part that is itself one of those above. A granted run is one-shot: a fresh shell in the
    directory captured when the call was made, without the thread's exports.
    A command caught after failing runs twice, and what its offline run did
    stays done even if the network is then refused. The chat's own permission is asked

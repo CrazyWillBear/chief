@@ -337,6 +337,15 @@ def names_app(command: str) -> bool:
     return _starts(command, APP_COMMANDS)
 
 
+def part_names_app(words: list[str]) -> bool:
+    """Whether one part of a command line is a command that makes an app act.
+
+    Args:
+        words: The part's words.
+    """
+    return _matches(words, APP_COMMANDS)
+
+
 def _starts(command: str, entries: tuple[str, ...]) -> bool:
     return any(_matches(words, entries) for words in _segments(command) or ())
 

@@ -42,6 +42,7 @@ from chief.gate_policy import (
     Decision,
     GatePolicy,
     recipient_rules,
+    says_apps,
     shell_rule_matches,
     shell_words_unreadable,
 )
@@ -61,7 +62,6 @@ from chief.persistence.session_settings import RuleList
 from chief.provider.base import ToolCall, ToolSpec
 from chief.recipients import REPLY
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
-from chief.tools.shell.network import names_app
 
 logger = logging.getLogger(__name__)
 
@@ -353,12 +353,12 @@ class GatedTools:
         """Run a cleared call; one that turns out to need network is gated for it.
 
         ``owner`` says the owner approved this very call on its card, which
-        covers the network too, and other apps if the command names one.
+        covers the network too, and other apps if the command shows it (``says_apps``).
         """
         result = await self._registry.dispatch(call, self._context)
         if not isinstance(result, NeedsNetwork):
             return result
-        if owner and (not result.apps or names_app(call.arguments.get("command", ""))):
+        if owner and (not result.apps or says_apps(call.arguments.get("command", ""))):
             self._record(call, "network:owner-card")
             return await self._run_granted(call, result.cwd, apps=result.apps)
         return await self._gate_network(call, result)
@@ -399,7 +399,9 @@ class GatedTools:
         if self._internet() == "yes" and not apps:
             self._record(call, "network:permission")
             return await self._run_granted(call, cwd, apps=False)
-        hooked = await self._ask_hooks(call)
+        # The hooks see the call alone, so not that it is about apps.
+        unseen = apps and not says_apps(command)
+        hooked = None if unseen else await self._ask_hooks(call)
         package, ruling = hooked or (None, Ruling(Verdict.ASK))
         verdict = ruling.verdict
         if package is not None and verdict is not Verdict.ASK:

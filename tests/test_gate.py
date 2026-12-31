@@ -1482,7 +1482,7 @@ class _Net:
             self.runs.append(context.network_cwd)
             if context.network_cwd is None:
                 # The second asks for an app before it asks for the network.
-                apps = command in ("osascript x", "python3 app.py")
+                apps = "osascript" in command or command == "python3 app.py"
                 return NeedsNetwork("off", cwd="/w", apps=apps)
             self.grants.append(context.apps)
             if wants_apps and not context.apps:
@@ -1928,13 +1928,50 @@ def test_an_apps_rule_covers_each_part_or_none() -> None:
     assert policy.shell_allowed("cd x; python3 b.py", here, apps=True)
 
 
-async def test_the_judge_rules_on_apps_apart_from_the_network(tmp_path: Path) -> None:
-    judge = sequence_decider(Verdict.ALLOW, Verdict.ASK)
+async def test_the_judge_is_not_asked_about_apps_a_command_does_not_name(
+    tmp_path: Path,
+) -> None:
+    """It would see the same call as for the network, and not know it means more."""
+    judge = sequence_decider(Verdict.ALLOW)  # a second question would raise
     net = _Net(tmp_path, pre_tool=judge, wants_apps=True)
     await net.gate.dispatch(_SCRIPT)
     [question] = net.questions
     assert "control of other apps" in question
     assert net.grants == [False, True]
+    named = _Net(tmp_path, pre_tool=sequence_decider(Verdict.ALLOW), wants_apps=True)
+    assert await named.gate.dispatch(_KNOWN) == "apps:/w"
+    assert named.questions == []
+
+
+_MIXED = "osascript x; python3 a.py"
+
+
+@pytest.mark.parametrize("judged", [True, False])
+async def test_one_part_that_names_an_app_does_not_speak_for_the_others(
+    tmp_path: Path, judged: bool
+) -> None:
+    net = _Net(
+        tmp_path,
+        approved=frozenset({"shell"} if judged else {}),
+        pre_tool=sequence_decider(Verdict.ALLOW) if judged else None,
+    )
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": _MIXED})
+    )
+    assert "control of other apps" in net.questions[-1]
+    assert len(net.questions) == (1 if judged else 2)
+
+
+def test_each_part_needs_a_rule_that_says_apps() -> None:
+    policy = GatePolicy(approved={"shell: osascript x", "shell: python3 a.py"})
+    assert policy.shell_allowed(_MIXED)
+    assert not policy.shell_allowed(_MIXED, apps=True)
+    rules = policy.shell_rules(_MIXED, apps=True)
+    assert rules == ["shell: osascript x", "apps: python3 a.py"]
+    for rule in rules:
+        policy.allow_always(rule)
+    assert policy.shell_allowed(_MIXED, apps=True)
+    assert policy.shell_allowed("cd /w && osascript x", apps=True)
 
 
 async def test_a_chats_ask_rule_beats_its_yes(tmp_path: Path) -> None:
