@@ -859,8 +859,9 @@ async def test_forget_ends_a_running_command_and_never_starts_one_not_begun(
         while started != [running]:
             await asyncio.sleep(0.001)
     rig.now += timedelta(seconds=60)
+    rows = await rig.service.list_enabled()
     await rig.service._tick()  # the second is due: its run is made, not begun
-    rig.service.forget(await rig.service.list_enabled())
+    rig.service.forget(rows)  # no await before this, so its run has not checked yet
     await asyncio.gather(*rig.service._runs, return_exceptions=True)
     assert started == [running]
     assert ended == [running]
