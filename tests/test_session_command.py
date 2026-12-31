@@ -420,8 +420,9 @@ async def test_a_delete_ends_the_chats_schedules_and_names_them(
     assert await store.schedules_of("web:bob") == []
 
 
+@pytest.mark.parametrize("flag", ["--keep-commands", "\u2014keep-commands"])
 async def test_keep_commands_ends_the_wakes_and_keeps_the_commands(
-    command: SessionCommand, cron: CronService
+    command: SessionCommand, cron: CronService, flag: str
 ) -> None:
     await run(command, "new bob")
     wake = await cron.create(
@@ -439,7 +440,7 @@ async def test_keep_commands_ends_the_wakes_and_keeps_the_commands(
         command="ls",
     )
 
-    reply = await run(command, "delete bob --keep-commands")
+    reply = await run(command, f"delete bob {flag}")
 
     assert reply == (
         "session bob deleted\n"
