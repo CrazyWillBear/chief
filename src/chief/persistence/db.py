@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from chief.persistence.models import Base
+from chief.persistence.models import MODEL_VIEW_INDEX, Base
 
 log = logging.getLogger(__name__)
 
@@ -131,7 +131,7 @@ def _reconcile_columns(conn: Connection) -> list[str]:
 
 
 async def init_schema(engine: AsyncEngine, *, on_trial: bool = False) -> None:
-    """Create absent tables, then additively reconcile columns (no migrations).
+    """Create absent tables, add missing columns and the index on the model's rows.
 
     Args:
         engine: The engine to initialise the schema on.
@@ -143,6 +143,8 @@ async def init_schema(engine: AsyncEngine, *, on_trial: bool = False) -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         stuck = await conn.run_sync(_reconcile_columns)
+        # create_all makes it only with a new table. Its columns are there by now.
+        await conn.run_sync(MODEL_VIEW_INDEX.create, checkfirst=True)
     if not stuck:
         return
     drift = f"the database lacks NOT NULL columns: {', '.join(stuck)}"
