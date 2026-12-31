@@ -81,17 +81,24 @@ def test_only_a_name_that_was_an_alias_and_no_longer_is_goes_missing() -> None:
     assert not names.missing("bare-never-an-alias")
 
 
-def test_jev_never_goes_missing_and_an_explicit_choice_clears_the_record() -> None:
-    known: set[str] = set()
-    names = ModelNames(known)
+def test_jev_never_goes_missing_and_an_explicit_choice_counts_in_its_chat() -> None:
+    chosen: set[str] = set()
+    names = ModelNames(chosen=chosen)
     spec = AliasSpec("proxy", "m")
-    names.update({"jev": spec, "vendor/x": spec, "fast": spec})
-    names.forget("fast")  # still an alias: nothing to clear
+    names.update({"jev": spec, "vendor/x": spec})
+    names.choose("vendor/x", "web:a")  # still an alias: nothing to record
+    names.choose("vendor/never", "web:a")
+    assert chosen == set()
     names.update({})
-    assert not names.missing("jev") and names.missing("fast")
-    assert names.missing("vendor/x")
-    names.forget("vendor/x")
-    assert not names.missing("vendor/x") and known == {"jev", "fast"}
+    assert not names.missing("jev", "web:a")
+    assert names.missing("vendor/x", "web:a")
+    names.choose("vendor/x", "web:a")
+    assert not names.missing("vendor/x", "web:a")
+    assert names.missing("vendor/x", "web:b") and names.missing("vendor/x")
+    # An alias again, then gone again: every chat falls back again.
+    names.update({"vendor/x": spec})
+    names.update({})
+    assert names.missing("vendor/x", "web:a") and chosen == set()
 
 
 def test_a_configured_name_is_lost_only_when_no_backend_takes_it_as_it_is() -> None:

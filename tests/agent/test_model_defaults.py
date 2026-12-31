@@ -179,11 +179,11 @@ def test_a_missing_stored_model_runs_on_the_default_until_it_is_back() -> None:
     names = ModelNames()
     names.update({"fast": AliasSpec("proxy", "m")})
     defaults = ModelDefaults("sonnet", downgrade="fast", names=names)
-    assert defaults.own("fast") == "fast" == defaults.over_budget_model()
+    assert defaults.own("fast", "web:a") == "fast" == defaults.over_budget_model()
     names.update({})
-    assert defaults.own("fast") is None and defaults.own(None) is None
+    assert defaults.own("fast", "web:a") is None and defaults.own(None, "web:a") is None
     assert defaults.over_budget_model() is None
-    assert defaults.own("vendor/x") == "vendor/x"
+    assert defaults.own("vendor/x", "web:a") == "vendor/x"
 
 
 def test_a_model_configured_now_runs_though_its_name_once_was_an_alias() -> None:
@@ -192,8 +192,8 @@ def test_a_model_configured_now_runs_though_its_name_once_was_an_alias() -> None
     names.update({"vendor/x": spec, "local": spec})
     names.update({})
     defaults = ModelDefaults("sonnet", downgrade="vendor/x", names=names)
-    assert defaults.own("vendor/x") is None  # a stored choice
+    assert defaults.own("vendor/x", "web:a") is None  # a stored choice
     assert defaults.over_budget_model() == "vendor/x" == defaults.configured("vendor/x")
     assert defaults.configured("local") is None
     defaults.model = "local"
-    assert defaults.own("local") == "local" == defaults.configured("local")
+    assert defaults.own("local", "web:a") == "local" == defaults.configured("local")

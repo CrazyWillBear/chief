@@ -374,7 +374,8 @@ class SessionManager:
             if row["thread"] not in finished
         ]
         for row in rows:
-            row["model"] = self.defaults.own(self._files.model(row["thread"]))
+            thread = row["thread"]
+            row["model"] = self.defaults.own(self._files.model(thread), thread)
             row["pinned"] = self._files.pinned(row["thread"])
         return rows
 
@@ -488,7 +489,7 @@ class SessionManager:
             model: Model name to use from now on.
         """
         session = await self.get_or_create(thread_key, channel)
-        self.defaults.names.forget(model)
+        self.defaults.names.choose(model, thread_key)
         self._files.set(thread_key, "model", model)
         session.model_override = model
 

@@ -3,6 +3,7 @@
 import json
 import logging
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 
 # The gate's writer of a json list of names, reused for the same shape of data.
@@ -56,6 +57,10 @@ class ToldNames:
     def __contains__(self, name: object) -> bool:
         """Whether ``name`` is in it."""
         return name in self._names
+
+    def __iter__(self) -> Iterator[str]:
+        """Each name in it, as they were when asked."""
+        return iter(tuple(self._names))
 
     def add(self, name: str) -> None:
         """Take ``name`` in and save it."""

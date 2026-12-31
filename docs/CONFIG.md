@@ -177,9 +177,11 @@ Notes on specific keys:
   failed write changes nothing and replies `error: …`.
 - **A removed model.** A chat's `/model` choice that was an alias and no longer is one
   is *missing*: the default model is used in its place, after a `reload` and after a
-  restart alike. The choice is kept, so it counts again once the alias is back, and
-  choosing the name again (`/model`, `/model-global`) takes it as written. The owner is
-  told once of each such chat, in their own thread. A removed alias that config or a
+  restart alike. The choice is kept, so it counts again once the alias is back.
+  Choosing the name again for a chat (`/model`, `switch_model`, `session create`)
+  takes it as written in that chat alone, and as the default model (`/model-global`)
+  it is sent as written while it is the default. The owner is told once of each chat
+  left on the default, in their own thread. A removed alias that config or a
   file still names (`models.*`, a classifier's or a subagent file's model) goes to the
   default backend as a model id if it is `vendor/model`; a bare one is left out, so the
   default model answers, except `models.downgrade`, where a spent budget then refuses
@@ -638,6 +640,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `state/model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `state/models-as-written.json` | which chats have chosen a removed alias as written since it went |
 | `state/missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `state/mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |
 | `state/mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |

@@ -236,7 +236,8 @@ class CommandSet:
         if not args:
             stored = session.model_override
             where = "this thread" if stored else "default"
-            if stored and self._manager.defaults.own(stored) is None:
+            defaults = self._manager.defaults
+            if stored and defaults.own(stored, message.thread_key) is None:
                 where = f"default, until {stored} is set up again"
             return f"model: {session.model} ({where})"
         if args == DEFAULT:

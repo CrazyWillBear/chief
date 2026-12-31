@@ -14,7 +14,7 @@ message.
 """
 
 import re
-from collections.abc import Mapping, Set
+from collections.abc import Iterator, Mapping, Set
 from typing import Protocol
 
 from chief.classifier_models import JEV
@@ -30,7 +30,7 @@ _BACKEND_ID = re.compile(r"[^\s/]+/[^\s]*[^\s/]")
 
 
 class NameStore(Protocol):
-    """A set of names that is added to; a plain set, or one kept on disk."""
+    """A set of names; a plain set, or one kept on disk."""
 
     def add(self, name: str) -> None:
         """Take ``name`` in."""
@@ -41,23 +41,32 @@ class NameStore(Protocol):
     def __contains__(self, name: object) -> bool:
         """Whether ``name`` is in it."""
 
+    def __iter__(self) -> Iterator[str]:
+        """Each name in it."""
+
 
 class ModelNames:
     """The aliases there are, and those there have been.
 
-    A stored choice is missing once it was an alias and no longer is, until it
-    is chosen again. Any other name, ``jev`` or a provider's own model id, never is.
+    A stored choice is missing once it was an alias and no longer is, until its
+    chat chooses it again. Any other name, ``jev`` or a provider's own model id,
+    never is.
     """
 
-    def __init__(self, known: NameStore | None = None) -> None:
+    def __init__(
+        self, known: NameStore | None = None, chosen: NameStore | None = None
+    ) -> None:
         """Start with no alias.
 
         Args:
             known: Keeps every name that has been an alias.
+            chosen: Keeps which chats chose a removed one as written since.
         """
         #: The aliases there are now; one set, shared by all who take a model name.
         self.aliases: set[str] = set()
         self._known: NameStore = set() if known is None else known
+        # One "<name>\n<thread>" each.
+        self._chosen: NameStore = set() if chosen is None else chosen
 
     def update(self, table: Mapping[str, AliasSpec]) -> None:
         """Take ``table`` as the aliases there are.
@@ -67,13 +76,24 @@ class ModelNames:
         """
         self.aliases.clear()
         self.aliases.update(table)
-        for name, alias in table.items():
-            if alias.renames(name):
-                self._known.add(name)
+        renamed = {name for name, alias in table.items() if alias.renames(name)}
+        for name in renamed:
+            self._known.add(name)
+        # An alias again: once it goes, every chat on it falls back again.
+        for choice in [c for c in self._chosen if c.partition("\n")[0] in renamed]:
+            self._chosen.discard(choice)
 
-    def missing(self, name: str) -> bool:
-        """Whether ``name`` was an alias and is one no longer."""
-        return name != JEV and name in self._known and name not in self.aliases
+    def missing(self, name: str, thread: str | None = None) -> bool:
+        """Whether ``name`` was an alias and is one no longer.
+
+        Args:
+            name: A model.
+            thread: The chat that stores it, if one does: not missing there once
+                that chat chose it as written.
+        """
+        if name == JEV or name in self.aliases or name not in self._known:
+            return False
+        return thread is None or f"{name}\n{thread}" not in self._chosen
 
     def lost(self, name: str) -> bool:
         """Whether a model that config or a file names now can't run.
@@ -82,14 +102,15 @@ class ModelNames:
         """
         return self.missing(name) and not _BACKEND_ID.fullmatch(name)
 
-    def forget(self, name: str) -> None:
-        """Take ``name``, just chosen, as it is: no longer as a removed alias.
+    def choose(self, name: str, thread: str) -> None:
+        """Take ``name``, just chosen for ``thread``, as written there.
 
         Args:
             name: A model someone chose by this name.
+            thread: The chat it was chosen for.
         """
-        if name not in self.aliases:
-            self._known.discard(name)
+        if self.missing(name):
+            self._chosen.add(f"{name}\n{thread}")
 
 
 def validate_model_name(model: str, *, aliases: Set[str], default_model: str) -> str:

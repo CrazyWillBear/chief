@@ -31,16 +31,19 @@ class ModelDefaults:
     # The (model, level) pairs a provider refused since the effort was last set.
     _refused: set[tuple[str, str]] = field(default_factory=set)
 
-    def own(self, stored: str | None) -> str | None:
+    def own(self, stored: str | None, thread: str) -> str | None:
         """Return a stored choice that can run.
 
         Args:
-            stored: The model chosen for a chat or a subagent, if one was.
+            stored: The model chosen for a chat, if one was.
+            thread: That chat.
 
         Returns:
             It, or None when there is none or it is missing: the default then.
         """
-        if stored is None or (stored != self.model and self.names.missing(stored)):
+        if stored is None or (
+            stored != self.model and self.names.missing(stored, thread)
+        ):
             return None
         return stored
 

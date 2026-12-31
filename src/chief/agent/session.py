@@ -350,7 +350,8 @@ class Session:
             if self.model_override is None:
                 raise RuntimeError("session has neither a model override nor a default")
             return self.model_override
-        return self._defaults.own(self.model_override) or self._defaults.model
+        own = self._defaults.own(self.model_override, self.thread_key)
+        return own or self._defaults.model
 
     @property
     def busy(self) -> bool:

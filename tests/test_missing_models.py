@@ -34,7 +34,7 @@ def _missing(tmp_path: Path, notices: Notices) -> MissingModels:
     manager: Any = SimpleNamespace(
         list_sessions=list_sessions,
         files=SimpleNamespace(model=lambda thread: "fast"),
-        defaults=SimpleNamespace(own=lambda model: None, model="a/b"),
+        defaults=SimpleNamespace(own=lambda model, thread: None, model="a/b"),
     )
     dispatcher: Any = notices
     told = ToldNames(tmp_path / "told.json")

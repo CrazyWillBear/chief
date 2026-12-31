@@ -62,7 +62,7 @@ class MissingModels:
         news: list[tuple[str, str, str]] = []
         for thread, model in await self.stored():
             key = json.dumps([thread, model])
-            if defaults.own(model) is not None:
+            if defaults.own(model, thread) is not None:
                 self._told.discard(key)  # it is back: gone again is news again
             elif key not in self._told:
                 news.append((key, thread, model))

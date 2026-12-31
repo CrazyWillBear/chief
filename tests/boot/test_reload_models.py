@@ -255,25 +255,42 @@ async def test_a_removed_model_runs_on_the_default_and_the_owner_is_told_once(
         assert not (box.instance / "data" / name).exists()
 
 
-@pytest.mark.parametrize("choose", ["/model vendor/x", "/model-global vendor/x"])
-async def test_choosing_a_name_that_was_an_alias_runs_it(
-    box: Box, backends: Backends, choose: str
+async def test_choosing_a_removed_alias_as_written_counts_only_in_its_chat(
+    box: Box, backends: Backends
 ) -> None:
+    async def runs_on(thread: str) -> str:
+        await ask(box, thread=thread)
+        return backends.sent[-1].model
+
     secret(box, "near", "sk-near")
-    slashed = {"vendor/x": {"backend": "near", "model": "small"}}
-    box.write({}, provider_backends=NEAR, provider_aliases=slashed)
+    slashed: dict[str, Any] = {
+        "provider_backends": NEAR,
+        "provider_aliases": {"vendor/x": {"backend": "near", "model": "small"}},
+    }
+    box.write({}, **slashed)
     await box.start(built=True)
-    await command(box, "/model vendor/x", "model set to vendor/x")
+    for thread in ("t1", "t2"):
+        await command(box, "/model vendor/x", "model set to vendor/x", thread)
     await apply(box, provider_backends=NEAR)
-    await ask(box)
-    assert backends.sent[-1].model == "test-model"
-    if choose.startswith("/model-global"):  # another chat's, and then moved on
-        await command(box, choose, "set to vendor/x", "t2")
-        await command(box, "/model-global a/b", "set to a/b", "t2")
-    else:
-        await command(box, choose, "set to vendor/x")
-    await ask(box)
-    assert backends.sent[-1].model == "vendor/x"
+    await command(box, "/model vendor/x", "model set to vendor/x")
+    assert await runs_on("t1") == "vendor/x"
+    assert await runs_on("t2") == "test-model"
+
+    await box.stop()
+    await box.start(built=True)
+    assert await runs_on("t1") == "vendor/x"
+    assert await runs_on("t2") == "test-model"
+
+    # As the default it runs everywhere it is stored, only while it is that.
+    await command(box, "/model-global vendor/x", "set to vendor/x", "t3")
+    assert await runs_on("t2") == "vendor/x"
+    await command(box, "/model-global a/b", "set to a/b", "t3")
+    assert await runs_on("t2") == "a/b"
+    assert await runs_on("t1") == "vendor/x"
+
+    await apply(box, **slashed)  # an alias again, then gone again
+    await apply(box, provider_backends=NEAR)
+    assert await runs_on("t1") == "test-model"
 
 
 async def test_a_model_removed_while_chief_was_down_is_told_at_boot(

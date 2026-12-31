@@ -79,7 +79,7 @@ def build_general_routes(
         # A loaded chat goes by what it holds: a hand edit reaches it later.
         session = manager.peek(thread)
         stored = session.model_override if session else manager.files.model(thread)
-        own_model = manager.defaults.own(stored)
+        own_model = manager.defaults.own(stored, thread)
         own_effort = session.effort if session else manager.files.effort(thread)
         model = own_model or manager.default_model
         effort, source = models.effort(own_effort, model)
