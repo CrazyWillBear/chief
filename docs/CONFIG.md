@@ -164,6 +164,10 @@ Notes on specific keys:
   the new default from their next call. The reply lists the
   threads that have their own model. Bare `/model-global` shows the default. A
   failed write changes nothing and replies `error: …`.
+- **`models.default_effort` changes live with `/effort-global <level>`**, owner
+  only: it writes the key and counts from each chat's next turn. The level is one
+  word, otherwise unchecked. Bare, it shows the value; `default` clears it, which
+  leaves the key empty. What it applies to: "Which effort a call sends", below.
 - **Who answers a classifier** (`chief.classifier_models`). `jev` is a model name
   like any other: it is TypeSafe, and needs its key. The first model is, in order:
 

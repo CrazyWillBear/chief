@@ -175,10 +175,13 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override),
-  `/model-global <model>` (the default for every thread), `/effort`, `/compact`,
-  `/idle-compact`, `/autocompact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
+  `/model-global <model>` (the default for every thread), `/effort`,
+  `/effort-global <level>` (the default effort, for threads on the default model),
+  `/compact`, `/idle-compact`, `/autocompact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
   `/squad`, `/proxy`, `/session`, …). These run *before* a turn. Commands that take
   words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
+  The default model and effort are read and saved in `src/chief/model_settings.py`,
+  which the Settings page's General tab shares.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
   every membership rule with `creation.py`, `proxies.py` who speaks to the owner for
   whom, `view.py` who may type to, message or wipe a member, `command.py` is `/squad`
