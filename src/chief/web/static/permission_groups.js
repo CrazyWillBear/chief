@@ -213,7 +213,9 @@ function serviceSection(server){
   if (finding && !rows.length) return null;
   const now = serviceState(pgPage, pgDraft, server);
   const choice = now === "none" && pgSome.has(server) ? "some" : now;
-  const box = section(serviceName(server), tools.length ? "" : "Not connected now.");
+  const box = section(serviceName(server), !tools.length ? "Not connected now."
+    : tools.some((t) => t.opt_in) ? "Off by default: a chat has it only from a group that has it here."
+    : "");
   box.append(choices("pg-service " + server, tools.length ? SERVICE_CHOICES
     : SERVICE_CHOICES.filter(([value]) => value !== "some"), choice, (value) => {
     pgSome.delete(server);

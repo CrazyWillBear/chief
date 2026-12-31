@@ -2,7 +2,7 @@
 
 from typing import TypeGuard
 
-from chief.agent.tool_sets import SQUAD_TASK
+from chief.agent.tool_names import SQUAD_TASK
 from chief.provider.base import ToolSpec
 from chief.squads.task_notes import NOTE_CHARS, RESULT_CHARS
 from chief.squads.task_rules import TaskChange

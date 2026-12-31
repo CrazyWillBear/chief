@@ -4,12 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from chief.agent.tool_sets import (
-    REPORTING_TOOLS,
-    STEERS_OTHER,
-    ToolSets,
-    steer_words,
-)
+from chief.agent.built_in_lists import REPORTING_TOOLS
+from chief.agent.steering import STEERS_OTHER, steer_words
+from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_dirs import session_dir
@@ -710,3 +707,80 @@ def test_what_full_left_out_counts_as_new_when_it_is_back(tmp_path: Path) -> Non
         for tools in (list(ALL_TOOLS), ["shell"]):
             assert sets.newly_steerable("cli:t", ["full"], lists, tools) == OTHER
         assert sets.widened(lists, ["shell"])
+
+
+def _opt_in(root: Path, text: str | None = None) -> ToolSets:
+    """The lists over a mail server that is ``opt_in``."""
+    sets = _sets(root, text)
+    groups = {
+        "mail": ToolProfile(("server:mail",)),
+        "send": ToolProfile(("mcp_mail_send",)),
+        "later": ToolProfile(("mcp_mail_new",)),
+        "prefix": ToolProfile(("mcp_mail_*",)),
+        "mcp": ToolProfile(("mcp_*",)),
+        "denied": ToolProfile(("server:mail",), ("mcp_*",)),
+        "research": ToolProfile(("web_fetch",)),
+    }
+    servers = {EXA: "exa", "mcp_mail_send": "mail"}
+    return ToolSets(sets._files, groups, servers, opt_in={"mail"})
+
+
+@pytest.mark.parametrize(
+    ("block", "named"),
+    [
+        ("{set: mail}", True),
+        ("{set: send}", True),
+        ("{set: prefix}", True),
+        ("{set: [full, mail]}", True),
+        ("{on: [mcp_mail_send]}", True),
+        ("{set: full}", False),
+        ("{set: mcp}", False),
+        ("{set: later}", False),
+        ("{set: denied}", False),
+        ("{set: 7}", False),
+    ],
+)
+def test_only_a_list_that_names_an_opt_in_server_gives_its_tools(
+    tmp_path: Path, block: str, named: bool
+) -> None:
+    sets = _opt_in(tmp_path, f"tools: {block}\n")
+    assert sets.names_tool("cli:t", "mcp_mail_send", other_people=False) is named
+
+
+def test_a_servers_name_that_starts_like_anothers_is_not_named_with_it(
+    tmp_path: Path,
+) -> None:
+    servers = {"mcp_mail_box_open": "mail_box"}
+    lists = {"mail": ToolProfile(("mcp_mail_*",))}
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["mail"])
+    sets = ToolSets(files, lists, servers, opt_in={"mail_box"})
+    assert not sets.names_tool("cli:t", "mcp_mail_box_open", other_people=False)
+
+
+@pytest.mark.parametrize("tools", [["shell", "mcp_mail_send"], ["shell"]])
+@pytest.mark.parametrize(
+    ("held", "group", "covered"),
+    [
+        ("full", "mail", False),
+        ("full", "send", False),
+        ("full", "later", False),
+        ("full", "prefix", False),
+        ("full", "research", True),
+        ("full", "mcp", True),
+        ("mcp", "mail", False),
+        ("mail", "mail", True),
+        ("mail", "full", False),
+        ("prefix", "send", True),
+    ],
+)
+def test_every_tool_does_not_cover_an_opt_in_server(
+    tmp_path: Path, tools: list[str], held: str, group: str, covered: bool
+) -> None:
+    sets = _opt_in(tmp_path, f"tools: {{set: {held}}}\n")
+    assert sets.all_of([held], group) is covered
+    more = sets.offers_more({"set": group}, "cli:t", tools, other_people=False)
+    assert more is not covered
+    # What a chat with other people would newly get is asked about, too.
+    asked = sets.newly_steerable("cli:t", [group], sets.lists, tools)
+    assert bool(asked) is not covered

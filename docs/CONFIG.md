@@ -58,8 +58,9 @@ value, `auth` on a `command` entry, a server name outside letters/digits/`-`/`_`
 or malformed `scopes` skips that one server with a warning. The redirect URI the
 login registers is `http://127.0.0.1:<web_port>/oauth/callback`. Any entry may
 set `opt_in: true` (only a real boolean counts) to hide that server's tools from
-every session until a session enables them with `session action=mcp`. Which
-sessions see them is stored in each thread's `Settings.yaml`, not in `config.yaml`;
+every session but those with a permission group that names it (`server:<name>`), or
+that enabled its tools with `session action=mcp` (owner-approved), which is stored in
+each thread's `Settings.yaml`, not in `config.yaml`;
 so is the opposite, a thread hiding any server's tools from itself with
 `session action=mcp_hide` (owner-approved); see [EXTENDING.md](./EXTENDING.md).
 
@@ -262,6 +263,12 @@ Notes on specific keys:
       permissions: {chats: all}     # without this line your chats read only their own
     mail: {allow: ["server:mail"]}  # for the one chat
   ```
+
+  A server marked `opt_in: true` is off without any `deny`: a group gives its tools only by
+  a tool's exact name, `server:<name>` or a pattern of that server (`mcp_mail_*`). `"*"` and
+  `mcp_*` don't, and a tool in a chat's own `on` is given there. `texting`, `basic` and
+  `developer` name `server:exa`: with `exa` marked `opt_in`, every chat on one of them has
+  web search. To keep it off there, change the group so that it doesn't name it.
 
   In any group, a tool's exact name in `allow` beats a `server:<name>` entry in `deny`;
   nothing else beats a `deny`. A chat made by one on `full` gets `full` alone, without the

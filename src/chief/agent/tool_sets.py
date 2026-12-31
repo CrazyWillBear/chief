@@ -15,96 +15,35 @@ panel warns about. The block is read live, so an edit applies to the next model 
 and so does a change to the groups (``set_profiles``).
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
-from typing import Any, Final
+from functools import partial
+from typing import Any
 
-from chief.agent.group_compare import has_glob, open_gains, patterns, servers_of
-from chief.agent.reply_reminder import GROUP_CHAT
+from chief.agent.built_in_lists import BUILT_IN_LISTS, REPORTING_TOOLS
+from chief.agent.group_compare import (
+    has_glob,
+    names_tool,
+    open_gains,
+    patterns,
+    servers_named,
+    servers_of,
+)
+from chief.agent.steering import (
+    PERMISSION_WORDS,
+    STEERS,
+    STEERS_OTHER,
+    permission_words,
+    steer_words,
+)
 from chief.config.schema import FULL, NEW_MEMBER_GROUPS, TEXTING, ToolProfile
-from chief.gate_rules import EXA_SERVER
-from chief.permissions import Permissions, defaults, widest
+from chief.permissions import Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
-from chief.recipients import REPLY
-from chief.skills import LOAD_SKILL
 from chief.tools.registry import group_admits, matches
 
-# The squad tools' names. They live here, not in squads, because agent cannot
-# import squads; squads imports them from here.
-FINISH = "finish"
-SQUAD_TASK = "squad_task"
-SEND_MSG = "send_msg"
-
-# Tools an owner's session always keeps: reporting back, and talking to the owner or
-# a peer. Taking one away would leave a session unable to report.
-REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
-
-_EXA = f"server:{EXA_SERVER}"
-# Every tool but these lets the people in a chat steer the owner's machine, chats or
-# squads, so the panel warns about it: another MCP tool or one added later too.
-_NOT_STEERABLE = (REPLY, SEND_MSG, _EXA)
-# The tools that change the machine, chief or other chats; the Permission groups page
-# sets them apart, and orders the groups by how many of them each offers.
-POWERFUL = frozenset(
-    {
-        "shell",
-        "spawn_agent",
-        "write_file",
-        "edit_file",
-        "session",
-        "squad",
-        "schedule",
-        "monitor",
-        "switch_model",
-        "restart",
-        "rollback",
-        "update",
-    }
-)
 # A chat's ``tools`` block, None when it has none.
 _Block = Mapping[str, object] | None
 _Lists = Mapping[str, ToolProfile]
-# What the panel warns with, for the tools with words of their own.
-_STEERS = {
-    "shell": "terminal commands, which reach past this chat",
-    "write_file": "writing files",
-    "edit_file": "writing files",
-    "read_file": "reading files",
-    "session": "managing your chats",
-    "squad": "running squads",
-    FINISH: "squad reports",
-    SQUAD_TASK: "squad reports",
-    GROUP_CHAT: "group chats",
-    LOAD_SKILL: "reading your skills",
-}
-STEERS_OTHER = "running actions on this machine or in your chats"
-READS_ALL_CHATS = "reading all your chats"
-#: The value of each permission that lets a chat's people steer more, in words.
-PERMISSION_WORDS: Final = {
-    "chats": ("all", READS_ALL_CHATS),
-    "internet": ("yes", "using the internet from the terminal without asking"),
-    "files": (
-        "any",
-        "reading every file chief can, other chats' settings included",
-    ),
-}
-
-_BASIC = (
-    _EXA,
-    LOAD_SKILL,
-    "text_owner",
-    "withdraw_approval",
-    *sorted(REPORTING_TOOLS),
-)
-_FILE_OPS = ("read_file", "write_file", "edit_file")
-# The built-in lists. config's tool_profiles may redefine any (config/coerce.py).
-BUILT_IN_LISTS = {
-    TEXTING: ToolProfile(allow=(REPLY, _EXA, SEND_MSG)),
-    "basic": ToolProfile(allow=_BASIC),
-    "file-ops": ToolProfile(allow=_FILE_OPS),
-    "developer": ToolProfile(allow=(*_BASIC, *_FILE_OPS, "shell", "spawn_agent")),
-    FULL: ToolProfile(allow=("*",), permissions=Permissions(chats="all")),
-}
 
 
 def always_offered(name: str, *, other_people: bool) -> bool:
@@ -117,18 +56,6 @@ def always_offered(name: str, *, other_people: bool) -> bool:
     return name in REPORTING_TOOLS and not other_people
 
 
-def steer_words(tool: str, servers: Mapping[str, str] | None = None) -> str | None:
-    """Say what a tool lets a chat's people steer, None for one that is safe.
-
-    Args:
-        tool: The tool's name, or a list's ``server:<name>`` entry.
-        servers: Each MCP tool's server name.
-    """
-    if matches(tool, _NOT_STEERABLE, servers):
-        return None
-    return _STEERS.get(tool, STEERS_OTHER)
-
-
 class ToolSets:
     """Answers which tools a session is offered now; see the module docstring."""
 
@@ -138,6 +65,7 @@ class ToolSets:
         profiles: Mapping[str, ToolProfile] | None = None,
         servers: Mapping[str, str] | None = None,
         package_lists: Mapping[str, ToolProfile] | None = None,
+        opt_in: Collection[str] = (),
         new_members: Sequence[str] = NEW_MEMBER_GROUPS,
     ) -> None:
         """Create the answerer over a chat's settings.
@@ -149,10 +77,12 @@ class ToolSets:
             servers: Each MCP tool's server name (live), for ``server:`` entries.
             package_lists: The lists packages registered; one named like a
                 built-in or configured list is not used.
+            opt_in: The MCP servers whose tools only a list that names them gives.
             new_members: The lists a new squad member starts on by default.
         """
         self._files = files
         self._servers = {} if servers is None else servers
+        self._opt_in = tuple(opt_in)
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
         self._new_members = tuple(new_members)
@@ -223,6 +153,55 @@ class ToolSets:
             thread_key, name, other_people=other_people
         ) and name not in self.off(thread_key)
 
+    def server_of(self, name: str) -> str:
+        """Name the MCP server a tool is from.
+
+        Args:
+            name: The tool's name.
+        """
+        return self._servers.get(name, "unknown server")
+
+    def is_opt_in(self, name: str) -> bool:
+        """Tell whether a tool is an ``opt_in`` server's.
+
+        Args:
+            name: The tool's name.
+        """
+        return self._servers.get(name) in self._opt_in
+
+    def names_tool(self, thread_key: str, name: str, *, other_people: bool) -> bool:
+        """Tell whether a session's lists or ``on`` name an MCP tool or its server.
+
+        That gives it a tool of an ``opt_in`` server, which ``*`` and ``mcp_*`` don't.
+
+        Args:
+            thread_key: The session.
+            name: The tool's name.
+            other_people: Whether the session's chat reaches anyone but the owner.
+        """
+        block = self._files.tools(thread_key)
+        return name in _on(block) or any(
+            names_tool(profile, name, self._servers) and self._admits(profile, name)
+            for profile in self._profiles(block, other_people=other_people)
+        )
+
+    def _gives_tool(
+        self,
+        profile: ToolProfile,
+        name: str,
+        servers: Mapping[str, str],
+        shown: tuple[str, ...] = (),
+    ) -> bool:
+        """Whether a list gives a chat a tool, an ``opt_in`` server's too.
+
+        ``shown`` is what the chat's own list of such tools has.
+        """
+        return self._admits(profile, name, servers) and (
+            servers.get(name) not in self._opt_in
+            or matches(name, shown)
+            or names_tool(profile, name, servers)
+        )
+
     def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Whether a session's lists and ``on`` offer a tool, whatever is off."""
         self._tell_skipped(thread_key, other_people=other_people)
@@ -238,15 +217,23 @@ class ToolSets:
         other_people: bool,
         lists: _Lists | None = None,
         servers: Mapping[str, str] | None = None,
+        shown: tuple[str, ...] = (),
     ) -> bool:
-        """Whether a ``tools`` block's lists and ``on`` offer a tool."""
+        """Whether a ``tools`` block's lists and ``on`` offer a tool.
+
+        With ``servers``, to compare blocks: the server the tool may be from, whose
+        tools count only where they are named if it is an ``opt_in`` one.
+        """
         if block is LOCKED_TOOLS:
             return False
         profiles = self._usable(_set_names(block, other_people=other_people), lists)
         if other_people and not profiles:
             return False
         return name in _on(block) or any(
-            self._admits(p, name, servers) for p in profiles
+            self._admits(p, name)
+            if servers is None
+            else self._gives_tool(p, name, servers, shown)
+            for p in profiles
         )
 
     def permissions(
@@ -318,15 +305,16 @@ class ToolSets:
         taken, now = _off(block), self._files.tools(target)
         lists = self._profiles(self._files.tools(target), other_people=other_people)
         known = {*tool_names, *taken}
+        named = servers_named(self._lists.values(), self._opt_in)
         if any(
-            open_gains(profile, lists, known, str)
+            open_gains(profile, lists, known, str, self._opt_in)
             for profile in self._profiles(block, other_people=other_people)
         ):
             return True
         return any(
             name not in taken
             and not always_offered(name, other_people=other_people)
-            and self._adds(now, block, name, other_people=other_people)
+            and self._adds(now, block, name, named, other_people=other_people)
             for name in (*tool_names, *patterns(self._lists.values()), *_on(block))
         )
 
@@ -335,24 +323,24 @@ class ToolSets:
         before: _Block,
         after: _Block,
         name: str,
+        named: Collection[str],
         *,
         other_people: bool,
         lists: _Lists | None = None,
+        shown: tuple[str, ...] = (),
     ) -> list[Mapping[str, str]]:
         """Where a block offers a tool, by ``lists``, and the one before doesn't.
 
         Each is a lookup of the server the tool may be from (``servers_of``).
         """
-        entries = patterns([*self._lists.values(), *(lists or {}).values()])
+        offers = partial(
+            self._block_lists, name=name, other_people=other_people, shown=shown
+        )
         return [
             servers
-            for servers in servers_of(name, self._servers, entries)
-            if self._block_lists(
-                after, name, other_people=other_people, lists=lists, servers=servers
-            )
-            and not self._block_lists(
-                before, name, other_people=other_people, servers=servers
-            )
+            for servers in servers_of(name, self._servers, named)
+            if offers(after, lists=lists, servers=servers)
+            and not offers(before, servers=servers)
         ]
 
     def newly_steerable(
@@ -376,7 +364,8 @@ class ToolSets:
         """
         block = None if thread_key is None else self._files.tools(thread_key)
         after = block if block is LOCKED_TOOLS else {**(block or {}), "set": names}
-        words = self._gains(block, after, lists, tool_names)
+        shown = () if thread_key is None else self._files.mcp(thread_key, "shown")
+        words = self._gains(block, after, lists, tool_names, shown)
         # Asked of a cut-off squad member too: once it leaves, nothing asks again.
         for name in () if thread_key is None else self._own(thread_key):
             words.pop(PERMISSION_WORDS[name][1], None)
@@ -387,6 +376,9 @@ class ToolSets:
     ) -> list[str]:
         """Name the lists that would let the people of a chat on them steer more.
 
+        It is asked for chats whose settings can't be read, so each may have been shown
+        an ``opt_in`` tool or not.
+
         Args:
             lists: Every list by name, as the change would leave them.
             tool_names: Every registered tool's name.
@@ -395,31 +387,43 @@ class ToolSets:
         return [
             name
             for name, block in blocks.items()
-            if self._gains(block, block, lists, tool_names)
+            if any(
+                self._gains(block, block, lists, tool_names, shown)
+                for shown in ((), ("*",))
+            )
         ]
 
     def _gains(
-        self, before: _Block, after: _Block, lists: _Lists, tool_names: list[str]
+        self,
+        before: _Block,
+        after: _Block,
+        lists: _Lists,
+        tool_names: list[str],
+        shown: tuple[str, ...] = (),
     ) -> dict[str, None]:
         """What a block offers with ``lists`` that the one before does not now.
 
-        In words, each once and in order.
+        In words, each once and in order. ``shown`` is the chat's own list of opt_in
+        tools, which count as given where a group only lets them in.
         """
         listed = [*self._lists.values(), *lists.values()]
         candidates = (*tool_names, *patterns(listed))
+        named = servers_named(listed, self._opt_in)
         words = [
             steer_words(name, servers)
             for name in candidates
             if name not in _off(before)
             for servers in self._adds(
-                before, after, name, other_people=True, lists=lists
+                before, after, name, named, other_people=True, lists=lists, shown=shown
             )
         ]
         held = self._profiles(before, other_people=True)
         offered = self._profiles(after, other_people=True, lists=lists)
         known = {*tool_names, *_off(before)}
         words += [
-            word for p in offered for word in open_gains(p, held, known, steer_words)
+            word
+            for p in offered
+            for word in open_gains(p, held, known, steer_words, self._opt_in)
         ]
         given = self.given(after, other_people=True, lists=lists)
         words += permission_words(given, self.given(before, other_people=True))
@@ -430,7 +434,7 @@ class ToolSets:
         words: list[str | None] = []
         for profile in self._usable(names):
             globbed = has_glob(profile.allow)
-            tools = _STEERS if globbed else profile.allow
+            tools = STEERS if globbed else profile.allow
             words += [
                 steer_words(tool) for tool in tools if self._admits(profile, tool)
             ]
@@ -462,14 +466,15 @@ class ToolSets:
         if group in names:
             return True
         held, other = self._usable(names), self._lists.get(group)
-        if other is None or open_gains(other, held, set(), str):
+        if other is None or open_gains(other, held, set(), str, self._opt_in):
             return False
         entries = patterns([*held, other])
+        named = servers_named([*held, other], self._opt_in)
         return not any(
-            self._admits(other, name, servers)
-            and not any(self._admits(p, name, servers) for p in held)
+            self._gives_tool(other, name, servers)
+            and not any(self._gives_tool(p, name, servers) for p in held)
             for name in {*self._servers, *entries}
-            for servers in servers_of(name, self._servers, entries)
+            for servers in servers_of(name, self._servers, named)
         )
 
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
@@ -557,23 +562,6 @@ class ToolSets:
 def _gives(profile: ToolProfile) -> bool:
     """Whether a list gives a chat anything: tools, or permissions alone."""
     return not profile.for_subagents
-
-
-def permission_words(
-    permissions: Permissions, before: Permissions | None = None
-) -> list[str]:
-    """Say what permissions would let a chat's people steer that they can't now.
-
-    Args:
-        permissions: What the chat would have.
-        before: What it has; None for what any chat with other people has.
-    """
-    had = (before or defaults(other_people=True)).entries()
-    return [
-        words
-        for name, (wide, words) in PERMISSION_WORDS.items()
-        if permissions.entries().get(name) == wide != had.get(name)
-    ]
 
 
 def _set_names(block: _Block, *, other_people: bool) -> list[str]:

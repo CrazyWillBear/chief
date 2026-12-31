@@ -54,7 +54,7 @@ class Page:
         self.agents_dir.mkdir()
         packages = {"memory": ToolProfile(allow=("read_file", "load_skill"))}
         profiles = load_config(self.config).tool_profiles
-        self.sets = ToolSets(self.files, profiles, SERVERS, packages)
+        self.sets = ToolSets(self.files, profiles, SERVERS, packages, {"mail"})
         agents = AgentRegistry(self.agents_dir)
         self.pool = make_pool(root, FakeProvider([text_turn("done")]), lambda: "")
         self.groups = PermissionGroups(
@@ -1033,3 +1033,18 @@ def test_a_default_changed_by_hand_is_not_running_yet(page: Page) -> None:
     page.config.write_text(CONFIG + "new_member_groups: [basic]\n")
     assert "changed by hand" in _notices(page)
     assert page.sets.new_members == ("developer",)
+
+
+def test_the_page_says_which_tools_are_off_by_default(page: Page) -> None:
+    tools = page.groups.read({})["tools"]
+    assert [tool["name"] for tool in tools if tool["opt_in"]] == ["mcp_mail_send"]
+
+
+def test_naming_an_opt_in_server_asks_where_other_people_would_get_it(
+    page: Page,
+) -> None:
+    page.save("wide", allow=["*"])
+    page.files.set_tools_list("+1555", ["wide"])
+    named = ["*", "server:mail"]
+    asked = page.save("wide", was="wide", allow=named, others=["+1555"])
+    assert asked is not None and "+1555" in asked

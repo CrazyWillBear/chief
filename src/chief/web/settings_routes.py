@@ -12,6 +12,7 @@ owner makes here is the owner typing in the chat, so it is recorded as such.
 """
 
 from collections.abc import Callable, Mapping
+from functools import partial
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
@@ -19,11 +20,10 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
+from chief.agent.steering import READS_ALL_CHATS, steer_words
 from chief.agent.tool_sets import (
-    READS_ALL_CHATS,
     ToolSets,
     always_offered,
-    steer_words,
 )
 from chief.config.schema import FULL
 from chief.permissions import ChatScope
@@ -33,7 +33,7 @@ from chief.policy import Audience
 
 STATES = ("on", "ask", "off")
 REPORTS_BACK = "Reports back, so it stays on."
-NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+NOT_OFFERED = "Not offered in this chat: its groups or its MCP settings leave it out."
 
 
 def _note(fixed: bool, offered: bool) -> str | None:
@@ -179,6 +179,7 @@ def build_settings_routes(
                 registered=mcp.registered,
                 shown=mcp.shown(thread),
                 hidden=mcp.hidden(thread),
+                named=partial(tool_sets.names_tool, thread, other_people=other_people),
             )
             admitted = tool_sets.admits(thread, name, other_people=other_people)
             if not (offered and admitted):
