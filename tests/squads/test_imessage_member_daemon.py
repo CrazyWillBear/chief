@@ -6,6 +6,7 @@ acts from the web, as on the squad page, and the model is scripted.
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -15,13 +16,14 @@ from sqlalchemy import select
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.models import PeerMessageRow
 from chief.provider.base import ToolCall
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_imessage_approvals_boot import fake_messages
-from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import STRANGER, Ticks
+from tests.fakes import FakeProvider, Turn, text_turn, tool_turn
+from tests.peers.test_peers import STRANGER, Ticks, always_here
 from tests.squads.test_spend_daemon import charges, costed
 from tests.squads.test_squad_cards import form, replayed
 from tests.squads.test_squad_daemon import on_web, wakes_done
@@ -255,3 +257,166 @@ async def test_proxy_on_sends_a_stranger_members_card_to_the_owners_imessage(
         [card] = sent
         assert card.startswith(REPLY_CARD)
         assert await replayed(app, client, "web:main") == []
+
+
+NOTE = "NOTE-"
+TEXTS = 10
+
+
+def _member_script(texts: int) -> list[Turn]:
+    """One send to the leader per text: a tool call, then the reply to it."""
+    turns: list[Turn] = []
+    for n in range(1, texts + 1):
+        turns.append(tool_turn("send_msg", {"to": LEAD, "text": f"{NOTE}{n}"}))
+        turns.append(text_turn("sent"))
+    return turns
+
+
+def _leader_turn(call: object) -> bool:
+    """Whether a model call is the leader's turn that reads a member's note."""
+    text = json.dumps(call)
+    return NOTE in text and STRANGER_IN not in text
+
+
+def _leader_turns(provider: FakeProvider) -> list[object]:
+    return [call for call in provider.calls if _leader_turn(call)]
+
+
+def _member_chat_provider() -> FakeProvider:
+    provider = FakeProvider([])
+    # First match wins: the member's turns carry STRANGER_IN, the leader's wakes
+    # carry NOTE but not that, and the leader's typed turn carries only LEAD_GO.
+    provider.route(STRANGER_IN, _member_script(TEXTS))
+    provider.route(NOTE, [text_turn("noted") for _ in range(TEXTS)])
+    provider.route(LEAD_GO, [text_turn("ok")])
+    return provider
+
+
+async def test_a_member_writing_after_every_text_wakes_its_leader_six_times(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = _member_chat_provider()
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        always_here(STRANGER, LEAD)
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await wakes_done(app)
+        for _ in range(8):
+            await stranger_wakes(app, STRANGER_IN)
+        assert len(_leader_turns(provider)) == 6
+        assert app.peers is not None
+        router = app.peers.router
+        # The last two notes wait, unread, from a member at its limit.
+        assert await router.wake_limit.waiting() == {LEAD: [STRANGER]}
+        await router.wake_limit.tick()
+        await wakes_done(app)
+        assert len(_leader_turns(provider)) == 6  # still an hour from the oldest wake
+        # A held call's notice is never held: it wakes the leader at once, reading
+        # the notes that wait.
+        gated = PeerMessage(new_id(), f"{STRANGER} (gated call #1)", LEAD, "GATED")
+        channel = await app.store.channel(LEAD)
+        assert channel is not None
+        await router.deliver(gated, channel, "GATED")
+        await wakes_done(app)
+        turns = _leader_turns(provider)
+        assert len(turns) == 7
+        assert f"{NOTE}7" in json.dumps(turns[-1]) and f"{NOTE}8" in json.dumps(
+            turns[-1]
+        )
+
+
+async def test_waiting_mail_is_read_together_an_hour_after_the_oldest_wake(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = _member_chat_provider()
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        always_here(STRANGER, LEAD)
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await wakes_done(app)
+        for _ in range(8):
+            await stranger_wakes(app, STRANGER_IN)
+        assert len(_leader_turns(provider)) == 6
+        assert app.peers is not None
+        limit = app.peers.router.wake_limit
+        limit._clock = lambda: time.time() + 3601
+        await limit.tick()
+        await wakes_done(app)
+        turns = _leader_turns(provider)
+        assert len(turns) == 7  # exactly one more turn, reading both
+        last = json.dumps(turns[-1])
+        assert f"{NOTE}7" in last and f"{NOTE}8" in last
+        assert await limit.waiting() == {}
+
+
+async def test_an_owners_notice_meanwhile_is_not_held(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = _member_chat_provider()
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        always_here(STRANGER, LEAD)
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await wakes_done(app)
+        for _ in range(7):
+            await stranger_wakes(app, STRANGER_IN)
+        assert len(_leader_turns(provider)) == 6
+        channel = await app.store.channel(LEAD)
+        assert channel is not None
+        assert app.peers is not None
+        notice = PeerMessage(new_id(), CHIEF, LEAD, "APPROVED-BY-OWNER")
+        await app.peers.router.deliver(notice, channel, "APPROVED-BY-OWNER")
+        await wakes_done(app)
+        turns = _leader_turns(provider)
+        assert len(turns) == 7
+        assert "APPROVED-BY-OWNER" in json.dumps(turns[-1])
+
+
+async def test_a_restart_wakes_once_for_waiting_mail_and_resets_the_count(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = _member_chat_provider()
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        always_here(STRANGER, LEAD)
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await wakes_done(app)
+        for _ in range(8):
+            await stranger_wakes(app, STRANGER_IN)
+        assert len(_leader_turns(provider)) == 6
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        _client,
+        _frames,
+    ):
+        assert app.peers is not None
+        await app.peers.router.wake_unread()  # what boot does, once
+        await wakes_done(app)  # that wake reads the two that waited
+        assert len(_leader_turns(provider)) == 7
+        assert f"{NOTE}8" in json.dumps(_leader_turns(provider)[-1])
+        await stranger_wakes(app, STRANGER_IN)  # a fresh hour: admitted at once
+        assert len(_leader_turns(provider)) == 8

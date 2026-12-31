@@ -114,6 +114,8 @@ class App:
             self.quiet.start()
         self.skills_poller.start()
         self.decisions.start()
+        if self.peers is not None:
+            self.peers.router.start()
         if self.web_server is not None:
             await self.web_server.start()
         await self.worktrees.start()
