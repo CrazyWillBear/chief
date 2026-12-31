@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from chief.config import load_config
+from chief.mcpclient.config import start_dir
 from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, validate
 
 REPO_PACKAGES = Path(__file__).parent.parent.parent / "packages"
@@ -276,6 +277,10 @@ def test_the_memory_installer_adds_its_servers_and_keeps_the_owners_approvals(
     assert servers["chatnotes"]["opt_in"] is True
     for name, verb in (("chatnotes", "serve-chat-notes"), ("vault", "serve-vault")):
         assert servers[name]["session_context"] is True
+        # Where config.yaml and the index are: chief's default is its code folder.
+        entry = servers[name]
+        started = start_dir(entry["command"], entry.get("cwd"), instance)
+        assert started == instance
         program, argument = servers[name]["command"]
         assert argument == verb
         assert Path(program) == REPO_PACKAGES.parent / ".venv/bin/chief-memory"

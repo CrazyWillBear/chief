@@ -28,13 +28,19 @@ from tests.squads.test_squad_tool import (
 WRITE = "mcp_chatnotes_write"
 WAKE = "monitor #1 fired"
 PROGRAM = str(Path(sys.executable).parent / "chief-memory")
+# As install.sh writes them.
 SERVERS = {
     "chatnotes": {
         "command": [PROGRAM, "serve-chat-notes"],
+        "cwd": ".",
         "session_context": True,
         "opt_in": True,
     },
-    "vault": {"command": [PROGRAM, "serve-vault"], "session_context": True},
+    "vault": {
+        "command": [PROGRAM, "serve-vault"],
+        "cwd": ".",
+        "session_context": True,
+    },
 }
 
 
