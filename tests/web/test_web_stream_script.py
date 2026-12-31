@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from chief.web.assets import CHAT_PAGE, read
+from chief.web.assets import CHAT_PAGE, SCRIPT_PARTS, read
 from chief.web.live import HEARTBEAT_SECONDS
 from tests.node_js import needs_node, run_js
 
@@ -116,3 +116,24 @@ def test_a_reply_that_was_sent_nowhere_is_labelled() -> None:
     assert 'addMsg("chief", "", f.unsent)' in script  # streamed
     assert 'addMsg("chief", f.text, f.unsent)' in script  # whole
     assert '.unsent::after{content:"not sent"' in read("chat.css")
+
+
+def test_a_shortened_line_is_compared_by_its_summary() -> None:
+    owner = '{role: "owner", text: "hi"}'
+    stored = f'[{{role: "shortened", text: "label", summary: "old talk"}}, {owner}]'
+    assert same(f'[{{role: "shortened", summary: "old talk"}}, {owner}]', stored)
+    assert not same(f'[{{role: "shortened", summary: "newer"}}, {owner}]', stored)
+
+
+def test_the_history_line_says_where_older_rows_load_from() -> None:
+    owner = '{role: "owner", text: "hi"}'
+    line = '{role: "shortened", text: "label", summary: "s", id: 7}'
+    assert call(f"cursorOf([{line}, {owner}])") == 7
+    assert call(f"cursorOf([{owner}])") is None
+
+
+def test_older_rows_load_above_the_log_without_following_the_bottom() -> None:
+    assert '<div id="older"></div>' in CHAT_PAGE
+    assert "older.js" in SCRIPT_PARTS
+    assert "/history/older?thread=" in read("older.js")
+    assert "if (rowBox !== log) return;" in read("stream.js")

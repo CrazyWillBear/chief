@@ -4,10 +4,10 @@ import asyncio
 from pathlib import Path
 
 from chief.agent.compaction import Compactor, message_tokens
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.session import Session
 from chief.config import load_config
 from chief.persistence.store import MessageStore
+from chief.provider.base import NOTE_PREFIX
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn
@@ -35,12 +35,12 @@ async def test_a_shared_thread_compacts_at_its_message_budget() -> None:
     provider = FakeProvider([text_turn("gc summary")])
     messages = chat(20)
     compactor = budgeted(provider, message_tokens(messages) - 1)
-    compacted = await compactor.compact(
+    shortened = await compactor.compact(
         messages, system="s", thread=("chat123", "imessage")
     )
-    assert compacted is not None
-    assert compacted[0]["content"] == NOTE_PREFIX + "gc summary"
-    assert compacted[1:] == messages[-4:]
+    assert shortened is not None
+    assert shortened.messages[0]["content"] == NOTE_PREFIX + "gc summary"
+    assert shortened.messages[1:] == messages[-4:]
 
 
 async def test_an_owner_thread_ignores_the_budget() -> None:

@@ -66,6 +66,7 @@ file-length cap):
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
+| `GET /history/older` | `?thread=&before=&since=`: one step of the rows a shortening folded, below the id `before`, and the `before` of the next step (null when none is left); 400 when an id is not a whole number |
 | `GET /history/tool` | one tool call's args + result, fetched lazily |
 | `GET /commands` | `/command` palette |
 | `POST /approve` | answer a pending approval card — `{thread, answer}`, 200/409 |
@@ -359,7 +360,7 @@ up one call's args + result on demand for `GET /history/tool`; a result that
 hasn't landed yet (call committed, its tool-role message not — mid-turn, or a
 crash `SessionManager` hasn't repaired yet) reports `pending`, and a call id
 absent from the transcript altogether reports `pending` while the thread is
-mid-turn or `compacted` once it isn't (folded away by compaction).
+mid-turn or `compacted` once it isn't. A call that a shortening folded is still found.
 
 ## MCP client — `src/chief/mcpclient/`
 

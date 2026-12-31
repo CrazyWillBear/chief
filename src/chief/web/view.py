@@ -5,7 +5,7 @@ from typing import Any
 
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.peers.envelope import mail_view
-from chief.provider.base import EMPTY_TURN
+from chief.provider.base import EMPTY_TURN, NOTE_PREFIX, is_note
 from chief.provider.images import (
     GROUP_KEY,
     HOOK_KEY,
@@ -14,6 +14,9 @@ from chief.provider.images import (
     SYNTHETIC_KEY,
     UNSENT_KEY,
 )
+
+# The line a shortening leaves: the folded rows lie above it, the short version below.
+SHORTENED_LINE = "chief works from a short version of everything above this line"
 
 
 def _content_text(content: Any) -> str:
@@ -29,7 +32,9 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def render_transcript(
+    messages: list[dict[str, Any]], older: int | None = None
+) -> list[dict[str, Any]]:
     """Map stored wire messages to display rows the UI renders, in order.
 
     A user/assistant message with text becomes an ``{role: owner|chief, text}``
@@ -43,8 +48,15 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     saved hook context (marked ``HOOK_KEY``, host-written, not the owner's)
     drop out.
 
+    A compaction note becomes a ``{role: shortened, text, summary}`` line: the
+    folded rows lie above it, and ``summary`` is the note's text, which the line
+    opens to show. The first message carries ``older``, the id of the first row
+    when folded rows sit above the messages, and then it gets an ``id`` too. A
+    note with nothing above it (a legacy one) gives no line.
+
     Args:
         messages: Stored wire messages, oldest first.
+        older: The id of ``messages[0]`` when folded rows sit above it, else None.
 
     Returns:
         The display rows.
@@ -55,7 +67,20 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for m in messages
         if m.get("role") == "tool"
     }
-    for message in messages:
+    for index, message in enumerate(messages):
+        if is_note(message):
+            if index == 0 and older is None:
+                continue
+            summary = str(message.get("content") or "").removeprefix(NOTE_PREFIX)
+            line: dict[str, Any] = {
+                "role": "shortened",
+                "text": SHORTENED_LINE,
+                "summary": summary,
+            }
+            if index == 0:
+                line["id"] = older
+            rows.append(line)
+            continue
         role = message.get("role")
         if role not in ("user", "assistant") or message.get(HOOK_KEY):
             continue
@@ -138,24 +163,22 @@ def find_tool_call(
         ``(name, args, result)``, where ``result`` is None while the call has
         no result yet (the turn is still running, or a crash left it unrepaired).
         None outright when the call id is absent: the turn has not reached it,
-        or compaction folded it away.
+        or compaction folded it away. A reused id gives the last call with it,
+        and the first result after that call.
     """
-    name: str | None = None
-    args: dict[str, Any] = {}
+    found: tuple[str, dict[str, Any], str | None] | None = None
     for message in messages:
-        if message.get("role") != "assistant":
-            continue
-        for call in message.get("tool_calls") or []:
-            if call.get("id") == call_id:
-                function = call.get("function", {})
-                name = function.get("name", "")
-                args = _parse_args(function.get("arguments"))
-    if name is None:
-        return None
-    for message in messages:
-        if message.get("role") == "tool" and message.get("tool_call_id") == call_id:
-            return name, args, str(message.get("content", ""))
-    return name, args, None
+        role = message.get("role")
+        if role == "assistant":
+            for call in message.get("tool_calls") or []:
+                if call.get("id") == call_id:
+                    function = call.get("function", {})
+                    args = _parse_args(function.get("arguments"))
+                    found = (function.get("name", ""), args, None)
+        elif role == "tool" and message.get("tool_call_id") == call_id:
+            if found is not None and found[2] is None:
+                found = (found[0], found[1], str(message.get("content", "")))
+    return found
 
 
 def tool_call_response(
