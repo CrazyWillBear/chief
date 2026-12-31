@@ -1,0 +1,257 @@
+"""Setting a chat up, the undo when a step fails, and stopping."""
+
+import asyncio
+from typing import Any
+
+import pytest
+
+from chief.chats.channel import ChatError
+from chief.chats.setup import ChatRequest
+from chief.monitors.predicate import chat_predicate
+from chief.persistence.session_files import SETTINGS_FILE
+from chief.squads.text import SquadError
+from tests.chats.rig import FAMILY, MAIN, MIA, ChatRig
+from tests.fakes import disk_settings
+
+NEW_MIA = ChatRequest(MAIN, MIA, name="Mia")
+
+
+async def with_squad(rig: ChatRig, talk: bool = False) -> None:
+    await rig.squads.create("site", "web:lead", member="web:a")
+    await rig.squads.set_members_talk("site", talk)
+
+
+async def test_a_new_person_gets_a_chat_a_name_a_list_and_a_monitor(
+    rig: ChatRig,
+) -> None:
+    await rig.go(NEW_MIA)
+    assert await rig.manager.channel(MIA) == "imessage"
+    assert disk_settings(MIA)["tools"] == {"set": ["texting"]}
+    assert (
+        rig.contacts.read_text() == f'# friends\n"+15550002222": Bo\n"{MIA}": "Mia"\n'
+    )
+    assert await rig.monitors.hears("hi", MIA, MIA) == [MIA]
+    # Nor anyone else, nor Mia somewhere else.
+    assert await rig.monitors.hears("hi", "+15550002222", "+15550002222") == []
+    assert await rig.monitors.hears("hi", MIA, FAMILY) == []
+
+
+async def test_a_group_is_watched_whoever_speaks_and_its_name_stays_out_of_wakes(
+    rig: ChatRig,
+) -> None:
+    await rig.go(ChatRequest(MAIN, "family", tools="basic"))
+    assert disk_settings(FAMILY)["tools"] == {"set": "basic"}
+    assert await rig.monitors.hears("hi", MIA, FAMILY) == [FAMILY]
+    [row] = await rig.monitors.service.list_monitors()
+    assert "Family" not in row.description
+    assert "reply" in row.description
+
+
+async def test_an_existing_chat_keeps_what_it_has_and_gets_the_rest(
+    rig: ChatRig,
+) -> None:
+    await rig.manager.create(MIA, "imessage")
+    rig.manager.files.set_limits(MIA, {"tools": {"set": "basic", "on": ["shell"]}})
+    old: dict[str, Any] = {"role": "user", "content": "old"}
+    await rig.monitors.store.append(MIA, [old])
+    await rig.go(NEW_MIA)
+    assert disk_settings(MIA)["tools"] == {"set": "basic", "on": ["shell"]}
+    [kept] = await rig.monitors.store.load(MIA)
+    assert kept["content"] == "old"
+    assert await rig.watches() == [(1, MIA)]
+
+
+async def test_a_second_set_up_changes_nothing(rig: ChatRig) -> None:
+    await rig.go(NEW_MIA)
+    before = await rig.state()
+    await rig.go(ChatRequest(MAIN, "Mia"))
+    assert await rig.state() == before
+
+
+async def test_a_monitor_there_already_is_pointed_at_the_chat(rig: ChatRig) -> None:
+    by_sender = {"kind": "code", "field": "sender", "pattern": r"^\+15550001111$"}
+    await rig.monitors.add(by_sender, thread=MAIN)
+    plan = await rig.go(NEW_MIA)
+    assert plan.watch is not None and plan.watch.everywhere
+    assert await rig.watches() == [(1, MIA)]
+
+
+async def test_a_chat_joins_a_squad_its_caller_leads(rig: ChatRig) -> None:
+    await with_squad(rig)
+    request = ChatRequest("web:lead", MIA, name="Mia", squad="site")
+    plan = await rig.go(request)
+    [squad] = await rig.squads.all()
+    assert list(squad.members) == ["web:a", MIA]
+    assert "will direct it" in (await rig.setup.squad_notes(plan))[0]
+    # Again: it is in already, so there is nothing to join.
+    again = await rig.setup.plan(ChatRequest("web:lead", MIA, squad="Site"))
+    assert (again.squad, again.stays_in) == (None, "site")
+
+
+async def test_the_card_hears_of_a_full_squad_and_a_chat_that_keeps_its_cards(
+    rig: ChatRig,
+) -> None:
+    await with_squad(rig)
+    await rig.squads.add("site", "web:b")
+    await rig.manager.create(MIA, "imessage")
+    rig.keeps_cards.add(MIA)
+    plan = await rig.setup.plan(ChatRequest("web:lead", MIA, "Mia", squad="site"))
+    _, limit, cards = await rig.setup.squad_notes(plan)
+    assert "limit of 2 members" in limit
+    assert "auto mode off" in cards
+
+
+@pytest.mark.parametrize(
+    ("request_", "problem"),
+    [
+        (ChatRequest(MAIN, MIA), "has no name yet"),
+        (ChatRequest(MAIN, MIA, name="main"), "can't be a chat's name"),
+        (ChatRequest(MAIN, MIA, name="x" * 61), "can't be a chat's name"),
+        (ChatRequest(MAIN, "Bo", name="Bob"), "is Bo in the contacts"),
+        (ChatRequest(MAIN, "Family", name="Us"), "a group keeps the name"),
+        (ChatRequest(MAIN, "Bo", tools="nope"), "no permission group 'nope'"),
+        (ChatRequest(MAIN, "Bo", squad="nope"), "no squad called 'nope'"),
+        (ChatRequest(MAIN, "Bo", squad="site"), "only the leader of squad site"),
+        (ChatRequest("web:a", "Bo"), "squad"),
+    ],
+)
+async def test_what_cannot_be_done_is_refused_before_the_card(
+    rig: ChatRig, request_: ChatRequest, problem: str
+) -> None:
+    await with_squad(rig)
+    before = await rig.state()
+    with pytest.raises(ChatError, match=problem):
+        await rig.setup.plan(request_)
+    assert await rig.state() == before
+
+
+async def test_a_squad_whose_members_talk_takes_no_chat_with_others(
+    rig: ChatRig,
+) -> None:
+    await with_squad(rig, talk=True)
+    with pytest.raises(ChatError, match="Members can talk"):
+        await rig.setup.plan(ChatRequest("web:lead", "Bo", squad="site"))
+
+
+async def test_a_chat_whose_settings_cannot_be_read_is_refused(rig: ChatRig) -> None:
+    await rig.manager.create(MIA, "imessage")
+    rig.manager.files.set_auto(MIA, True)
+    path = rig.manager.files.settings_path(MIA)
+    assert path.name == SETTINGS_FILE
+    path.write_text("tools: [")
+    with pytest.raises(ChatError, match="can't be used"):
+        await rig.setup.plan(NEW_MIA)
+
+
+async def test_a_change_while_the_owner_was_asked_stops_it(rig: ChatRig) -> None:
+    plan = await rig.setup.plan(NEW_MIA)
+    await rig.manager.create(MIA, "imessage")
+    before = await rig.state()
+    with pytest.raises(ChatError, match="changed while"):
+        await rig.setup.carry_out(NEW_MIA, plan)
+    assert await rig.state() == before
+
+
+def breaks(
+    monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, error: BaseException
+) -> None:
+    async def fail(*args: Any, **kwargs: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(owner, name, fail)
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
+@pytest.mark.parametrize("step", ["name", "watch", "squad"])
+async def test_a_failed_step_puts_everything_back(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch, step: str, existing: bool
+) -> None:
+    await with_squad(rig)
+    if existing:
+        await rig.manager.create(MIA, "imessage")
+        tools = {"set": "texting", "on": ["read_file"], "off": {"exa": "owner"}}
+        rig.manager.files.set_limits(MIA, {"tools": tools})
+        if step == "squad":
+            await rig.monitors.add(chat_predicate(MIA), thread=MAIN)
+    before = await rig.state()
+    error = OSError("disk full")
+    if step == "name":
+        breaks(monkeypatch, rig.setup._channel, "save_name", error)
+    elif step == "watch":
+        breaks(monkeypatch, rig.monitors.service, "create", error)
+    else:
+        breaks(monkeypatch, rig.squads, "add", SquadError("disk full"))
+    with pytest.raises(ChatError, match="disk full; all undone"):
+        await rig.go(ChatRequest("web:lead", MIA, "Mia", "basic", "site"))
+    assert await rig.state() == before
+
+
+async def test_a_session_that_fails_once_made_is_taken_back(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = await rig.state()
+    breaks(monkeypatch, rig.manager, "set_made_by", RuntimeError("database is locked"))
+    with pytest.raises(ChatError, match="database is locked; all undone"):
+        await rig.go(NEW_MIA)
+    assert await rig.state() == before
+
+
+async def test_a_cancel_puts_everything_back(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = await rig.state()
+    breaks(monkeypatch, rig.monitors.service, "create", asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        await rig.go(NEW_MIA)
+    assert await rig.state() == before
+
+
+async def test_what_could_not_be_undone_is_named_and_the_rest_is_undone(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    breaks(monkeypatch, rig.monitors.service, "create", OSError("disk full"))
+    breaks(monkeypatch, rig.setup._channel, "forget_name", OSError("file is gone"))
+    with pytest.raises(ChatError, match=r"could not undo: its name \(file is gone\)$"):
+        await rig.go(NEW_MIA)
+    assert await rig.manager.channel(MIA) is None
+
+
+async def test_trouble_after_a_stored_join_undoes_nothing(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await with_squad(rig)
+    join = rig.squads.add
+
+    async def joins_then_fails(*args: Any, **kwargs: Any) -> None:
+        await join(*args, **kwargs)
+        raise RuntimeError("git is slow")
+
+    monkeypatch.setattr(rig.squads, "add", joins_then_fails)
+    await rig.go(ChatRequest("web:lead", MIA, "Mia", squad="site"))
+    [squad] = await rig.squads.all()
+    assert MIA in squad.members
+    assert await rig.watches() == [(1, MIA)]
+
+
+async def test_stop_ends_the_watching_and_keeps_the_chat(rig: ChatRig) -> None:
+    await with_squad(rig)
+    await rig.go(ChatRequest("web:lead", MIA, "Mia", squad="site"))
+    several = {"kind": "code", "field": "sender", "pattern": r"^\+1555000(1|2)111$"}
+    await rig.monitors.add(several, thread=MIA)
+    await rig.monitors.add(chat_predicate(MIA), thread="web:lead")
+    said = await rig.setup.stop("web:lead", "Mia")
+    assert "stopped watching Mia" in said
+    assert "stay: #2, #3" in said
+    assert await rig.watches() == [(2, MIA), (3, "web:lead")]
+    assert await rig.manager.channel(MIA) == "imessage"
+    [squad] = await rig.squads.all()
+    assert MIA in squad.members
+    assert "was not being watched" in await rig.setup.stop("web:lead", MIA)
+
+
+async def test_a_member_cannot_stop_a_chat_outside_its_squad(rig: ChatRig) -> None:
+    await with_squad(rig)
+    await rig.go(NEW_MIA)
+    with pytest.raises(ChatError, match="squad"):
+        await rig.setup.stop("web:a", "Mia")
+    assert await rig.watches() == [(1, MIA)]
