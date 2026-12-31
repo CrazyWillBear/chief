@@ -401,13 +401,12 @@ class ClassifierPage:
             if check not in checks:
                 raise Refusal(f"{check} isn't a check of {name}.")
             in_range(value)
-            thresholds[check] = value
-        # A score equal to the file's own is no override: drop it.
-        thresholds = {
-            k: v
-            for k, v in thresholds.items()
-            if not (k in checks and v == checks[k].threshold)
-        }
+            # A score set to the file's own is no override: drop it. One the draft
+            # doesn't name stays as the owner wrote it.
+            if value == checks[check].threshold:
+                thresholds.pop(check, None)
+            else:
+                thresholds[check] = value
         settled = ClassifierSettings(
             model=model, threshold=threshold, thresholds=thresholds
         )

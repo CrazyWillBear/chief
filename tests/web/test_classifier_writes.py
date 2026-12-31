@@ -473,3 +473,21 @@ def test_a_judge_of_its_own_that_weakens_is_not_saved_unasked(
     before = current.config_path.read_bytes()
     assert said in page_of(current).save(draft)
     assert current.config_path.read_bytes() == before
+
+
+def test_a_score_set_by_hand_outlives_a_save_of_something_else(tmp_path: Path) -> None:
+    """Also one at the file's own value, with the comment that explains it."""
+    by_hand = "      spend: 0.6  # pinned, whatever the package ships\n"
+    current = rig(
+        tmp_path,
+        copies=(TOOL,),
+        yaml_text=f"classifiers:\n  tool-approval:\n    thresholds:\n{by_hand}",
+    )
+    draft = start(
+        current,
+        {TOOL_FILE: row_draft(current, TOOL_FILE, thresholds={"outsider": 0.4})},
+    )
+    assert page_of(current).save(draft) == ""
+    assert by_hand in current.config_path.read_text()
+    saved = load_config(current.config_path).classifiers["tool-approval"]
+    assert saved.thresholds == {"spend": 0.6, "outsider": 0.4}
