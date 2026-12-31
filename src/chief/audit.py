@@ -34,3 +34,24 @@ class AuditLog:
         entry = {"ts": datetime.now(UTC).isoformat(), "kind": kind, **data}
         with self._path.open("a") as f:
             f.write(json.dumps(entry, default=str) + "\n")
+
+    def since(self, kind: str, cutoff: datetime) -> list[dict[str, object]]:
+        """Return the entries of one kind recorded at or after a time.
+
+        Args:
+            kind: The action name to match.
+            cutoff: Earliest time to include; timezone-aware.
+
+        Returns:
+            The matching entries, oldest first.
+        """
+        if not self._path.is_file():
+            return []
+        # ponytail: reads the whole file on every call; a per-kind index or a tail
+        # read is the upgrade once the log is big enough for this to show.
+        entries = [json.loads(line) for line in self._path.read_text().splitlines()]
+        return [
+            entry
+            for entry in entries
+            if entry["kind"] == kind and datetime.fromisoformat(entry["ts"]) >= cutoff
+        ]

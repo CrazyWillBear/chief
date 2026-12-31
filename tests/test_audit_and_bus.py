@@ -1,6 +1,7 @@
 """Audit log JSONL append; event bus delivery and failure isolation."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from chief.audit import AuditLog
@@ -17,6 +18,27 @@ def test_audit_appends_json_lines(tmp_path: Path) -> None:
     assert first["kind"] == "tool_call"
     assert first["tool"] == "echo"
     assert "ts" in first
+
+
+def test_since_returns_one_kind_at_or_after_the_cutoff(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    lines = [
+        {"ts": "2026-12-29T23:59:00+00:00", "kind": "classifier_save", "n": 1},
+        {"ts": "2026-12-30T00:00:00+00:00", "kind": "gate", "n": 2},
+        {"ts": "2026-12-30T00:01:00+00:00", "kind": "classifier_save", "n": 3},
+    ]
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    log = AuditLog(path)
+
+    found = log.since("classifier_save", datetime(2026, 12, 30, tzinfo=UTC))
+
+    assert [entry["n"] for entry in found] == [3]
+
+
+def test_since_is_empty_before_anything_is_recorded(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl")
+
+    assert log.since("classifier_save", datetime(2026, 1, 1, tzinfo=UTC)) == []
 
 
 async def test_bus_delivers_to_all_subscribers() -> None:
