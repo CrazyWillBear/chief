@@ -724,6 +724,10 @@ async def test_instructions_are_saved_unless_the_file_changed_since(
         panel, "instructions", text="x" * 8001, before="Written elsewhere."
     )
     assert (long.status_code, "8000" in long.text) == (409, True)
+    path.write_bytes(b"\xff\xfe")
+    unread = await _change(panel, "instructions", text="Mine.", before="")
+    assert (unread.status_code, "could not be read" in unread.text) == (409, True)
+    assert path.read_bytes() == b"\xff\xfe"
 
 
 async def test_model_and_effort_are_set_and_put_back(panel: WebParts) -> None:

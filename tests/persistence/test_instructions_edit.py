@@ -47,13 +47,23 @@ def test_text_over_the_cap_is_refused_and_at_the_cap_is_kept(tmp_path: Path) -> 
     assert path.read_text() == "x" * CAP + "\n"
 
 
-def test_a_file_that_cannot_be_read_is_replaced_as_the_page_read_it(
-    tmp_path: Path,
-) -> None:
+def test_a_file_that_cannot_be_read_is_kept(tmp_path: Path) -> None:
     path = tmp_path / "Instructions.md"
     path.write_bytes(b"\xff\xfe")
-    replace_instructions(path, "Mine.", "")
-    assert path.read_text() == "Mine.\n"
+    with pytest.raises(InstructionsError, match="could not be read"):
+        replace_instructions(path, "Mine.", "")
+    assert path.read_bytes() == b"\xff\xfe"
+
+
+def test_a_linked_file_is_kept(tmp_path: Path) -> None:
+    target = tmp_path / "target.md"
+    target.write_text("Theirs.\n")
+    path = tmp_path / "Instructions.md"
+    path.symlink_to(target)
+    with pytest.raises(InstructionsError, match="symlink"):
+        replace_instructions(path, "Mine.", "")
+    assert path.is_symlink()
+    assert target.read_text() == "Theirs.\n"
 
 
 def test_nothing_is_written_through_a_link(tmp_path: Path) -> None:

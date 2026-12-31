@@ -22,8 +22,8 @@ def replace_instructions(path: Path, text: str, before: str) -> None:
         before: The file's text as last read, which the new text replaces.
 
     Raises:
-        InstructionsError: If the text is over the cap, or the file no longer reads
-            as ``before``. One that can't be read reads as empty, so it is replaced.
+        InstructionsError: If the text is over the cap, or the file can't be read or
+            no longer reads as ``before``.
         OSError: If its folder is a symlink, or the file cannot be written.
     """
     text = text.strip()
@@ -34,7 +34,10 @@ def replace_instructions(path: Path, text: str, before: str) -> None:
         )
     if path.parent.is_symlink():
         raise OSError(f"{path.parent} is a symlink, which is never written through")
-    now, _ = read_instructions(path)
+    now, problem = read_instructions(path)
+    if problem:
+        # It reads as empty, so a save would lose text the owner never saw.
+        raise InstructionsError(f"nothing was saved; fix the file first: {problem}")
     # The new text already there is the same save sent twice.
     if now not in (before.strip(), text):
         raise InstructionsError(
