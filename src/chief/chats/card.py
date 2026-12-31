@@ -36,10 +36,14 @@ def parts(plan: ChatPlan) -> dict[str, str]:
         tools = f"{lists}, as now"
     else:
         tools = f"{lists} instead of {had}" if had else lists
+    if plan.on:
+        tools += f", and its own {', '.join(map(quote, plan.on))}"
+    own = ", ".join(f"{k} {v}" for k, v in plan.permissions.entries().items())
     shown = {
         "session": "the one there, with its history" if plan.exists else "a new one",
         "name": "saved in the contacts" if plan.saves_name else "",
         "tools": tools,
+        "permissions": f"its own, as now: {own}" if own else "",
         "monitor": _monitor(plan),
         "squad": _squad(plan),
     }
@@ -80,16 +84,15 @@ def chat_question(
 
     Args:
         plan: What a yes sets up.
-        steerable: What the tool list would let the chat's people steer, in words.
+        steerable: What the chat's tools and permissions would let its people steer,
+            in words.
         notes: What else to weigh, a line each: the squad's notes and the packages'.
         card_id: The card's number.
     """
     listed = parts(plan)
     said = [plan.target.note] if plan.target.note else []
     if steerable:
-        said.append(
-            f"through its tools people there could steer: {', '.join(steerable)}"
-        )
+        said.append(f"people there could steer: {', '.join(steerable)}")
     said += notes
     lines = [
         f"approve setting up a chat with {called(plan)} (#{card_id})?",

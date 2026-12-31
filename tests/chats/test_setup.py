@@ -8,6 +8,7 @@ import pytest
 from chief.chats.channel import ChatError
 from chief.chats.setup import ChatRequest
 from chief.monitors.predicate import chat_predicate
+from chief.permissions import Permissions
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.squads.text import SquadError
 from tests.chats.rig import FAMILY, MAIN, MIA, ChatRig
@@ -183,6 +184,29 @@ async def test_a_group_someone_joins_while_the_owner_was_asked_is_refused(
     with pytest.raises(ChatError, match="changed while"):
         await rig.setup.carry_out(request, plan)
     assert await rig.manager.channel(FAMILY) is None
+
+
+@pytest.mark.parametrize(
+    "gained",
+    [
+        {"tools": {"set": "basic", "on": ["shell", "read_file"]}},
+        {"permissions": {"chats": "all"}},
+        {"permissions": {"internet": True}},
+        {"permissions": {"files": "any"}},
+    ],
+)
+async def test_what_a_chat_has_of_its_own_is_planned_and_may_not_grow_meanwhile(
+    rig: ChatRig, gained: dict[str, object]
+) -> None:
+    await rig.manager.create(MIA, "imessage")
+    tools = {"set": "basic", "on": ["shell", "exa"], "off": {"exa": "owner"}}
+    rig.manager.files.set_limits(MIA, {"tools": tools, "permissions": {"files": "own"}})
+    plan = await rig.setup.plan(NEW_MIA)
+    assert plan.on == ("shell",)
+    assert plan.permissions == Permissions(files="own")
+    rig.manager.files.set_limits(MIA, gained)
+    with pytest.raises(ChatError, match="changed while"):
+        await rig.setup.carry_out(NEW_MIA, plan)
 
 
 def breaks(

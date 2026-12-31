@@ -7,12 +7,14 @@ from dataclasses import dataclass, replace
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made
+from chief.agent.tool_blocks import added_tools
 from chief.agent.tool_sets import ToolSets
 from chief.chats.channel import ChatChannel, ChatError, ChatTarget
 from chief.config.schema import TEXTING
 from chief.hooks.pretool import SessionMadeHook
 from chief.monitors.predicate import watches_only
 from chief.monitors.service import MonitorService
+from chief.permissions import Permissions
 from chief.persistence.models import MonitorRow
 from chief.persistence.session_files import LOCKED_TOOLS
 from chief.persistence.squads import Squad
@@ -81,6 +83,8 @@ class ChatPlan:
         watch: The monitor to reuse, None to make one.
         squad: The squad it will join, None for none.
         stays_in: The name of the asked-for squad when it is in it already.
+        on: The tools the chat has of its own, on top of its groups.
+        permissions: The chat's own permissions, which beat its groups'.
     """
 
     target: ChatTarget
@@ -91,6 +95,8 @@ class ChatPlan:
     watch: Watch | None
     squad: Squad | None
     stays_in: str
+    on: tuple[str, ...]
+    permissions: Permissions
 
 
 class _Undo:
@@ -185,6 +191,10 @@ class ChatSetup:
             watch=await self._watch(key),
             squad=squad,
             stays_in=stays_in,
+            on=self._own_tools(key) if exists else (),
+            permissions=(
+                self._manager.files.permissions(key) if exists else Permissions()
+            ),
         )
 
     async def squad_notes(self, plan: ChatPlan) -> list[str]:
@@ -288,6 +298,11 @@ class ChatSetup:
                 f"told: {problem or 'its tools block is bad'}; fix it first"
             )
         return tuple(self._tool_sets.chosen(key, other_people=True))
+
+    def _own_tools(self, key: str) -> tuple[str, ...]:
+        off = self._tool_sets.off(key)
+        on = added_tools(self._manager.files.tools(key))
+        return tuple(tool for tool in on if tool not in off)
 
     async def _squad(self, request: ChatRequest, key: str) -> tuple[Squad | None, str]:
         """The squad to join, or the name of the one it is in already."""

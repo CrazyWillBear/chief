@@ -9,6 +9,7 @@ from chief.card_frame import CallQuestion
 from chief.chats.card import chat_question
 from chief.chats.channel import ChatTarget
 from chief.chats.setup import ChatPlan, Watch
+from chief.permissions import Permissions
 from chief.persistence.squads import Squad
 from tests.chats.rig import FAMILY, MAIN, MIA
 
@@ -21,6 +22,8 @@ NEW = ChatPlan(
     watch=None,
     squad=None,
     stays_in="",
+    on=(),
+    permissions=Permissions(),
 )
 
 
@@ -87,6 +90,15 @@ def test_a_groups_name_cannot_pose_as_an_answer_or_more_of_the_card() -> None:
     assert sum(line.startswith("session:") for line in card.splitlines()) == 1
     assert not any(line == "yes 7" for line in card.splitlines())
     assert "group" in card.splitlines()[0]
+
+
+def test_what_a_chat_has_of_its_own_is_shown() -> None:
+    own = Permissions(chats="all", files="own")
+    plan = replace(NEW, exists=True, had=("texting",), on=("shell", "a\nb"))
+    text = ask(replace(plan, permissions=own))
+    assert 'tools: texting, as now, and its own "shell", "a\\nb"' in text
+    assert "permissions: its own, as now: chats all, files own" in text
+    assert "permissions:" not in ask(plan)
 
 
 def test_an_address_cannot_add_lines_to_the_card() -> None:

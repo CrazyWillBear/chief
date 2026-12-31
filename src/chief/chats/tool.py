@@ -11,11 +11,14 @@ from chief.chats.channel import ChatError
 from chief.chats.setup import ChatPlan, ChatRequest, ChatSetup
 from chief.gate_cards import AskApproval
 from chief.hooks import HookRegistry, chat_card_lines, tell_chat_ready
+from chief.permissions import Permissions
 from chief.policy import Audience
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 logger = logging.getLogger(__name__)
+
+Steerable = Callable[[list[str], Sequence[str], Permissions], Sequence[str]]
 
 _SPEC = ToolSpec(
     name=CHAT_SETUP,
@@ -66,7 +69,7 @@ class _ChatTool:
         self,
         setup: ChatSetup,
         ask: AskApproval,
-        steerable: Callable[[list[str]], Sequence[str]],
+        steerable: Steerable,
         hooks: HookRegistry,
         hooks_timeout: float,
         tell_owner: Callable[[str], Awaitable[None]],
@@ -94,7 +97,7 @@ class _ChatTool:
                 target.is_group,
             ),
         ]
-        steers = self._steerable(list(plan.lists))
+        steers = self._steerable(list(plan.lists), plan.on, plan.permissions)
         question = partial(chat_question, plan, steers, notes)
         if await self._ask(context, question, "set up a chat") is Approval.DENY:
             return f"not set up: the owner did not approve a chat with {called(plan)}"
@@ -134,7 +137,7 @@ def register_chat_tool(
     *,
     ask: AskApproval,
     audience: Audience,
-    steerable: Callable[[list[str]], Sequence[str]],
+    steerable: Steerable,
     hooks: HookRegistry,
     hooks_timeout: float,
     tell_owner: Callable[[str], Awaitable[None]],
@@ -146,7 +149,8 @@ def register_chat_tool(
         setup: Sets the chats up.
         ask: The shared approval-card path.
         audience: Tells whether a thread's surface is the owner's.
-        steerable: Says what permission groups let a chat's people steer.
+        steerable: Says what permission groups, with a chat's own tools and
+            permissions, let its people steer.
         hooks: The packages' ``chat_card`` and ``chat_ready`` hooks.
         hooks_timeout: Seconds each hook may take.
         tell_owner: Sends the owner a notice, when a package's part is missing.

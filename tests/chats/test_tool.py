@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from chief.agent.steering import READS_ALL_CHATS, STEERS
 from chief.approvals import Approval
 from chief.chats.tool import register_chat_tool
 from chief.hooks import HookRegistry
@@ -134,6 +135,18 @@ async def test_packages_speak_on_the_card_and_hear_once_it_is_done(
     desk.answer = Approval.DENY
     await desk.call(**START)
     assert len(heard) == 1
+
+
+async def test_the_card_warns_of_what_an_existing_chat_has_of_its_own(
+    rig: ChatRig,
+) -> None:
+    await rig.manager.create(MIA, "imessage")
+    own = {"tools": {"on": ["shell"]}, "permissions": {"chats": "all"}}
+    rig.manager.files.set_limits(MIA, own)
+    desk = Desk(rig)
+    await desk.call(**START)
+    [steer] = [li for li in desk.cards[0].splitlines() if "could steer" in li]
+    assert STEERS["shell"] in steer and READS_ALL_CHATS in steer
 
 
 async def test_a_failed_package_undoes_nothing_and_the_owner_is_told(
