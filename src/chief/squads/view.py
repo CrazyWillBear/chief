@@ -186,7 +186,10 @@ class SquadView(HeldSquads):
             The prompt sections, or an empty string when it has neither.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        block = prompt_block(squad, thread_key) if squad is not None else ""
+        block = ""
+        if squad is not None:
+            outside = [key for key in squad.members if await self.outside(key)]
+            block = prompt_block(squad, thread_key, outside)
         sections = (block, proxy_section(await self._store.proxies(), thread_key))
         return "\n\n".join(filter(None, sections))
 

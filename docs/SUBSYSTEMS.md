@@ -942,7 +942,9 @@ members, the leader before it and any open tasks. Deleting a squad keeps its ses
 
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
-or a leave.
+or a leave. A member whose chat has others in it is told only its role, the leader's key
+(`send_msg` needs it), when to report, and to say nothing of the squad there; the leader
+is told whose chats those are, and that what it sends may be repeated in them.
 
 A member's approval cards, and its subagents', show in the leader's thread, tagged with
 the member's name; the outcome goes to the member. `boot/squads.py` tells `CardSurface`

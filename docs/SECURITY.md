@@ -110,6 +110,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
   on every turn, like any other, and the people in its chat could talk it into repeating
   it, so nothing private belongs there.** The squad page says so while the squad has such
   a member; the card, `/squad add` and the page say it when one joins and the file has text.
+  Its `<squad>` section leaves out the squad's name, repo and worktree, and tells it never to
+  speak of the squad there; the leader's says that what it sends such a member may be
+  repeated. **Both are rules in a prompt, not locks,** and the leader's key is still in its
+  prompt and in the header of each message from the leader, since `send_msg` needs it.
   **It does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's

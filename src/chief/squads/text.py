@@ -205,14 +205,13 @@ def finished_only(thread_key: str) -> str:
 def isolated_only(squad: Squad) -> str:
     """Refuse a member of a squad with members talk off, whoever it aims at.
 
-    It names only the leader, so it says nothing about whether the target exists.
+    It names only the leader, so it says nothing about whether the target exists, nor
+    what the squad is called: other people may be in the member's chat.
 
     Args:
         squad: The member's squad.
     """
-    return (
-        f"members of squad {squad.name} reach just the leader, {listed([squad.leader])}"
-    )
+    return f"members of this squad reach just the leader, {listed([squad.leader])}"
 
 
 def inside_only(squad: Squad) -> str:

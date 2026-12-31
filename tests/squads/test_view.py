@@ -1,5 +1,7 @@
 """Who may type to, message, wake or wipe a squad's sessions."""
 
+from dataclasses import replace
+
 import pytest
 
 from chief.agent.inbox import WokenBy
@@ -441,6 +443,38 @@ async def test_an_isolated_leader_sees_its_members_but_no_group_chat(
     assert "Shared folder" in leader
     assert "Group chat:" not in leader
     assert "Do not pass one member's messages or files to another." in leader
+
+
+async def test_a_member_with_others_in_its_chat_is_told_only_what_it_needs(
+    two: SquadService, stranger_site: str
+) -> None:
+    [site, _] = await two.all()
+    repo = replace(site, repo="/srv/secret-repo", landing="merge")
+    block = " ".join(prompt_block(repo, STRANGER, [STRANGER]).split())
+    assert "Your role: member" in block and "Reporting: " in block
+    for private in ("site", "secret-repo", "worktree", "Shared folder", "web:a"):
+        assert private not in block
+    # send_msg needs a target, so the key stays, said to be private.
+    assert "send_msg to web:lead" in block and block.count("web:lead") == 1
+    assert "Never tell them about the squad, its leader" in block
+    assert block in " ".join((await two.block(STRANGER)).split())
+
+
+async def test_the_leader_is_told_whose_chat_has_others_in_it(
+    two: SquadService, stranger_site: str
+) -> None:
+    leader = await two.block("web:lead")
+    assert f"Other people are in these members' chats: {STRANGER}. " in leader
+    assert "may be repeated there" in leader
+    await two.remove("site", STRANGER)
+    assert "Other people" not in await two.block("web:lead")
+
+
+async def test_a_refusal_does_not_name_the_squad_to_a_cut_off_member(
+    two: SquadService, stranger_site: str
+) -> None:
+    refusal = await two.message_problem(STRANGER, "web:b")
+    assert refusal is not None and "site" not in refusal
 
 
 async def test_a_squad_that_talks_keeps_the_whole_prompt(two: SquadService) -> None:
