@@ -837,12 +837,14 @@ loader follows a link out of its folder.
 
 - **`own`** sees the chat's own folder, its squad's shared folder, its worktree, and what
   commands run from: `skills/`, `agents/`, `classifiers/`, the package folders
-  (`packages/`, `data/packages/`), `data/installed.yaml`, each installed package's
-  `data/<name>/` and the watchers' `data/watcher-state/`. A chat with `chats: all` also
+  (`packages/`, `data/packages/`), `data/installed.yaml`, the `data/<name>/` of each
+  installed package whose manifest declares no `mcp_servers`, and the watchers'
+  `data/watcher-state/`. A chat with `chats: all` also
   sees `data/audit.jsonl` and `data/chief.log`. Nothing else of the instance is there:
   no other chat's or squad's files, `contacts.yaml`, `data/memory/`, attachments or
   `data/hooks/`. A place of those that links out of the instance is hidden where it
-  leads. A package's `data/<name>/` is shown whole, whatever it keeps there.
+  leads. The `data/<name>/` of a package with an MCP server (a browser's profile, say),
+  or with a manifest that can't be read, is not there; one that is there is shown whole.
 - **`any`** sees the whole instance but for what is hidden whatever is set, the private
   folders, and, by `chats`, what quotes other chats. It can't add entries to the top
   folder.

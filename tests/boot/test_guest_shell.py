@@ -328,3 +328,21 @@ def test_a_place_that_links_out_of_the_instance_stays_hidden(tmp_path: Path) -> 
     # the notes.
     assert root / "linked" not in walls.shown
     assert root / "data" / "memory" not in walls.shown
+
+
+def test_a_packages_data_is_hidden_when_the_daemon_runs_servers_from_it(
+    tmp_path: Path,
+) -> None:
+    server = "mcp_servers: {browser: {command: [run]}}\n"
+    manifests = {"plain": "", "browser": server, "broken": "name: [\n", "gone": None}
+    for name, manifest in manifests.items():
+        if manifest is not None:
+            folder = tmp_path / "data" / "packages" / name
+            _write(folder / "manifest.yaml", f"description: d\n{manifest}")
+    registry = "".join(f"{name}: {{source: cloned}}\n" for name in manifests)
+    _write(tmp_path / "data" / "installed.yaml", registry)
+
+    walls = guest_walls(Config(), tmp_path, Reach(anywhere=False, guests=True))
+
+    shown = {p.name for p in walls.shown if p.parent == tmp_path / "data"}
+    assert shown & set(manifests) == {"plain"}

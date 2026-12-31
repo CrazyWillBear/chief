@@ -37,6 +37,7 @@ from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
 from chief.pkg.env import PACKAGE_ENVS_DIR
+from chief.pkg.loader import PackageLibrary
 from chief.pkg.sync import lock_of
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -298,7 +299,7 @@ def _command_paths(config: Config, home: Path, private: Sequence[Path]) -> list[
         INSTALLED_REGISTRY,
         _WATCHER_STATE,
     )
-    found = [*(home / name for name in names), *_package_data(home)]
+    found = [*(home / name for name in names), *_command_data(config, home)]
     # One that is, or holds, a place of another's is left out: a package may be
     # named "memory", say.
     return [
@@ -307,6 +308,15 @@ def _command_paths(config: Config, home: Path, private: Sequence[Path]) -> list[
         if not is_within(path, private)
         and not any(is_within(other, (path,)) for other in private)
     ]
+
+
+def _command_data(config: Config, home: Path) -> list[Path]:
+    """The package data dirs commands see: none the daemon runs a server from."""
+    library = PackageLibrary((home / config.packages_dir, home / CLONED_PACKAGES_DIR))
+    # Such a folder holds what the server keeps, a browser's logins say. A package
+    # whose manifest can't be read may run one.
+    serverless = {found.name for found in library.scan() if not found.mcp_servers}
+    return [path for path in _package_data(home) if path.name in serverless]
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:
