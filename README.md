@@ -38,7 +38,7 @@ The core stays small on purpose:
   Password protected.
 - **Self-configuring**: Chief shapes its own config, prompts, skills,
   subagents, classifiers, packages, and MCP servers, and `restart` loads the
-  changes. Core code is read-only to it.
+  ones that can't go live on their own. Core code is read-only to it.
 
 iMessage is built into the core too. It only works on macOS, and stays off
 until the bundled `build-imessage` package sets it up.
