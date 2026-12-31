@@ -10,6 +10,8 @@ An ``auth: oauth`` server that hits a real auth failure is parked as
 
 import asyncio
 import logging
+import re
+import traceback
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -18,8 +20,13 @@ from typing import TYPE_CHECKING, Any
 from mcp import ClientSession
 from mcp.types import TextContent
 
-from chief.mcpclient.config import ServerConfig
-from chief.mcpclient.oauth_types import LoginAttempt, NeedsAuth, find_needs_auth
+from chief.mcpclient.config import ServerConfig, mask, mask_url
+from chief.mcpclient.oauth_types import (
+    LoginAttempt,
+    NeedsAuth,
+    find_needs_auth,
+    leaf,
+)
 from chief.mcpclient.transport import open_session
 
 if TYPE_CHECKING:
@@ -27,7 +34,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_ADDRESS = re.compile(r"\w+://[^\s'\"]+")
+
 RECONNECT_DELAY_SECONDS = 5.0
+# Shorter values of a header or env entry are words, not secrets.
+_SECRET_LENGTH = 6
 
 #: ``(server config, tool listing) -> tool count`` — how a connection hands its
 #: discovered tools to whoever owns the registry.
@@ -76,6 +87,7 @@ class Supervisor:
         attempt: LoginAttempt | None = None
         try:
             while True:
+                self._honor_pending_cancel()  # a teardown may have swallowed it
                 try:
                     await self._serve_once(ready, attempt)
                 except asyncio.CancelledError:
@@ -114,18 +126,21 @@ class Supervisor:
                 return await self._await_login(ready, broker), False
         self._drop()
         if not ready.done():
-            logger.error("mcp server %s failed to start", name, exc_info=exc)
-            ready.set_exception(RuntimeError(f"mcp server {name} failed to start"))
+            trace = _trace(self.config, exc)
+            logger.error("mcp server %s failed to start\n%s", name, trace)
+            why = _reason(self.config, exc)
+            failed = f"mcp server {name} failed to start: {why}"
+            ready.set_exception(RuntimeError(failed))
             if broker is not None:
                 broker.disabled(name)
             return None, True
         if broker is not None:
             broker.disconnected(name)
         logger.error(
-            "mcp server %s connection failed; retrying in %ss",
+            "mcp server %s connection failed; retrying in %ss\n%s",
             name,
             RECONNECT_DELAY_SECONDS,
-            exc_info=exc,
+            _trace(self.config, exc),
         )
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
         return None, False
@@ -179,6 +194,11 @@ class Supervisor:
                 raise NeedsAuth(config.name)
             await asyncio.Event().wait()  # hold the transport open until cancel
 
+    @property
+    def connected(self) -> bool:
+        """Whether a session with the server is open."""
+        return self._live is not None
+
     def _drop(self) -> None:
         live, self._live = self._live, None
         if live is not None:
@@ -215,6 +235,31 @@ class Supervisor:
         if self._needs_login():
             return f"error: {name} needs login; call server_login"
         return f"error: mcp server '{name}' is not connected"
+
+
+def _reason(config: ServerConfig, exc: BaseException) -> str:
+    """Why a server did not start, without what its config may keep secret."""
+    error = leaf(exc)
+    text = _masked(config, f"{type(error).__name__}: {error}")
+    return " ".join(text.split())[:300]
+
+
+def _trace(config: ServerConfig, exc: BaseException) -> str:
+    """The whole traceback for the log, masked as :func:`_reason` is."""
+    return _masked(config, "".join(traceback.format_exception(exc)))
+
+
+def _masked(config: ServerConfig, text: str) -> str:
+    """An error's text masked: its addresses whole, and the config's secrets."""
+    text = _ADDRESS.sub(lambda found: mask_url(found[0]), text)
+    return mask(text, _secrets(config))
+
+
+def _secrets(config: ServerConfig) -> set[str]:
+    """What the config's headers and env hold, whole and word by word."""
+    values = [*(config.headers or {}).values(), *(config.env or {}).values()]
+    parts = {part for value in values for part in (str(value), *str(value).split())}
+    return {part for part in parts if len(part) >= _SECRET_LENGTH}
 
 
 async def _call_tool(

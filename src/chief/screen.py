@@ -21,7 +21,7 @@ import asyncio
 import fnmatch
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -275,7 +275,7 @@ class Screen:
         return Verdict(False, None, "model")
 
 
-def _screens_tool(name: str, patterns: tuple[str, ...] = SCREENED_TOOLS) -> bool:
+def _screens_tool(name: str, patterns: Sequence[str] = SCREENED_TOOLS) -> bool:
     """Tell whether a tool's results are screened.
 
     Args:
@@ -289,7 +289,7 @@ def _screens_tool(name: str, patterns: tuple[str, ...] = SCREENED_TOOLS) -> bool
 
 
 def tool_screen_hook(
-    screen: Screen, base_s: float, patterns: tuple[str, ...] = SCREENED_TOOLS
+    screen: Screen, base_s: float, patterns: Sequence[str] = SCREENED_TOOLS
 ) -> PostToolHook:
     """Build the core ``post_tool`` hook over tools matching ``patterns``.
 

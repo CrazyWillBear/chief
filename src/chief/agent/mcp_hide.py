@@ -81,6 +81,19 @@ def _quoted(name: str) -> str:
     return json.dumps(name if len(name) <= _NAME_MAX else name[:_NAME_MAX] + "…")
 
 
+def tool_list(server: str, tools: Sequence[str]) -> str:
+    """Name a server's tools on a card: how many, and the first of them.
+
+    Args:
+        server: The server, as the card names it.
+        tools: The tools' names.
+    """
+    names = ", ".join(map(_quoted, tools[:_NAMED]))
+    if len(tools) > _NAMED:
+        names += f" and {len(tools) - _NAMED} more"
+    return f"{server} ({len(tools)} tool{'s' * (len(tools) > 1)}: {names})"
+
+
 def show_note(
     newly: Mapping[str, Sequence[str]],
     absent: Sequence[str],
@@ -95,12 +108,7 @@ def show_note(
         globs: The new list.
         other_people: Whether the session's chat reaches anyone but the owner.
     """
-    parts = []
-    for server, tools in newly.items():
-        names = ", ".join(map(_quoted, tools[:_NAMED]))
-        if len(tools) > _NAMED:
-            names += f" and {len(tools) - _NAMED} more"
-        parts.append(f"{server} ({len(tools)} tool{'s' * (len(tools) > 1)}: {names})")
+    parts = [tool_list(server, tools) for server, tools in newly.items()]
     note = f"It newly offers {', '.join(parts) or 'nothing now'}."
     if absent:
         note += (

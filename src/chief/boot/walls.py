@@ -12,9 +12,11 @@ read the others (:func:`private_paths`).
 import contextlib
 import logging
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
@@ -29,6 +31,7 @@ from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+from chief.mcpclient.config import arguments, names_path, start_dir
 from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
@@ -195,22 +198,79 @@ def _package_data(root: Path) -> list[Path]:
     return found
 
 
-def _server_paths(config: Config, root: Path) -> list[Path]:
-    """What inside the instance an MCP server's ``command`` or ``cwd`` names."""
+def needs_walls(
+    entry: Mapping[str, Any], config: Config, root: Path, read_only: tuple[Path, ...]
+) -> bool:
+    """Say whether a server's entry runs code of the instance the shell can change.
+
+    It does if it starts in a folder of the instance the shell can write, names one in
+    its ``env``, or names a file there that a start would make read-only to the shell.
+    One that is not there yet counts, as the shell could be the one to write it.
+
+    Args:
+        entry: The server's raw config mapping.
+        config: Supplies the dirs that are never walled whole.
+        root: The instance dir.
+        read_only: What the shell already can't change.
+
+    Returns:
+        True if it does.
+    """
     home = real_path(root)
-    # Walling one of these whole would take housekeeping or the data dir along.
-    shared = {
+    shared = _shared_dirs(config, home)
+    command, cwd = entry.get("command"), entry.get("cwd")
+    words = command if isinstance(command, list) else []
+    base = real_path(start_dir(words, cwd, home))
+    # Started in a folder the shell can write, a server can load code by a bare name,
+    # so only a start of chief, which walls off what it names, may run it.
+    if words and base.is_relative_to(home) and not is_within(base, read_only):
+        return True
+    # An env value can point a program at code too (a module path, a tool's home),
+    # whatever the variable is called. The shell can't see into secrets/.
+    env, walled = entry.get("env"), (*read_only, home / "secrets")
+    # The instance written anywhere in one, as an option's value is, but for secrets/.
+    spelled = "|".join(map(re.escape, {str(root), str(home)}))
+    inside = re.compile(rf"(?:{spelled})(?![\w.-])(?!/secrets(?![\w.-]))")
+    for value in env.values() if words and isinstance(env, Mapping) else ():
+        if inside.search(str(value)):
+            return True
+        for piece in filter(None, str(value).split(os.pathsep)):
+            place = real_path(base / piece)
+            if place.is_relative_to(home) and not is_within(place, walled):
+                return True
+    named = []
+    for word in arguments(words):
+        path = base / word
+        if os.path.exists(path) or names_path(word):
+            named.append(path)
+    for path in map(real_path, named):
+        for part in (path, path.parent) if path.is_file() else (path,):
+            if part not in shared and part.is_relative_to(home):
+                if not is_within(part, read_only):
+                    return True
+    return False
+
+
+def _shared_dirs(config: Config, home: Path) -> set[Path]:
+    """The dirs that, walled whole, would take housekeeping or the data dir along."""
+    return {
         home,
         home / "data",
         real_path(home / config.skills_dir),
         real_path(home / config.agents_dir),
     }
+
+
+def _server_paths(config: Config, root: Path) -> list[Path]:
+    """What inside the instance an MCP server's ``command`` or ``cwd`` names."""
+    home = real_path(root)
+    shared = _shared_dirs(config, home)
     found: list[Path] = []
     for entry in config.mcp_servers.values():
         command, cwd = entry.get("command"), entry.get("cwd")
-        base = home / cwd if isinstance(cwd, str) else home
-        arguments = command if isinstance(command, list) else []
-        for named in [base, *(base / a for a in arguments if isinstance(a, str))]:
+        words = command if isinstance(command, list) else []
+        base = start_dir(words, cwd, home)
+        for named in [base, *(base / word for word in arguments(words))]:
             if not os.path.exists(named):  # False, not an error, on a junk arg
                 continue
             path = real_path(named)
