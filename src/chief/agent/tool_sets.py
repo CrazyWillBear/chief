@@ -207,6 +207,28 @@ class ToolSets:
             if any(may_give_later(p, server, opt_in) for p in self._usable([name]))
         ]
 
+    def package_gains(self, thread_key: str, names: list[str]) -> list[str]:
+        """Name the tools packages would give back to a chat with other people.
+
+        They give them only to a chat with a list it can use, so one with none gets
+        them again along with its next.
+
+        Args:
+            thread_key: The chat.
+            names: The lists it would be on.
+        """
+        block = self._files.tools(thread_key)
+        after = {**(block or {}), "set": names}
+        if self._profiles(block, other_people=True) or not self._profiles(
+            after, other_people=True
+        ):
+            return []
+        return sorted(
+            name
+            for name in self._chat_tools(thread_key)
+            if name in self._servers and not taken(after, name, self._servers)
+        )
+
     def server_of(self, name: str) -> str:
         """Name the MCP server a tool is from.
 

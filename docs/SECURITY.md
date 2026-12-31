@@ -754,7 +754,8 @@ A bad `tools` block, or groups none of which can be used, offers such a chat not
 whose last group was taken away (`set: []`) still has the tools in its `on`.
 
 A group may give such a chat any tool, so the panel asks once before it saves a group or a
-tool that could let the other people steer more, from Ask to On too. The Permission groups page asks too, and
+tool that could let the other people steer more, from Ask to On too. A chat with no group left gets a package's tools
+back with its next one, so that question names them too. The Permission groups page asks too, and
 names the chats, when a change to a group would let them steer more (`newly_steerable`):
 also by a pattern or a server no tool of which is registered now, and also in a chat made
 later, which starts on `texting`. A yes counts only for the question it answered, and the

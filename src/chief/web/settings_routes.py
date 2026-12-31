@@ -143,15 +143,19 @@ def build_settings_routes(
         chosen = tool_sets.chosen(chat.thread, other_people=chat.other_people)
         names = [n for n in chosen if n not in (add, remove)] + ([add] if add else [])
         asked = f"the group {remove} taken away"
+        back: list[str] = []  # package tools, which come with a chat's first group
         if add:
+            if chat.other_people:
+                back = tool_sets.package_gains(chat.thread, names)
             gains = view.newly_given(chat.thread, chat.other_people, add)
-            given = ", ".join(gains) or "no tool"
+            given = ", ".join(dict.fromkeys([*gains, *back])) or "no tool"
             asked = f"the group {add}, which newly gives {given}"
         if chat.other_people:
             words = tool_sets.newly_steerable(
                 chat.thread, names, tool_sets.lists, tool_names()
             )
-            _ask_first(_steering(chat, words, asked), body)
+            given_back = (view.steers(name, "on") for name in back)
+            _ask_first(_steering(chat, [*words, *given_back], asked), body)
         elif view.walled and not files.permissions(chat.thread).internet:
             block = {**(files.tools(chat.thread) or {}), "set": names}
             after = tool_sets.given(block, other_people=False).internet

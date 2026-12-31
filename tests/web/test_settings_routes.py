@@ -530,6 +530,26 @@ async def test_a_tool_a_package_gives_can_be_switched_off(
     assert not sets.admits(STRANGER, MCP_TOOL, other_people=True)
 
 
+async def test_adding_a_group_back_names_the_tools_a_package_gives_again(
+    others: WebParts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sets, files = others[4].tool_sets, others[4].files
+    monkeypatch.setattr(sets, "_chat_tools", lambda _thread: {MCP_TOOL})
+    # A chat that has a group has the package's tool already.
+    files.set_tools_list(STRANGER, ["texting"])
+    more = await _change(others, "groups", STRANGER, add="files")
+    assert "read_file" in more.text and MCP_TOOL not in more.text
+    files.set_tools_list(STRANGER, [])
+
+    asked = await _change(others, "groups", STRANGER, add="texting")
+
+    assert asked.text.startswith("Other people in "), asked.text
+    assert MCP_TOOL in asked.text
+    assert files.tools(STRANGER) == {"set": []}
+    assert await _agreeing(others, "groups", add="texting") == ""
+    assert sets.admits(STRANGER, MCP_TOOL, other_people=True)
+
+
 @pytest.mark.parametrize(
     ("allow", "later"),
     [("server:google", True), ("mcp_google_*", True), (MCP_TOOL, False)],
