@@ -30,15 +30,21 @@ async def finished(squads: SquadService) -> SquadService:
     return squads
 
 
-def cleanup(squads: SquadService, fails: str = "") -> tuple[FinishedCleanup, list[str]]:
+def cleanup(
+    squads: SquadService, fails: str = "", owner: list[str] | None = None
+) -> tuple[FinishedCleanup, list[str]]:
     tidied: list[str] = []
+    notices = [] if owner is None else owner
+
+    async def tell_owner(text: str) -> None:
+        notices.append(text)
 
     async def tidy(thread_key: str) -> None:
         tidied.append(thread_key)
         if thread_key == fails:
             raise RuntimeError("database is locked")
 
-    service = FinishedCleanup(squads._store.finished, squads._manager, tidy)
+    service = FinishedCleanup(squads._store.finished, squads._manager, tidy, tell_owner)
     return service, tidied
 
 
@@ -95,6 +101,31 @@ async def test_a_guarded_session_is_kept_and_stays_listed_as_guarded(
     await finished._manager.set_shielded("web:job", False)
     await service.tick(DONE_AT + 2 * KEEP_SECONDS)
     assert await left(finished) == set()
+
+
+async def test_the_owner_is_told_which_commands_the_cleanup_ended(
+    finished: SquadService, cron: CronService
+) -> None:
+    command = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:job",
+        command="ls",
+    )
+    owner: list[str] = []
+    service, _ = cleanup(finished, owner=owner)
+
+    await service.tick(DONE_AT + 2 * KEEP_SECONDS)
+
+    assert await left(finished) == set()
+    assert await cron.list_enabled() == []
+    # Nothing is said of web:later, which had none.
+    assert owner == [
+        "The finished session job is over a week old, so it was deleted.\n"
+        "job's scheduled commands that ended:\n"
+        f"#{command} [@every 60] backup -> runs `ls`"
+    ]
 
 
 async def test_a_session_deleted_by_the_cleanup_ends_its_schedules(

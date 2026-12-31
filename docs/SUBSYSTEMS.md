@@ -179,25 +179,26 @@ the `session` tool, `/session delete`, `/prune`, and the web console, and it ref
 [guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 
-A delete also ends the chat's schedules, in the same commit: the ones that wake it always,
-and the commands it made under it (`MessageStore.schedules_of`) unless the delete keeps
-them (`keep_commands`). Each one ended is taken off the cron, audited as `schedule_ended`,
-and a command of it that is running is ended too; a kept command is marked `kept` and
-runs on with no chat. Each maker still in another chat is told once (`schedules_ended`,
-`ended_schedules.py`). Before the delete goes ahead, every surface names what would end
-or be kept: the web dialog asks Yes or No when there are commands (Yes, the default, ends
-them; No keeps them; Cancel deletes nothing); `/session delete`, `/prune` and
-`/squad delete --sessions` end them and print what ended, unless `--keep-commands` is
-given; the `session` tool's delete is carded when any would end or be kept, and takes
-`keep_commands` (only a true value keeps); a squad delete does the same for each chat it
-takes. Each list names at most three schedules per chat and group, then "and N more".
-`/clear`, compaction and renames keep them. The weekly cleanup of finished sessions ends
-them without asking, as it deletes without asking. A schedule that still runs for a chat
-that is gone (from before this rule, or a command made under a chat since deleted) is
-named to the owner once, with its number to end it by; nothing is deleted for it, and a
-kept command is never named, since the owner chose to keep it. The notice is recorded in
-the owner's main chat once a boot's resumed turns are done, or at the next boot if it
-can't be (`name_left_behind`, the ids told in `left-behind-schedules-told`).
+A delete also ends the chat's schedules, in the same commit: the ones that wake it
+always, and the commands it made under it (`MessageStore.schedules_of`) unless the
+delete keeps them (`keep_commands`). Each one ended is taken off the cron, audited as
+`schedule_ended` with what it was, and a command of it that is running is ended too; a
+kept command is marked `kept` and runs on with no chat. Each maker still in another chat
+is told once (`schedules_ended`, `ended_schedules.py`). Before the delete goes ahead,
+every surface names what would end or be kept: the web dialog asks Yes or No when there
+are commands (Yes, the default, ends them; No keeps them; Cancel deletes nothing);
+`/session delete`, `/prune` and `/squad delete --sessions` end them and print what
+ended, unless `--keep-commands` is given; the `session` tool's delete is carded when any
+would end or be kept, and takes `keep_commands` (only a true value keeps); a squad
+delete does the same for each chat it takes. Each list names at most three schedules per
+chat and group, then "and N more". `/clear`, compaction and renames keep them. The
+weekly cleanup of finished sessions ends them without asking, as it deletes without
+asking, and then tells the owner what ended. A schedule that still runs for a chat that
+is gone (from before this rule, or a command made under a chat since deleted) is named
+to the owner once, with its number to end it by; nothing is deleted for it, and a kept
+command is never named, since the owner chose to keep it. The notice is recorded in the
+owner's main chat once a boot's resumed turns are done, or at the next boot if it can't
+be (`name_left_behind`, the ids told in `left-behind-schedules-told`).
 
 ### Read marks
 

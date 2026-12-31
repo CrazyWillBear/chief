@@ -12,7 +12,7 @@ from chief.cron.service import CronService
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.models import ScheduleRow
 from chief.persistence.store import MessageStore
-from chief.schedule_text import schedules_block
+from chief.schedule_text import schedule_line, schedules_block
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,11 @@ async def schedules_ended(
     for row in rows:
         try:
             audit.record(
-                "schedule_ended", schedule=row.id, chat=chat, made_by=row.made_by
+                "schedule_ended",
+                schedule=row.id,
+                chat=chat,
+                made_by=row.made_by,
+                was=schedule_line(row),
             )
         except OSError:  # the chat is deleted by now, so its caller must not fail
             logger.exception("could not audit the end of schedule %s", row.id)

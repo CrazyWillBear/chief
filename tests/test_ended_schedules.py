@@ -74,9 +74,12 @@ async def test_each_ended_schedule_is_forgotten_and_audited(
     assert forgotten == [1, 2]
     assert notes.sent == []
     assert [
-        (line["kind"], line["schedule"], line["chat"])
+        (line["kind"], line["schedule"], line["chat"], line["was"])
         for line in audit_lines(tmp_path / "audit.jsonl")
-    ] == [("schedule_ended", 1, "web:a"), ("schedule_ended", 2, "web:a")]
+    ] == [
+        ("schedule_ended", 1, "web:a", "#1 [@every 60] job 1 -> wakes web:a"),
+        ("schedule_ended", 2, "web:a", "#2 [@every 60] job 2 -> runs `ls`"),
+    ]
 
 
 async def test_each_maker_that_remains_is_told_once_what_ended(

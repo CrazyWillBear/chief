@@ -367,5 +367,6 @@ def build_squads(
     core.dispatcher.set_on_owner_said(owner_said)
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
-    cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
+    tell_owner = partial(core.dispatcher.keep_notice, *primary_target(config))
+    cleanup = FinishedCleanup(squads.finished, core.manager, tidy, tell_owner)
     return Squads(service, command, routes, worktrees, cleanup, quiet, sweep, statuses)
