@@ -117,5 +117,6 @@ async def test_a_malformed_body_is_a_400(
 
 
 async def test_a_body_that_is_not_json_is_a_400(web: WebParts) -> None:
-    sent = await web[0].post("/permission-groups/save", content=b"{")
+    headers = {"content-type": "application/json"}
+    sent = await web[0].post("/permission-groups/save", content=b"{", headers=headers)
     assert sent.status_code == 400

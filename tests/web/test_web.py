@@ -1386,3 +1386,32 @@ async def test_a_read_mark_survives_a_restart(
     _, (restarted, *_rest) = build_app(engine)
     await login(restarted)
     assert not await _unread(restarted, "web:main")
+
+
+async def test_every_signed_in_post_takes_only_application_json(
+    web: WebParts,
+) -> None:
+    client, *_ = web
+    app = client._transport.app  # type: ignore[attr-defined]
+    guarded = [
+        route.path
+        for route in app.routes
+        if "POST" in (route.methods or ()) and route.path != "/login"
+    ]
+    assert {"/send", "/approve", "/settings/list", "/permission-groups/save"} <= {
+        *guarded
+    }
+    body = b'{"thread": "web:main", "text": "hi"}'
+    for path in guarded:  # signed out, it says no more than that
+        assert (await client.post(path, content=body)).status_code == 401
+    await login(client)
+    for path in guarded:
+        for sent in (None, "text/plain", "application/json-seq", "multipart/form-data"):
+            headers = {"content-type": sent} if sent else {}
+            reply = await client.post(path, content=body, headers=headers)
+            assert reply.status_code == 415, (path, sent)
+    assert HANDLED == []
+
+    headers = {"content-type": "Application/JSON; charset=utf-8"}
+    reply = await client.post("/send", content=body, headers=headers)
+    assert reply.status_code == 202

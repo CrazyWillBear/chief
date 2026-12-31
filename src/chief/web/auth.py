@@ -105,6 +105,8 @@ class Auth:
     def guard(self, routes: list[Route]) -> list[Route]:
         """Rebuild routes so each answers a plain 401 without a valid session.
 
+        A ``POST`` must send its body as ``application/json``, else it is a 415.
+
         Args:
             routes: The routes to put behind the owner login.
 
@@ -126,6 +128,16 @@ class Auth:
         async def guarded(request: Request) -> Response:
             if not self.is_authed(request):
                 return PlainTextResponse("unauthorized", status_code=401)
+            # A browser sends another origin's JSON only after a preflight, which
+            # nothing here answers.
+            if request.method == "POST" and not _sends_json(request):
+                return PlainTextResponse("send application/json", status_code=415)
             return await handler(request)
 
         return guarded
+
+
+def _sends_json(request: Request) -> bool:
+    """Whether the body is declared as JSON, whatever its parameters."""
+    kind = request.headers.get("content-type", "").partition(";")[0]
+    return kind.strip().lower() == "application/json"
