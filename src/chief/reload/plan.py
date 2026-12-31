@@ -1,11 +1,14 @@
 """What a reload of config.yaml would change, and how its card says so.
 
-The MCP servers, the gate's lists and the settings of :mod:`chief.reload.settings` can
-change while chief runs. Every other key that differs from what runs is named as needing
-a restart.
+The MCP servers, the gate's lists and the settings of :mod:`chief.reload.settings`
+(models and providers among them) can change while chief runs. Every other key that
+differs from what runs is named as needing a restart.
 """
 
 import json
+import logging
+import re
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -14,7 +17,7 @@ from typing import Any
 import yaml
 
 from chief.agent.mcp_hide import tool_list
-from chief.config import Config
+from chief.config import Config, ConfigError, yaml_position
 from chief.config.load import yaml_key
 from chief.config.schema import AlwaysScope
 from chief.gate_rules import EXA_SERVER
@@ -26,6 +29,8 @@ from chief.mcpclient.config import (
     tool_prefix,
 )
 from chief.reload.settings import SETTINGS, setting_lines
+
+logger = logging.getLogger(__name__)
 
 #: The keys a reload applies; any other changed key waits for a restart.
 APPLIED = (
@@ -62,6 +67,9 @@ class Running:
         tools: Gives a server's registered tools.
         needs_walls: Says whether a server's entry runs code the shell could change
             until chief restarts and walls it off.
+        chats: Each chat with a model of its own, and that model.
+        learned: A read config with what chief has learned that the file doesn't
+            say, so that it counts as no change.
     """
 
     config: Config
@@ -70,6 +78,8 @@ class Running:
     approved: set[str]
     tools: Callable[[str], list[str]]
     needs_walls: Callable[[Mapping[str, Any]], bool]
+    chats: Sequence[tuple[str, str]] = ()
+    learned: Callable[[Config], Config] = lambda new: new
 
 
 @dataclass
@@ -130,12 +140,15 @@ def compare(
     ]
     _servers(plan, running, desktop_closed)
     _gate(plan, running)
+    seen = running.learned(new)
     try:
-        plan.changes += setting_lines(running.config, new)
+        plan.changes += setting_lines(running.config, seen, running.chats)
     except ValueError as exc:
-        raise ReloadRefused(str(exc)) from None
+        raise ReloadRefused(f"config.yaml is invalid: {unsaid(exc)}") from None
     plan.settings = {
-        name for name in SETTINGS if getattr(running.config, name) != getattr(new, name)
+        name
+        for name in SETTINGS
+        if getattr(running.config, name) != getattr(seen, name)
     }
     for name in plan.retry if plan.changes else ():  # a retry alone raises no card
         if lines := _approved_lines(name, plan):
@@ -320,12 +333,32 @@ def read_twice(path: Path, load: Callable[[Path], Config]) -> tuple[bytes, Confi
         config = load(path)
         unchanged = path.read_bytes() == data
     except yaml.MarkedYAMLError as exc:  # its own text quotes the line
-        mark = exc.problem_mark
-        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        where = yaml_position(exc)
         raise ReloadRefused(f"config.yaml is invalid: a YAML error{where}") from None
     except Exception as exc:
-        why = mask(f"{type(exc).__name__}: {exc}")
-        raise ReloadRefused(f"config.yaml is invalid: {why}") from exc
+        raise ReloadRefused(f"config.yaml is invalid: {unsaid(exc)}") from exc
     if not unchanged:
         raise ReloadRefused("config.yaml changed while it was read; try again")
     return data, config
+
+
+def unsaid(error: Exception) -> str:
+    """Log an error in full, and say of it what a reply may: no config value.
+
+    Args:
+        error: What went wrong.
+
+    Returns:
+        The setting it is about, else its type, and where to read why.
+    """
+    logger.error("reload: %s", mask("".join(traceback.format_exception(error))))
+    what = error.rejected if isinstance(error, ConfigError) else ""
+    what = what or _setting(str(error)) or type(error).__name__
+    return f"{what}; the daemon log says why"
+
+
+def _setting(text: str) -> str:
+    """The setting an error's text starts with, or ""."""
+    # Only a known key comes back, so nothing from the file can.
+    keys = sorted((yaml_key(f.name) for f in fields(Config)), key=len, reverse=True)
+    return next((k for k in keys if re.match(rf"{re.escape(k)}\b", text)), "")

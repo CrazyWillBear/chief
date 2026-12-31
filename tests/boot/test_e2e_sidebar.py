@@ -657,6 +657,7 @@ async def test_a_chats_menu_has_its_own_actions_before_the_squad_moves(
     guard = "Guard: it can't be deleted, and only you can clear it"
     verify = "Verify: its messages to others count as yours"
     moves = [
+        "Move\u2026",
         "Add to crew",
         "Join a new squad led by alpha",
         "Join a new squad led by Main",

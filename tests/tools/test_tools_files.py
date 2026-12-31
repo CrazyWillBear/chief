@@ -318,3 +318,46 @@ async def test_a_worktrees_files_may_be_named_like_a_chats_setup(
         path = str(place / "settings.yaml")
         args = {"path": path, "content": "x"}
         assert said in await registry.dispatch(ToolCall("1", "write_file", args))
+
+
+async def test_a_chat_with_other_people_opens_nothing_in_a_private_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    note = vault / "note.md"
+    note.write_text("VAULT-SECRET")
+    plain = tmp_path / "plain.txt"
+    plain.write_text("harmless")
+
+    async def reach(_context: ToolContext | None) -> Reach:
+        return Reach((tmp_path / "chat",), guests=True, private=(vault,))
+
+    registry = ToolRegistry()
+    register_file_tools(registry, tmp_path, confine=reach)
+
+    async def said(name: str, **args: str) -> str:
+        return await registry.dispatch(ToolCall("1", name, args))
+
+    for path in ("vault/note.md", "vault/new.md"):
+        for name, args in (
+            ("read_file", {}),
+            ("write_file", {"content": "x"}),
+            ("edit_file", {"old": "VAULT", "new": "x"}),
+        ):
+            result = await said(name, path=path, **args)
+            assert "private folder" in result, (name, path, result)
+    assert note.read_text() == "VAULT-SECRET"
+    assert not (vault / "new.md").exists()
+    assert await said("read_file", path="plain.txt") == "harmless"
+
+    check = Reach.refusal
+
+    def check_then_swap(chat: Reach, target: Path) -> str | None:
+        answer = check(chat, target)
+        plain.unlink()
+        plain.symlink_to(note)
+        return answer
+
+    monkeypatch.setattr(Reach, "refusal", check_then_swap)
+    assert "VAULT-SECRET" not in await said("read_file", path="plain.txt")

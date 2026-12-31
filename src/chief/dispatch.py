@@ -713,18 +713,23 @@ class Dispatcher:
         await self.send_notice(channel, thread_key, text)
         return True
 
-    async def send_notice(self, channel: str, thread_key: str, text: str) -> None:
+    async def send_notice(self, channel: str, thread_key: str, text: str) -> bool:
         """Send a notice live on its channel; a failed send is logged only.
 
         Args:
             channel: The thread's channel.
             thread_key: The thread to send the notice to.
             text: The notice's text.
+
+        Returns:
+            Whether it was sent.
         """
         try:
             await self.adapter(channel).send(thread_key, text)
         except Exception:
             logger.exception("could not send a notice on %s", channel)
+            return False
+        return True
 
     async def keep_notice(self, channel: str, thread_key: str, text: str) -> None:
         """Post a notice, or send it live alone when the thread refuses it.

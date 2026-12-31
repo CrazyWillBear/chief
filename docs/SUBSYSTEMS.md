@@ -51,10 +51,13 @@ made.
 | `POST /login` | sets cookie, 303 to `/` |
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`), and any chat the owner renamed has that name |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); `created` is when it was made; finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`), and any chat the owner renamed has that name |
 | `GET /delete` | `?thread=`, repeated for each chat: the schedules a delete of those chats would end, as `{wakes, commands, ids}`: text for the dialog, and every schedule's id by chat, which the delete sends back |
 | `POST /delete` | `{thread, keep_commands?, schedules?}`: buffer deletion; only a true `keep_commands` keeps the chat's commands running, its wakes end either way; `schedules` is the `ids` the owner was shown: 409 when the chat's are no longer those |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
+| `GET /order` | the sidebar's own order: a list of thread and squad keys, top down; empty until something is arranged |
+| `POST /order` | `{key, before, shown, pinned?}`: put a chat or squad just before another key, or last when `before` is null; `shown` is every key as the page orders them, which saves what was not in the order yet; `pinned` also pins or unpins it. Returns `{was, now}`, the order before and after; 400/404. Broadcasts an `order` frame |
+| `POST /order/undo` | `{was, now, key, pinned?}`: put the order back to `was`; 409 when it is no longer `now` |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
 | `GET /settings` | `?thread=`: all a chat's settings panel shows: `notices` (what is wrong in its file and how to fix it), `finished`, `other_people`, `name` (the owner's own, else null), `made_by`, `squad`, `groups` (its permission groups, each `{name, missing}`), `steer` (`{group, words}` for each group that lets other people steer something, `{tool, words}` for each tool set to On here by itself), `tools` (each `{name, group, state: on\|ask\|off, base, holder, editable, fixed, note, groups, packaged, sends, changed}`: `group` is `Built in` or the MCP server, `groups` give it here (`packaged`: none does, and a package does), `base` is its state where the chat says nothing of it, `sends` marks Message another chat where other people write, `changed` was set in this chat, `holder` is the session that took an off tool or `owner`, `fixed` a reporting tool, always on), `services_off` (MCP servers off as a whole, each with who took it), `permissions` (`{chats, internet, files}`, each `{set, now, from}`: the chat's own setting, what counts now, and the groups that widen it; `internet` also has `unset`, why, where `shell.sandbox` is false), `instructions` (`{text, problem}`), `model`, `default_model`, `effort`, `autocompact`, `always_here`, `ask_rules`, `auto`, `locked` (its file can't be used); 404 for an unknown chat |
@@ -67,10 +70,11 @@ made.
 | `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`; one of the owner's own also takes `body` (its question), `answers` and `yes`, refused when a watch would then fire on something else. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
 | `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
 | `POST /classifiers/create`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting, members_talk, unread}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner, `unread` whether its group chat has a session's post the owner has not read (see [Read marks](#read-marks)) |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, members_talk, made, stopped, waiting, unread}], finished: [{thread, squad, at, shielded}], problems, proxied, outside}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner, `unread` whether its group chat has a session's post the owner has not read (see [Read marks](#read-marks)); `problems` maps a thread to why it can't `lead`, `join` a squad whose members talk, or `join_closed` one whose members don't; each squad also says whether it has `instructions`, and `proxied` and `outside` list the chats with a proxy and those with other people, which the sidebar warns of before a drop |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
-| `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
+| `POST /squads/add` | `{squad, session, before?, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new, just before the member `before` or last; `message` starts its first turn, and a `temporary` one needs it |
+| `POST /squads/place` | `{squad, session, before}`: move a member to just before another, or last when `before` is null; the leader stays first |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?, keep_commands?, schedules?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names; `keep_commands` keeps their commands running; `schedules` as for `POST /delete`, checked for every chat before anything is deleted |
@@ -154,14 +158,33 @@ chat in it has something unread, and is filled like the open chat's row while th
 is one of its own. Beside the icons, and on a narrow screen, Stopped shows only its pause
 mark and keeps its word for screen readers.
 
-Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
-chat on another to make a squad led by the one dropped on; drop a chat on a header
-to add it; drag a member onto the take-out zone (shown while a grouped row is
-dragged) to remove it. A member dropped straight into another squad is refused by
-the service (`check_free`): take it out first. `squadMove()` (`buffers_pure.js`)
-decides which request a move makes. The row menu offers a lone chat's moves without
-checking them, so the server can still refuse one (Main as a member, say) and the
-notice says why. Dragging a leader out, or deleting its chat, opens a dialog:
+The list has two orders, and each browser keeps its choice (`view` in `localStorage`).
+**Latest message** puts the newest first. **My order** is the owner's own, the same on
+every device (`persistence/sidebar.py`): a list of chat and squad keys. Pinned units
+lead in both. A key the order lacks shows on top, one whose chat is gone is ignored,
+and with nothing arranged both orders are the same.
+
+A row is dragged by mouse, or by a finger that holds it 0.4 s first; "Move…" in its `⋯`
+menu goes through the same places with the arrow keys or on-screen buttons. **A line
+moves, a box joins**, and a box counts only after a 0.35 s pause. `dropOn()`
+(`arrange_pure.js`) decides what a place does for all three, and `arrange.js` sends it:
+
+| Drag | Onto | Does |
+|---|---|---|
+| chat | the line at a row's edge | moves it there; across the pinned edge it is pinned or unpinned |
+| chat | the middle of a chat | makes a squad led by the one dropped on |
+| chat | a squad's name, leader or member | joins last, first, or right after that member |
+| member | a line in its squad | reorders it; the leader stays first |
+| member or leader | a line outside, or the take-out box | takes it out; the last member asks first, as the squad is deleted with it |
+| squad's name | a line between units | moves the whole squad |
+
+A move made in Latest message changes only that unit in the saved order and switches to
+My order; a member taken out there leaves the view, and the order, as they are. Moves
+and joins offer Undo; undoing a join sets the chat's proxy back. A drop that isn't
+allowed says why on the label, from the `problems` of `GET /squads`; the server still
+decides. A member dropped straight into another squad is refused (`check_free`): take
+it out first.
+Dragging a leader out, or deleting its chat, opens a dialog:
 promote a member (only when one is left), create a new leader, or delete the squad.
 Every squad change broadcasts a `squads` frame, and the page reloads the list on it
 and whenever its stream opens, as a frame sent before that reached no one; an open
@@ -220,7 +243,7 @@ then tells the owner what ended. A schedule that still runs for a chat that is g
 owner once, with its number to end it by; nothing is deleted for it, and a kept command
 is never named, since the owner chose to keep it. The notice is recorded in the owner's
 main chat once a boot's resumed turns are done, or at the next boot if it can't be
-(`name_left_behind`, the ids told in `left-behind-schedules-told`).
+(`name_left_behind`, the ids told in `data/state/left-behind-schedules-told`).
 
 ### Read marks
 
@@ -503,7 +526,7 @@ Its `unasked` is not copied: that clears sends to the owner's chats.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. A member a squad makes under starting permission groups gets its maker's ticked ones as its `set`, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
-(`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
+(`policy.is_address`); a named SMS sender looks like a chat name, so its chat is made only when it writes.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
 chats' offers are compared through the configured groups. A clear is not. Any delete
@@ -630,7 +653,7 @@ people: Will (owner) = +1555…; Henry = +1555…
 ▶ 5:04 PM  Henry: "Ur an idiot chief"
 ```
 
-- **Since the last wake.** `SeenCursors` (`data/monitor_seen.json`) keeps, per
+- **Since the last wake.** `SeenCursors` (`data/state/monitor_seen.json`) keeps, per
   monitor *and watched thread* (store + thread key, since ids are per-store
   ROWIDs), the newest line its last wake showed, so lines a judge let pass and
   lines said while chief was down ride the next wake. A line a wake already
@@ -901,7 +924,7 @@ parent still covers it (`SubagentRun.ending`). A turn holds one of
 Orphans: `SessionManager.set_on_wipe` → `pool.cancel_children`, so any clear or
 delete of the parent (session tool, `/clear`, `/prune`, cockpit) silently
 cancels its runs (audited `subagent_cancelled`). Restart: the pool's
-pre-restart hook writes `data/subagent_notices.json`; the fresh boot
+pre-restart hook writes `data/state/subagent_notices.json`; the fresh boot
 (`entrypoint.deliver_subagent_notices`) tells each parent `killed by restart`
 with the task and progress. Runs are never resumed. A restart first waits for
 running subagents, up to `subagents.restart_wait_s` (600 seconds); a spawn meanwhile

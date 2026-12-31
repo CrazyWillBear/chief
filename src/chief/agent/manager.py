@@ -38,6 +38,7 @@ from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import Provider
+from chief.provider.model_names import ModelNames
 from chief.schedule_text import ScheduleNotes, schedules_block
 from chief.tools import ToolDispatcher
 
@@ -70,6 +71,7 @@ class SessionManager:
         max_concurrent_members: int | None = None,
         budget: Budget | None = None,
         downgrade_model: str | None = None,
+        model_names: ModelNames | None = None,
         compactor: Compactor | None = None,
         restart_gate: RestartGate | None = None,
         soul_reader: Callable[[], str] | None = None,
@@ -98,6 +100,8 @@ class SessionManager:
                 apart from ``max_concurrent``; None leaves members under it.
             budget: Spend budget, if any.
             downgrade_model: Cheaper model used when the budget runs low.
+            model_names: Tells a thread's stored model that is missing; without
+                one none is.
             compactor: Compacts long transcripts, if any.
             restart_gate: Gates restarts, if any.
             soul_reader: Returns the soul text for its prompt section, if any;
@@ -120,14 +124,18 @@ class SessionManager:
         self._provider = provider
         self._tools_factory = tools_factory
         self._store = store
-        self.defaults = ModelDefaults(default_model, default_effort)
+        self.defaults = ModelDefaults(
+            default_model,
+            default_effort,
+            downgrade_model,
+            model_names or ModelNames(),
+        )
         self._system_prompt = system_prompt
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._member_semaphore: asyncio.Semaphore | None = None
         if max_concurrent_members is not None:
             self.set_member_cap(max_concurrent_members)
         self._budget = budget
-        self._downgrade_model = downgrade_model
         self._compactor = compactor
         self._restart_gate = restart_gate
         self._soul_reader = soul_reader
@@ -186,7 +194,6 @@ class SessionManager:
                 turn_semaphore=self._semaphore,
                 member_slot=partial(self._member_slot, thread_key),
                 budget=self._budget,
-                downgrade_model=self._downgrade_model,
                 compactor=self._compactor,
                 limit_reader=partial(self._files.autocompact, thread_key),
                 restart_gate=self._restart_gate,
@@ -355,6 +362,10 @@ class SessionManager:
         """Return a thread's origin channel, or None for an unknown thread."""
         return await self._store.channel(thread_key)
 
+    async def channels(self) -> dict[str, str]:
+        """Map every stored thread's key to its origin channel."""
+        return await self._store.channels()
+
     async def list_sessions(self) -> list[dict[str, Any]]:
         """List every thread still in use, with its model override and sidebar pin.
 
@@ -367,7 +378,8 @@ class SessionManager:
             if row["thread"] not in finished
         ]
         for row in rows:
-            row["model"] = self._files.model(row["thread"])
+            thread = row["thread"]
+            row["model"] = self.defaults.own(self._files.model(thread), thread)
             row["pinned"] = self._files.pinned(row["thread"])
         return rows
 
@@ -481,6 +493,7 @@ class SessionManager:
             model: Model name to use from now on.
         """
         session = await self.get_or_create(thread_key, channel)
+        self.defaults.names.choose(model, thread_key)
         self._files.set(thread_key, "model", model)
         session.model_override = model
 

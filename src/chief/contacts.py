@@ -18,6 +18,7 @@ import yaml
 
 from chief.policy import normalize_handle
 from chief.private_file import write_private
+from chief.tools.nofollow import read_no_link
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +62,13 @@ class Roster:
         self._path = path
         self._warned = False
 
+    def _text(self) -> str:
+        # The shell writes this folder, so no link there is followed.
+        return read_no_link(self._path).decode("utf-8")
+
     def _load(self) -> dict[str, str]:
         try:
-            raw = yaml.safe_load(self._path.read_text(encoding="utf-8")) or {}
+            raw = yaml.safe_load(self._text()) or {}
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, yaml.YAMLError) as err:
@@ -116,7 +121,7 @@ class Roster:
             unreadable file.
         """
         try:
-            entries = _raw(self._path.read_text(encoding="utf-8"))
+            entries = _raw(self._text())
         except (OSError, ValueError):
             return []
         wanted = _same_name(name)
@@ -134,7 +139,7 @@ class Roster:
                 as it was.
         """
         try:
-            text = self._path.read_text(encoding="utf-8")
+            text = self._text()
         except FileNotFoundError:
             text = ""
         except ValueError as err:
@@ -166,7 +171,7 @@ class Roster:
                 read or written; it is left as it was.
         """
         try:
-            lines = self._path.read_text(encoding="utf-8").splitlines(keepends=True)
+            lines = self._text().splitlines(keepends=True)
             at = lines.index(f"{_line(handle, name)}\n")
         except ValueError as err:
             raise OSError(f"the line for {handle} in {self._path} changed") from err
@@ -177,4 +182,4 @@ class Roster:
 
     def _write(self, text: str) -> None:
         mode = self._path.stat().st_mode & 0o777 if self._path.exists() else 0o600
-        write_private(self._path, text.encode(), mode)
+        write_private(self._path, text.encode(), mode, follow_link=False)

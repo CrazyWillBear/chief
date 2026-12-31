@@ -11,8 +11,10 @@ wake actually carries that row.
 
 import hashlib
 import logging
+import os
 import sqlite3
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -20,6 +22,7 @@ from pathlib import Path
 
 from chief.adapters.base import Message
 from chief.adapters.imessage_store import open_ro
+from chief.private_file import anchored, open_resolved
 from chief.safebin import exe
 
 logger = logging.getLogger(__name__)
@@ -81,6 +84,8 @@ class ImageStash:
         folder: Path,
         convert: Convert = _sips_convert,
         wait: float = DOWNLOAD_WAIT_SECONDS,
+        *,
+        scratch: Path,
     ) -> None:
         """Set up a stash with no failures recorded.
 
@@ -88,12 +93,17 @@ class ImageStash:
             folder: Directory the converted JPEGs are written to.
             convert: Converts a source image to a JPEG at a destination.
             wait: Seconds to wait for an incoming photo's file to finish.
+            scratch: Folder the shell can't reach, on ``folder``'s filesystem,
+                where a photo is converted.
         """
         self._folder = folder
         self._convert = convert
         self._wait = wait
+        self._scratch = scratch
         # Photos that would not stash (gone, offloaded): never waited on twice.
         self._failed: set[Path] = set()
+        # What this run made: a file found at a photo's name otherwise is not it.
+        self._stashed: set[Path] = set()
 
     def label(self, db_path: Path, rowid: int, text: str, owner: bool) -> Labelled:
         """Turn a row's attachment marks into a label; nothing is opened here.
@@ -170,21 +180,37 @@ class ImageStash:
     def _stash(self, db_path: Path, rowid: int, index: int, src: Path) -> str | None:
         store = hashlib.sha256(str(db_path).encode()).hexdigest()[:8]
         dst = self._folder / f"{store}-{rowid}-{index}.jpg"
-        if dst.exists():
+        if dst in self._stashed and dst.exists():
             return str(dst)
         if dst in self._failed or not _downloaded(src, self._wait):
             self._failed.add(dst)
             return None
         try:
-            self._folder.mkdir(parents=True, exist_ok=True)
+            converted = self._convert_into(src, dst)
         except OSError:
-            logger.exception("cannot create %s", self._folder)
+            logger.exception("cannot stash a photo in %s", self._folder)
             return None
-        if not self._convert(src, dst):
+        if not converted:
             logger.warning("photo %s not stashed", src)
             self._failed.add(dst)
             return None
+        self._stashed.add(dst)
         return str(dst)
+
+    def _convert_into(self, src: Path, dst: Path) -> bool:
+        """Convert in the scratch folder, then rename to ``dst`` through no link."""
+        with tempfile.TemporaryDirectory(dir=self._scratch) as work:
+            made = Path(work) / dst.name
+            if not self._convert(src, made):
+                return False
+            folder = open_resolved(
+                anchored(dst).parent, os.O_RDONLY | os.O_DIRECTORY, make_parents=True
+            )
+            try:
+                os.replace(made, dst.name, dst_dir_fd=folder)
+            finally:
+                os.close(folder)
+        return True
 
 
 def _downloaded(src: Path, wait: float) -> bool:

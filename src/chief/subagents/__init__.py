@@ -12,7 +12,7 @@ can never spawn further subagents.
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -187,6 +187,10 @@ def _with_groups(text: str, groups: list[str]) -> str | None:
 
 
 def _parse(path: Path) -> AgentDef | None:
+    # Reading a pipe waits for a writer.
+    if not path.is_file():
+        logger.warning("subagent %s: skipped: not a file", path)
+        return None
     try:
         meta, body = frontmatter.parse(path.read_text())
     except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
@@ -295,7 +299,7 @@ def register_spawn_tool(
     registry: ToolRegistry,
     agents: AgentRegistry,
     pool: "SubagentPool",
-    model_aliases: frozenset[str],
+    model_aliases: Set[str],
     default_model: Callable[[], str],
     groups: "PassableGroups",
 ) -> None:

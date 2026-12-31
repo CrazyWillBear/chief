@@ -1172,6 +1172,21 @@ async def test_a_kept_notice_is_sent_live_when_its_thread_refuses_it(
     assert [m["content"] for m in await store.load("web:main")] == ["are you there?"]
 
 
+async def test_a_notice_says_whether_it_was_sent(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store))
+    dispatcher.register(web)
+    assert await dispatcher.send_notice("web", "web:main", "hello") is True
+
+    async def down(thread_key: str, text: str) -> None:
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(web, "send", down)
+    assert await dispatcher.send_notice("web", "web:main", "hello") is False
+
+
 async def test_a_posted_notice_whose_live_send_fails_is_still_recorded(
     store: MessageStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

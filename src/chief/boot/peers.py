@@ -20,6 +20,7 @@ from chief.owner import primary_target
 from chief.peers.loopguard import PairCounter
 from chief.peers.pauses import Pauses
 from chief.peers.router import PeerRouter
+from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
@@ -99,7 +100,8 @@ def build_peers(
         slots=asyncio.Semaphore(config.subagents_max_concurrent),
         budget=core.budget,
         post_tool=core.post_tool,
-        downgrade_model=config.models.get("downgrade"),
+        downgrade_model=core.manager.defaults.over_budget_model,
+        own_model=core.manager.defaults.configured,
         member_slots=member_slots,
         stopped=core.manager.stopped,
         charged_to=core.manager.charged_to,
@@ -116,7 +118,7 @@ def build_peers(
     )
     router.pool = pool
     core.manager.set_on_wipe(pool.cancel_children)
-    data_dir = config.db_path.parent
+    data_dir = state_dir(config.db_path)
 
     def pre_restart() -> None:
         write_notices(data_dir, pool.snapshot_for_restart())

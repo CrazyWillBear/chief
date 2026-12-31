@@ -248,7 +248,7 @@ async def test_a_leader_adds_a_chat_with_others_only_once_members_cannot_talk(
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         await app.dispatcher.handle(owner("web", "web:lead", "LEAD-REFUSED add"))
         [refused] = await results(app, "web:lead")
-        assert "can't be a member while" in refused
+        assert "where members can't talk" in refused
         assert await state(app) == {"site": ("web:lead", ["web:a"])}
         squads = app.dispatcher._manager.squads
         assert isinstance(squads, SquadService)

@@ -23,6 +23,7 @@ from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
 from chief.install.update_tool import register_update_tool
 from chief.peers.envelope import PeerMessage
+from chief.persistence.state_dir import state_dir
 from chief.recipients import Recipients
 from chief.restart.controller import RestartController
 from chief.subagents.notices import take_notices, write_notices
@@ -611,14 +612,14 @@ async def test_restart_kills_subagents_and_the_parent_hears_after_boot(
     app2, streams = await boot(config, FakeProvider([text_turn("will respawn")]))
     try:
         ticks = Ticks(app2)
-        await deliver_subagent_notices(app2, config.db_path.parent)
+        await deliver_subagent_notices(app2, state_dir(config.db_path))
         await ticks.wait("cli:a")
         notice = (await user_texts(app2, "cli:a"))[-1]
         assert "mail_id" in (await app2.store.load("cli:a"))[-2]  # a saved row
         assert f"from subagent {SUB} (researcher)]" in notice
         assert "killed by restart" in notice
         assert "task: the doomed job" in notice
-        assert not (config.db_path.parent / "subagent_notices.json").exists()
+        assert not (state_dir(config.db_path) / "subagent_notices.json").exists()
     finally:
         await shutdown(app2, streams)
 

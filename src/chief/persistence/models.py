@@ -216,6 +216,19 @@ class SquadMemberRow(_Stamped, Base):
     made: Mapped[bool] = mapped_column(Boolean, default=False)
     # Whether it does one job, then finishes. Nullable so _reconcile_columns adds it.
     temporary: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # Where the owner put it among the members, counted from 0. None, as in an older
+    # database, is after every placed one, in join order.
+    place: Mapped[int | None] = mapped_column(Integer, default=None)
+
+
+class SidebarPlaceRow(Base):
+    """Where the owner put a chat or a squad in the sidebar's own order."""
+
+    __tablename__ = "sidebar_places"
+
+    # A thread key, or a ``Squad.key``.
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    place: Mapped[int] = mapped_column(Integer)
 
 
 class FinishedSessionRow(Base):

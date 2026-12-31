@@ -13,6 +13,7 @@ OWNER_NAME = "owner"
 # A session or squad called one of these would read as someone else.
 _KEPT_NAMES = {*EVERYONE, OWNER_NAME, f"the {OWNER_NAME}", "you"}
 POST_CHARS = 8_000  # the longest post, and task description
+LEADER_FIRST = "the leader stays first"
 CARD_WARNING = (
     "auto mode does not cover this squad, so expect more approval cards: install "
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "

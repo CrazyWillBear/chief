@@ -15,6 +15,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from chief.config.schema import (
     DEFAULT_PACKAGES_REPO,
@@ -43,6 +44,8 @@ _SOURCE_PREFIXES = ("https://", "ssh://", "git@", "file://", "/")
 READONLY = "readonly"
 #: A detached subagent's only line to its parent, so no list may deny it.
 PARENT_TOOL = "send_msg"
+# Chief's own web login secrets, which are not model keys.
+_WEB_SECRETS = (Path("secrets/web_password"), Path("secrets/web_session_secret"))
 
 
 def read_secret(path: Path) -> str:
@@ -220,9 +223,9 @@ def backends(raw: Any) -> dict[str, BackendSpec]:
         base_url = spec.get("base_url") or BACKEND_KINDS[kind]
         if not base_url:
             raise ConfigError(f"provider_backends.{name} needs a base_url")
-        out[name] = BackendSpec(
-            base_url=str(base_url), api_key=_backend_key(spec), kind=kind
-        )
+        url = http_url(f"provider_backends.{name}.base_url", base_url)
+        key, source = _backend_key(name, spec)
+        out[name] = BackendSpec(base_url=url, api_key=key, kind=kind, key_source=source)
     if legacy:
         logger.warning(
             "provider_backends: %s no longer do anything — set effort / "
@@ -230,6 +233,30 @@ def backends(raw: Any) -> dict[str, BackendSpec]:
             ", ".join(legacy),
         )
     return out
+
+
+def http_url(key: str, value: Any) -> str:
+    """Accept an address only with ``http`` or ``https`` and a host.
+
+    Args:
+        key: The config key, named in the error.
+        value: The raw config value.
+
+    Returns:
+        The address.
+
+    Raises:
+        ConfigError: If it is no such address.
+    """
+    try:
+        parts = urlsplit(str(value))
+        usable = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        usable = False
+    if not usable:
+        # Not quoted: an address may hold a credential.
+        raise ConfigError(f"{key} must be an http(s) address with a host")
+    return str(value)
 
 
 def aliases(raw: Any) -> dict[str, dict[str, Any]]:
@@ -306,7 +333,9 @@ def classifier_settings(raw: Any) -> dict[str, ClassifierSettings]:
             )
         model = spec.get("model")
         if model not in (None, "") and not isinstance(model, str):
-            raise ConfigError(f"{key}.model: must be a model name, got {model!r}")
+            # The type only: a mapping here may hold a credential.
+            kind = type(model).__name__
+            raise ConfigError(f"{key}.model: must be a model name, got {kind}")
         threshold = spec.get("threshold")
         scores = mapping(spec.get("thresholds"), f"{key}.thresholds")
         thresholds = {
@@ -328,22 +357,43 @@ _CLASSIFIER_KEYS = ("model", "threshold", "thresholds")
 
 def _score(value: Any, key: str) -> float:
     """A 0-1 score above zero."""
-    # A bool is an int to Python, and a string is no score at all.
+    # A bool is an int to Python, and a string is no score at all. It is not
+    # quoted: it may be a credential pasted in the wrong place.
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ConfigError(f"{key}: must be a number from above 0 to 1, got {value!r}")
+        kind = type(value).__name__
+        raise ConfigError(f"{key}: must be a number from above 0 to 1, got {kind}")
     if not 0 < value <= 1:
         raise ConfigError(f"{key}: must be a number from above 0 to 1, got {value!r}")
     return float(value)
 
 
-def _backend_key(spec: dict[str, Any]) -> str:
-    """Resolve a backend key: ``api_key_env`` var first, then a secret file."""
-    env = spec.get("api_key_env")
+def _backend_key(name: str, spec: dict[str, Any]) -> tuple[str, str]:
+    """Resolve a backend's key, ``api_key_env`` first, and say where it is from."""
+    env, secret = spec.get("api_key_env"), spec.get("api_key_secret")
+    file = Path("secrets") / str(secret or "")
+    # Neither error quotes what was written: it may be a pasted key.
+    if str(env or "").casefold() == "chief_web_password":
+        raise ConfigError(
+            f"provider_backends.{name}.api_key_env: that is chief's web password, not "
+            "a model key; write the name of the env var holding the model's key"
+        )
+    if secret and any(_same_path(file, own) for own in _WEB_SECRETS):
+        raise ConfigError(
+            f"provider_backends.{name}.api_key_secret: that is chief's web login "
+            "secret, not a model key; write the name of the model key's file in "
+            "secrets/"
+        )
     if env and os.environ.get(env):
-        return os.environ[env]
-    if secret := spec.get("api_key_secret"):
-        return read_secret(Path("secrets") / str(secret))
-    return ""
+        return os.environ[env], f"env var {env}"
+    if secret and (key := read_secret(file)):
+        return key, str(file)
+    return "", ""
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    """Whether two paths lead to one file, there or not."""
+    # Either case: a Mac's disk takes both.
+    return str(a.resolve()).casefold() == str(b.resolve()).casefold()
 
 
 def stream_channel_defaults(raw: Any) -> dict[str, StreamPolicy]:

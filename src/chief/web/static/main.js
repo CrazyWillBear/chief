@@ -3,6 +3,9 @@ const log = el("log"), scroller = el("scroll"), input = el("input");
 let rowBox = log;  /* where new rows land: the log, or a fragment of older rows */
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
   commands: [],
+  order: [], view: "mine",  /* the owner's order, and whether it or "latest" shows */
+  problems: {},  /* why the server would refuse a chat as a squad's leader or member */
+  proxied: [], outside: [],  /* the chats with a proxy, and those with other people */
   page: null, pageKey: null,  /* the open squad: the panel is its */
   group: false,  /* whether its group chat is in the middle, in place of a chat */
   settings: false};  /* whether the settings page is open there instead */
@@ -54,12 +57,22 @@ async function postJSON(url, body, onText){
   } catch (err) { return "can't reach chief"; }
 }
 
-/* a short-lived line above the composer: failures the owner must see */
+/* a short-lived line above the composer: failures the owner must see, and with `undo`
+   a change that can be taken back, which stays longer, and while in use */
 let toastTimer = null;
-function notice(text, kind){
+function notice(text, kind, undo){
   const t = el("toast"); t.textContent = text; t.className = kind || "";
+  const hide = () => {
+    if (undo && t.matches(":hover,:focus-within")) toastTimer = setTimeout(hide, 2000);
+    else t.hidden = true;
+  };
+  if (undo){
+    const b = make("button", "link", "Undo"); b.type = "button";
+    b.onclick = () => { clearTimeout(toastTimer); t.hidden = true; undo(); };
+    t.append(" ", b);
+  }
   t.hidden = false; clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+  toastTimer = setTimeout(hide, undo ? 12000 : 6000);
 }
 
 /* a yes/no dialog; resolves to the button the owner chose: "ok", "keep" (a schedules
@@ -242,7 +255,7 @@ const commandPop = completion(input, el("complete"), () => {
 /* Alt+digit opens that chat, counting the rows shown from the top of the list */
 document.addEventListener("keydown", (e) => {
   if (!document.querySelector("dialog[open]") && e.altKey && /^[1-9]$/.test(e.key)){
-    const s = sidebarOrder(state.sessions, state.squads)
+    const s = shownOrder()
       .filter((x) => !isFolded(squadOf(state.squads, x.thread)))[e.key - 1];
     if (s){ e.preventDefault(); switchTo(s.thread); }
   }

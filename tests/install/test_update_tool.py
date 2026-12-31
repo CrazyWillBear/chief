@@ -33,7 +33,7 @@ class Update:
         self.config_error = ""
         self.source = str(upstream)
         self.restart = RestartController(
-            lambda: self.fired.append(True), instance_dir=box.parent
+            lambda: self.fired.append(True), notice_dir=box.parent
         )
         self.restart.set_subagent_wait(
             lambda: self.subagents,

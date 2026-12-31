@@ -30,6 +30,18 @@ def state_dir(db_path: Path) -> Path:
     return db_path.parent / _STATE_DIR
 
 
+def package_state_root(db_path: Path) -> Path:
+    """The private folder holding each package's own, one per package name.
+
+    Args:
+        db_path: ``config.db_path``.
+
+    Returns:
+        The folder; it may not exist yet.
+    """
+    return state_dir(db_path) / "hooks"
+
+
 def database_file(db_path: Path) -> Path:
     """Where the database for a configured ``db_path`` really is.
 
@@ -102,15 +114,30 @@ def adopt_old_records(db_path: Path, records: Sequence[str]) -> None:
         old, new = db_path.parent / name, state_dir(db_path) / name
         if old.is_symlink() or not old.is_file():
             continue
-        partial = new.with_name(f"{name}-new")
         try:
-            shutil.copy(old, partial)
-            os.replace(partial, new)
+            copy_whole(old, new)
         except OSError:
             logger.exception("could not take in %s", old)
             continue
         _link(old)
         logger.info("took in %s, saved by an older release", old)
+
+
+def copy_whole(old: Path, new: Path) -> None:
+    """Copy ``old`` over ``new``, never leaving it half there.
+
+    Args:
+        old: A regular file.
+        new: What to replace; it takes ``old``'s modification time.
+
+    Raises:
+        OSError: The copy failed.
+    """
+    partial = new.with_name(f"{new.name}-new")
+    shutil.copyfile(old, partial)
+    written = old.stat().st_mtime_ns
+    os.utime(partial, ns=(written, written))
+    os.replace(partial, new)
 
 
 def _leads_to(link: Path, target: Path) -> bool:

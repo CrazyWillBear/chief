@@ -50,6 +50,8 @@ from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
+from chief.persistence.private_files import IMESSAGE_CURSOR
+from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.pkg import CLONED_PACKAGES_DIR
 from chief.policy import owner_audience
@@ -121,7 +123,8 @@ class Core:
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.
     spawn_groups: PassableGroups
-    # The classifiers the settings page reads, and the one that answers.
+    # The one classifier: the settings page reads it and both that and a reload
+    # change what answers.
     classifier: Classifier
     # Which files a call's chat reaches; the gate asks the same one.
     reach: Confine
@@ -183,7 +186,7 @@ def compaction_settings(config: Config) -> dict[str, Any]:
         aliases=[
             name
             for name, alias in config.provider_aliases.items()
-            if (alias.backend, alias.model) != ("default", name)
+            if alias.renames(name)
         ],
         base_url=config.provider_base_url,
         api_key=config.openrouter_api_key,
@@ -323,7 +326,7 @@ def build_adapters(
             lambda m, t: dispatcher.handle(m, fire_restart=False, ticket=t),
             db_path=config.imessage_db_path,
             self_handles=config.imessage_self_handles,
-            cursor_path=config.db_path.parent / "imessage_cursor",
+            cursor_path=state_dir(config.db_path) / IMESSAGE_CURSOR,
             owner_db_path=config.imessage_owner_db_path,
             owner_handles=config.imessage_owner_handles,
             state=STATE,

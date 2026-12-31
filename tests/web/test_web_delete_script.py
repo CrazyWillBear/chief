@@ -5,6 +5,8 @@ stood in for. Skipped without node."""
 import json
 from typing import Any
 
+import pytest
+
 from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.web.assets import read
 from tests.node_js import needs_node, run_js
@@ -13,14 +15,16 @@ pytestmark = needs_node
 
 # The schedules grow by one command at every read; a delete with older ones is refused.
 _PAGE = """
-const node = {addEventListener(){}};
+const node = {addEventListener(){}, querySelectorAll: () => []};
 const el = () => node, document = node;
 const crew = {key: "k", name: "crew", leader: "web:lead", members: ["web:a"],
   made: ["web:lead", "web:a"]};
-const state = {squads: SQUADS, sessions: [], finished: []};
+const state = {squads: SQUADS, sessions: [], finished: [], order: [], view: "mine",
+  problems: {}};
 const asked = [], sent = [], notices = [];
 const notice = (text) => notices.push(text);
-const sessionOf = () => null, finishedOf = () => null;
+const sessionOf = (tk) => state.sessions.find((s) => s.thread === tk);
+const finishedOf = () => null;
 let reads = 0;
 async function getJSON(url){
   if (!url.startsWith("/delete?")) return [];
@@ -38,7 +42,8 @@ async function postJSON(url, body){
 }
 """
 _STUBS = """
-fetchSessions = async () => {}; forgetChat = () => {}; threadTitle = (tk) => tk;
+fetchSessions = async () => {}; forgetChat = () => {};
+threadTitle = (tk) => tk.replace("web:gone", "gone");
 askSquad = async () => ({how: "delete", chats: true});
 """
 
@@ -48,7 +53,8 @@ def run(act: str, squads: str = "[]") -> dict[str, Any]:
     page = _PAGE.replace("SQUADS", squads).replace(
         "CHANGED", json.dumps(SCHEDULES_CHANGED)
     )
-    parts = ("buffers_pure.js", "buffers.js", "squads.js")
+    parts = [f"{name}.js" for name in ("buffers_pure", "buffers", "squads")]
+    parts += ["arrange_pure.js", "arrange.js"]
     script = page + "".join(read(name) for name in parts) + _STUBS
     done = "process.stdout.write(JSON.stringify({asked, sent, notices}))"
     result: dict[str, Any] = run_js(f"{script}{act}.then(() => {done});")
@@ -88,3 +94,57 @@ def test_a_refused_leaders_delete_asks_again_before_its_chat_goes() -> None:
         ("/squads/delete", again),
         ("/delete", again),
     ]
+
+
+def test_a_dropped_leader_is_asked_again_when_the_schedules_changed() -> None:
+    drop = {"kind": "out", "squad": "k", "session": "web:lead"}
+    line = {"before": "web:x"}
+    # The leader is no made chat, so it outlives the squad and goes to the line.
+    act = (
+        'state.sessions = [{thread: "web:lead"}, {thread: "web:x"}];'
+        'crew.made = ["web:a"];'
+        f"doDrop({json.dumps({**drop, 'line': line})})"
+    )
+    page = run(act, "[crew]")
+    assert [body["url"] for body in page["sent"]] == [
+        "/squads/delete",
+        "/squads/delete",
+        "/order",
+    ]
+    assert page["sent"][-1]["before"] == "web:x"
+
+
+@pytest.mark.parametrize(("how", "existing"), [("promote", True), ("create", False)])
+def test_a_promoted_member_is_named_as_one_that_is_there(
+    how: str, existing: bool
+) -> None:
+    answer = {"how": how, "member": "web:a", "name": "new"}
+    act = (
+        f"askSquad = async () => ({json.dumps(answer)});"
+        "leaderOut(crew, false, () => false)"
+    )
+    [body] = run(act, "[crew]")["sent"]
+    assert (body["url"], body["existing"]) == ("/squads/leader", existing)
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        {"kind": "create", "leader": "web:gone", "member": "web:x"},
+        {"kind": "create", "leader": "web:x", "member": "web:gone"},
+        {"kind": "add", "squad": "crew", "session": "web:gone", "before": None},
+        {"kind": "move", "key": "web:gone", "before": None},
+    ],
+)
+def test_a_drop_naming_a_deleted_chat_says_so_and_sends_nothing(
+    drop: dict[str, Any],
+) -> None:
+    act = f'state.sessions = [{{thread: "web:x"}}]; doDrop({json.dumps(drop)})'
+    page = run(act, "[crew]")
+    assert page["sent"] == []
+    assert page["notices"] == ["gone is gone, so nothing was changed"]
+
+
+def test_move_on_a_chat_deleted_under_its_menu_says_so() -> None:
+    page = run('Promise.resolve(startMove({thread: "web:gone"}, rowOf["web:gone"]))')
+    assert page["notices"] == ["gone is gone, so nothing was changed"]

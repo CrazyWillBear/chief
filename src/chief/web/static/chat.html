@@ -10,6 +10,10 @@
     <button id="newbuf" class="box" type="button">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
       New chat</button>
+    <fieldset id="view"><legend class="sr">Order of the chats</legend>
+      <label><input type="radio" name="view" id="view-mine" checked>My order</label
+      ><label><input type="radio" name="view" id="view-latest">Latest message</label>
+    </fieldset>
     <ul id="buflist"></ul>
     <details id="finished" hidden><summary></summary><ul></ul></details>
     <div id="dragout" hidden>Drop here to take it out of the squad</div>
@@ -25,6 +29,13 @@
   </nav>
   <div id="scrim"></div>
   <div id="rowmenu" popover></div>
+  <div id="dragghost" aria-hidden="true" hidden></div>
+  <div id="draglabel" hidden><span id="drag-words"></span><small id="drag-sub" hidden></small>
+    <div id="movebar" hidden><button id="move-up" type="button">Up</button
+      ><button id="move-down" type="button">Down</button
+      ><button id="move-drop" type="button">Drop here</button
+      ><button id="move-cancel" type="button">Cancel</button></div></div>
+  <div id="movesay" class="sr" aria-live="assertive"></div>
   <div id="tip" popover="manual" role="tooltip"></div>
   <section id="pane">
     <header id="topbar">

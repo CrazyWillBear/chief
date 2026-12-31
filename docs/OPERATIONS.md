@@ -336,6 +336,12 @@ The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
   `subagents.idle_timeout_s` (not the rest of `subagents`)
 - `shell.timeout_seconds`, `shell.output_limit`, `stream.channel_defaults`
 - `update.schedule`
+- `models` (every role, `temperature` and `default_effort` among them), `classifiers`,
+  `provider_base_url`, `provider_backends`, `provider_aliases`. A raised threshold
+  lets more through, and the card says so
+- the OpenRouter key, the backends' keys, and `typesafe.api_key`, `base_url`,
+  `model`, `usd_per_mtok` and `timeout_s`. A key is read from `secrets/` anew, so a
+  changed file there counts; the daemon's environment only changes with a restart.
 
 Every other key that differs from what runs is named as needing a restart, and left as
 it is.
@@ -344,16 +350,26 @@ it is.
   or reaches (the names of its `env` and `headers` entries, never their values), its
   tools, each gate entry added or removed, and each other key as `key: old -> new`. A
   line that loosens something (a higher spending cap or none, a longer shell timeout,
-  shorter quiet hours, and the like) says so, and one chief can't judge says to check it. There is no "always" for this card.
+  shorter quiet hours, and the like) says so, and one chief can't judge says to check it.
+  A key only ever reads as `changed`. A new address or backend says chats (or screened
+  text) are sent there, with the old and new address, their credentials masked; a
+  backend's also says which key goes along, by where it is read from, as does removing
+  the `default` backend. A removed alias names the chats set to it, and removing
+  `models.downgrade` or the alias it names says turns over the budget are then
+  refused. There is no "always" for this card.
   Only trying failed servers again needs none.
+- **A running model call** (a classifier's, say) finishes on the old provider.
+- **A removed alias** leaves the chats set to it on the default model until it is
+  back, as after a restart (CONFIG.md, "A removed model").
 - **The update schedule** is replaced only when `update.schedule` itself changed, so
   one chief retuned or deleted stays otherwise. Emptied, it is removed; with
   `update.autonomy: off` none is made.
 - **A lowered cap on turns** (`squads.max_concurrent`, `squads.max_subagents`) can be
   passed for a moment by a turn that was already running.
 - **All or nothing.** If `config.yaml` changed after the card, you are asked again. New
-  and changed servers connect beside the old ones; if one can't start, nothing changes
-  and the answer says why.
+  and changed servers connect beside the old ones; if one can't start, nothing changes.
+- **An error answer quotes no value** from `config.yaml`: it names the setting or
+  server where known, else the kind of error, and the daemon log says why.
 - **Not during boot.** While chief is still connecting its servers, a reload is refused.
 - **Between turns.** It waits for running subagents (up to
   `subagents.restart_wait_s`), then holds new messages while running turns finish. A
@@ -511,6 +527,13 @@ install `uv` in a root-owned directory beforehand. A revert to a release from
 before `data/state/` also leaves `chief-old-layout-ran` beside the marker, so the
 next update takes in the unanswered messages that release held. Moving the
 checkout back by hand leaves no such note, and those messages are not taken in.
+
+Chief keeps its own state files in `data/state/` (CONFIG.md lists them). A release from
+before that reads them in `data/`, so a revert to one moves them back first, and the next
+update takes them in again. Before moving the checkout back to such a release by hand,
+stop chief, move `imessage_cursor*` and the other files CONFIG.md lists from
+`data/state/` to `data/`, and delete `data/state/taken-over`. Leave the database and
+`inflight_turns.json` where they are.
 
 The marker names where core is reset to, so it lives in the checkout's git
 directory (`git rev-parse --git-path chief-update-pending.json`), behind the

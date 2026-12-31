@@ -19,6 +19,10 @@ workflow; this file covers how code is written.
   the app from its parts lives in `chief/boot/`, which nothing but the entrypoint
   imports. A type two packages share goes in the lower one. `tests/test_styleguide.py`
   enforces this in the done-check.
+- **Chief's own state** (what the daemon alone writes and reads back) goes in
+  `state_dir(config.db_path)`, which the shell can't reach, with its name in
+  `persistence/private_files.py` if an older release kept it elsewhere.
+  `tests/boot/test_private_state_boot.py` enforces this.
 - **No duplicated code.** Before writing something, look for an existing helper or
   pattern that does it and reuse or extend that. Near-duplicates get their shared
   part factored out, not copied.

@@ -246,8 +246,7 @@ async def make_shared_maker(
         ("web:new", "web"),
         ("cli:new", "cli"),
         (OWNER, "imessage"),
-        ("web:new", "imessage"),
-        ("cli:main", "imessage"),
+        ("web:new", "signal"),
         ("cli:main", "signal"),
     ],
 )
@@ -321,12 +320,26 @@ async def test_an_address_made_from_the_owners_texts_stays_on_imessage(
 
 
 async def test_a_named_channel_wins_over_the_default_one(store: MessageStore) -> None:
+    await store.ensure_session("web:agent", "web")
     registry, _ = await make_owner_maker(store, "")
-    maker = ToolContext(OWNER, "imessage")
+    maker = ToolContext("web:agent", "web")
     await registry.dispatch(
-        call("create", thread_key="research", channel="imessage"), context=maker
+        call("create", thread_key="+15558888", channel="imessage"), context=maker
     )
-    assert await store.channel("research") == "imessage"
+    assert await store.channel("+15558888") == "imessage"
+
+
+@pytest.mark.parametrize("key", ["research", "AMAZON", "imessage:+15558888"])
+async def test_a_new_imessage_chat_needs_an_address(
+    store: MessageStore, key: str
+) -> None:
+    registry, _ = await make_owner_maker(store, "")
+    refused = await registry.dispatch(
+        call("create", thread_key=key, channel="imessage"),
+        context=ToolContext(OWNER, "imessage"),
+    )
+    assert refused.startswith("error: ") and "chat_setup" in refused
+    assert await store.channel(key) is None
 
 
 @pytest.mark.parametrize(

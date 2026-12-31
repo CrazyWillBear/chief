@@ -62,7 +62,7 @@ def make_config(tmp_path: Path, sock: Path, **overrides: Any) -> Config:
     return Config(**settings)
 
 
-async def boot(config: Config, provider: Provider) -> tuple[App, Streams]:
+async def boot(config: Config, provider: Provider | None) -> tuple[App, Streams]:
     app = await build_app(config, provider=provider)
     await app.start()
     streams = await asyncio.open_unix_connection(str(config.socket_path))
@@ -1059,7 +1059,7 @@ async def test_boot_tells_the_owner_once_when_the_shell_is_unsandboxed(
     config = make_config(tmp_path, sock_path, shell_sandbox=False)
     app, streams = await boot(config, FakeProvider([]))
     await shutdown(app, streams)
-    status = tmp_path / "shell-sandbox-status"
+    status = tmp_path / "state" / "shell-sandbox-status"
     assert status.read_text() == "turned off (shell.sandbox: false)"
 
 

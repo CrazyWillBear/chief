@@ -251,7 +251,7 @@ def test_each_env_override_beats_the_yaml(
 ) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(f"{name}: 1\n" if name.startswith(("max", "web_p")) else "")
-    value = "/77" if name == "packages_repo" else "77"
+    value = {"packages_repo": "/77", "provider_base_url": "http://h/77"}.get(name, "77")
     monkeypatch.setenv(f"CHIEF_{name.upper()}", value)
     assert str(getattr(load_config(path), name)) == value
 
@@ -293,6 +293,7 @@ def test_provider_backend_key_resolves_secret_then_env(
     assert (backend.kind, backend.base_url) == ("openai", "http://127.0.0.1:8000/v1")
     # Env var unset -> falls back to the secret file.
     assert backend.api_key == "from-secret"
+    assert backend.key_source == "secrets/proxy_api_key"
     assert config.provider_aliases["opus"] == AliasSpec(
         backend="proxy", model="claude-opus-4-8"
     )
@@ -301,6 +302,77 @@ def test_provider_backend_key_resolves_secret_then_env(
     monkeypatch.setenv("PROXY_KEY", "from-env")
     reloaded = load_config(tmp_path / "config.yaml")
     assert reloaded.provider_backends["proxy"].api_key == "from-env"
+    assert reloaded.provider_backends["proxy"].key_source == "env var PROXY_KEY"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "api_key_secret: web_password",
+        "api_key_secret: WEB_PASSWORD",
+        "api_key_secret: web_session_secret",
+        "api_key_secret: ./web_password",
+        "api_key_secret: models/../web_session_secret",
+        "api_key_secret: {home}/secrets/web_password",
+        "api_key_secret: linked",
+        "api_key_env: CHIEF_WEB_PASSWORD",
+    ],
+)
+def test_a_backend_key_is_only_a_model_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "linked").symlink_to("web_password")
+    field, value = key.format(home=tmp_path).split(": ")
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        f"provider_backends:\n  p:\n    base_url: http://b\n    {field}: {value}\n"
+    )
+    with pytest.raises(ConfigError, match="not a model key") as refused:
+        load_config(path)
+    said = str(refused.value)
+    assert said.startswith(f"provider_backends.p.{field}: ") and "write" in said
+    assert value not in said
+
+
+@pytest.mark.parametrize("name", ["models/p", "./p", "{home}/elsewhere/p"])
+def test_a_backend_key_file_may_be_named_by_a_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    name = name.format(home=tmp_path)
+    file = tmp_path / "secrets" / name
+    (tmp_path / "secrets").mkdir()
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("sk-path")
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "provider_backends:\n  p:\n    base_url: http://b\n"
+        f"    api_key_secret: {name}\n"
+    )
+    backend = load_config(path).provider_backends["p"]
+    assert backend.api_key == "sk-path"
+    assert backend.key_source == str(Path("secrets") / name)
+
+
+@pytest.mark.parametrize(
+    "url", ["bare-host", "ftp://b", "https://", "http://[b", "//b/v1"]
+)
+@pytest.mark.parametrize("key", ["provider_base_url", "provider_backends.p.base_url"])
+def test_a_provider_address_needs_http_and_a_host(
+    tmp_path: Path, url: str, key: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    block = f"'{url}'"
+    path.write_text(
+        f"provider_base_url: {block}\n"
+        if key == "provider_base_url"
+        else f"provider_backends:\n  p:\n    base_url: {block}\n"
+    )
+    with pytest.raises(ConfigError, match=key) as caught:
+        load_config(path)
+    assert url not in str(caught.value).replace("http(s)", "")
 
 
 def test_anthropic_backend_kind_defaults_its_base_url(

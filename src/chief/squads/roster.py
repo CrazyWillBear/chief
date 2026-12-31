@@ -83,18 +83,28 @@ def key_in(squad: Squad, who: str) -> str:
     return key
 
 
-def check_free(squads: Sequence[Squad], thread_key: str) -> None:
+def check_free(
+    squads: Sequence[Squad], thread_key: str, into: Squad | None = None
+) -> None:
     """Refuse a thread that is already in a squad.
 
     Args:
         squads: The squads it may not be in.
         thread_key: The thread.
+        into: The squad it is to join, if it is joining one.
 
     Raises:
         SquadError: Naming the squad it is in.
     """
-    if (squad := squad_of(squads, thread_key)) is not None:
-        raise SquadError(f"{short_name(thread_key)} is already in squad {squad.name}")
+    if (squad := squad_of(squads, thread_key)) is None:
+        return
+    name = short_name(thread_key)
+    # Told to take it out of its own squad, an agent would lose it its tasks.
+    if into is not None and squad.id == into.id:
+        raise SquadError(f"{name} is already in {squad.name}")
+    if thread_key == squad.leader:
+        raise SquadError(f"{name} leads {squad.name}")
+    raise SquadError(f"{name} is in {squad.name}. Take it out first")
 
 
 def free_name(squads: Sequence[Squad], name: str | None) -> str:

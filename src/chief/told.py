@@ -1,17 +1,17 @@
-"""The servers the owner has been told something about, kept across restarts."""
+"""A set of names kept across restarts, such as what the owner was told about."""
 
 import json
 import logging
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 
 # The gate's writer of a json list of names, reused for the same shape of data.
 from chief.gate_store import save_approved as save_names
-from chief.persistence.state_dir import state_dir
 
 logger = logging.getLogger(__name__)
 
-#: Far more than any list of server names; a bigger file is something else.
+#: Far more than any list of names; a bigger file is something else.
 _MAX_BYTES = 1_000_000
 
 
@@ -38,7 +38,7 @@ def _read(path: Path) -> set[str]:
 
 
 class ToldNames:
-    """A set of server names in a small json file."""
+    """A set of names in a small json file."""
 
     def __init__(self, path: Path) -> None:
         """Load the set from ``path``; treat an unreadable file as empty.
@@ -54,13 +54,18 @@ class ToldNames:
             self._names = set()
 
     def __contains__(self, name: object) -> bool:
-        """Whether the owner was told about ``name``."""
+        """Whether ``name`` is in it."""
         return name in self._names
 
+    def __iter__(self) -> Iterator[str]:
+        """Each name in it, as they were when asked."""
+        return iter(tuple(self._names))
+
     def add(self, name: str) -> None:
-        """Record that the owner was told about ``name``."""
-        self._names.add(name)
-        self._persist()
+        """Take ``name`` in and save it."""
+        if name not in self._names:
+            self._names.add(name)
+            self._persist()
 
     def discard(self, name: str) -> None:
         """Forget it, so the next time is news again."""
@@ -81,25 +86,3 @@ class ToldNames:
                 self._path,
                 exc_info=True,
             )
-
-
-def private_names(db_path: Path, name: str) -> Path:
-    """Where chief keeps a file of told names: in its private folder.
-
-    The first call brings in what a regular file of that name in the data dir holds.
-
-    Args:
-        db_path: ``config.db_path``.
-        name: The file's name.
-
-    Returns:
-        The file to give :class:`ToldNames`.
-    """
-    old, new = db_path.parent / name, state_dir(db_path) / name
-    if not new.exists():
-        told = ToldNames(new)
-        if not old.is_symlink():
-            told._names = ToldNames(old)._names
-        # Saved even when empty, so the data dir is read this once only.
-        told._persist()
-    return new

@@ -39,14 +39,18 @@ consequences:
   told you in private about the person; use a note of the owner's own, elsewhere.
 - Nothing from those folders comes up by itself in the owner's chats. Search for it.
 
+In such a chat `chief-memory` run in the shell finds nothing: the vault and its index are
+hidden from that shell. Use the notes shown to you each turn instead.
+
 To give a chat that is there already a folder: `chat_setup` with `action=start` on it, or
 what INSTALL.md, step 11, says for other cases. A sandboxed shell can't run
 `chief-memory tie`.
 
 ## More ways to recall — the `chief-memory` command (run it in the shell)
 
-With a `shell` you can also run these commands, exactly like `ls` or `git` (they read the
-index, never the model). They are not tools:
+With a `shell` you can also run these commands, exactly like `ls` or `git` (they read an
+index, never the model). In a sandboxed shell that is an index of the shell's own, not the
+one the tools and recall use. They are not tools:
 
 - `uv run --project "$CHIEF_CODE" chief-memory search "<query>"` — the same search as the tool's, giving
   paths and headings.
