@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 _LOADER = yaml.resolver.Resolver()
 _STR_TAG = "tag:yaml.org,2002:str"
 _ORDER = "tool_list_order"
+_PROFILES = "tool_profiles"
+_CLASSIFIERS = "classifiers"
+_MODELS = "models"
 
 
 def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> None:
@@ -82,16 +85,7 @@ def edit_tool_profiles(
 
     def change(document: CommentedMap) -> None:
         if entries:
-            _check_names(document, load_raw(path), entries, copied)
-            kept = _others(document, entries)
-            _edit_entries(document, entries, copied)
-            now = _others(document, entries)
-            if shared := [key for key in kept if kept[key] != now.get(key)]:
-                raise ConfigError(
-                    f"{', '.join(shared)} would change too, as it shares its "
-                    "settings through a YAML anchor; write each one out in the "
-                    "file first"
-                )
+            _edit_block(document, path, _PROFILES, entries, copied)
         if order is not None:
             after = _next_key(document, _ORDER) if _ORDER in document else None
             below = _cut_below(document, _ORDER) if _ORDER in document else ""
@@ -104,7 +98,80 @@ def edit_tool_profiles(
         raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
 
 
+def edit_classifiers(
+    roles: Mapping[str, str | None],
+    own: Mapping[str, Mapping[str, Any] | None],
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Set or remove the classifier models and ``classifiers`` entries, in one write.
+
+    Args:
+        roles: The ``models`` roles to set (``classifier``, ``classifier_backup``),
+            or None to remove one; a role left out is kept.
+        own: Each classifier's keys (``model``, ``threshold``, ``thresholds``) by
+            name, or None to remove its entry. A key left out is kept, one that is
+            None or empty is removed, and an entry with nothing left is removed.
+        path: The config file.
+
+    Raises:
+        ConfigError: When the result would not load, an entry to remove can't be
+            found, or an entry shares its settings through a YAML anchor with
+            another one; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def change(document: CommentedMap) -> None:
+        if roles:
+            _edit_roles(document, roles)
+        if own:
+            _edit_block(document, path, _CLASSIFIERS, own, None, skip=(_MODELS,))
+
+    try:
+        _edit(path, change)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _edit_block(
+    document: CommentedMap,
+    path: Path,
+    block: str,
+    entries: Mapping[str, Mapping[str, Any] | None],
+    copied: str | None,
+    *,
+    skip: Sequence[str] = (),
+) -> None:
+    """Edit named entries of a block, refusing one that shares its settings."""
+    drop_empty = block == _CLASSIFIERS
+    _check_names(block, document, load_raw(path), entries, copied)
+    kept = _others(document, block, entries, skip)
+    _edit_entries(document, block, entries, copied, drop_empty=drop_empty)
+    now = _others(document, block, entries, skip)
+    if shared := [key for key in kept if kept[key] != now.get(key)]:
+        raise ConfigError(
+            f"{', '.join(shared)} would change too, as it shares its "
+            "settings through a YAML anchor; write each one out in the "
+            "file first"
+        )
+
+
+def _edit_roles(document: CommentedMap, roles: Mapping[str, str | None]) -> None:
+    """Set or remove keys of ``models``, keeping the comments below the block."""
+    present = _MODELS in document
+    after = _next_key(document, _MODELS) if present else None
+    below = _cut_below(document, _MODELS) if present else ""
+    block = document[_MODELS] if present else CommentedMap()
+    _set_keys(block, roles)
+    if block:
+        if not present:
+            _add(document, _MODELS, block, last=True)
+        _put_above(document, after, below)
+    elif present:
+        del document[_MODELS]
+
+
 def _check_names(
+    block: str,
     document: CommentedMap,
     loaded: Mapping[str, Any],
     entries: Mapping[str, Mapping[str, Any] | None],
@@ -114,26 +181,34 @@ def _check_names(
     # An unquoted `yes` is a text to ruamel, and True to the strict loader.
     here, there = (
         {str(key) for key in found} if isinstance(found, Mapping) else set()
-        for found in (document.get("tool_profiles"), loaded.get("tool_profiles"))
+        for found in (document.get(block), loaded.get(block))
     )
     needed = {name for name, spec in entries.items() if spec is None} | {copied}
     for name in filter(None, (*entries, copied)):
         if (name in here) != (name in there) or (name in needed and name not in here):
             raise ConfigError(
-                f"tool_profiles.{name} can't be found in the file; if its name is "
+                f"{block}.{name} can't be found in the file; if its name is "
                 "there, put it in quotes"
             )
 
 
-def _others(document: CommentedMap, entries: Mapping[str, Any]) -> dict[str, Any]:
-    """Copy what an edit of these ``tool_profiles`` entries must not change."""
-    profiles = document.get("tool_profiles")
-    copied = {str(key): _plain(value) for key, value in document.items()}
-    copied.pop("tool_profiles", None)
-    if isinstance(profiles, CommentedMap):
-        for key, spec in profiles.items():
+def _others(
+    document: CommentedMap,
+    block: str,
+    entries: Mapping[str, Any],
+    skip: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Copy what an edit of these entries of ``block`` must not change."""
+    values = document.get(block)
+    copied = {
+        str(key): _plain(value)
+        for key, value in document.items()
+        if str(key) != block and str(key) not in skip
+    }
+    if isinstance(values, CommentedMap):
+        for key, spec in values.items():
             if str(key) not in entries:
-                copied[f"tool_profiles.{key}"] = _plain(spec)
+                copied[f"{block}.{key}"] = _plain(spec)
     return copied
 
 
@@ -146,15 +221,18 @@ def _plain(value: Any) -> Any:
 
 def _edit_entries(
     document: CommentedMap,
+    block: str,
     entries: Mapping[str, Mapping[str, Any] | None],
     copied: str | None,
+    *,
+    drop_empty: bool,
 ) -> None:
-    """Set or remove ``tool_profiles`` entries; see :func:`edit_tool_profiles`."""
-    profiles = document.get("tool_profiles")
+    """Set or remove the entries of ``block``; see :func:`edit_tool_profiles`."""
+    profiles = document.get(block)
     if not isinstance(profiles, CommentedMap):
         profiles = CommentedMap()
-        _add(document, "tool_profiles", profiles, last=True)
-    after = _next_key(document, "tool_profiles")
+        _add(document, block, profiles, last=True)
+    after = _next_key(document, block)
     # A hand-typed name may be a number, which is found by its text.
     names = {str(key): key for key in profiles}
     for name, spec in entries.items():
@@ -175,12 +253,14 @@ def _edit_entries(
             del profiles[key]
         else:
             _set_keys(profiles[key], spec)
+            if drop_empty and not profiles[key]:
+                del profiles[key]
         if following is not None:
             _put_above(profiles, following, below)
         else:
             _put_above(document, after, below)
     if not profiles:
-        del document["tool_profiles"]
+        del document[block]
 
 
 def turn_off(
@@ -257,7 +337,7 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
 
 
 def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
-    """Set an entry's keys, dropping an empty one and editing a list in place."""
+    """Set an entry's keys, removing a None or empty one and editing a list in place."""
     for key, value in spec.items():
         current = entry.get(key)
         # The lines above the key after it ride on its last item, which may go.
@@ -269,11 +349,20 @@ def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
                     _drop(current, index)
             added = [item for item in value if item not in current]
             current.extend(_pinned(added))
-        elif value:
+        elif _unset(value):
+            if key in entry:
+                del entry[key]
+        else:
             entry[key] = _pinned(value)
-        elif key in entry:
-            del entry[key]
         _put_above(entry, following, below)
+
+
+def _unset(value: Any) -> bool:
+    """Whether a value means "no key": None, or an empty text, list or mapping.
+
+    A 0 or False is a value, not a missing one.
+    """
+    return value is None or (isinstance(value, str | list | dict) and not value)
 
 
 def _drop(node: CommentedSeq, index: int) -> None:

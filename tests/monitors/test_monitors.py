@@ -13,6 +13,7 @@ from chief.audit import AuditLog
 from chief.bus import Event, EventBus
 from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.config import ClassifierSettings
 from chief.contacts import Roster
 from chief.monitors.router import UNTRUSTED_THREAD_OPEN
 from chief.monitors.service import MonitorService
@@ -342,7 +343,10 @@ async def test_the_screen_and_the_judge_may_use_different_models(
 
     client, bodies = typesafe_stub(reply)
     replies = ["CLEAN"] * (screen == "haiku") + ["YES"] * (judge == "haiku")
-    own = {"injection-screen": screen, "wake-judge": judge}
+    own = {
+        "injection-screen": ClassifierSettings(model=screen),
+        "wake-judge": ClassifierSettings(model=judge),
+    }
     log = tmp_path / "audit.jsonl"
     rig.start(
         says(*replies),

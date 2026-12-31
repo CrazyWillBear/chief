@@ -159,7 +159,9 @@ def _jev_without_a_key(config: Config) -> str | None:
     models = ClassifierModels(config.models, config.classifiers)
     definitions = ClassifierRegistry(config.classifiers_dir).scan()
     places = [f"`models.{role}`" for role, m in config.models.items() if m == JEV]
-    places += [f"`classifiers.{n}`" for n, m in config.classifiers.items() if m == JEV]
+    places += [
+        f"`classifiers.{n}`" for n, s in config.classifiers.items() if s.model == JEV
+    ]
     places += [f"the `model:` of `{d.name}`" for d in definitions if d.model == JEV]
     if not places:
         return None
@@ -200,13 +202,13 @@ def _files_that_decide(config: Config) -> str | None:
 
 
 def _names_without_a_file(config: Config) -> str | None:
-    """Name each entry under ``classifiers:`` that sets a model for no classifier."""
+    """Name each entry under ``classifiers:`` that sets anything for no classifier."""
     known = {d.name for d in ClassifierRegistry(config.classifiers_dir).scan()}
     names = [f"`{name}`" for name in config.classifiers if name not in known]
     if not names:
         return None
     return (
-        f"`classifiers:` in config.yaml sets a model for {', '.join(names)}, but no "
+        f"`classifiers:` in config.yaml sets something for {', '.join(names)}, but no "
         "usable classifier file has that name, so it does nothing. Check the spelling "
         "and the file, or install the package it belongs to."
     )

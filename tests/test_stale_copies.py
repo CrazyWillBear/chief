@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 
 from chief.agent.manager import SessionManager
-from chief.config import Config
+from chief.config import ClassifierSettings, Config
 from chief.daemon import App
 from chief.dispatch import Dispatcher
 from chief.entrypoint import tell_after_resumes
@@ -370,7 +370,11 @@ async def test_the_files_that_decide_are_named_with_the_model_they_displace(
     _classifier(tmp_path, "plain")
     _classifier(tmp_path, "same", "jev")
     app = _models_app(
-        store, web, tmp_path, typesafe_api_key="k", classifiers={"settled": "jev"}
+        store,
+        web,
+        tmp_path,
+        typesafe_api_key="k",
+        classifiers={"settled": ClassifierSettings(model="jev")},
     )
     for _ in range(2):
         await _boot(app, tmp_path)
@@ -401,15 +405,30 @@ async def test_a_configured_classifier_that_no_file_has_is_named_until_it_does(
 ) -> None:
     web = CapturingAdapter("web")
     _classifier(tmp_path, "wake-judge")
-    own = {"wake-judge": "haiku", "wake-jugde": "haiku"}
+    own = {
+        "wake-judge": ClassifierSettings(model="haiku"),
+        "wake-jugde": ClassifierSettings(model="haiku"),
+    }
     for _ in range(2):
         await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
     [(_, text)] = web.sent
     assert "`wake-jugde`" in text and "`wake-judge`" not in text
+    assert "sets something for" in text
 
     _classifier(tmp_path, "wake-jugde")
     await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
     assert len(web.sent) == 1
+
+
+async def test_a_threshold_alone_names_a_classifier_with_no_file(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    own = {"wake-jugde": ClassifierSettings(thresholds={"leak": 0.2})}
+    await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
+    [(_, text)] = web.sent
+    assert "`wake-jugde`" in text
 
 
 async def test_no_classifier_notice_where_the_same_model_answers_as_before(
