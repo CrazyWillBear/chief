@@ -3,6 +3,7 @@
 import pytest
 
 from chief.config import ToolProfile
+from chief.permissions import Permissions
 from chief.provider.base import ToolCall, ToolSpec
 from chief.subagents.tool_filter import (
     FilteredTools,
@@ -30,6 +31,10 @@ PROFILES = {
     "docs": ToolProfile(allow=("read_*", "mcp_docs_*", "shell"), deny=("shell",)),
     "wide": ToolProfile(deny=("shell",)),
     "shells": ToolProfile(allow=("shell",)),
+    "online": ToolProfile(permissions=Permissions(internet="yes")),
+    "wide-online": ToolProfile(
+        deny=("shell",), permissions=Permissions(internet="yes")
+    ),
 }
 
 
@@ -92,6 +97,12 @@ def test_a_deny_only_group_means_every_other_tool() -> None:
     assert admitted(["wide"]) == {s.name for s in SPECS} - {"shell"}
 
 
+def test_a_group_with_nothing_but_permissions_gives_no_tool() -> None:
+    assert admitted(["online"]) == set()
+    assert admitted(["readonly", "online"]) == admitted(["readonly"])
+    assert admitted(["wide-online"]) == admitted(["wide"])
+
+
 def test_a_config_profile_applies_its_own_allow_and_deny() -> None:
     assert admitted(["docs"]) == {"read_file", "mcp_docs_search"}
     assert admitted(["docs"], deny=("mcp_*",)) == {"read_file"}
@@ -118,7 +129,7 @@ def test_a_server_entry_matches_that_servers_tools() -> None:
             ["docs", "nope"],
             (),
             (),
-            "unknown permission group 'nope' \\(known: readonly, docs, wide, shells\\)",
+            "unknown permission group 'nope' \\(known: readonly, docs, wide, shells, ",
         ),
     ],
 )

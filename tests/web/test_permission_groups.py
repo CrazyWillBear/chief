@@ -12,6 +12,7 @@ from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.subagents import AgentRegistry
+from chief.web.group_moves import SquadsFirstError
 from chief.web.group_order import ordered, starting_place
 from chief.web.permission_groups import GroupError, PermissionGroups
 from tests.fakes import FakeProvider, text_turn
@@ -68,6 +69,7 @@ class Page:
         before = {key: now[key] for key in shown} if was else None
         others = changes.pop("others", [])
         agreed = changes.pop("agreed", "")
+        squads = changes.pop("squads", {})
         return self.groups.save(
             name,
             was=was,
@@ -75,6 +77,7 @@ class Page:
             **{**body, **changes},
             others=others,
             agreed=agreed,
+            squads=squads,
         )
 
     def agent(self, name: str, group: str) -> Path:
@@ -237,7 +240,11 @@ def test_what_cannot_be_saved_says_what_is_wrong(
 
 
 def test_a_group_changed_in_the_file_meanwhile_is_not_overwritten(page: Page) -> None:
-    seen = {"allow": ["read_file"], "deny": [], "permissions": {"chats": None}}
+    seen = {
+        "allow": ["read_file"],
+        "deny": [],
+        "permissions": {"chats": None, "internet": None},
+    }
     # The pattern was added since.
     with pytest.raises(GroupError, match="changed"):
         page.save("notes", was="notes", before=seen, allow=["shell"])
@@ -429,6 +436,52 @@ def test_a_rename_reaches_an_agent_file_that_mixes_the_old_key_with_tools(
     assert 'tool_profile: "diary"\ntools: [shell]' in path.read_text()
 
 
+def test_the_page_names_the_squads_that_start_members_on_a_group(page: Page) -> None:
+    squads = {"crew": ("notes", "gone"), "site": ("notes", "basic"), "shop": ()}
+    groups = {g["name"]: g for g in page.groups.read({}, squads)["groups"]}
+    assert groups["notes"]["squads"] == ["crew", "site"]
+    assert groups["notes"]["stranded"] == ["squad crew"]  # gone is no group
+    assert groups["basic"]["squads"] == ["site"]
+    assert groups["terminal"]["squads"] == [] and "gone" not in groups
+
+
+def test_a_rename_waits_until_the_squads_have_the_new_name(page: Page) -> None:
+    page.files.set_tools_list("web:a", ["notes"])
+    before = page.config.read_text()
+    squads = {"crew": ("basic", "notes"), "shop": ("basic",)}
+
+    with pytest.raises(SquadsFirstError) as first:
+        page.save("diary", was="notes", squads=squads)
+    assert first.value.moves == {"crew": ["basic", "diary"]}
+    assert page.config.read_text() == before
+    assert page.files.naming("notes") == {"web:a": ["notes"]}
+
+    page.save("diary", was="notes", squads={**squads, **first.value.moves})
+    assert page.files.naming("diary") == {"web:a": ["diary"]}
+
+
+def test_a_delete_replaces_only_a_squads_last_group(page: Page) -> None:
+    squads = {"crew": ("notes",), "odd": ("notes", "gone"), "site": ("notes", "basic")}
+    with pytest.raises(GroupError, match=r"take its place:\nsquad crew\nsquad odd$"):
+        page.groups.delete("notes", None, others=[], agreed="", squads=squads)
+
+    with pytest.raises(SquadsFirstError) as first:
+        page.groups.delete("notes", "texting", others=[], agreed="", squads=squads)
+    assert first.value.moves == {
+        "crew": ["texting"],
+        "odd": ["texting", "gone"],
+        "site": ["basic"],
+    }
+    assert "notes" in page.names()
+
+
+def test_a_squad_keeps_a_group_whose_broken_entry_goes(page: Page) -> None:
+    page.config.write_text("tool_profiles: {basic: {allow: 1}}\n")
+    squads = {"crew": ("basic",)}
+    page.groups.delete("basic", None, others=[], agreed="", squads=squads)
+    assert page.group("basic")["problem"] is None
+
+
 async def test_the_page_names_the_running_subagents_that_have_a_group(
     page: Page,
 ) -> None:
@@ -562,7 +615,7 @@ def test_a_changed_or_renamed_group_keeps_its_permissions_block(
     assert "\n\n  # the last one\n  last: {allow: [reply]}\n" in text
     assert "\n# the port\nweb_port: 9000\n" in text
     assert page.sets.lists[name].permissions == Permissions("all")
-    assert page.group(name)["permissions"] == {"chats": "all"}
+    assert page.group(name)["permissions"]["chats"] == "all"
 
 
 def test_a_block_written_on_one_line_is_kept_by_a_rename(tmp_path: Path) -> None:
@@ -577,7 +630,7 @@ def test_a_block_written_on_one_line_is_kept_by_a_rename(tmp_path: Path) -> None
 def test_the_page_says_which_groups_read_every_chat(tmp_path: Path) -> None:
     page = Page(tmp_path, READER)
     found = {g["name"]: g["permissions"] for g in page.groups.read({})["groups"]}
-    reads = [name for name, block in found.items() if block == {"chats": "all"}]
+    reads = [name for name, block in found.items() if block["chats"] == "all"]
     assert sorted(reads) == ["full", "reader"]
 
 
@@ -610,8 +663,8 @@ def test_a_replacement_that_reads_every_chat_asks_unless_the_chat_has_its_own_wo
 ) -> None:
     page = Page(tmp_path, READS_ALL)
     page.files.set_tools_list("+1555", ["plain"])
-    page.files.set_chats("+1555", own)
-    before = page.sets.reads_all_chats("+1555", other_people=True)
+    page.files.set_permission("+1555", "chats", own)
+    before = page.sets.permissions("+1555", other_people=True).chats
 
     question = page.groups.delete("plain", "reader", others=["+1555"], agreed="")
 
@@ -619,10 +672,10 @@ def test_a_replacement_that_reads_every_chat_asks_unless_the_chat_has_its_own_wo
     if question is not None:
         assert question.endswith("\n+1555: reading all your chats")
         assert "plain" in page.names()
-        assert not page.sets.reads_all_chats("+1555", other_people=True)
+        assert page.sets.permissions("+1555", other_people=True).chats == "own"
         page.groups.delete("plain", "reader", others=["+1555"], agreed=question)
-        before = True
-    assert page.sets.reads_all_chats("+1555", other_people=True) is before
+        before = "all"
+    assert page.sets.permissions("+1555", other_people=True).chats == before
 
 
 def test_new_tools_and_every_chat_are_asked_about_together(tmp_path: Path) -> None:
@@ -673,7 +726,7 @@ def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
     page.files.set_tools_list("web:a", ["plain"])
 
     def reads() -> bool:
-        return page.sets.reads_all_chats("web:a", other_people=False)
+        return page.sets.permissions("web:a", other_people=False).chats == "all"
 
     assert not reads()
     page.config.write_text(
@@ -689,9 +742,9 @@ def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
 def test_a_new_group_never_reads_every_chat(page: Page) -> None:
     page.save("copy", allow=["*"])  # what full offers
     assert page.profiles()["copy"] == {"allow": ["*"]}
-    assert page.group("copy")["permissions"] == {"chats": None}
+    assert page.group("copy")["permissions"] == {"chats": None, "internet": None}
     page.files.set_tools_list("web:a", ["copy"])
-    assert not page.sets.reads_all_chats("web:a", other_people=False)
+    assert page.sets.permissions("web:a", other_people=False).chats == "own"
 
 
 FUTURE = "\nNew chats with other people: "

@@ -11,7 +11,7 @@ from chief.agent.tool_sets import (
     steer_words,
 )
 from chief.config.schema import ToolProfile
-from chief.permissions import Permissions
+from chief.permissions import DEFAULTS, Permissions
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 
@@ -61,6 +61,8 @@ LISTS = {
     "terminal": ToolProfile(allow=("shell",)),
     "reader": ToolProfile(allow=("shell",), permissions=Permissions("all")),
     "hollow": ToolProfile(permissions=Permissions("all")),
+    "online": ToolProfile(permissions=Permissions(internet="yes")),
+    "offline": ToolProfile(allow=("shell",), permissions=Permissions(internet="no")),
 }
 
 
@@ -133,6 +135,14 @@ def test_a_list_that_cannot_be_used_is_skipped_and_the_rest_count(
     offered = _offered(sets, other_people=False)
     assert offered == REPORTING_TOOLS | {"web_fetch", "write_file"}
     assert sets.skipped("cli:t", other_people=False) == [bad]
+
+
+def test_unusable_names_only_the_unknown_and_those_that_give_nothing(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path)
+    names = ["research", "nosuch", "bare", "hollow", "full", "basic"]
+    assert sets.unusable(names) == ["nosuch", "bare"]
 
 
 def test_the_owner_is_told_once_of_a_list_that_is_skipped(tmp_path: Path) -> None:
@@ -208,7 +218,7 @@ def test_a_chat_with_no_group_left_has_only_the_tools_switched_on_in_it(
     sets = _sets(tmp_path, "tools: {set: [], on: [web_fetch]}\n")
     for other_people in (False, True):
         assert sets.chosen("cli:t", other_people=other_people) == []
-        assert not sets.reads_all_chats("cli:t", other_people=other_people)
+        assert sets.permissions("cli:t", other_people=other_people) == DEFAULTS
     assert _offered(sets, other_people=False) == {*REPORTING_TOOLS, "web_fetch"}
     assert _offered(sets, other_people=True) == {"web_fetch"}
 
@@ -381,7 +391,7 @@ def test_a_locked_chat_with_other_people_is_offered_nothing(tmp_path: Path) -> N
     assert _offered(sets, other_people=True) == set()
 
 
-def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
+def test_the_panel_lists_only_lists_that_give_something(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     assert sets.list_names() == [
         "all-but-shell",
@@ -390,6 +400,9 @@ def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
         "file-ops",
         "files",
         "full",
+        "hollow",
+        "offline",
+        "online",
         "reader",
         "research",
         "terminal",
@@ -518,7 +531,7 @@ def test_dropping_a_deny_gives_the_chat_what_it_held_back(tmp_path: Path) -> Non
         ("tools: {set: developer}", False, False, False),
         ("tools: {set: terminal}", False, False, False),
         ("tools: {set: [basic, reader]}", True, True, False),
-        ("tools: {set: hollow}", False, False, False),
+        ("tools: {set: hollow}", True, True, False),
         ("tools: {set: nosuch}", False, False, False),
         ("tools: {set: 7}", False, False, False),
         ("tools: {set: full}\npermissions: {chats: own}", False, False, False),
@@ -532,14 +545,95 @@ def test_who_reads_all_chats(
 ) -> None:
     """The chat's own entry, else its widest list; a cut-off member only by entry."""
     sets = _sets(tmp_path, text)
-    assert sets.reads_all_chats("cli:t", other_people=False) is owners
-    assert sets.reads_all_chats("cli:t", other_people=True) is with_others
-    held = sets.reads_all_chats("cli:t", other_people=False, cut_off=True)
-    assert held is cut_off
+    assert (sets.permissions("cli:t", other_people=False).chats == "all") is owners
+    assert (sets.permissions("cli:t", other_people=True).chats == "all") is with_others
+    held = sets.permissions("cli:t", other_people=False, cut_off=True)
+    assert (held.chats == "all") is cut_off
 
 
 def test_a_list_that_reads_all_chats_is_named_in_the_warning(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     assert "reading all your chats" in sets.steerable(["reader"])
     assert "reading all your chats" in sets.steerable(["full"])
-    assert "reading all your chats" not in sets.steerable(["terminal", "hollow"])
+    assert "reading all your chats" not in sets.steerable(["terminal"])
+
+
+@pytest.mark.parametrize(
+    ("text", "owners", "with_others", "cut_off"),
+    [
+        (None, "ask", "ask", "ask"),
+        ("tools: {set: full}", "ask", "ask", "ask"),
+        ("tools: {set: [basic, online]}", "yes", "yes", "ask"),
+        ("tools: {set: offline}", "ask", "ask", "ask"),
+        ("tools: {set: online}\npermissions: {internet: no}", "no", "no", "no"),
+        ("tools: {set: online}\npermissions: {internet: ask}", "ask", "ask", "ask"),
+        ("tools: {set: online}\npermissions: {chats: all}", "yes", "yes", "ask"),
+        ("tools: {set: basic}\npermissions: {internet: yes}", "yes", "yes", "yes"),
+        ("tools: {set: online}\npermissions: {internet: often}", "no", "no", "no"),
+        ("tools: {set: online, off: 3}", "ask", "ask", "ask"),
+        ("tools: {set: online}\n: ][", "no", "no", "no"),
+    ],
+)
+def test_who_gets_the_internet(
+    tmp_path: Path, text: str | None, owners: str, with_others: str, cut_off: str
+) -> None:
+    sets = _sets(tmp_path, text)
+    assert sets.permissions("cli:t", other_people=False).internet == owners
+    assert sets.permissions("cli:t", other_people=True).internet == with_others
+    held = sets.permissions("cli:t", other_people=True, cut_off=True)
+    assert held.internet == cut_off
+
+
+def test_a_group_of_permissions_alone_gives_no_tool(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: online}")
+    assert sets.skipped("cli:t", other_people=True) == []
+    assert not sets.admits("cli:t", "shell", other_people=True)
+    assert sets.skipped("cli:t", other_people=False) == []
+    assert not sets.admits("cli:t", "shell", other_people=False)
+
+
+INTERNET = "using the internet from the terminal without asking"
+
+
+def test_a_change_that_gives_the_internet_is_said(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: terminal}\n")
+    assert INTERNET in sets.steerable(["online"])
+    assert sets.steerable(["offline"]) == sets.steerable(["terminal"])
+    after = ["terminal", "online"]
+    assert sets.newly_steerable("cli:t", after, sets.lists, []) == [INTERNET]
+    changed = {**sets.lists, "terminal": sets.lists["online"]}
+    assert INTERNET in sets.newly_steerable("cli:t", ["terminal"], changed, [])
+    assert sets.widened(changed, []) == ["terminal"]
+    assert INTERNET in sets.newly_steerable(None, ["online"], sets.lists, [])
+
+
+@pytest.mark.parametrize("own", ["no", "ask", "yes"])
+def test_a_chats_own_word_on_the_internet_beats_the_change(
+    tmp_path: Path, own: str
+) -> None:
+    text = f"tools: {{set: terminal}}\npermissions: {{internet: {own}}}\n"
+    sets = _sets(tmp_path, text)
+    assert sets.newly_steerable("cli:t", ["terminal", "online"], sets.lists, []) == []
+
+
+def test_a_group_that_gives_the_internet_offers_more(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: terminal}\n")
+
+    def more(name: str) -> bool:
+        return sets.offers_more({"set": name}, "cli:t", ["shell"], other_people=False)
+
+    assert more("online") and more("hollow")
+    assert not more("offline") and not more("terminal")
+
+
+def test_a_group_that_only_leaves_tools_out_gives_a_chat_no_permission(
+    tmp_path: Path,
+) -> None:
+    """It is for subagents, as the Permission groups page says of it."""
+    files = SessionFiles(tmp_path)
+    wide = Permissions("all", "yes")
+    sets = ToolSets(files, {"most": ToolProfile(deny=("shell",), permissions=wide)})
+    files.set_tools_list("web:a", ["basic", "most"])
+    assert sets.skipped("web:a", other_people=False) == ["most"]
+    held = sets.permissions("web:a", other_people=False, cut_off=False)
+    assert held == Permissions("own", "ask")

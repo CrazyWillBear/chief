@@ -120,7 +120,11 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
         {"name": "Crew", "leader": "web:lead", "members": ["web:b"]},
         {"name": "Idle", "leader": "web:z", "members": []},
     ]
-    used = {"chats": ["web:b", "web:main", "web:lead"], "agents": ["helper"]}
+    used = {
+        "chats": ["web:b", "web:main", "web:lead"],
+        "squads": ["Idle"],
+        "agents": ["helper"],
+    }
     main, b, lead = (
         {"name": name, "key": key}
         for name, key in (("Main", "web:main"), ("b", "web:b"), ("lead", "web:lead"))
@@ -128,6 +132,7 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
     assert call("usersOf", used, page=squads) == [
         [main],
         ["squad Crew (", b, ", ", lead, ")"],
+        ["new members of squad Idle"],
         ["subagent helper"],
     ]
 
@@ -166,7 +171,7 @@ def test_a_group_reads_as_one_sentence(given: Group, sentence: str) -> None:
 @pytest.mark.parametrize(
     ("chats", "allow", "says"),
     [("all", ["reply"], True), ("own", ["reply"], False), (None, ["reply"], False)]
-    + [("all", [], False)],  # only for subagents, so no chat gets it
+    + [("all", [], True)],
 )
 def test_a_group_says_when_its_chats_read_every_chat(
     chats: str | None, allow: list[str], says: bool
@@ -174,6 +179,16 @@ def test_a_group_says_when_its_chats_read_every_chat(
     given = {**group(*allow), "permissions": {"chats": chats}}
     said = call("groupSentence", given)
     assert said.endswith(" Can read all chats\u2019 messages.") is says
+
+
+def test_a_group_with_nothing_but_permissions_is_not_one_for_subagents() -> None:
+    only = {**group(), "permissions": {"chats": None, "internet": "yes"}}
+    assert call("groupSentence", only) == "Gives permissions and no tools."
+    # With a deny it is a subagent's again, and no chat gets what it gives.
+    wide = {**group(deny=("shell",)), "permissions": {"chats": "all"}}
+    assert call("groupSentence", wide) == (
+        "Only for subagents: can use every tool, but not run commands."
+    )
 
 
 def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:

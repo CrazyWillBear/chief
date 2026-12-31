@@ -39,7 +39,11 @@ from typing import Final, Literal, NamedTuple
 
 import yaml
 
-from chief.permissions import ChatScope, Permissions, read_permissions
+from chief.permissions import (
+    Permissions,
+    kept_by_copy,
+    read_permissions,
+)
 from chief.persistence.session_dirs import session_dir, session_keys
 from chief.persistence.session_settings import (
     KNOWN_KEYS,
@@ -377,25 +381,30 @@ class SessionFiles:
         """
         return read_permissions(self._settings(thread_key).get("permissions", {}))[1]
 
-    def set_chats(self, thread_key: str, chats: ChatScope | None) -> None:
-        """Set whose messages the chat's shell may read; None follows its lists.
+    def set_permission(self, thread_key: str, name: str, value: str | None) -> None:
+        """Set one of the chat's own ``permissions``; None follows its groups.
 
         Args:
             thread_key: The chat.
-            chats: The scope, or None.
+            name: The entry's name, one of ``CHOICES``.
+            value: One of its choices, or None.
 
         Raises:
             OSError: The chat's ``permissions`` are bad, or the write failed; the
                 old file and the cache are kept.
         """
         self._extendable(thread_key, "permissions")
-        self._store(thread_key, "permissions", {"chats": chats} if chats else None)
+        block = self.permissions(thread_key).entries()
+        block.pop(name, None)
+        if value is not None:
+            block[name] = value
+        self._store(thread_key, "permissions", block or None)
 
     def limits_of(self, source: str) -> dict[str, object]:
         """Return ``source``'s limits, which a chat it makes copies from.
 
         These are the ``ask`` rules, the ``tools`` block, the hidden MCP globs and
-        ``permissions`` narrower than the lists' (a wider one is the owner's to give);
+        ``permissions`` no wider than the default (a wider one is the owner's to give);
         a key present but bad is refused, since a copy would lose it.
 
         Raises:
@@ -417,8 +426,8 @@ class SessionFiles:
                 )
             if key == "mcp" and isinstance(value, dict):
                 value = {"hidden": value["hidden"]} if value.get("hidden") else None
-            if key == "permissions" and value != {"chats": "own"}:
-                continue
+            if key == "permissions":
+                value = kept_by_copy(self.permissions(source)) or None
             if value is not None:
                 limits[key] = value
         return limits

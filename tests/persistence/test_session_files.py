@@ -14,6 +14,7 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
+from chief.permissions import NARROWEST, Permissions
 from chief.persistence.session_dirs import session_dir, sweep_orphans
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
@@ -1063,13 +1064,13 @@ def test_a_chats_permissions_are_read_narrowly_when_bad(
     assert problem is None if told is None else problem is not None and problem in told
 
 
-def test_set_chats_writes_and_clears_only_its_own_entry(tmp_path: Path) -> None:
+def test_a_permission_set_writes_and_clears_only_its_own_entry(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_list("cli:t", ["texting"])
-    files.set_chats("cli:t", "all")
+    files.set_permission("cli:t", "chats", "all")
     path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
     assert yaml.safe_load(path.read_text())["permissions"] == {"chats": "all"}
-    files.set_chats("cli:t", None)
+    files.set_permission("cli:t", "chats", None)
     assert yaml.safe_load(path.read_text()) == {"tools": {"set": "texting"}}
 
 
@@ -1082,10 +1083,25 @@ def test_a_chat_made_by_another_gets_its_narrow_scope_but_never_its_wide_one(
     tmp_path: Path,
 ) -> None:
     files = SessionFiles(tmp_path)
-    files.set_chats("cli:t", "own")
+    files.set_permission("cli:t", "chats", "own")
     assert files.limits_of("cli:t") == {"permissions": {"chats": "own"}}
-    files.set_chats("cli:t", "all")
+    files.set_permission("cli:t", "chats", "all")
     assert files.limits_of("cli:t") == {}
+
+
+def test_setting_one_permission_keeps_the_other(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "permissions: {chats: all}\n")
+    files = SessionFiles(tmp_path)
+    files.set_permission("cli:t", "internet", "no")
+    saved = yaml.safe_load(path.read_text())
+    assert saved == {"permissions": {"chats": "all", "internet": "no"}}
+    files.set_permission("cli:t", "chats", None)
+    assert files.permissions("cli:t") == Permissions(internet="no")
+
+
+def test_a_file_that_cannot_be_used_gives_no_internet(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "permissions: {internet: yes}\n: ][")
+    assert SessionFiles(tmp_path).permissions("cli:t") == NARROWEST
 
 
 def test_a_tools_set_must_hold_names(tmp_path: Path) -> None:

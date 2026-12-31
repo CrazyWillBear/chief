@@ -108,6 +108,8 @@ async def build_shell(
         network_argv=sandbox.network_argv,
         own_argv=sandbox.own_argv,
         own_network_argv=sandbox.own_network_argv,
+        internet_argv=sandbox.internet_argv,
+        own_internet_argv=sandbox.own_internet_argv,
     )
     return blocked, sandbox, service
 

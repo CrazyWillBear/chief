@@ -164,15 +164,15 @@ def build_settings_routes(
         if chats not in scopes:
             raise HTTPException(400, "chats must be own, all or empty")
         if chat.other_people and chats != "own":
-            reads = tool_sets.reads_all_chats(
+            reads = tool_sets.permissions(
                 chat.thread,
                 other_people=True,
                 cut_off=manager.squads.cut_off(chat.thread),
-            )
-            given = tool_sets.reading_all(chat.thread, other_people=True)
-            if not reads and (chats == "all" or given):
+            ).chats
+            given = tool_sets.given(files.tools(chat.thread), other_people=True).chats
+            if reads != "all" and "all" in (chats, given):
                 _ask_first([READS_ALL_CHATS], body)
-        files.set_chats(chat.thread, scopes[chats])
+        files.set_permission(chat.thread, "chats", scopes[chats])
 
     async def instructions(chat: _Chat, body: Body) -> None:
         replace_instructions(

@@ -186,16 +186,23 @@ class SettingsView:
     def _chats(self, thread: str, others: bool) -> dict[str, Any]:
         """Whose messages the chat may read: its own setting, and what counts now."""
         cut_off = self._manager.squads.cut_off(thread)
-        groups = self._sets.reading_all(thread, other_people=others)
         bad = self._files.blocked(thread) or self._files.permissions_problem(thread)
         return {
             # A file that can't be used narrows the chat, which nobody chose.
             "set": None if bad else self._files.permissions(thread).chats,
-            "all": self._sets.reads_all_chats(
+            "all": self._sets.permissions(
                 thread, other_people=others, cut_off=cut_off
-            ),
+            ).chats
+            == "all",
             # Where members' talk is off, a group gives no more than the own chat.
-            "from": [] if cut_off else groups,
+            "from": []
+            if cut_off
+            else [
+                group["name"]
+                for group in self._groups(thread, others)
+                if self._sets.given({"set": [group["name"]]}, other_people=others).chats
+                == "all"
+            ],
         }
 
     def _notices(self, thread: str, others: bool) -> list[str]:

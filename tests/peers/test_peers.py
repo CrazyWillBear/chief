@@ -122,6 +122,24 @@ def owner(channel: str, thread: str, text: str) -> Message:
     return Message(channel=channel, sender="owner", thread_key=thread, text=text)
 
 
+async def test_settled_ends_on_a_wake_that_is_done_but_not_yet_dropped(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    ended = asyncio.Event()
+
+    async def wake(channel: str, thread_key: str) -> None:
+        ended.set()
+
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, _web):
+        assert app.peers is not None
+        router = app.peers.router
+        router.wake_later("web", "web:main", wake)
+        await ended.wait()  # resumes before the router's own callback on the wake
+        assert [task.done() for task in router._tasks] == [True]
+        await settled(app)
+        assert not router._tasks
+
+
 async def test_cross_channel_relay_round_trip(tmp_path: Path, sock_path: Path) -> None:
     provider = FakeProvider(
         [

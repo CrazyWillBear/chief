@@ -35,7 +35,7 @@ _TOOLS_REASON = (
 RuleList = Literal["allow", "ask"]
 RULE_LISTS = frozenset({"allow", "ask"})
 # Keys written only through their own method (add_rule, set_auto, set_tool,
-# set_tools_off, set_chats), which check what they write; set() refuses them.
+# set_tools_off, set_permission), which check what they write; set() refuses them.
 OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools", "permissions"})
 
 

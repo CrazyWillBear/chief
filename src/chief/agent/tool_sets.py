@@ -2,26 +2,27 @@
 
 ``set`` names a permission group (called a list here), or several (a built-in one, or
 one of config's ``tool_profiles``), which add up: a tool is offered if any of them
-admits it, and a list's ``deny`` counts only
-inside that list. An entry is a tool name, a glob, or ``server:<name>`` for one MCP
-server's tools. ``on`` adds extra names on top of the lists, and ``off`` takes names
-away whatever the lists say, each marked with the session that took it. A chat that
-names no list takes ``full``, or ``texting`` if it has other people (anyone but the
-owner) in it. A list that is unknown, or has no ``allow``, is skipped and the owner told
-once. The owner's own chat always keeps the reporting tools. With no list left it is
-offered those and its ``on`` tools, with a bad block those alone; a chat with other
-people is then offered nothing. Only the owner picks a chat's lists, so they may offer
-it anything; ``steer_words`` says what the panel warns about. The block is read live,
-so an edit applies to the next model call, and so does a change to the groups
-(``set_profiles``).
+admits it, and a list's ``deny`` counts only inside that list. An entry is a tool name,
+a glob, or ``server:<name>`` for one MCP server's tools. ``on`` adds extra names on top
+of the lists, and ``off`` takes names away whatever the lists say, each marked with the
+session that took it. A chat that names no list takes ``full``, or ``texting`` if it has
+other people (anyone but the owner) in it. A list that is unknown, or gives neither a
+tool nor a permission, is skipped and the owner told once. The owner's own chat always
+keeps the reporting tools. With no list left it is offered those and its ``on`` tools,
+with a bad block those alone; a chat with other people is then offered nothing. Only the
+owner picks a chat's lists, so they may offer it anything; ``steer_words`` says what the
+panel warns about. The block is read live, so an edit applies to the next model call,
+and so does a change to the groups (``set_profiles``).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import Any, Final
 
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
-from chief.permissions import Permissions
+from chief.permissions import DEFAULTS, Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.skills import LOAD_SKILL
@@ -77,6 +78,11 @@ _STEERS = {
 }
 STEERS_OTHER = "running actions on this machine or in your chats"
 READS_ALL_CHATS = "reading all your chats"
+#: The value of each permission that lets a chat's people steer more, in words.
+PERMISSION_WORDS: Final = {
+    "chats": ("all", READS_ALL_CHATS),
+    "internet": ("yes", "using the internet from the terminal without asking"),
+}
 
 _BASIC = (
     _EXA,
@@ -213,33 +219,42 @@ class ToolSets:
             return False
         return name in _on(block) or any(self._admits(p, name) for p in profiles)
 
-    def reads_all_chats(
+    def permissions(
         self, thread_key: str, *, other_people: bool, cut_off: bool = False
-    ) -> bool:
-        """Tell whether a session's shell may read every chat now, not only its own.
+    ) -> Permissions:
+        """Say what a session may reach now, every entry of it.
 
-        Its own ``permissions`` entry decides, else the widest of its lists.
+        Its own ``permissions`` entry decides, else the widest of the default and
+        what its lists give.
 
         Args:
             thread_key: The session.
             other_people: Whether the session's chat reaches anyone but the owner.
             cut_off: Whether it is in a squad with members' talk off, where its
-                lists alone give it no more than its own chat.
+                lists alone give it no more than the default.
         """
-        chats = self._files.permissions(thread_key).chats
-        if chats is not None:
-            return chats == "all"
-        block = self._files.tools(thread_key)
-        return not cut_off and self._lists_read_all(block, other_people=other_people)
+        block = LOCKED_TOOLS if cut_off else self._files.tools(thread_key)
+        given = self.given(block, other_people=other_people)
+        return replace(given, **self._own(thread_key))
 
-    def _lists_read_all(
+    def _own(self, thread_key: str) -> dict[str, Any]:
+        """The ``permissions`` entries of the session itself, which beat its lists'."""
+        return dict(self._files.permissions(thread_key).entries())
+
+    def given(
         self, block: _Block, *, other_people: bool, lists: _Lists | None = None
-    ) -> bool:
-        """Whether any of a ``tools`` block's lists may read every chat."""
+    ) -> Permissions:
+        """Say what a ``tools`` block's lists let a session reach, every entry of it.
+
+        Args:
+            block: The block; None names no list.
+            other_people: Whether the session's chat reaches anyone but the owner.
+            lists: Every list by name, where a change would leave others.
+        """
         if block is LOCKED_TOOLS:
-            return False
+            return DEFAULTS
         profiles = self._usable(_set_names(block, other_people=other_people), lists)
-        return any(profile.permissions.chats == "all" for profile in profiles)
+        return widest(profile.permissions for profile in profiles)
 
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
         """Tell the owner once of each list a session names that can't be used."""
@@ -249,7 +264,7 @@ class ToolSets:
                 self._files.add_problem(
                     thread_key,
                     f"{self._files.settings_path(thread_key)}: permission "
-                    f"group {name!r} is not defined, or has no allow — skipped",
+                    f"group {name!r} is not defined, or gives nothing — skipped",
                 )
 
     def offers_more(
@@ -257,7 +272,7 @@ class ToolSets:
     ) -> bool:
         """Tell whether a ``tools`` block's lists give more than ``target``'s do.
 
-        That is a tool, or reading every chat. A tool only switched off in ``target``
+        That is a tool, or a wider permission. A tool only switched off in ``target``
         does not count.
 
         Args:
@@ -266,11 +281,9 @@ class ToolSets:
             tool_names: Every registered tool's name.
             other_people: Whether ``target``'s chat reaches anyone but the owner.
         """
-        if self._lists_read_all(
-            block, other_people=other_people
-        ) and not self._lists_read_all(
-            self._files.tools(target), other_people=other_people
-        ):
+        held = self.given(self._files.tools(target), other_people=other_people)
+        given = self.given(block, other_people=other_people)
+        if widest([held, given]) != held:
             return True
         taken = _off(block)
         return any(
@@ -290,7 +303,7 @@ class ToolSets:
     ) -> list[str]:
         """Say in words what a change of lists would newly let a chat's people steer.
 
-        That is a tool, or reading every chat. A tool switched off in the chat stays
+        That is a tool, or a wider permission. A tool switched off in the chat stays
         off, and its own ``permissions`` beat its lists, so neither counts.
 
         Args:
@@ -304,8 +317,8 @@ class ToolSets:
         after = block if block is LOCKED_TOOLS else {**(block or {}), "set": names}
         words = self._gains(block, after, lists, tool_names)
         # Asked of a cut-off squad member too: once it leaves, nothing asks again.
-        if thread_key is not None and self._files.permissions(thread_key).chats:
-            words.pop(READS_ALL_CHATS, None)
+        for name in () if thread_key is None else self._own(thread_key):
+            words.pop(PERMISSION_WORDS[name][1], None)
         return list(words)
 
     def widened(
@@ -347,10 +360,8 @@ class ToolSets:
         )
         known = {*tool_names, *_off(before)}
         words += [word for p in offered for word in _open_gains(p, held, known)]
-        if self._lists_read_all(
-            after, other_people=True, lists=lists
-        ) and not self._lists_read_all(before, other_people=True):
-            words.append(READS_ALL_CHATS)
+        given = self.given(after, other_people=True, lists=lists)
+        words += permission_words(given, self.given(before, other_people=True))
         return dict.fromkeys(filter(None, words))
 
     def steerable(self, names: list[str]) -> list[str]:
@@ -365,8 +376,7 @@ class ToolSets:
             if globbed:
                 # A pattern also offers tools that are not registered yet.
                 words.append(STEERS_OTHER)
-            if profile.permissions.chats == "all":
-                words.append(READS_ALL_CHATS)
+            words += permission_words(profile.permissions)
         return list(dict.fromkeys(filter(None, words)))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str]:
@@ -395,34 +405,26 @@ class ToolSets:
             if any(self._admits(profile, name) for profile in self._usable([chosen]))
         ]
 
-    def reading_all(self, thread_key: str, *, other_people: bool) -> list[str]:
-        """Name the session's lists that let it read every chat.
-
-        Args:
-            thread_key: The session.
-            other_people: As for ``chosen``.
-        """
-        if self._files.tools(thread_key) is LOCKED_TOOLS:
-            return []
-        return [
-            name
-            for name in self.chosen(thread_key, other_people=other_people)
-            if any(p.permissions.chats == "all" for p in self._usable([name]))
-        ]
-
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
-        """Return the lists a session names that are unknown or have no allow.
+        """Return the lists a session names that are unknown or give nothing.
 
         Args:
             thread_key: The session.
             other_people: As for ``chosen``.
         """
-        names = self.chosen(thread_key, other_people=other_people)
+        return self.unusable(self.chosen(thread_key, other_people=other_people))
+
+    def unusable(self, names: Sequence[str]) -> list[str]:
+        """Return the names that are unknown or give nothing, in the order given.
+
+        Args:
+            names: The list names to check.
+        """
         return [name for name in names if not self._usable([name])]
 
     def list_names(self) -> list[str]:
         """Return the names of the lists a chat can be given, sorted."""
-        return sorted(name for name, profile in self._lists.items() if profile.allow)
+        return sorted(name for name, profile in self._lists.items() if _gives(profile))
 
     def switched_on(self, thread_key: str) -> list[str]:
         """Return the tools a session has on its own, on top of its lists.
@@ -469,16 +471,38 @@ class ToolSets:
     def _usable(
         self, names: list[str], lists: _Lists | None = None
     ) -> list[ToolProfile]:
-        """Return the named lists, less any that is unknown or has no allow."""
+        """Return the named lists, less any that is unknown or gives nothing."""
         lists = self._lists if lists is None else lists
         found = [lists.get(name) for name in names]
-        return [profile for profile in found if profile is not None and profile.allow]
+        return [profile for profile in found if profile and _gives(profile)]
 
     def _admits(self, profile: ToolProfile, name: str) -> bool:
         """Whether a list offers ``name``."""
         return matches(name, profile.allow, self._servers) and not matches(
             name, profile.deny, self._servers
         )
+
+
+def _gives(profile: ToolProfile) -> bool:
+    """Whether a list gives a chat anything: tools, or permissions alone."""
+    return not profile.for_subagents
+
+
+def permission_words(
+    permissions: Permissions, before: Permissions = DEFAULTS
+) -> list[str]:
+    """Say what permissions would let a chat's people steer that they can't now.
+
+    Args:
+        permissions: What the chat would have.
+        before: What it has.
+    """
+    had = before.entries()
+    return [
+        words
+        for name, (wide, words) in PERMISSION_WORDS.items()
+        if permissions.entries().get(name) == wide != had.get(name)
+    ]
 
 
 def _set_names(block: _Block, *, other_people: bool) -> list[str]:

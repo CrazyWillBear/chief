@@ -50,6 +50,7 @@ from chief.gate_rules import CoreRules
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
 from chief.gate_text import (
+    NO_INTERNET,
     NO_SCOPE_NOTE,
     ONCE_ONLY_NOTE,
     UNNAMED_COPY_NOTE,
@@ -66,6 +67,7 @@ from chief.hooks.pretool import PreTool, Ruling, Turn, Verdict, run_pre_tool
 from chief.hooks.registry import HookRegistry
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
+from chief.permissions import Internet
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
@@ -1465,9 +1467,13 @@ class _Net:
         parks: bool = True,
         here: SessionFiles | None = None,
         lead_rule: LeadRule | None = None,
+        wants_apps: bool = False,
     ) -> None:
         self.command = _SHELL
+        self.internet: Internet = "ask"
+        self.on_card: Callable[[], None] = lambda: None
         self.runs: list[str | None] = []
+        self.grants: list[bool] = []
         self.questions: list[str] = []
         self.promoted: list[str] = []
         self.settled: list[Outcome] = []
@@ -1478,8 +1484,13 @@ class _Net:
         async def shell(command: str, context: ToolContext) -> str:
             self.runs.append(context.network_cwd)
             if context.network_cwd is None:
-                return NeedsNetwork("off", cwd="/w")
-            return f"net:{context.network_cwd}"
+                # The second asks for an app before it asks for the network.
+                apps = "osascript" in command or command == "python3 app.py"
+                return NeedsNetwork("off", cwd="/w", apps=apps)
+            self.grants.append(context.apps)
+            if wants_apps and not context.apps:
+                return NeedsNetwork("walled", cwd="/w", apps=True)
+            return f"{'apps' if context.apps else 'net'}:{context.network_cwd}"
 
         spec = ToolSpec(name="shell", description=".", parameters={})
         registry.register(Tool(spec, shell, wants_context=True))
@@ -1498,6 +1509,7 @@ class _Net:
             call: str,
         ) -> Parked:
             self.questions.append(question(1))
+            self.on_card()
             self.notices.append(notice)
             self.settled.append(await settle(1, Answer(answer)))
             return Parked(1, held=False)
@@ -1519,6 +1531,7 @@ class _Net:
             pre_tool=pre_tool,
             here=here,
             lead_rule=lead_rule,
+            internet=lambda: self.internet,
         )
 
     def outcomes(self) -> list[str]:
@@ -1814,6 +1827,204 @@ def test_card_question_shows_the_rule_always_would_save() -> None:
         + ")"
     )
     assert card_question(call, no_scope=True) == asked + f"yes / no ({NO_SCOPE_NOTE})"
+
+
+async def test_yes_runs_with_the_internet_alone_and_no_card(tmp_path: Path) -> None:
+    net = _Net(tmp_path, approved=frozenset({"shell"}))
+    net.internet = "yes"
+    assert await net.gate.dispatch(_SHELL) == "net:/w"
+    assert net.questions == []
+    assert net.outcomes()[-1] == "network:permission"
+
+
+_KNOWN = ToolCall(id="1", name="shell", arguments={"command": "osascript x"})
+_SCRIPT = ToolCall(id="1", name="shell", arguments={"command": "python3 a.py"})
+
+
+@pytest.mark.parametrize("internet", ["ask", "yes"])
+async def test_a_known_app_command_asks_once_and_gets_both(
+    tmp_path: Path, internet: Internet
+) -> None:
+    net = _Net(tmp_path, wants_apps=True)
+    net.internet = internet
+    await net.gate.dispatch(_KNOWN)
+    [question] = net.questions
+    assert "control of other apps" in question
+    assert net.settled[-1].text.endswith("apps:/w")
+    assert net.runs == [None, "/w"]
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_a_network_card_opens_no_app_without_a_card_that_says_so(
+    tmp_path: Path, parks: bool
+) -> None:
+    net = _Net(tmp_path, wants_apps=True, parks=parks)
+    result = await net.gate.dispatch(_SCRIPT)
+    network, apps = net.questions
+    assert "network access" in network and "apps" not in network
+    assert "control of other apps" in apps
+    # Without apps first; with them only once the second card was approved.
+    assert net.grants == [False, True]
+    assert "apps:/w" in (net.settled[0].text if parks else result)
+
+
+async def test_yes_still_asks_before_a_script_controls_an_app(tmp_path: Path) -> None:
+    net = _Net(tmp_path, wants_apps=True)
+    net.internet = "yes"
+    await net.gate.dispatch(_SCRIPT)
+    [question] = net.questions
+    assert "control of other apps" in question
+    assert net.grants == [False, True]
+
+
+async def test_an_approved_shell_call_opens_no_app_it_does_not_name(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, approved=frozenset(), wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    assert len(net.questions) == 2 and "control of other apps" in net.questions[1]
+    named = _Net(tmp_path, approved=frozenset(), wants_apps=True)
+    await named.gate.dispatch(_KNOWN)
+    assert len(named.questions) == 1 and named.grants == [True]
+
+
+async def test_an_approved_script_that_wants_an_app_at_once_asks_for_that(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, approved=frozenset())
+    arguments = {"command": "python3 app.py"}
+    await net.gate.dispatch(ToolCall(id="1", name="shell", arguments=arguments))
+    assert len(net.questions) == 2 and "control of other apps" in net.questions[1]
+
+
+async def test_always_on_each_card_saves_what_that_card_said(tmp_path: Path) -> None:
+    net = _Net(tmp_path, Approval.EVERYWHERE, wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    assert "shell: python3 a.py" in net.questions[0]
+    assert "apps: python3 a.py" in net.questions[1]
+    assert net.promoted == ["shell: python3 a.py", "apps: python3 a.py"]
+    net.questions.clear()
+    assert await net.gate.dispatch(_SCRIPT) == "apps:/w"
+    assert net.questions == []
+
+
+async def test_a_rule_saved_for_the_network_asks_once_more_for_apps(
+    tmp_path: Path,
+) -> None:
+    rules = frozenset({"shell", "shell: python3 a.py", "shell: osascript x"})
+    net = _Net(tmp_path, approved=rules, wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    assert len(net.questions) == 1 and "control of other apps" in net.questions[0]
+    # A rule that names an app command said so itself.
+    assert await net.gate.dispatch(_KNOWN) == "apps:/w"
+    assert len(net.questions) == 1
+
+
+def test_an_apps_rule_covers_each_part_or_none() -> None:
+    policy = GatePolicy(approved={"apps: python3 a.py", "shell: python3 b.py"})
+    assert policy.shell_allowed("python3 a.py")
+    assert policy.shell_allowed("python3 a.py", apps=True)
+    assert policy.shell_allowed("python3 a.py; python3 b.py")
+    assert not policy.shell_allowed("python3 a.py; python3 b.py", apps=True)
+    assert not policy.shell_allowed("python3 b.py", apps=True)
+    here = frozenset({"apps: python3 b.py"})
+    assert policy.shell_allowed("cd x; python3 b.py", here, apps=True)
+
+
+async def test_the_judge_is_not_asked_about_apps_a_command_does_not_name(
+    tmp_path: Path,
+) -> None:
+    """It would see the same call as for the network, and not know it means more."""
+    judge = sequence_decider(Verdict.ALLOW)  # a second question would raise
+    net = _Net(tmp_path, pre_tool=judge, wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    [question] = net.questions
+    assert "control of other apps" in question
+    assert net.grants == [False, True]
+    named = _Net(tmp_path, pre_tool=sequence_decider(Verdict.ALLOW), wants_apps=True)
+    assert await named.gate.dispatch(_KNOWN) == "apps:/w"
+    assert named.questions == []
+
+
+_MIXED = "osascript x; python3 a.py"
+
+
+@pytest.mark.parametrize("judged", [True, False])
+async def test_one_part_that_names_an_app_does_not_speak_for_the_others(
+    tmp_path: Path, judged: bool
+) -> None:
+    net = _Net(
+        tmp_path,
+        approved=frozenset({"shell"} if judged else {}),
+        pre_tool=sequence_decider(Verdict.ALLOW) if judged else None,
+    )
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": _MIXED})
+    )
+    assert "control of other apps" in net.questions[-1]
+    assert len(net.questions) == (1 if judged else 2)
+
+
+def test_each_part_needs_a_rule_that_says_apps() -> None:
+    policy = GatePolicy(approved={"shell: osascript x", "shell: python3 a.py"})
+    assert policy.shell_allowed(_MIXED)
+    assert not policy.shell_allowed(_MIXED, apps=True)
+    rules = policy.shell_rules(_MIXED, apps=True)
+    assert rules == ["shell: osascript x", "apps: python3 a.py"]
+    for rule in rules:
+        policy.allow_always(rule)
+    assert policy.shell_allowed(_MIXED, apps=True)
+    assert policy.shell_allowed("cd /w && osascript x", apps=True)
+
+
+async def test_a_chats_ask_rule_beats_its_yes(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path / "sessions")
+    files.add_rule(CONTEXT.thread_key, "ask", "shell: curl x")
+    net = _Net(tmp_path, approved=frozenset({"shell"}), here=files)
+    net.internet = "yes"
+    await net.gate.dispatch(_SHELL)
+    assert len(net.questions) == 1
+
+
+async def test_a_card_from_a_chats_ask_rule_says_what_the_command_wants(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path / "sessions")
+    files.add_rule(CONTEXT.thread_key, "ask", "shell: osascript")
+    net = _Net(tmp_path, here=files)
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": "osascript x"})
+    )
+    assert "control of other apps" in net.questions[0]
+
+
+async def test_no_refuses_whatever_is_saved_or_judged(tmp_path: Path) -> None:
+    async def allow(call: ToolCall, context: ToolContext) -> tuple[str, Ruling]:
+        return "judge", Ruling(Verdict.ALLOW)
+
+    files = SessionFiles(tmp_path / "sessions")
+    files.add_rule(CONTEXT.thread_key, "allow", "shell: curl x")
+    rules = frozenset({"shell", "shell: curl x"})
+    net = _Net(tmp_path, approved=rules, here=files, pre_tool=allow)
+    net.internet = "no"
+    result = await net.gate.dispatch(_SHELL)
+    # What the command printed offline comes back too.
+    assert result.startswith("off\n") and NO_INTERNET in result
+    assert (net.runs, net.questions) == ([None], [])
+    assert net.outcomes()[-1] == "network:refused"
+
+
+@pytest.mark.parametrize("approved", [frozenset(), frozenset({"shell"})])
+async def test_a_card_approved_after_the_internet_was_taken_away_runs_nothing(
+    tmp_path: Path, approved: frozenset[str]
+) -> None:
+    """Both the card for the network, and the one for the whole shell call."""
+    net = _Net(tmp_path, approved=approved)
+    net.on_card = lambda: setattr(net, "internet", "no")
+    await net.gate.dispatch(_SHELL)
+    assert len(net.questions) == 1
+    assert NO_INTERNET in net.settled[-1].text
+    assert "/w" not in net.runs
 
 
 def test_network_card_question_shows_the_rules_always_would_save() -> None:

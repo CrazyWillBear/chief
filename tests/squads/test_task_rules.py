@@ -9,7 +9,7 @@ from chief.peers.envelope import CHIEF
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.task_notes import KEPT_NOTES, NOTE_CHARS, RESULT_CHARS, notes_text
-from chief.squads.task_rules import TaskChange, changed, live, settle
+from chief.squads.task_rules import TaskChange, changed, live, settle, shown_text
 from chief.squads.text import SquadError
 
 LEAD = "web:lead"
@@ -330,3 +330,48 @@ def test_live_is_the_assignees_of_a_ready_task_only() -> None:
     assert live(task(1, status="in_progress", assignees=(A,))) == {A}
     assert live(task(1, status="waiting", assignees=(A,))) == set()
     assert live(task(1, status="done", assignees=(A,))) == set()
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        {"task_name": "old"},
+        {"task_description": "old"},
+        {"task_notes": "old"},
+        {"task_notes": None},  # it had none when it was shown
+        {"task_description": None, "task_notes": None},  # the call has its own
+    ],
+)
+def test_an_assignment_showing_text_that_has_changed_is_refused(
+    squad: Squad, stale: dict[str, str | None]
+) -> None:
+    noted = task(1, description="new", notes=(TaskNote(LEAD, 1.0, "hm"),))
+    shown: dict[str, Any] = {**shown_text(squad, noted), **stale}
+
+    with pytest.raises(SquadError, match="changed after it was shown for approval"):
+        changed(squad, board(noted), 1, TaskChange(assignees=(A,), **shown), None)
+
+
+def test_the_shown_notes_name_each_author_and_keep_a_result_no_note_holds(
+    squad: Squad,
+) -> None:
+    long = "n" * RESULT_CHARS
+    notes = (TaskNote(None, 1.0, "mine"), TaskNote(LEAD, 2.0, long))
+    shown = shown_text(squad, task(1, status="done", result="shipped", notes=notes))
+
+    _head, result, owners, leaders = shown["task_notes"].splitlines()
+    assert result == "#1 result: shipped"
+    assert owners.startswith("#1 the owner [") and owners.endswith("]: mine")
+    assert leaders.startswith("#1 the leader lead [") and leaders.endswith(long)
+
+
+def test_an_assignment_showing_what_is_stored_passes_and_changes_no_text(
+    squad: Squad,
+) -> None:
+    stored = task(1, description="d" * 8_000, notes=(TaskNote(None, 1.0, "hm"),))
+    shown: dict[str, Any] = {**shown_text(squad, stored)}
+    change = TaskChange(assignees=(A,), **shown)
+
+    after = changed(squad, board(stored), 1, change, None)
+
+    assert after[1] == replace(stored, assignees=(A,))
