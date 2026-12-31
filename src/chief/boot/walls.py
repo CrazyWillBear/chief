@@ -203,8 +203,8 @@ def needs_walls(
     """Say whether a server's entry runs code of the instance the shell can change.
 
     It does if it starts in a folder of the instance the shell can write, names one in
-    its ``env``, or names a file there that a start would make read-only to the shell. One that is not there
-    yet counts, as the shell could be the one to write it.
+    its ``env``, or names a file there that a start would make read-only to the shell.
+    One that is not there yet counts, as the shell could be the one to write it.
 
     Args:
         entry: The server's raw config mapping.
