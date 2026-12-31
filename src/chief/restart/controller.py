@@ -15,6 +15,7 @@ from chief.restart.notice import RestartNotice, write_restart_notice
 
 logger = logging.getLogger(__name__)
 
+
 # How long to let in-flight turns commit before restarting anyway. A stuck
 # turn must not wedge the restart forever.
 DRAIN_TIMEOUT_SECONDS = 30.0
@@ -76,6 +77,10 @@ class RestartController:
         self._wanted: Callable[[], bool] | None = None
         self._active = 0
         self._outside = 0
+        #: For ``between_turns``: a change is due, and the door no turn passes shut.
+        self.changing = False
+        self.door = asyncio.Event()
+        self.door.set()
         self._admitting = asyncio.Event()
         self._admitting.set()  # open until a restart is requested
         self._idle = asyncio.Event()
@@ -348,7 +353,18 @@ class RestartController:
 
     def holds_spawns(self) -> bool:
         """Say whether a restart or update is pending, so no new subagent may start."""
+        return self._pending() or self.changing
+
+    def leaving(self) -> bool:
+        """Say whether a restart, an update or a shutdown is pending."""
+        return self._pending() or self._closed
+
+    def _pending(self) -> bool:
         return self._waiting or self._requested or self._installing > 0
+
+    def waits_on(self) -> tuple[str, float, float]:
+        """The running subagents, and the seconds to wait for them and then turns."""
+        return self._listing(), self._limit, self._drain_timeout
 
     async def startable(self) -> bool:
         """Say whether chief can still start from its config, before a handover."""
@@ -364,11 +380,13 @@ class RestartController:
         self._waiting = self._requested = False
 
     async def enter_turn(self) -> None:
-        """Hold the caller while a restart is pending, then register it as active.
+        """Hold the caller while a restart or a change is due, then count it as active.
 
         Registering makes the drain wait for this turn to commit.
         """
-        await self._admitting.wait()
+        while not (self._admitting.is_set() and self.door.is_set()):
+            await self._admitting.wait()
+            await self.door.wait()
         self._active += 1
         self._idle.clear()
 

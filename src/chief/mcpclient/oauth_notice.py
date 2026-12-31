@@ -2,18 +2,20 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-# The gate's json-list-of-names persistence, reused for the same shape of data.
-from chief.gate_store import load_approved as load_names
-from chief.gate_store import save_approved as save_names
 from chief.mcpclient.oauth_types import Send, Surface
+from chief.mcpclient.told import ToldNames
 
 logger = logging.getLogger(__name__)
 
 #: How long a notice may take to send. A channel that hangs must not keep the
 #: supervisor from listening for the owner's /login.
 NOTICE_TIMEOUT_SECONDS = 10.0
+
+#: Says a text to the owner; raises if it could not.
+Tell = Callable[[str], Awaitable[None]]
 
 
 class Notices:
@@ -34,12 +36,7 @@ class Notices:
         """
         self._send = send
         self._target = target
-        self._path = path
-        try:
-            self._sent = load_names(path)
-        except (OSError, ValueError):
-            logger.warning("%s is unreadable; treating no one as notified", path)
-            self._sent = set()
+        self._sent = ToldNames(path)
 
     def due(self, server: str) -> bool:
         """Return whether the owner has not yet been told ``server`` needs login."""
@@ -73,7 +70,6 @@ class Notices:
             server: Name of the server.
         """
         self._sent.add(server)
-        self._persist()
 
     def clear(self, server: str) -> None:
         """Forget ``server``'s notice, so its next login wall is news again.
@@ -81,21 +77,4 @@ class Notices:
         Args:
             server: Name of the server.
         """
-        if server in self._sent:
-            self._sent.discard(server)
-            self._persist()
-
-    def _persist(self) -> None:
-        # Best effort: the supervisor marks and clears from inside its own failure
-        # and connect handling, where a write that raised would end it. An
-        # unwritable file (another owner, a full disk) is logged and the set in
-        # memory stays what this run goes by; the file keeps its old contents, so
-        # a restart may repeat a notice, or skip one.
-        try:
-            save_names(self._sent, self._path)
-        except OSError:
-            logger.warning(
-                "could not save %s; notices are remembered for this run only",
-                self._path,
-                exc_info=True,
-            )
+        self._sent.discard(server)

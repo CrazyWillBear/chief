@@ -33,6 +33,7 @@ POWERFUL = frozenset(
         "chat_setup",
         "switch_model",
         "restart",
+        "reload",
         "rollback",
         "update",
     }

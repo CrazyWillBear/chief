@@ -34,13 +34,19 @@ the judgement calls with their own messages stay in `config/coerce.py`.
 
 `mcp_servers` has no env override and only a commented example in the template.
 To add an MCP server you edit `config.yaml`
-and restart. A stdio entry may also declare `env` (a `dict[str, str]`) and `cwd`
-(a string path) — `env` is opt-in, not inherited: the child process gets the
+and `reload` ([OPERATIONS.md](./OPERATIONS.md)). A stdio entry may also declare `env` (a `dict[str, str]`) and `cwd`
+(a string path). A stdio server with no `cwd` starts in the instance folder when its
+command names a path there (an argument with a `/` or a script ending), and otherwise in
+chief's code folder, so write `./name` for a file of the instance, or set `cwd`. A bare
+argument or relative `env` value that names a file of the instance is then not found
+there, and the owner is told once. A server that starts in a folder of the
+instance, or whose command or `env` names a place there that the shell can write, starts
+only with a restart, never through `reload`. `env` is
+opt-in, not inherited: the child process gets the
 MCP SDK's minimal default set (`PATH`, `HOME`, …) plus exactly the keys listed
 here, never the daemon's own environment. Chief can read a key written there, as
 its shell may read `config.yaml`; give the server the path of a file in `secrets/`
-instead where it takes one. Omitting both behaves exactly as
-before. An entry may also declare `timeout` (seconds, any numeric type) —
+instead where it takes one. An entry may also declare `timeout` (seconds, any numeric type) —
 how long `McpManager.connect` waits for that one server to become ready
 before failing loudly; a server that resolves or builds dependencies on its
 first launch can outrun the default. Omitting it gets
@@ -607,6 +613,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), and each MCP login step (`mcp_auth_*`: server + reason only), and each schedule a chat's delete ended (`schedule_ended`: its id, chat, maker and what it `was`: when it ran, its description and its command or the chat it woke) |
 | `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, named iMessage chats that now start on `texting`, and three notices about classifiers: `jev` named without a TypeSafe key, files whose `model:` answers instead of another model, and names under `classifiers:` that no file has. A classifier notice is sent again when what it says changes, or when it applies again after a start where it did not |
 | `left-behind-schedules-told` | the ids of schedules the owner was told at boot still run for a chat that is gone (named once each; a notice that can't be recorded in the owner's main chat is tried at the next boot). A command the owner kept at a delete is not among them. Nothing is deleted; the owner ends one by asking chief |
+| `mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |

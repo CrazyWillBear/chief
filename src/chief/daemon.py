@@ -124,12 +124,7 @@ class App:
         await self.worktrees.start()
         for check in self.boot_checks:
             await check()
-        for server in self.mcp_configs:
-            try:
-                await self.mcp_manager.connect(server)
-            except Exception:
-                # A dead sidecar must not keep the whole daemon down.
-                logger.exception("mcp server %s failed to connect", server.name)
+        await self.mcp_manager.connect_boot(self.mcp_configs)
 
     def begin_stop(self) -> None:
         """Start a shutdown: no restart may exec from here on.

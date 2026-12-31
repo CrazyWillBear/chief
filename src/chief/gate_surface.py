@@ -133,6 +133,7 @@ def approval_parker(
         try:
             resolution = await card.future
             counted.enter_context(outside_turn())
+            cards.approvals.taken(card.id)
             if isinstance(resolution, Answer):
                 # The answer is saved before the card shows closed or the call runs.
                 try:
@@ -164,6 +165,7 @@ def approval_parker(
             )
         finally:
             counted.close()
+            cards.approvals.taken(card.id)
             # A failed settle must not leave the card "waiting" for good.
             outcomes.settled(card.id)
 
