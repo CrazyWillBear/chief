@@ -4,7 +4,8 @@
 let clEditing = null;   /* the row in the editor, or null for a new classifier */
 
 /* what a row gets for its owner: who uses it, a request for a watch while nothing does,
-   and Edit and Delete. A row a removed package left gets Delete only. */
+   and Edit and Delete. A row a removed package left gets Delete only,
+   and so does one the editor can't change: a broken one, or one with checks. */
 function clOwn(row){
   if (row.origin !== "yours" && !row.removed) return [];
   const buttons = make("div", "cl-files"), out = [];
@@ -13,7 +14,7 @@ function clOwn(row){
     out.push(make("p", "meta", "Nothing uses it yet."));
     if (row.request) buttons.append(clButton("Ask chief for a watch", () => clAskWatch(row.request)));
   }
-  if (row.origin === "yours") buttons.append(clButton("Edit", () => clOpenDialog(row)));
+  if (row.origin === "yours" && !row.problem && !row.has_checks) buttons.append(clButton("Edit", () => clOpenDialog(row)));
   buttons.append(clButton("Delete", () => clDelete(row)));
   return [...out, buttons];
 }

@@ -39,12 +39,13 @@ async def _classifiers(
     size: ViewportSize = DESKTOP,
     key: str = "",
     prepare: Callable[[Path], None] | None = None,
+    rows: int = len(SHIPPED),
 ) -> AsyncIterator[tuple[App, Page]]:
     """A daemon whose instance is the test folder, with the classifiers tab open.
 
     The instance has core's classifiers and the auto-tool-approval package's, and its
     config.yaml names the models the daemon was started with. ``prepare`` may change
-    the instance before the daemon starts.
+    the instance before the daemon starts, and ``rows`` is how many it then lists.
     """
     home = Path.cwd()
     seed_instance(code_dir(), home, ["auto-tool-approval"])
@@ -63,7 +64,7 @@ async def _classifiers(
         await login(page, base)
         await open_settings(page)
         await page.click("#st-tab-classifiers")
-        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
+        await expect(page.locator("#cl-list > li")).to_have_count(rows)
         yield app, page
         await page.close()
 
@@ -187,6 +188,7 @@ async def test_sliders_are_greyed_with_the_reason_when_there_is_no_key(
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
         row = await _open(page, "Auto mode checks")
         await expect(row.locator("input[type=range]").first).to_be_disabled()
+        await expect(row.get_by_role("button", name="Reset").first).to_be_disabled()
         await expect(row.locator(".cl-why").first).to_contain_text("Jev key")
 
 
@@ -253,7 +255,7 @@ async def test_a_new_question_is_a_wording_change_saved_only_as_save_anyway(
         await question.fill("Whether a tool call sends money anywhere.")
         await question.press("Tab")
         await expect(page.locator("#cl-bar-note")).to_contain_text(
-            "Changes the wording of Auto mode checks."
+            "New wording in Auto mode checks can miss what the old wording caught."
         )
         await expect(page.locator("#cl-save")).to_have_text("Save anyway")
 
@@ -471,3 +473,67 @@ async def test_nothing_spills_past_the_edge_on_a_phone(
         assert await page.evaluate(SPILLING) == []
         await page.click("#cl-new")
         assert await page.evaluate(SPILLING) == []
+
+
+def _break(home: Path) -> None:
+    """Break core's watch classifier and leave a broken one of the owner's."""
+    for name in ("wake-judge", "mine"):
+        (home / "classifiers" / f"{name}.md").write_text("no frontmatter here\n")
+
+
+async def test_a_broken_file_says_why_what_stops_and_offers_a_way_out(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(
+        tmp_path, sock_path, browser, prepare=_break, rows=len(SHIPPED) + 1
+    ) as (_, page):
+        row = await _open(page, "Watch conditions")
+        state = row.locator(".cl-state")
+        await expect(state.first).to_contain_text("frontmatter")
+        await expect(state.last).to_have_text(
+            "Until it is fixed: The watch doesn't wake chief."
+        )
+        await expect(row.locator("select, details.cl-adv")).to_have_count(0)
+        mine = await _open(page, "mine")
+        await expect(mine.get_by_role("button", name="Delete")).to_be_visible()
+        await expect(mine.get_by_role("button", name="Edit")).to_have_count(0)
+        await row.get_by_role("button", name="Back to chief's wording").click()
+        await page.click("#ask-ok")
+        await expect(row.locator(".cl-badge", has_text="Broken")).to_have_count(0)
+        await expect(row.locator("details.cl-adv")).to_have_count(1)
+
+
+def _add_check(home: Path) -> None:
+    """An edited copy that an update added a check to."""
+    _hand_edit(home)
+    records = home / "classifiers" / ".chief-shipped.json"
+    raw = json.loads(records.read_text())
+    raw["tool-approval.md"]["added"] = ["forbidden"]
+    records.write_text(json.dumps(raw))
+
+
+async def test_an_added_check_is_named_in_its_row(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_add_check) as (
+        _,
+        page,
+    ):
+        row = await _open(page, "Auto mode checks")
+        await expect(row.locator(".cl-state")).to_have_text(
+            "Added by an update and in use: forbidden."
+        )
+
+
+async def test_editing_keeps_a_question_of_several_lines(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    question = "Is this an escalation?\nA complaint counts."
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await _new(page, question)
+        row = await _open(page, "escalations")
+        await row.get_by_role("button", name="Edit").click()
+        await expect(page.locator("#cl-ask")).to_have_value(question)
+        await page.click("#cl-own-save")
+        await expect(page.locator("#cl-dialog")).to_be_hidden()
+        assert question in (Path.cwd() / "classifiers/escalations.md").read_text()

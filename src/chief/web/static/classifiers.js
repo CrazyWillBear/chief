@@ -80,9 +80,22 @@ function clBadges(row){
   ].filter(Boolean);
 }
 
-/* a row's judge, its fallback sentence, its thresholds, and its wording */
+/* what is unusual about a row, in words: why it is broken and what stops with it, the
+   checks an update added, and a package that is gone */
+function clStates(row){
+  return [
+    row.problem, row.problem && `Until it is fixed: ${row.unanswered}`,
+    row.added.length > 0 && `Added by an update and in use: ${row.added.join(", ")}.`,
+    row.removed && "Its package is no longer installed, so nothing uses this file.",
+  ].filter(Boolean).map((text) => make("p", "set-notice cl-state", text));
+}
+
+/* a row's states, judge, fallback sentence, thresholds and wording. A broken row has only
+   its states and the way out: the restore or Delete. */
 function clBody(row){
   const body = make("div", "cl-body"), judge = make("select"), pick = make("label");
+  body.append(...clStates(row));
+  if (row.problem) { body.append(...clFiles(row), ...clOwn(row)); return body; }
   clModels(judge, clPage.models, clDraft?.classifiers[row.file]?.model ?? row.model,
     "Same as the others");
   judge.onchange = () => clChange((d) => clPut(clEntry(d, row), "model", judge.value, row.model));
@@ -307,7 +320,7 @@ function clPaintBar(){
 function clPaintGrey(){
   for (const li of el("cl-list").children) {
     const seen = clReply?.rows[li.dataset.file] ?? clPageRow(li.dataset.file);
-    for (const input of li.querySelectorAll(".cl-slider input")) input.disabled = !seen.scored;
+    for (const input of li.querySelectorAll(".cl-slider :is(input,button)")) input.disabled = !seen.scored;
     const why = li.querySelector(".cl-why");
     if (why) {
       why.hidden = seen.scored;

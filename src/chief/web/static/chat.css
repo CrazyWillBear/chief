@@ -232,7 +232,7 @@ details[open]::details-content{height:auto; opacity:1;}
 /* only the body scrolls; the padding keeps focus rings inside its edge */
 #pg-form{display:flex; flex-direction:column; gap:.4rem; max-height:calc(100dvh - 5rem);}
 #pg-body{flex:1 1 auto; min-height:0; overflow-y:auto; margin:0 -.4rem; padding:.3rem .4rem;}
-.pg-dialog :is(input:not([type=radio],[type=checkbox]),select){width:100%;
+.pg-dialog :is(input:not([type=radio],[type=checkbox]),select,textarea){width:100%;
   padding:.4rem .6rem; background:var(--page); border:2px solid var(--line); border-radius:8px;}
 .pg-dialog fieldset{border:0; margin:.8rem 0 0; padding:0; min-width:0;}
 .pg-dialog legend{padding:0; font-weight:700;}
