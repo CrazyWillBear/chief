@@ -11,6 +11,7 @@ from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.chats.channel import ChatError, ChatTarget
 from chief.contacts import Roster
 from chief.monitors.predicate import chat_predicate
+from chief.monitors.transcript import quote
 from chief.policy import GROUP_THREAD, bare_handle, is_address, owner_audience
 from chief.recipients import REPLY
 from chief.web.chat_names import ChatNames
@@ -114,8 +115,14 @@ class IMessageChats:
     def _group(self, key: str) -> ChatTarget:
         if not GROUP_THREAD.match(key):
             raise ChatError(f"chief can't send to that kind of group ({key})")
-        if key not in group_chats(self._db_path, [key]):
+        group = group_chats(self._db_path, [key]).get(key)
+        if group is None:
             raise ChatError(f"chief is not in a group with the id {key}")
         # What the page calls it, whose mark a caller that knows it is one needn't see.
         label = self._labels.names([key]).get(key, key).removeprefix("Group: ")
-        return ChatTarget(key, label, is_group=True)
+        # Its people choose its name, so who they are is what tells it apart. Sorted,
+        # so only a change of people changes the note.
+        names = self._labels.names(group.handles)
+        people = [quote(names.get(h, h)) for h in sorted(group.handles)]
+        note = f"its people: {', '.join(people) or 'nobody Messages lists'}"
+        return ChatTarget(key, label, is_group=True, note=note)

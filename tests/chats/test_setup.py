@@ -152,6 +152,18 @@ async def test_a_change_while_the_owner_was_asked_stops_it(rig: ChatRig) -> None
     assert await rig.state() == before
 
 
+async def test_a_group_someone_joins_while_the_owner_was_asked_is_refused(
+    rig: ChatRig,
+) -> None:
+    request = ChatRequest(MAIN, "Family")
+    plan = await rig.setup.plan(request)
+    assert "Bo" in plan.target.note and MIA in plan.target.note
+    rig.messages.add_group(FAMILY, "Family", ["+15550009999"])
+    with pytest.raises(ChatError, match="changed while"):
+        await rig.setup.carry_out(request, plan)
+    assert await rig.manager.channel(FAMILY) is None
+
+
 def breaks(
     monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, error: BaseException
 ) -> None:

@@ -13,6 +13,7 @@ OWNER = "+15559990000"
 MIA = "+15550001111"
 BO = "bo@example.com"
 FAMILY = "0123456789abcdef0123456789abcdef"
+FAMILYS = 'its people: "Mia", "Bo"'
 WORK = "fedcba9876543210fedcba9876543210"
 
 
@@ -43,9 +44,17 @@ def chats(store: FakeStore, roster: Roster, owner_db: bool = False) -> IMessageC
         ("mia", ChatTarget(MIA, "Mia", False)),
         ("Bo@Example.com", ChatTarget(BO, "Bo", False)),
         ("+15550007777", ChatTarget("+15550007777", "", False)),
-        ("family", ChatTarget(FAMILY, "Family", True)),
-        (FAMILY.upper(), ChatTarget(FAMILY, "Family", True)),
-        (WORK, ChatTarget(WORK, "Mia and +15550003333", True)),
+        ("family", ChatTarget(FAMILY, "Family", True, FAMILYS)),
+        (FAMILY.upper(), ChatTarget(FAMILY, "Family", True, FAMILYS)),
+        (
+            WORK,
+            ChatTarget(
+                WORK,
+                "Mia and +15550003333",
+                True,
+                'its people: "Mia", "+15550003333"',
+            ),
+        ),
     ],
 )
 async def test_a_person_or_group_is_found(
@@ -102,6 +111,24 @@ async def test_a_name_two_chats_share_is_refused_and_both_are_listed(
         await chats(store, roster).find("Mia")
     assert MIA in str(refused.value)
     assert WORK in str(refused.value)
+
+
+async def test_everyone_in_a_group_is_told_whole_whatever_they_are_called(
+    store: FakeStore, roster: Roster
+) -> None:
+    long = f"{'x' * 70}@example.com"
+    store.add_group(WORK, "Work", ["+15550003333", 'a"\nb', "main", long])
+    note = (await chats(store, roster).find(WORK)).note
+    assert len(note.splitlines()) == 1
+    for shown in ('"+15550003333"', f'"{long}"', "main", 'a\\"'):
+        assert shown in note
+
+
+async def test_a_group_with_nobody_listed_says_so(
+    store: FakeStore, roster: Roster
+) -> None:
+    store.add_group("a" * 32, "Empty", [])
+    assert "nobody" in (await chats(store, roster).find("Empty")).note
 
 
 async def test_a_group_reply_cannot_reach_is_refused(

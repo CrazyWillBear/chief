@@ -34,6 +34,7 @@ class ChatRig:
     squads: SquadService
     monitors: Rig
     contacts: Path
+    messages: FakeStore
     keeps_cards: set[str] = field(default_factory=set)
 
     async def go(self, request: ChatRequest) -> ChatPlan:
@@ -101,4 +102,4 @@ async def make_rig(engine: AsyncEngine, tmp_path: Path) -> ChatRig:
         2,
         keeps_cards,
     )
-    return ChatRig(setup, manager, squads, monitors, contacts, keeps)
+    return ChatRig(setup, manager, squads, monitors, contacts, messages, keeps)
