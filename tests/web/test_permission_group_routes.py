@@ -71,7 +71,7 @@ async def test_every_route_requires_sign_in(web: WebParts, tmp_path: Path) -> No
     web[0].cookies.clear()
 
     assert (await web[0].get("/permission-groups")).status_code == 401
-    for action in ("place", "save", "delete", "order"):
+    for action in ("place", "save", "delete", "order", "new-members"):
         assert (await _post(web, action, NEW)).status_code == 401
     assert load_raw(tmp_path / "config.yaml") == {"web_port": 9000}
 
@@ -300,3 +300,31 @@ async def test_a_body_that_is_not_json_is_a_400(web: WebParts) -> None:
     headers = {"content-type": "application/json"}
     sent = await web[0].post("/permission-groups/save", content=b"{", headers=headers)
     assert sent.status_code == 400
+
+
+async def test_the_owner_sets_the_default_for_new_squad_members(
+    web: WebParts, tmp_path: Path
+) -> None:
+    saved = await _post(web, "new-members", {"groups": ["basic", "file-ops"]})
+    assert (saved.status_code, saved.text) == (200, "")
+    raw = load_raw(tmp_path / "config.yaml")
+    assert raw["new_member_groups"] == ["basic", "file-ops"]
+    assert (await _groups(web))["basic"]["default"]
+
+    for body, status in [
+        ({"groups": []}, 409),
+        ({"groups": ["gone"]}, 409),
+        ({"groups": "basic"}, 400),
+        ({}, 400),
+    ]:
+        assert (await _post(web, "new-members", body)).status_code == status
+    assert load_raw(tmp_path / "config.yaml") == raw
+
+
+async def test_a_rename_reaches_the_default_and_the_squads_together(
+    web: WebParts, squads: SquadStore, tmp_path: Path
+) -> None:
+    await _post(web, "new-members", {"groups": ["mine"]})
+    assert (await _post(web, "save", RENAME)).text == ""
+    assert load_raw(tmp_path / "config.yaml")["new_member_groups"] == ["yours"]
+    assert await _starting(squads) == {"crew": ("yours",), "site": ("yours", "basic")}

@@ -220,7 +220,8 @@ Notes on specific keys:
   for those there are. An empty list or a non-list fails boot; `[full]` gives every tool.
   A name that is no group is reported on the Permission groups page and the squad pages,
   and new members are refused until it is fixed. Read at boot; the Permission groups page
-  saves it and applies it at once, and any save there applies a hand edit too.
+  saves it and applies it at once, and saving, renaming or deleting a group there
+  applies a hand edit too.
 - **Permission groups** (`chief.agent.tool_sets`) say which tools a chat is offered. A chat
   names one or more in its `Settings.yaml` (`tools: {set: …}`, below). These are built
   in, and `tool_profiles` or a package may add more:

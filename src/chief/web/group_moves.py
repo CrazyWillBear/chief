@@ -45,6 +45,16 @@ def moved(names: Sequence[str], old: str, new: str | None) -> list[str]:
     return [name for name in dict.fromkeys(kept) if name]
 
 
+def without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfile]:
+    """Return the groups a chat can be on, but for one that is to go.
+
+    Args:
+        lists: Every group by name.
+        gone: The one to leave out.
+    """
+    return {n: p for n, p in lists.items() if n != gone and p.allow}
+
+
 def moves_from(
     naming: Mapping[str, Sequence[str]],
     old: str,

@@ -1,6 +1,7 @@
-"""The order the Permission groups page shows the groups in, top to bottom."""
+"""The order the Permission groups page shows the groups in, and its tick boxes."""
 
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 #: Where the shipped groups start, from most to least permissions.
 STARTING_ORDER = ("full", "developer", "file-ops", "memory", "basic", "texting")
@@ -48,3 +49,16 @@ def ordered(
         if name not in order:
             order.insert(starting_place(order, weights, weights[name]), name)
     return order
+
+
+def group_choices(chosen: Sequence[str], known: Sequence[str]) -> list[dict[str, Any]]:
+    """Return the tick boxes for picking groups: the known ones and those chosen.
+
+    Args:
+        chosen: The groups picked now; one no longer known is marked missing.
+        known: The groups that can be used.
+    """
+    return [
+        {"name": name, "chosen": name in chosen, "missing": name not in known}
+        for name in sorted({*known, *chosen})
+    ]
