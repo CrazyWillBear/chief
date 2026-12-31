@@ -9,7 +9,8 @@ source the ambient hook reads via ``HookContext.config`` — so the CLI and the
 hook resolve the identical vault, index home, and embedding model. That keeps
 ``reindex`` writing the very collection recall queries: a divergent
 ``embed_model`` or ``include``/``exclude`` would otherwise build a second,
-silently-different collection. ``--vault`` / ``CHIEF_MEMORY_VAULT`` and
+silently-different collection. Only a run in a sandboxed shell, which can't reach
+the hook's index, keeps one of its own. ``--vault`` / ``CHIEF_MEMORY_VAULT`` and
 ``--index-home`` / ``CHIEF_MEMORY_INDEX_HOME`` override the config block; every
 result line carries its source note path, so recall is always traceable.
 

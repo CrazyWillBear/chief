@@ -42,8 +42,9 @@ State these to the owner and get an explicit yes; do not install silently.
   others said there never comes up unasked in the owner's own chats, only in a search,
   marked as other people's words.
 - **The index lives outside the vault** (one `.db` file under
-  `data/hooks/obsidian-memory/index/`),
-  so indexing never writes into the notes. Recall is read-only unless the owner
+  `data/state/hooks/obsidian-memory/index/`),
+  so indexing never writes into the notes. A sandboxed shell can't reach it, so
+  `chief-memory` run there keeps an index of its own under `data/hooks/obsidian-memory/`. Recall is read-only unless the owner
   grants writable paths (below); capability follows that config.
 
 ## Steps
@@ -141,8 +142,8 @@ offer folders for the chats there already are (step 11).
    step entirely if no such package exists.
 10. **Build and verify.** `restart` to bring the config, deps, and hook live.
    Then build the first index and confirm recall:
-   - `uv run --project "$CHIEF_CODE" chief-memory reindex --vault "<abs vault path>"` — seeds the index
-     and reports the chunk count. (The first run downloads the embedding model.)
+   - `uv run --project "$CHIEF_CODE" chief-memory reindex --vault "<abs vault path>"` — seeds the shell's
+     index (chief builds its own at the first search) and reports the chunk count. (The first run downloads the embedding model.)
      A one-time step: from here on every search sweeps first, so new, edited,
      and deleted notes are picked up automatically — `reindex` is recovery-only.
    - `uv run --project "$CHIEF_CODE" chief-memory search "<something in a note>" --vault "<path>"` —
@@ -264,7 +265,7 @@ lands (run from the instance dir, `~/.chief`). The update re-syncs dependencies 
    topical one.
    ```
 
-3. **Build the new index** so the first ambient firing does not pay for it:
+3. **Check the new index builds:**
    `uv run --project "$CHIEF_CODE" chief-memory reindex`. (Skipping this is safe: the first search
    builds it.)
 

@@ -512,6 +512,13 @@ before `data/state/` also leaves `chief-old-layout-ran` beside the marker, so th
 next update takes in the unanswered messages that release held. Moving the
 checkout back by hand leaves no such note, and those messages are not taken in.
 
+Chief keeps its own state files in `data/state/` (CONFIG.md lists them). A release from
+before that reads them in `data/`, so a revert to one moves them back first, and the next
+update takes them in again. Before moving the checkout back to such a release by hand,
+stop chief, move `imessage_cursor*` and the other files CONFIG.md lists from
+`data/state/` to `data/`, and delete `data/state/taken-over`. Leave the database and
+`inflight_turns.json` where they are.
+
 The marker names where core is reset to, so it lives in the checkout's git
 directory (`git rev-parse --git-path chief-update-pending.json`), behind the
 same wall as the code, and never in the instance's `data/`, which chief writes:
