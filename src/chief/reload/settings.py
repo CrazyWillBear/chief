@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
-from chief.classifier_defs import ClassifierRegistry
+from chief.classifier_files import instance_registry
 from chief.classifier_models import SCREEN_CLASSIFIER
 from chief.config import AliasSpec, BackendSpec, ClassifierSettings, Config
 from chief.config.load import yaml_key
@@ -219,7 +219,7 @@ def _screen_held(config: Config) -> float | None:
 
 def _classifier_lines(old: Config, new: Config) -> list[str]:
     """Say what becomes of each classifier's own model and thresholds."""
-    registry = ClassifierRegistry(new.classifiers_dir)
+    registry = instance_registry(new.classifiers_dir, new.packages_dir)
     lines = []
     for name in sorted({*old.classifiers, *new.classifiers}):
         was = old.classifiers.get(name, ClassifierSettings())

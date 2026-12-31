@@ -242,6 +242,25 @@ def test_a_classifier_says_each_setting_and_what_gets_through(tmp_path: Path) ->
     assert "0.9 -> unset: more is flagged" in said(screen, unset, name)
 
 
+def test_a_shipped_classifiers_own_file_is_the_one_compared(tmp_path: Path) -> None:
+    # As chief runs it: another file claiming the name does not answer for it.
+    (tmp_path / "injection-screen.md").write_text(
+        TRIPS.replace("guard", "injection-screen")
+    )
+    other = TRIPS.replace("guard", "injection-screen").replace("0.5", "0.95")
+    (tmp_path / "aaa.md").write_text(other)
+    said = lines(
+        {"classifiers_dir": tmp_path},
+        {
+            "classifiers": {
+                "injection-screen": ClassifierSettings(thresholds={"wipes": 0.7})
+            },
+            "classifiers_dir": tmp_path,
+        },
+    )
+    assert "unset -> 0.7: more gets through" in said
+
+
 def test_a_screen_threshold_the_classifier_overrides_says_it_is_unused() -> None:
     held = {"injection-screen": ClassifierSettings(threshold=0.7)}
     said = lines(
