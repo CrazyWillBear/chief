@@ -1364,7 +1364,9 @@ async def test_an_outcome_its_own_turn_could_not_store_is_read_by_the_next(
     session.queue_outcome(_pair())
     with pytest.raises(OSError):
         await session.run_outcome_turn(noop_delta, "system")
+    assert not session.outcome_queued, "no turn is on its way, so the chat is idle"
     session.queue_outcome(_pair(2))
+    assert session.outcome_queued
 
     result = await session.run_outcome_turn(noop_delta, "system")
 

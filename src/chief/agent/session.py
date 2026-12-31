@@ -310,6 +310,8 @@ class Session:
             tuple[list[dict[str, Any]], Callable[[], None] | None]
         ] = []
         self._storing = asyncio.Lock()  # held while outcomes are stored
+        # Set once their own turn failed to store them: they wait for any next turn.
+        self._outcomes_stranded = False
         # Set while the lock's holder waits to begin its turn, behind a restart or
         # the cap: the transcript is still free to take an outcome.
         self._not_begun = False
@@ -497,11 +499,13 @@ class Session:
             stored: Called once they are in the stored transcript.
         """
         self._outcomes.append((messages, stored))
+        self._outcomes_stranded = False
 
     @property
     def outcome_queued(self) -> bool:
-        """Whether a closed card's outcome is waiting for the next turn."""
-        return bool(self._outcomes) or self._outcome_owed
+        """Whether a closed card's outcome is waiting for a turn that is on its way."""
+        waiting = bool(self._outcomes) and not self._outcomes_stranded
+        return waiting or self._outcome_owed
 
     async def _store_outcomes(self) -> None:
         """Store the queued outcomes; the caller knows that no turn is running."""
@@ -518,6 +522,14 @@ class Session:
             for _, stored in queued:
                 if stored is not None:
                     stored()
+
+    async def _store_own_outcomes(self) -> None:
+        """Store the queued outcomes for the turn they are owed, or fail it."""
+        try:
+            await self._store_outcomes()
+        except Exception:
+            self._outcomes_stranded = True
+            raise
 
     async def _try_store_outcomes(self) -> None:
         """Store the queued outcomes; a failure only logs, never costs a turn."""
@@ -570,9 +582,9 @@ class Session:
         """
         if self._not_begun:
             # The turn ahead may wait for a restart, which waits for this outcome.
-            await self._store_outcomes()
+            await self._store_own_outcomes()
         async with self._next_turn():
-            await self._store_outcomes()
+            await self._store_own_outcomes()
             mail_opens = False
             if not (self._outcome_owed or (resume and _owes_reply(self._messages))):
                 if not await self._store.owes_wake(self.thread_key):
