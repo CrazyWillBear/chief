@@ -170,6 +170,13 @@ def register_session_tools(
             problem := manager.squads.new_key_problem(thread_key, channel)
         ):
             return f"error: {problem}"
+        # Replies go to the key, so it has to be someone imessage can text.
+        if not exists and channel == "imessage" and not is_address(thread_key):
+            return (
+                f"error: '{thread_key}' is no address, so its imessage chat could "
+                "text nobody; pass the number with country code, the email or the "
+                "group's chat id, or use chat_setup, which takes a contact's name"
+            )
         if (
             not exists
             and channel in INTERNAL_CHANNELS
