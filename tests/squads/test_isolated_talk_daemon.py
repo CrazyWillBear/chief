@@ -47,6 +47,18 @@ async def test_a_copy_to_an_isolated_member_names_no_other_recipient(
             assert B not in transcript
 
 
+async def test_a_cut_off_members_shell_reads_only_its_own_chat(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    ask = {"query": "read", "chat": B}
+    async with squad_of_three(tmp_path, sock_path, routed("GO")) as app:
+        answer = app.shell_service.answer
+        assert answer is not None
+        assert "error" not in await answer(A, ask)
+        await isolate(app)
+        assert "only its own" in (await answer(A, ask))["error"]
+
+
 async def test_a_squad_that_talks_still_names_every_recipient(
     tmp_path: Path, sock_path: Path
 ) -> None:

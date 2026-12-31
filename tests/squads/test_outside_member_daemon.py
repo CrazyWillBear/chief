@@ -5,6 +5,9 @@ Messages.app and TypeSafe's transport are stand-ins.
 """
 
 import asyncio
+import json
+import shlex
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,7 +19,10 @@ from chief.adapters.base import LEAD as LEAD_LABEL
 from chief.adapters.base import SYSTEM
 from chief.boot.app import App
 from chief.gate_text import ONCE_ONLY_NOTE
+from chief.home import code_dir
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.provider.base import ToolCall
+from chief.tools.shell.service import ShellKey
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_auto_mode_checks import LEAK, judged
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -247,3 +253,30 @@ async def test_out_of_the_squad_the_chat_is_as_it_was_before(
         assert gone.status_code == 200
         assert await standing(box) == before
         assert {card.shown_in for card in cards(box.app)} == {before[2]}
+
+
+async def test_it_reads_no_other_chats_messages_whatever_its_lists_or_leader_may(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = code_dir() / "core-skills/chat-history/scripts/history.py"
+    search = shlex.join([sys.executable, str(script), "search", "plan", "--json"])
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        settings = session_dir(STRANGER) / SETTINGS_FILE
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("tools: {set: full}\n")
+        for thread in (LEAD, SIBLING, STRANGER):
+            message = {"role": "user", "content": f"plan of {thread}"}
+            await box.app.store.append(thread, [message])
+
+        async def found(key: str | ShellKey) -> set[str]:
+            ran = await box.app.shell_service.run(key, search, timeout=15)
+            assert ran["exit_code"] == 0, ran["stderr"]
+            return {m["chat"] for m in json.loads(ran["stdout"])["messages"]}
+
+        assert await found(LEAD) == {LEAD, SIBLING, STRANGER}
+        for key in (
+            ShellKey(STRANGER),
+            ShellKey(STRANGER, subagents=True),
+            ShellKey(STRANGER, schedule=1),
+        ):
+            assert await found(key) == {STRANGER}

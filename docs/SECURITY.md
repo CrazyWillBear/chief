@@ -690,8 +690,53 @@ that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`
 adds a list to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
 
-No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
-(the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
+### Reading chats — `permissions.py`, `chat_history.py`
+
+Whose messages a chat may read is a permission of its own: `own` or `all`. The chat's
+own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
+tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
+takes nothing away that another gives. A member of a squad with members' talk off gets
+`all` only from its own setting. That includes every member whose chat has other people
+in it, as it can only be in such a squad. Its leader may still read everything: that it
+sends none of it there is a rule in a prompt and the card or judge on its message, not a lock. A
+chat with other people starts on `texting`, so on `own`. Only the owner changes it, by
+the chat's groups or in the files: no tool does, and an agent's write to them is always
+the owner's card. A chat an agent makes never gets more than its maker, and an explicit
+`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+it gives a chat with other people a group with `all`: they could then have chief read
+them the owner's other chats.
+
+The messages are asked for over a private line (`tools/shell/line.py`): each chat's
+shell starts with one end of a socket pair, so chief knows who asks by the end it
+holds, never by what the question says. No other shell can open that end. The questions
+are three fixed ones (list, search, read), never SQL, and the permission is read again
+for each. A chat's subagents share one shell, and a scheduled command has its own; both
+ask as that chat, and may read what it may when they ask. Once that chat is deleted its
+scheduled commands count as no chat's, also when a new one gets the same name. Its
+shells are closed when it is deleted, with the programs still running in them (a
+schedule's shell also with the schedule), so none can ask as the next chat by that
+name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
+its shell's process group with `setsid` run on; it gets no answers. Which chat a shell
+belongs to is never read from a name (`ShellKey`): an agent can name a chat anything. A
+granted network run gets no answers. The line is no wall between a chat and what it
+runs: any program in its shell may ask what the chat itself may. With `shell.sandbox:
+false` the shell can read the database file directly, so the permission then holds
+nothing back.
+
+Some files hold what was said in several chats (`boot/walls.py`, `private_paths`): the
+instance's git history, whose older commits quote messages, `data/audit.jsonl`,
+`data/chief.log` (on Linux the journal), the owner's photos and, on a Mac, Messages'
+own folder. The shell and the file tools show them only to a chat with `all`. A chat
+that loses `all` gets a new shell with its next command; until then, a program left
+running in the old one can still read them. Not covered: the notes in `data/memory/`,
+squads' shared files, other chats' settings and instructions, and what an agent saved
+elsewhere itself. Nor is this: every chat can write skills and scripts in the instance,
+so one held to `own` can change a script that a chat with `all`, or its scheduled
+command, runs later with its own rights.
+
+No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
+package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
+is False unless set.
 
 ## Strangers — `strangers.py`
 
@@ -1091,9 +1136,8 @@ does not keep the model out, so two mechanisms do:
 - Every agent shell runs in an OS sandbox that cannot read those folders
   (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
   command schedules. macOS: `sandbox-exec`, no reading, writing, moving,
-  hardlinking or cloning under them, no signals to other processes and no debugger
-  on them. Linux:
-  `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
+  hardlinking or cloning under them, no signals to other processes, no debugger
+  on them and no reading of their environment. Linux: `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
   D-Bus and systemd sockets hidden (so `systemd-run --user` can't run a command
   outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
   `TYPESAFE_API_KEY`, `CHIEF_WEB_PASSWORD`) and block chief's owner socket. At
@@ -1116,7 +1160,10 @@ does not keep the model out, so two mechanisms do:
   (each thread's `Settings.yaml` and `Instructions.md`), `squads/` (each squad's `Instructions.md`; a symlink in its place is unlinked at boot, its target kept) and `data/state/` (the
   database and the in-flight message record, so a shell can't plant a message
   labelled as the owner's; the whole folder, since sqlite replays a journal
-  planted beside its file). The shell can still read them. An older release
+  planted beside its file). The shell can still read them, except `data/state/`,
+  which is hidden: a chat may read only the messages its permissions allow ("Reading
+  chats", above), and a query left open there would hold up the daemon's saves. An
+  older release
   kept both in `data/` itself: boot moves them while `data/state/` has no
   database, and never reads the old paths after that, since the shell can
   write there. The one exception is the in-flight record after a failed update
@@ -1138,7 +1185,7 @@ does not keep the model out, so two mechanisms do:
   that git run code or rewrite its history. The instance's **whole `.git` is
   read-only to the shell** (`prepare_read_only` makes it before the first
   shell): config, hooks, info, objects, refs, `HEAD`, the index and
-  `commondir`. The shell can read it (`git log`, `git diff`, `git show`) but
+  `commondir`. The shell of a chat with `all` can read it (`git log`, `git diff`) but
   can't commit there; only the daemon writes it. The daemon's git also ignores
   any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
@@ -1273,8 +1320,8 @@ Limits:
   (`data/shell-sandbox-status`). On a web-only install that message is dropped
   if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and the blocked folders, and secret env vars
-  other than the three above (a backend's `api_key_env`), are readable. That
-  includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
+  other than the three above (a backend's `api_key_env`), are readable. So is a
+  key in an MCP server's `env`: the shell may read `config.yaml`. That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
   open because agents work through `gh` and `claude`. Log chief into GitHub with
   a fine-grained token for only the repos it works on.
 - A login folder created after boot is readable until the next restart. If one is
