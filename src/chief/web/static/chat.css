@@ -238,7 +238,7 @@ details[open]::details-content{height:auto; opacity:1;}
 .cl-part{display:grid; gap:.5rem; justify-items:start; border-top:2px solid var(--soft);
   padding-top:.8rem;}
 .cl-part > :is(h4,p){margin:0;}
-.cl-part > :is(.cl-slider,.cl-field){justify-self:stretch;}
+.cl-part > :is(.cl-slider,.cl-field,.sp-list){justify-self:stretch;}
 .cl-field{display:grid; gap:.25rem; justify-items:start;}
 .cl-field > :is(textarea,input){width:100%;}
 .cl-answers{display:grid; gap:.5rem; justify-items:start; min-width:0; margin:0; padding:0; border:0;}

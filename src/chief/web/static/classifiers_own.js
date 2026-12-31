@@ -117,9 +117,9 @@ function clRemoval(row){
 }
 
 /* a delete asks first, naming any watch it takes with it and saying a copy is kept */
-async function clDelete(row){
+async function clDelete(row, title = `Delete ${row.title}?`, action = "Delete it"){
   const said = await sendAgreed("/classifiers/delete", {file: row.file, version: row.version, agreed: ""},
-    () => `Delete ${row.title}?`, "Delete it", "Nothing was deleted.");
+    () => title, action, "Nothing was deleted.");
   if (said) return notice(said);
   return clFileChanged(row.file);
 }

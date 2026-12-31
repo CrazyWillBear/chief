@@ -1,6 +1,7 @@
 """The settings page's classifiers tab, in a real browser against a live daemon."""
 
 import json
+import shutil
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -645,6 +646,66 @@ async def test_an_added_check_is_pointed_out_until_got_it(
         await expect(added).to_have_count(0)
         await expect(row.locator(".cl-badge", has_text="New check")).to_have_count(0)
         await expect(page.locator("#cl-dname")).to_be_focused()
+
+
+def _remove_memory(home: Path) -> None:
+    """A classifier file whose package is no longer installed."""
+    shipped = code_dir() / "packages/obsidian-memory/classifiers/memory-relevance.md"
+    shutil.copy(shipped, home / "classifiers")
+
+
+async def test_a_removed_packages_file_is_left_over_until_deleted(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_remove_memory) as (
+        _,
+        page,
+    ):
+        left = page.locator("#cl-left")
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
+        await expect(left.locator("h3")).to_have_text("Left over")
+        await expect(left).to_contain_text("The package is gone and nothing uses the")
+        await expect(left.locator("li")).to_have_text(
+            "Notes to recallmemory-relevance \u00b7 From the obsidian-memory package, "
+            "which you removedDelete file"
+        )
+        below = await page.locator("#cl-list").bounding_box()
+        box = await left.bounding_box()
+        assert box and below and box["y"] >= below["y"] + below["height"]
+        await left.get_by_role("button", name="Delete the file for Notes").click()
+        await expect(page.locator("#ask-title")).to_have_text("Delete this file?")
+        await expect(page.locator("#ask-ok")).to_have_text("Delete")
+        await page.click("#ask-ok")
+        await expect(left).to_be_hidden()
+        assert not (Path.cwd() / "classifiers" / "memory-relevance.md").exists()
+
+
+async def test_a_removed_packages_file_a_watch_uses_is_not_left_over(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, prepare=_remove_memory) as (
+        app,
+        page,
+    ):
+        await app.monitor_service.create(
+            description="notes",
+            watch_channel="imessage",
+            wake_channel="web",
+            wake_thread="main",
+            predicate={
+                "kind": "classifier",
+                "classifier": "memory-relevance",
+                "fire_label": "YES",
+                "scope": {"sender": "friend"},
+            },
+        )
+        await page.reload()
+        await open_settings(page)
+        await page.click("#st-tab-classifiers")
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED) + 1)
+        await expect(page.locator("#cl-left")).to_be_hidden()
+        row = await _open(page, "Notes to recall")
+        await expect(row).to_contain_text("Its package is no longer installed.")
 
 
 async def test_editing_keeps_a_question_of_several_lines(

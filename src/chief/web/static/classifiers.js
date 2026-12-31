@@ -25,7 +25,10 @@ function drawClassifiers(){
   if (!clPage) return;
   el("cl-notices").replaceChildren(...clPage.notices.map((t) => make("p", "set-notice", t)));
   drawWho();
-  setItems(el("cl-list"), clPage.classifiers.map(clRow));
+  const left = clPage.classifiers.filter(clLeftOver);
+  setItems(el("cl-list"), clPage.classifiers.filter((row) => !clLeftOver(row)).map(clRow));
+  setItems(el("cl-gone"), left.map(clGoneRow));
+  el("cl-left").hidden = !left.length;
   if (clView && clView !== "new" && !clPageRow(clView)) clView = null;
   clShow();
 }
@@ -109,6 +112,20 @@ function clRow(row){
   const open = clButton("Open", () => clGo(row.file));
   open.setAttribute("aria-label", `Open ${row.title}`); open.dataset.key = row.file;
   li.append(what, open); return li;
+}
+
+/* a file of a package that is gone, which nothing uses: all there is to do is delete it */
+const clLeftOver = (row) => row.removed && !row.watches.length;
+
+function clGoneRow(row){
+  const li = make("li", "cl-row"), what = make("div", "cl-what"), meta = make("p", "meta");
+  li.dataset.file = row.file;
+  meta.append(make("code", "set-raw", row.name), ` \u00b7 ${clOrigin(row.origin)}, which you removed`);
+  what.append(make("h4", "cl-title", row.title), meta);
+  const remove = clButton("Delete file", () => clDelete(row, "Delete this file?", "Delete"));
+  remove.setAttribute("aria-label", `Delete the file for ${row.title}`);
+  remove.dataset.key = row.file;
+  li.append(what, remove); return li;
 }
 
 function clTitle(tag, row){
