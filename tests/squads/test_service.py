@@ -191,13 +191,13 @@ async def test_one_squad_per_session_and_the_error_names_it(
     await squads.add("site", "a")
     await squads.create("shop", "other")
     for taken in ("lead", "a"):
-        with pytest.raises(SquadError, match="in squad site"):
+        with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.add("shop", taken)
-        with pytest.raises(SquadError, match="in squad site"):
+        with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.create("third", taken)
-        with pytest.raises(SquadError, match="in squad site"):
+        with pytest.raises(SquadError, match="(leads|is in) site"):
             await squads.set_leader("shop", taken)
-    with pytest.raises(SquadError, match="in squad site"):
+    with pytest.raises(SquadError, match="(leads|is in) site"):
         await squads.add("site", "a")
 
 
@@ -231,7 +231,7 @@ async def test_a_chat_with_others_joins_only_once_members_cannot_talk(
     squads: SquadService, thread: str
 ) -> None:
     await squads.create("site", "lead")
-    with pytest.raises(SquadError, match="can't be a member while"):
+    with pytest.raises(SquadError, match="where members can't talk"):
         await squads.add("site", thread)
     await squads.set_members_talk("site", False)
     await squads.add("site", thread)
@@ -257,7 +257,7 @@ async def test_members_talk_stays_off_while_a_chat_with_others_is_a_member(
 async def test_a_new_squad_talks_so_it_takes_no_chat_with_others(
     squads: SquadService,
 ) -> None:
-    with pytest.raises(SquadError, match="can't be a member while"):
+    with pytest.raises(SquadError, match="where members can't talk"):
         await squads.create("site", "lead", member=STRANGER)
     assert await state(squads) == {}
 
@@ -772,7 +772,7 @@ async def test_an_invalid_add_on_a_full_squad_gets_its_own_error(
 ) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a", limit=1)
-    with pytest.raises(SquadError, match="can't be a member"):
+    with pytest.raises(SquadError, match="other people in it"):
         await squads.add("site", STRANGER, limit=1)
 
 
@@ -903,7 +903,7 @@ async def test_a_create_with_a_member_already_grouped_is_refused(
 ) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a")
-    with pytest.raises(SquadError, match="already in squad site"):
+    with pytest.raises(SquadError, match="is in site"):
         await squads.create("shop", "b", member="a")
     assert await state(squads) == {"site": ("web:lead", ["web:a"])}
 
@@ -1097,6 +1097,13 @@ async def test_the_reasons_given_before_a_drop_are_those_it_is_refused_with(
     assert "join_closed" not in problems[GROUP]  # it may join while no one talks
     assert "lead" not in problems["web:main"]
     assert "web:other" not in problems
+    assert problems["web:main"]["join"].startswith("Main is your main chat")
+    assert problems["web:a"]["join"] == "a is in site. Take it out first"
+    assert problems["web:lead"]["join"] == "lead leads site"
+    assert problems[GROUP]["join"] == (
+        f"{GROUP} has other people in it. It can join only a squad where members "
+        "can't talk to each other"
+    )
 
 
 async def test_the_primary_chat_is_refused_before_it_has_a_row(

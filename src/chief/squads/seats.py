@@ -443,9 +443,9 @@ class Seats:
         if problem := reserved_problem(thread_key):
             return problem
         if thread_key == self._primary:
+            name = "Main" if thread_key == "web:main" else short_name(thread_key)
             return (
-                f"{short_name(thread_key)} is your main chat: it can lead a squad "
-                "but can't be a member"
+                f"{name} is your main chat: it can lead a squad but can't be a member"
             )
         if channel != WEB_CHANNEL:
             if channel != IMESSAGE_CHANNEL:
@@ -459,8 +459,8 @@ class Seats:
                 )
             if talks:
                 return (
-                    f"{thread_key} can't be a member while \"Members can talk to each "
-                    'other" is on: turn it off on the squad page first'
+                    f"{thread_key} has other people in it. It can join only a squad "
+                    "where members can't talk to each other"
                 )
         if served := [key for key, proxy in proxies.items() if proxy == thread_key]:
             return (

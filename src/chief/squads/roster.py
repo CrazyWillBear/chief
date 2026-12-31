@@ -93,8 +93,12 @@ def check_free(squads: Sequence[Squad], thread_key: str) -> None:
     Raises:
         SquadError: Naming the squad it is in.
     """
-    if (squad := squad_of(squads, thread_key)) is not None:
-        raise SquadError(f"{short_name(thread_key)} is already in squad {squad.name}")
+    if (squad := squad_of(squads, thread_key)) is None:
+        return
+    name = short_name(thread_key)
+    if thread_key == squad.leader:
+        raise SquadError(f"{name} leads {squad.name}")
+    raise SquadError(f"{name} is in {squad.name}. Take it out first")
 
 
 def free_name(squads: Sequence[Squad], name: str | None) -> str:

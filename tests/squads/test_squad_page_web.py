@@ -488,7 +488,7 @@ async def test_a_chat_with_others_joins_from_the_page_only_with_members_talk_off
         add = {"squad": "squad-1", "session": STRANGER}
         refused = await client.post("/squads/add", json=add)
         assert refused.status_code == 409
-        assert "can't be a member while" in refused.text
+        assert "where members can't talk" in refused.text
 
         await client.post(
             "/squads/members-talk", json={"squad": "squad-1", "talk": False}
