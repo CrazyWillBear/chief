@@ -1052,3 +1052,26 @@ def test_edit_tool_profiles_that_would_not_load_leaves_the_file(tmp_path: Path) 
         edit_tool_profiles({"a": {"allow": ["x"], "deny": ["x"]}}, path=path)
 
     assert path.read_text() == BLOCK_PROFILES
+
+
+@pytest.mark.parametrize("old", ["\n  - a\n  - b\n", " {not: a list}\n", " [a]\n"])
+def test_a_new_order_keeps_the_comment_below_the_old_one(
+    tmp_path: Path, old: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"tool_list_order:{old}\n# about\nweb_port: 9\n")
+
+    edit_tool_profiles({}, ["b", "a"], path)
+
+    assert load_raw(path) == {"tool_list_order": ["b", "a"], "web_port": 9}
+    assert "\n# about\nweb_port" in path.read_text()
+
+
+def test_a_file_that_does_not_parse_is_named_and_left(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("a: [\n")
+
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        edit_tool_profiles({"a": {"allow": ["x"]}}, path=path)
+
+    assert path.read_text() == "a: [\n"

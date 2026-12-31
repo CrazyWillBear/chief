@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 # How the strict loader (PyYAML, YAML 1.1) reads a plain scalar back.
 _LOADER = yaml.resolver.Resolver()
 _STR_TAG = "tag:yaml.org,2002:str"
+_ORDER = "tool_list_order"
 
 
 def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> None:
@@ -73,37 +74,51 @@ def edit_tool_profiles(
     """
 
     def change(document: CommentedMap) -> None:
-        profiles = document.get("tool_profiles")
-        if not isinstance(profiles, CommentedMap):
-            profiles = CommentedMap()
-            _add(document, "tool_profiles", profiles, last=True)
-        after = _next_key(document, "tool_profiles")
-        # A hand-typed name may be a number, which is found by its text.
-        names = {str(key): key for key in profiles}
-        for name, spec in entries.items():
-            key = names.get(name, _pinned(name))
-            if spec is None and key not in profiles:
-                continue
-            # A new entry goes last, below what the last one's comments say.
-            last = key if key in profiles or not profiles else [*profiles][-1]
-            below = _cut_below(profiles, last) if profiles else ""
-            if not isinstance(profiles.get(key), CommentedMap):
-                profiles[key] = CommentedMap()
-            following = _next_key(profiles, key)
-            if spec is None:
-                del profiles[key]
-            else:
-                _set_keys(profiles[key], spec)
-            if following is not None:
-                _put_above(profiles, following, below)
-            else:
-                _put_above(document, after, below)
-        if not profiles:
-            del document["tool_profiles"]
+        if entries:
+            _edit_entries(document, entries)
         if order is not None:
-            _merge(document, {"tool_list_order": list(order)}, last=True)
+            after = _next_key(document, _ORDER) if _ORDER in document else None
+            below = _cut_below(document, _ORDER) if _ORDER in document else ""
+            document[_ORDER] = _pinned(list(order))
+            _put_above(document, after, below)
 
-    _edit(path, change)
+    try:
+        _edit(path, change)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _edit_entries(
+    document: CommentedMap, entries: Mapping[str, Mapping[str, Any] | None]
+) -> None:
+    """Set or remove ``tool_profiles`` entries; see :func:`edit_tool_profiles`."""
+    profiles = document.get("tool_profiles")
+    if not isinstance(profiles, CommentedMap):
+        profiles = CommentedMap()
+        _add(document, "tool_profiles", profiles, last=True)
+    after = _next_key(document, "tool_profiles")
+    # A hand-typed name may be a number, which is found by its text.
+    names = {str(key): key for key in profiles}
+    for name, spec in entries.items():
+        key = names.get(name, _pinned(name))
+        if spec is None and key not in profiles:
+            continue
+        # A new entry goes last, below what the last one's comments say.
+        last = key if key in profiles or not profiles else [*profiles][-1]
+        below = _cut_below(profiles, last) if profiles else ""
+        if not isinstance(profiles.get(key), CommentedMap):
+            profiles[key] = CommentedMap()
+        following = _next_key(profiles, key)
+        if spec is None:
+            del profiles[key]
+        else:
+            _set_keys(profiles[key], spec)
+        if following is not None:
+            _put_above(profiles, following, below)
+        else:
+            _put_above(document, after, below)
+    if not profiles:
+        del document["tool_profiles"]
 
 
 def turn_off(
