@@ -20,7 +20,8 @@ let instructionSaves = 0;  /* a read from before a save must not bring the old t
 /* shows one squad in place of the chat, blank and locked until that squad is read */
 function openPage(name){
   if (state.page === name) return;
-  closeDrawer(); closeSettings();
+  if (!mayLeaveSettings()) return;
+  closeDrawer(); closeSettings(); closePanel();
   state.page = name; state.pageKey = state.squads.find((g) => g.name === name)?.key;
   pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
   clearPage(); taskDialog.close(); showTab(pageTab);
@@ -92,7 +93,6 @@ function pageHeader(){
   el("model").textContent = squad
     ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
       .filter(Boolean).join(" \u00b7 ") : "";
-  el("policy-btn").hidden = true;
   el("sp-stop").hidden = false;
 }
 

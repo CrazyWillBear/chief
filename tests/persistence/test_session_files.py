@@ -8,7 +8,7 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import unquote
 
 import pytest
@@ -328,31 +328,33 @@ def test_allow_and_ask_rules_are_added_once_per_chat(tmp_path: Path) -> None:
     }
 
 
-def test_set_tool_moves_a_tool_between_on_ask_and_off(tmp_path: Path) -> None:
+def test_set_tools_moves_a_tool_between_on_ask_and_off(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
-    files.set_tool("cli:t", "shell", "ask")
+    files.set_tools("cli:t", {"shell": ["ask"]})
     assert files.rules("cli:t", "ask") == ("shell",)
-    files.set_tool("cli:t", "shell", "off")
+    files.set_tools("cli:t", {"shell": ["off"]})
     assert files.tools("cli:t") == {"off": {"shell": OWNER_HOLDER}}
     assert files.rules("cli:t", "ask") == ()
-    files.set_tool("cli:t", "shell", "on")
+    files.set_tools("cli:t", {"shell": []})
     assert files.tools("cli:t") is None
     assert files.rules("cli:t", "ask") == ()
 
 
-def test_set_tool_keeps_other_tools_and_rules(tmp_path: Path) -> None:
+def test_set_tools_keeps_other_tools_and_rules(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_off("cli:t", {"web_search": "cli:lead"})
     files.add_rule("cli:t", "ask", "send_msg")
-    files.set_tool("cli:t", "shell", "off")
-    files.set_tool("cli:t", "shell", "ask")
+    files.set_tools("cli:t", {"shell": ["off"]})
+    files.set_tools("cli:t", {"shell": ["ask"]})
     assert files.tools("cli:t") == {"off": {"web_search": "cli:lead"}}
     assert files.rules("cli:t", "ask") == ("send_msg", "shell")
 
 
-def test_set_tool_is_one_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_set_tools_is_one_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     files = SessionFiles(tmp_path)
-    files.set_tool("cli:t", "shell", "off")
+    files.set_tools("cli:t", {"shell": ["off"]})
     writes: list[Path] = []
 
     def counting(*args: Any, **kwargs: Any) -> None:
@@ -360,15 +362,15 @@ def test_set_tool_is_one_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         write_private(*args, **kwargs)
 
     monkeypatch.setattr("chief.persistence.session_files.write_private", counting)
-    files.set_tool("cli:t", "shell", "ask")
+    files.set_tools("cli:t", {"shell": ["ask"]})
     assert len(writes) == 1
 
 
-def test_a_failed_set_tool_write_changes_nothing(
+def test_a_failed_set_tools_write_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     files = SessionFiles(tmp_path)
-    files.set_tool("cli:t", "shell", "off")
+    files.set_tools("cli:t", {"shell": ["off"]})
     path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
     before = path.read_bytes()
 
@@ -377,7 +379,7 @@ def test_a_failed_set_tool_write_changes_nothing(
 
     monkeypatch.setattr("chief.private_file.os.replace", boom)
     with pytest.raises(OSError):
-        files.set_tool("cli:t", "shell", "ask")
+        files.set_tools("cli:t", {"shell": ["ask"]})
     assert path.read_bytes() == before
     assert files.tools("cli:t") == {"off": {"shell": OWNER_HOLDER}}
     assert files.rules("cli:t", "ask") == ()
@@ -968,38 +970,75 @@ def test_set_tools_list_round_trips_and_clears(tmp_path: Path) -> None:
     files.set_tools_list("cli:t", ["texting", "research"])
     assert files.tools("cli:t") == {"set": ["texting", "research"]}
     files.set_tools_list("cli:t", [])
-    assert files.tools("cli:t") is None
+    assert SessionFiles(tmp_path).tools("cli:t") == {"set": []}
 
 
-def test_clearing_the_tool_list_drops_the_tools_added_on_top(tmp_path: Path) -> None:
-    files = SessionFiles(tmp_path)
-    files.set_tools_list("cli:t", ["texting"])
-    files.set_tool("cli:t", "shell", "on")
-    files.set_tool("cli:t", "web_fetch", "off")
-    files.set_tools_list("cli:t", [])
-    assert files.tools("cli:t") == {"off": {"web_fetch": OWNER_HOLDER}}
-
-
-def test_set_tool_writes_an_extra_on_top_of_a_list(tmp_path: Path) -> None:
-    files = SessionFiles(tmp_path)
-    files.set_tools_list("cli:t", ["texting"])
-    files.set_tool("cli:t", "shell", "on")
-    assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
-    files.set_tool("cli:t", "shell", "off")
-    assert files.tools("cli:t") == {"set": "texting", "off": {"shell": OWNER_HOLDER}}
-
-
-@pytest.mark.parametrize("first", ["on", "off", None])
-def test_set_tool_ask_keeps_a_tool_on_top_of_a_list(
-    tmp_path: Path, first: Literal["on", "off"] | None
+def test_a_chat_left_with_no_group_keeps_what_the_owner_set_itself(
+    tmp_path: Path,
 ) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_list("cli:t", ["texting"])
-    if first is not None:
-        files.set_tool("cli:t", "shell", first)
-    files.set_tool("cli:t", "shell", "ask")
-    assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
-    assert files.rules("cli:t", "ask") == ("shell",)
+    files.set_tools("cli:t", {"shell": ["on"]})
+    files.set_tools("cli:t", {"web_fetch": ["off"]})
+    files.set_tools_list("cli:t", [])
+    assert files.tools("cli:t") == {
+        "set": [],
+        "on": ["shell"],
+        "off": {"web_fetch": OWNER_HOLDER},
+    }
+
+
+def test_set_tools_places_each_tool_afresh_in_one_write(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    files.set_tools("cli:t", {"shell": ["on"], "web_fetch": ["on", "ask"]})
+    files.set_tools("cli:t", {"shell": ["on", "ask"], "server:mail": ["off"]})
+    assert files.tools("cli:t") == {
+        "set": "texting",
+        "on": ["web_fetch", "shell"],
+        "off": {"server:mail": OWNER_HOLDER},
+    }
+    assert files.rules("cli:t", "ask") == ("web_fetch", "shell")
+    files.set_tools("cli:t", {"shell": [], "web_fetch": [], "server:mail": []})
+    assert files.tools("cli:t") == {"set": "texting"}
+    assert files.rules("cli:t", "ask") == ()
+
+
+def test_sending_unasked_is_an_entry_of_its_own_that_no_copy_gets(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools("cli:t", {"send_msg": ["on", "unasked"]})
+    assert SessionFiles(tmp_path).tools("cli:t") == {
+        "on": ["send_msg"],
+        "unasked": ["send_msg"],
+    }
+    assert files.limits_of("cli:t") == {"tools": {"on": ["send_msg"]}}
+    # What a session takes leaves the owner's entry as it is.
+    files.set_tools_off("cli:t", {"shell": "cli:lead"})
+    assert "unasked" in (files.tools("cli:t") or {})
+    files.set_tools("cli:t", {"send_msg": ["unasked"], "shell": []})
+    assert files.limits_of("cli:t") == {}
+    files.set_tools("cli:t", {"send_msg": []})
+    assert files.tools("cli:t") is None
+
+
+def test_a_name_round_trips_clears_and_is_not_copied(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.name("cli:t") is None
+    files.set("cli:t", "name", "Garden plans")
+    assert SessionFiles(tmp_path).name("cli:t") == "Garden plans"
+    assert files.limits_of("cli:t") == {}
+    files.set("cli:t", "name", None)
+    assert files.name("cli:t") is None
+
+
+def test_a_bad_name_is_ignored_with_one_problem(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "name: [a]\n")
+    files = SessionFiles(tmp_path)
+    assert files.name("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'name'" in problem
 
 
 @pytest.mark.parametrize(
@@ -1070,8 +1109,8 @@ def test_a_file_that_cannot_be_used_gives_no_internet(tmp_path: Path) -> None:
     assert SessionFiles(tmp_path).permissions("cli:t") == NARROWEST
 
 
-def test_a_tools_set_must_name_a_list(tmp_path: Path) -> None:
-    _write_settings(tmp_path, "tools: {set: []}\n")
+def test_a_tools_set_must_hold_names(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools: {set: ['']}\n")
     assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS
 
 

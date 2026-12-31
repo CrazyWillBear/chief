@@ -76,7 +76,7 @@ class MonitorGate:
             except Exception:
                 logger.exception("monitor %s errored", monitor.id)
                 continue
-            if label == str(monitor.predicate["fire_label"]):
+            if label == self._fire_label(monitor):
                 fired.append(monitor)
         return fired, verdict
 
@@ -109,6 +109,13 @@ class MonitorGate:
         if self._screen is None:
             return None
         return await self._screen.check(text, spend_key="screen:monitor")
+
+    def _fire_label(self, monitor: MonitorRow) -> str:
+        """Return the label that fires a monitor: its classifier's yes label, if any."""
+        definition = self._classifier.definition(str(monitor.predicate["classifier"]))
+        if definition is not None and definition.counts_as_yes:
+            return definition.counts_as_yes
+        return str(monitor.predicate["fire_label"])
 
     def _question(self, monitor: MonitorRow) -> dict[str, Any] | None:
         definition = self._classifier.definition(str(monitor.predicate["classifier"]))

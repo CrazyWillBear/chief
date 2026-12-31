@@ -17,10 +17,9 @@ SCRIPT_PARTS = (
     "send_pending.js",
     "send_keys.js",
     "send.js",  # sending: the queued/interrupt pending list and keybinds
-    "policy.js",  # the open chat's stream-policy panel
+    "policy.js",  # the open chat's stream policy, in its settings panel
     "proxy.js",  # that panel's choice of who speaks to the owner for the chat
     "settings_pure.js",
-    "settings.js",  # the tools-and-rules panel: each tool, its rules and auto mode
     "stream_pure.js",
     "stream.js",  # the SSE stream client, kept in step with history
     "older.js",  # the folded rows above the transcript, loaded a step at a time
@@ -35,6 +34,12 @@ SCRIPT_PARTS = (
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
     "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
     "permission_groups.js",  # the settings page and its permission groups
+    "chat_panel_pure.js",  # how a chat's groups rank, and what they add up to
+    "chat_panel.js",  # the open chat's settings panel, and the rank in the header
+    "chat_panel_groups.js",  # its permission groups: the chips and the search to add
+    "chat_panel_tools.js",  # its second level: each tool On, Ask or Off
+    "classifiers.js",  # the settings page's classifiers tab: the list and each page
+    "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
     "general_pure.js",  # what the General tab and a chat's settings say in words
     "general.js",  # the settings page's General tab, and what the open chat runs on
     "markdown.js",  # the markdown renderer

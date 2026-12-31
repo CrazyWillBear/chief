@@ -15,8 +15,11 @@ from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
+from chief.audit import AuditLog
 from chief.bus import EventBus
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.config import load_config
 from chief.config.schema import ToolProfile
 from chief.contacts import Roster
 from chief.home import chief_home, instance_id
@@ -39,9 +42,13 @@ from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
 from chief.web.chat_names import ChatNames
+from chief.web.classifier_page import ClassifierPage
+from chief.web.classifier_routes import build_classifier_routes
+from chief.web.classifier_view import ClassifierView
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
 from chief.web.settings_routes import build_settings_routes
+from chief.web.settings_view import SettingsView
 from chief.web.view import SHORTENED_LINE, render_transcript
 from tests.adapters.test_imessage import FakeStore
 from tests.agent.test_loop import echo_registry
@@ -122,6 +129,8 @@ def build_app(
     root: Path = Path("no-instance"),
     chat_names: ChatNames | None = None,
     squad_lock: ChangeLock | None = None,
+    opt_in: tuple[str, ...] = (),
+    walled: bool = True,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it.
 
@@ -137,6 +146,8 @@ def build_app(
         Classifier(FakeProvider([]), ClassifierRegistry(Path("core-classifiers")), "m"),
     )
     store = MessageStore(factory)
+    files, servers = files or SessionFiles(), _tool_servers()
+    tool_sets = ToolSets(files, profiles, servers, opt_in=opt_in)
     manager = SessionManager(
         provider=FakeProvider([]),
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -145,10 +156,30 @@ def build_app(
         system_prompt="s",
         max_concurrent=4,
         files=files,
+        tool_sets=tool_sets,
     )
+    manager.mcp.opt_in.update(name for name in servers if servers[name] in opt_in)
     approvals = ApprovalBroker()
     statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
-    tool_sets = ToolSets(manager.files, profiles, _tool_servers())
+    audit = AuditLog(root / "audit.jsonl")
+    config = load_config(root / "config.yaml")
+    settings = Classifier(
+        FakeProvider([]),
+        ClassifierRegistry(root / "classifiers"),
+        "m",
+        models=ClassifierModels(config.models, config.classifiers),
+        audit=audit,
+    )
+    view = ClassifierView(
+        settings,
+        config,
+        root / "classifiers",
+        root / "config.yaml",
+        Path(__file__).resolve().parents[2],
+        root / "cloned",
+        root / "installed.yaml",
+        lambda: "default-model",
+    )
     groups = PermissionGroups(
         tool_sets,
         manager.files,
@@ -178,9 +209,26 @@ def build_app(
         oauth,
         settings_routes=[
             *build_settings_routes(
-                manager, tool_sets, _tool_names, _tool_servers(), audience
+                manager,
+                tool_sets,
+                SettingsView(
+                    manager,
+                    tool_sets,
+                    _tool_names,
+                    _tool_servers(),
+                    audience,
+                    walled=walled,
+                ),
+                _tool_names,
+                frozenset({"fast"}),
             ),
             *build_permission_group_routes(groups, manager, audience, squads),
+            *build_classifier_routes(
+                view,
+                ClassifierPage(view, settings, audit, audience),
+                audit,
+                monitors,
+            ),
         ],
         chat_names=chat_names,
     )
@@ -731,8 +779,10 @@ async def test_sessions_names_imessage_chats_and_leaves_web_chats_alone(
     db.add_group("chat123456789", "Family", ["+15551234567"])
     contacts = tmp_path / "contacts.yaml"
     contacts.write_text('"+15551234567": Ana\n')
-    _, (client, _, _, store, *_) = build_app(
-        engine, chat_names=ChatNames([db.path], Roster(contacts))
+    _, (client, _, _, store, manager, *_) = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        chat_names=ChatNames([db.path], Roster(contacts)),
     )
     await login(client)
     await store.ensure_session("web:main", "web")
@@ -745,6 +795,10 @@ async def test_sessions_names_imessage_chats_and_leaves_web_chats_alone(
     assert rows["+15551234567"]["name"] == "Ana"
     assert "name" not in rows["+15559999999"]
     assert "name" not in rows["web:main"]
+
+    manager.files.set("+15551234567", "name", "Ana (work)")
+    rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
+    assert rows["+15551234567"]["name"] == "Ana (work)"  # the owner's name wins
 
 
 async def test_sessions_still_answers_when_messages_is_unreadable(
@@ -1443,7 +1497,7 @@ async def test_policy_override_survives_a_fresh_manager_lookup(
 async def test_policy_panel_and_route_wired_into_the_page(web: WebParts) -> None:
     client, *_ = web
     await login(client)
-    assert 'id="policy"' in (await client.get("/")).text
+    assert 'id="pol-guard"' in (await client.get("/")).text
     js = (await client.get("/app.js")).text
     assert "/policy" in js and "loadPolicy" in js and "savePolicy" in js
 
@@ -1575,7 +1629,7 @@ async def test_every_signed_in_post_takes_only_application_json(
         for route in app.routes
         if "POST" in (route.methods or ()) and route.path != "/login"
     ]
-    assert {"/send", "/approve", "/settings/list", "/permission-groups/save"} <= {
+    assert {"/send", "/approve", "/settings/groups", "/permission-groups/save"} <= {
         *guarded
     }
     body = b'{"thread": "web:main", "text": "hi"}'

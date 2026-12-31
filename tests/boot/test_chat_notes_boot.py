@@ -120,9 +120,18 @@ async def test_a_new_chat_keeps_notes_of_its_own_and_the_owner_is_not_shown_them
         assert WRITE not in tools
         assert {"mcp_vault_search", "mcp_vault_save"} <= tools
 
+        # Adding the package's group to their chat asks first.
+        add = {"thread": MIA, "add": "memory"}
+        asked_first = await client.post("/settings/groups", json=add)
+        assert asked_first.text.startswith("Other people in "), asked_first.text
+        assert "mcp_vault_search" in asked_first.text
         panel = (await client.get("/settings", params={"thread": MIA})).json()
-        [memory] = _with_value(panel, "memory")
-        assert memory["warn"]
+        assert [g["name"] for g in panel["groups"]] == ["texting"]
+        # After a yes the steer box goes on saying it.
+        yes = {**add, "agreed": asked_first.text}
+        assert (await client.post("/settings/groups", json=yes)).text == ""
+        panel = (await client.get("/settings", params={"thread": MIA})).json()
+        assert "memory" in [entry.get("group") for entry in panel["steer"]]
         await wakes_done(app)
 
 
@@ -298,13 +307,3 @@ async def test_a_chat_with_other_people_cannot_open_the_vault_with_the_file_tool
         assert notes[0].read_text() == "SECRET-PLAN"
     finally:
         await app.stop()
-
-
-def _with_value(found: object, value: str) -> list[dict[str, object]]:
-    """Every mapping in the panel's JSON whose ``value`` is this one."""
-    if isinstance(found, list):
-        return [hit for item in found for hit in _with_value(item, value)]
-    if not isinstance(found, dict):
-        return []
-    here = [found] if found.get("value") == value else []
-    return here + [hit for item in found.values() for hit in _with_value(item, value)]

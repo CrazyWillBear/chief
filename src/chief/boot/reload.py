@@ -66,9 +66,16 @@ def build_reload(
             groups = new.tool_profiles
         compactor = core.manager.compactor
         limit = None if compactor is None else compactor.default_limit
+        # The classifiers ask what the Settings page last saved. ``downgrade`` is read
+        # at boot alone, so one that save only read along is not running.
+        asked = core.classifier.models
+        models = {k: v for k, v in asked.roles.items() if k != "downgrade"}
+        if "downgrade" in running.models:
+            models["downgrade"] = running.models["downgrade"]
         return replace(
             running,
-            models={**running.models, "default": core.manager.default_model},
+            models={**models, "default": core.manager.default_model},
+            classifiers=dict(asked.own),
             compaction_limit=running.compaction_limit if limit is None else limit,
             compaction_idle_global_s=core.idle.global_s,
             default_effort=core.manager.defaults.effort,

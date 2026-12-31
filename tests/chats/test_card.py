@@ -25,6 +25,7 @@ NEW = ChatPlan(
     on=(),
     permissions=Permissions(),
     namesakes=(),
+    unasked=False,
 )
 
 

@@ -128,12 +128,13 @@ async def tell_after_resumes(
     data_dir: Path,
     kept: Sequence[tuple[str, Path | None]],
     resuming: list[asyncio.Task[None]],
+    home: Path,
 ) -> None:
     """Tell the owner what this release left to settle once the resumes are done.
 
     That is the edited copies of shipped files, the chats now on ``texting``,
-    classifier models that are not what they look like, and the schedules that still
-    run for a deleted chat.
+    classifier models that are not what they look like, classifier files that another
+    file's name keeps out of use, and the schedules that still run for a deleted chat.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a
@@ -146,6 +147,7 @@ async def tell_after_resumes(
             ``(instance-relative path, None)`` for each edited core file no longer
             shipped.
         resuming: The resume tasks from ``resume_messages``.
+        home: The instance directory, where the owner's copies are.
     """
     from chief.ended_schedules import LEFT_BEHIND_TOLD, name_left_behind
     from chief.owner import primary_target
@@ -158,7 +160,7 @@ async def tell_after_resumes(
     if resuming:
         await asyncio.wait(resuming)
     try:
-        await report_stale_copies(app, data_dir, kept)
+        await report_stale_copies(app, data_dir, kept, home)
     except Exception:
         logger.exception("could not report the edited copies")
     try:
@@ -334,7 +336,7 @@ async def amain() -> None:
     )
     # Held on to until shutdown: the stale-copy notice follows the resumed turns.
     telling = asyncio.create_task(
-        tell_after_resumes(app, config.db_path.parent, kept, resuming)
+        tell_after_resumes(app, config.db_path.parent, kept, resuming, instance_dir)
     )
     # Not sooner: a release on trial must not be handed over, and so booted twice.
     if app.give_way is not None:

@@ -351,7 +351,7 @@ async def test_the_same_save_sent_twice_is_not_refused(
         assert (await save(client, "Ship Fridays.")).status_code == 200
 
 
-async def test_a_save_replaces_a_file_over_the_cap_or_unreadable_as_the_page_read_it(
+async def test_a_save_replaces_a_file_over_the_cap_as_the_page_read_it(
     tmp_path: Path, sock_path: Path
 ) -> None:
     # Hand-written with Windows line ends, which the page must send back as they are.
@@ -359,14 +359,28 @@ async def test_a_save_replaces_a_file_over_the_cap_or_unreadable_as_the_page_rea
     async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
         await made_squad(client)
         path = write_text(squad_instructions_file(await squad_key(app)), "")
-        for data in (long, b"\xff not utf-8"):
-            path.write_bytes(data)
-            read = (await page_of(client))["instructions"]
+        path.write_bytes(long)
+        read = (await page_of(client))["instructions"]
 
-            saved = await save(client, "Short.", read)
+        saved = await save(client, "Short.", read)
 
-            assert saved.status_code == 200
-            assert path.read_text() == "Short.\n"
+        assert saved.status_code == 200
+        assert path.read_text() == "Short.\n"
+
+
+async def test_a_save_over_an_unreadable_file_is_refused(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = write_text(squad_instructions_file(await squad_key(app)), "")
+        path.write_bytes(b"\xff not utf-8")
+        read = (await page_of(client))["instructions"]
+
+        saved = await save(client, "Short.", read)
+
+        assert (saved.status_code, "could not be read" in saved.text) == (409, True)
+        assert path.read_bytes() == b"\xff not utf-8"
 
 
 async def test_a_link_planted_at_squads_before_boot_is_not_followed(
@@ -392,7 +406,7 @@ async def test_a_link_planted_at_squads_before_boot_is_not_followed(
         assert not SQUADS_DIR.is_symlink()
 
 
-async def test_a_symlinked_squad_file_is_a_problem_that_a_save_replaces(
+async def test_a_symlinked_squad_file_is_a_problem_and_refuses_a_save(
     tmp_path: Path, sock_path: Path
 ) -> None:
     elsewhere = write_text(tmp_path / "elsewhere.md", "keep me")
@@ -407,9 +421,8 @@ async def test_a_symlinked_squad_file_is_a_problem_that_a_save_replaces(
 
         assert page["instructions"] == ""
         assert page["instructions_problem"]
-        assert saved.status_code == 200
-        assert not path.is_symlink()
-        assert path.read_text() == "New.\n"
+        assert saved.status_code == 409
+        assert path.is_symlink()
         assert elsewhere.read_text() == "keep me"
 
 

@@ -33,6 +33,7 @@ from chief.boot.monitors import contacts_roster, photo_stash
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface
+from chief.classifiers import Classifier
 from chief.commands import CommandSet
 from chief.config import Config, ConfigError, load_raw, merge_config
 from chief.cron.service import CronService
@@ -43,15 +44,18 @@ from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, load_approved
 from chief.handover import STATE, desktop_closed
+from chief.home import code_dir
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
+from chief.pkg import CLONED_PACKAGES_DIR
 from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
+from chief.registry_apply import INSTALLED_REGISTRY
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.screen import Screen
@@ -67,12 +71,16 @@ from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.chat_names import ChatNames
+from chief.web.classifier_page import ClassifierPage
+from chief.web.classifier_routes import build_classifier_routes
+from chief.web.classifier_view import ClassifierView
 from chief.web.general_routes import build_general_routes
 from chief.web.live import mark_chat_read
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
 from chief.web.server import WebServer
 from chief.web.settings_routes import build_settings_routes
+from chief.web.settings_view import SettingsView
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +121,8 @@ class Core:
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.
     spawn_groups: PassableGroups
+    # The classifiers the settings page reads, and the one that answers.
+    classifier: Classifier
     # Which files a call's chat reaches; the gate asks the same one.
     reach: Confine
     post_tool: PostTool | None = None
@@ -237,6 +247,34 @@ def _save_rule(rule: str, path: Path) -> None:
         merge_config({"gate": {"approved": [*current, rule]}}, path)
 
 
+def build_classifier_settings(
+    config: Config, core: Core, audit: AuditLog
+) -> list[Route]:
+    """The classifier settings page's routes, over the classifiers and config.yaml.
+
+    Args:
+        config: The boot config, which the page falls back to if config.yaml won't load.
+        core: Supplies the classifier, the watches and the default model.
+        audit: Records each change and the classifier runs the page shows.
+
+    Returns:
+        The page's routes.
+    """
+    view = ClassifierView(
+        core.classifier,
+        config,
+        config.classifiers_dir,
+        Path("config.yaml"),
+        code_dir(),
+        CLONED_PACKAGES_DIR,
+        INSTALLED_REGISTRY,
+        lambda: core.manager.default_model,
+    )
+    audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+    page = ClassifierPage(view, core.classifier, audit, audience)
+    return build_classifier_routes(view, page, audit, core.monitors)
+
+
 def build_adapters(
     config: Config,
     core: Core,
@@ -249,6 +287,7 @@ def build_adapters(
     statuses: SessionStatuses,
     tool_servers: Mapping[str, str],
     pool: SubagentPool,
+    audit: AuditLog,
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -265,6 +304,7 @@ def build_adapters(
         statuses: Each chat's status, for the sidebar.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
         pool: The running subagents.
+        audit: The audit log the gate writes; the classifier page records there too.
         shell_problem: Why the shell is unsandboxed (None = sandboxed).
 
     Returns:
@@ -337,7 +377,18 @@ def build_adapters(
             squad_routes,
             settings_routes=[
                 *build_settings_routes(
-                    core.manager, core.tool_sets, tool_names, tool_servers, audience
+                    core.manager,
+                    core.tool_sets,
+                    SettingsView(
+                        core.manager,
+                        core.tool_sets,
+                        tool_names,
+                        tool_servers,
+                        audience,
+                        walled=shell_problem is None,
+                    ),
+                    tool_names,
+                    frozenset(config.provider_aliases),
                 ),
                 *build_general_routes(
                     core.manager, commands.models, AutocompactCommand(core.manager)
@@ -355,6 +406,7 @@ def build_adapters(
                     audience,
                     squads,
                 ),
+                *build_classifier_settings(config, core, audit),
             ],
             chat_names=chat_names,
         )

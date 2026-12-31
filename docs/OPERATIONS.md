@@ -296,7 +296,7 @@ what became of it (approved, denied, or did not run). See SECURITY.md.
 cards reach you there, and you answer there. `/proxy <session>` picks another of your
 chats, `/proxy off` goes back to direct, and `/proxy` alone shows the setting.
 `/squad proxy <squad> [on|off|<session>]` does the same for a squad's leader, from
-anywhere, and the web page has it under Chat settings. You can still type in the
+anywhere, and the web page has it in the chat's settings panel. You can still type in the
 session itself. If you delete the proxy, its sessions go back to direct and you are
 told.
 
@@ -556,7 +556,9 @@ A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if u
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
-is kept, and the owner is told once in the primary thread that it is out of date.
+is kept. For a classifier, a check that is new in the release is added to the copy, and
+the owner is told once per shipped version, with the difference; they settle it on the
+Settings page.
 
 ### Autonomy and the schedule
 

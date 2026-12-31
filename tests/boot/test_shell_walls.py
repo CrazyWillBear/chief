@@ -188,6 +188,34 @@ def test_prepare_read_only_keeps_what_is_there(
     assert not caplog.records
 
 
+def test_preparing_again_does_not_rewrite_the_approved_file(tmp_path: Path) -> None:
+    prepare_read_only(Config(), tmp_path)
+    approved = tmp_path / "data" / "gate_approved.json"
+    # A wall may sit on the file itself, which a replaced file would leave behind.
+    old = approved.stat().st_ino
+
+    prepare_read_only(Config(), tmp_path)
+
+    assert approved.stat().st_ino == old
+
+
+@pytest.mark.parametrize("target_exists", [True, False])
+def test_the_approved_file_is_chiefs_own(target_exists: bool, tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    other = tmp_path / "other"
+    if target_exists:
+        other.write_text('["shell"]')
+    (data / "gate_approved.json").symlink_to(other)
+
+    prepare_read_only(Config(), tmp_path)
+
+    assert not (data / "gate_approved.json").is_symlink()
+    assert (data / "gate_approved.json").read_text() == "[]"
+    assert other.exists() == target_exists
+    assert not target_exists or other.read_text() == '["shell"]'
+
+
 def test_session_files_are_not_housekeeping(tmp_path: Path) -> None:
     # Writes to a thread's own files are judged by the gate, so no path under
     # data/sessions/ may be housekeeping (tests/test_gate_rules.py pins the gate).

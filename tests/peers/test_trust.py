@@ -1,8 +1,15 @@
 """Who a message between sessions is stored as coming from."""
 
+import pytest
+
 from chief.adapters.base import LEAD, PEER, SYSTEM
 from chief.agent.squad_link import NoSquads
-from chief.peers.trust import between_owner_threads, label_for, stores_as_lead
+from chief.peers.trust import (
+    between_owner_threads,
+    label_for,
+    owner_send_rule,
+    stores_as_lead,
+)
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -159,3 +166,41 @@ async def test_a_send_with_a_cc_or_bcc_is_lead_when_any_copy_is(
         arguments={"to": "web:b", "bcc": ["web:c"], "text": "hi"},
     )
     assert await stores_as_lead(store, on_web, _LeadsWebC(), blind, context)
+
+
+@pytest.mark.parametrize(
+    ("to", "asks", "when_on"),
+    [
+        ("web:a", "ask", "on"),
+        (["web:a", "+15550000003"], "ask", None),
+        ("web:nobody", "ask", None),
+        (7, "ask", None),
+        ("+15550000003", None, None),
+        ("+15550000002", None, None),
+        ("sub:+15550000002:x", None, None),
+    ],
+    ids=["owner", "mixed", "unknown", "malformed", "stranger", "itself", "subagent"],
+)
+async def test_a_send_from_a_chat_with_others_asks_when_it_reaches_the_owners(
+    store: MessageStore, to: object, asks: str | None, when_on: str | None
+) -> None:
+    await store.ensure_session("web:a", "web")
+    for outsider in ("+15550000002", "+15550000003"):
+        await store.ensure_session(outsider, "imessage")
+    call = ToolCall(id="1", name="send_msg", arguments={"to": to, "text": "hi"})
+    context = ToolContext("+15550000002", "imessage")
+    assert await owner_send_rule(store, on_web, call, context, on=False) == asks
+    assert await owner_send_rule(store, on_web, call, context, on=True) == when_on
+
+
+async def test_the_send_rule_is_only_for_sends_from_chats_with_others(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("web:a", "web")
+    await store.ensure_session("web:b", "web")
+    await store.ensure_session("+15550000002", "imessage")
+    send = ToolCall(id="1", name="send_msg", arguments={"to": "web:a", "text": "hi"})
+    other = ToolCall(id="2", name="shell", arguments={"command": "ls"})
+    mine, theirs = ToolContext("web:b", "web"), ToolContext("+15550000002", "imessage")
+    assert await owner_send_rule(store, on_web, send, mine, on=False) is None
+    assert await owner_send_rule(store, on_web, other, theirs, on=False) is None

@@ -11,7 +11,7 @@ let pgPlaceAsked = 0;   /* the newest question of where a new group goes */
 const SERVICE_CHOICES = [["none", "None"], ["some", "Some"], ["all", "All"]];
 
 function openSettings(){
-  closeDrawer();
+  closeDrawer(); closePanel();
   if (!state.settings){
     closePage();
     state.settings = true;
@@ -19,19 +19,20 @@ function openSettings(){
     el("settings-open").setAttribute("aria-current", "page");
     renderHeader(); renderBuffers();
   }
-  loadGeneral(); loadGroups();
+  loadGeneral(); loadGroups(); loadClassifiers();
 }
 function closeSettings(){
-  if (!state.settings) return;
+  if (!state.settings) return true;
+  if (!mayLeaveSettings()) return false;
   state.settings = false; pgDialog.close(); pgDelete.close();
   el("pane").classList.remove("on-page"); el("settingspage").hidden = true;
   el("settings-open").removeAttribute("aria-current");
+  return true;
 }
 function settingsHeader(){
   el("title").textContent = "Settings"; el("title").title = "";
   el("model").textContent = "";
   document.title = "Settings \u2013 Chief";
-  el("policy-btn").hidden = true;
 }
 
 /* ---- the list ---- */
@@ -109,18 +110,21 @@ async function moveGroup(at, by){
   row?.querySelector(`.pg-${by < 0 ? "up" : "down"}:enabled, .pg-acts .magnet:enabled`)?.focus();
 }
 
-/* saves or deletes, first asking what the server wants agreed to. The reason it did
-   not happen, or null */
-async function sendGroup(action, body){
+/* posts a change the server may first want agreed to. It answers with the question
+   instead; the owner is asked it, and the change is sent again with the answer. The
+   reason it did not happen, or null, and `words` when the owner says no. `title` makes
+   the dialog's title from the question */
+async function sendAgreed(url, body, title, action, words){
   let question = "";
-  const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
+  const reason = await postJSON(url, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
-  const others = question.startsWith("Other people");
-  if (!await ask(others ? "Give other people more?" : "Give these chats the internet?",
-    withNames(question), "Allow it"))
-    return "Nothing was changed.";
-  return sendGroup(action, {...body, agreed: question});
+  if (!await ask(title(question), withNames(question), action)) return words;
+  return sendAgreed(url, {...body, agreed: question}, title, action, words);
 }
+const sendGroup = (action, body) => sendAgreed("/permission-groups/" + action, body,
+  (question) => question.startsWith("Other people")
+    ? "Give other people more?" : "Give these chats the internet?",
+  "Allow it", "Nothing was changed.");
 function showProblem(id, reason){
   el(id).textContent = reason ?? ""; el(id).hidden = !reason;
 }

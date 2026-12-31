@@ -15,7 +15,7 @@ import logging
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
@@ -32,7 +32,7 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
-from chief.agent.tool_names import FINISH, SQUAD_TASK
+from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
 from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import SCHEDULE_TOOL, session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
@@ -98,10 +98,12 @@ from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.mcpclient.start_notice import StartNotices
+from chief.mcpclient.told import private_names
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
     between_owner_threads,
+    owner_send_rule,
     send_refusal,
     stores_as_lead,
 )
@@ -234,6 +236,12 @@ async def _build_agent_core(
             or await send_refusal(store, manager.squads, call, context)
         )
 
+    async def owner_send(
+        call: ToolCall, context: ToolContext
+    ) -> Literal["ask", "on"] | None:
+        on = SEND_MSG in tool_sets.added(context.thread_key, "unasked")
+        return await owner_send_rule(store, audience, call, context, on=on)
+
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         cut_off = manager.squads.cut_off(context.thread_key)
         if not cut_off and in_shared_folder(await seat(context.thread_key), call):
@@ -326,6 +334,7 @@ async def _build_agent_core(
             scope=scope,
             outright=outright,
             refusal=refusal,
+            owner_send=owner_send,
             wipe_rule=session_wipe_rule(
                 manager,
                 stored_timer,
@@ -469,6 +478,7 @@ async def _build_agent_core(
         screen,
         tool_sets,
         spawn_groups,
+        classifier,
         reach,
         post_tool,
         ask,
@@ -654,9 +664,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         channel, thread = primary
         await core.dispatcher.adapter(channel).send(thread, text)
 
-    start_notices = StartNotices(
-        tell_owner, config.db_path.parent / "mcp-start-notified.json", real_path(root)
-    )
+    told_path = private_names(config.db_path, "mcp-start-notified.json")
+    start_notices = StartNotices(tell_owner, told_path, real_path(root))
     apply_settings, reschedule = build_apply_settings(
         config, core, peers, squads, chats, idle_command, shell_service
     )
@@ -691,6 +700,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         squads.statuses,
         mcp_servers,
         peers.pool,
+        gate.audit,
         sandbox.problem,
     )
 

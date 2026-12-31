@@ -18,6 +18,7 @@ from chief.boot.app import App
 from chief.home import chief_home
 from chief.peers.trust import between_owner_threads
 from chief.persistence.models import PeerMessageRow
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -164,7 +165,8 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
         turn = asyncio.create_task(
             app.dispatcher.handle(owner(channel, sender, "SEND-GO"))
         )
-        if mode == "off":
+        # No judge clears a stranger's way into the owner's chats.
+        if mode == "off" or sender == STRANGER:
             await carded(app, sender)
             assert await mail_in(app, to) == []
             # iMessage parks its card, cli blocks on it: nothing was allowed.
@@ -174,9 +176,8 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
         await turn
         await ticks.wait(to)
         [message] = await mail_in(app, to)
-        stranger = sender == STRANGER
-        assert message["sender"] == ("system" if stranger else "peer")
-        assert ("[untrusted content" in message["content"]) is stranger
+        assert message["sender"] == "peer"
+        assert "[untrusted content" not in message["content"]
     assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
     assert provider.models.count(JUDGE) == 1
 
@@ -425,6 +426,8 @@ async def test_a_send_from_a_stranger_reaching_session_is_untrusted_per_receiver
     async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
         for thread in ("cli:b", "cli:c"):
             await app.store.ensure_session(thread, "cli")
+        # The owner set sending to On there, so neither a card nor the judge asks.
+        SessionFiles().set_tools(STRANGER, {"send_msg": ["unasked"]})
         ticks = Ticks(app)
         await app.dispatcher.handle(owner("imessage", STRANGER, "TELL-BOTH"))
         for thread in ("cli:b", "cli:c"):
@@ -432,3 +435,16 @@ async def test_a_send_from_a_stranger_reaching_session_is_untrusted_per_receiver
             [message] = await mail_in(app, thread)
             assert message["sender"] == "system"
             assert "[untrusted content" in message["content"]
+
+
+async def test_a_send_tool_switched_on_before_there_was_a_clearance_still_asks(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``on: [send_msg]`` only offers it, as it always did; the judge can't clear it."""
+    provider = sending("cli:b")
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        await app.store.ensure_session("cli:b", "cli")
+        SessionFiles().set_tools(STRANGER, {"send_msg": ["on"]})
+        await app.dispatcher.handle(owner("imessage", STRANGER, "SEND-GO"))
+        assert await mail_in(app, "cli:b") == []
+    assert outcomes(tmp_path) == ["card:pending"]

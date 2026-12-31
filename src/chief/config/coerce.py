@@ -24,6 +24,7 @@ from chief.config.schema import (
     TEXTING,
     AlwaysScope,
     BackendSpec,
+    ClassifierSettings,
     ConfigError,
     ToolProfile,
 )
@@ -278,37 +279,61 @@ def effort(raw: Any, key: str) -> Any:
     return None if raw == "" else raw
 
 
-def classifier_models(raw: Any) -> dict[str, str]:
-    """Coerce ``classifiers`` to each classifier's own model.
+def classifier_settings(raw: Any) -> dict[str, ClassifierSettings]:
+    """Coerce ``classifiers``: each classifier's own model and scores.
 
     Args:
-        raw: The raw ``classifiers`` mapping, ``<name>: {model: <model>}``.
+        raw: The raw ``classifiers`` mapping, ``<name>: {model, threshold,
+            thresholds}``.
 
     Returns:
-        The model by classifier name; a blank one is left out.
+        The settings by classifier name; an entry with nothing set is left out.
 
     Raises:
         ConfigError: If an entry is not a mapping, holds a key other than
-            ``model``, or its model is not text.
+            ``model``, ``threshold`` or ``thresholds``, its model is not text, or
+            a score is not a number from above 0 to 1.
     """
-    out: dict[str, str] = {}
+    out: dict[str, ClassifierSettings] = {}
     for name, raw_spec in mapping(raw, "classifiers").items():
-        spec = mapping(raw_spec, f"classifiers.{name}")
-        # A typo here would quietly leave another model judging untrusted text.
-        if unknown := sorted(str(key) for key in spec if key != "model"):
+        key = f"classifiers.{name}"
+        spec = mapping(raw_spec, key)
+        # A typo here would quietly leave another model or score in force.
+        if unknown := sorted(str(k) for k in spec if k not in _CLASSIFIER_KEYS):
             raise ConfigError(
-                f"classifiers.{name}: unknown key {', '.join(unknown)} — only "
-                "model can be set"
+                f"{key}: unknown key {', '.join(unknown)} — only model, threshold "
+                "and thresholds can be set"
             )
         model = spec.get("model")
-        if model in (None, ""):
+        if model not in (None, "") and not isinstance(model, str):
+            raise ConfigError(f"{key}.model: must be a model name, got {model!r}")
+        threshold = spec.get("threshold")
+        scores = mapping(spec.get("thresholds"), f"{key}.thresholds")
+        thresholds = {
+            str(check): _score(score, f"{key}.thresholds.{check}")
+            for check, score in scores.items()
+        }
+        if model in (None, "") and threshold is None and not thresholds:
             continue
-        if not isinstance(model, str):
-            raise ConfigError(
-                f"classifiers.{name}.model: must be a model name, got {model!r}"
-            )
-        out[str(name)] = model
+        out[str(name)] = ClassifierSettings(
+            model or None,
+            None if threshold is None else _score(threshold, f"{key}.threshold"),
+            thresholds,
+        )
     return out
+
+
+_CLASSIFIER_KEYS = ("model", "threshold", "thresholds")
+
+
+def _score(value: Any, key: str) -> float:
+    """A 0-1 score above zero."""
+    # A bool is an int to Python, and a string is no score at all.
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ConfigError(f"{key}: must be a number from above 0 to 1, got {value!r}")
+    if not 0 < value <= 1:
+        raise ConfigError(f"{key}: must be a number from above 0 to 1, got {value!r}")
+    return float(value)
 
 
 def _backend_key(spec: dict[str, Any]) -> str:

@@ -12,7 +12,7 @@ tier on strength rather than a yes/no. A model other than ``jev`` picks a label,
 which maps to a score: the definition's optional ``scores`` frontmatter mapping,
 else the first declared label is 1.0 and every other label 0.0. ``check`` asks
 every check a definition declares (``classifier_checks``) at once and returns the
-ones that trip, with the scores.
+ones that trip, with the scores. The config may hold a check to another threshold.
 
 Each run leaves an audit row: the classifier, the model that answered and whether
 it was the backup, never the text.
@@ -21,6 +21,7 @@ it was the backup, never the text.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 
 from chief.audit import AuditLog
 from chief.classifier_checks import (
@@ -37,6 +38,7 @@ from chief.classifier_defs import (
     validate,
 )
 from chief.classifier_models import JEV, ClassifierModels
+from chief.config import ClassifierSettings
 from chief.provider.base import Completion, Provider
 from chief.typesafe import Asker, TypeSafeError, choice, noul
 
@@ -91,6 +93,30 @@ class Classifier:
         self._models = models or ClassifierModels()
         self._audit = audit
         self._timeout_s = timeout_s
+
+    @property
+    def models(self) -> ClassifierModels:
+        """The models the next call is asked with."""
+        return self._models
+
+    def set_models(self, models: ClassifierModels) -> None:
+        """Ask from now on with these models, without a restart.
+
+        Args:
+            models: The configured models, read as boot reads them.
+        """
+        self._models = models
+
+    def settings(self, name: str) -> ClassifierSettings:
+        """Return what the config sets for one classifier.
+
+        Args:
+            name: The classifier's name.
+
+        Returns:
+            Its model, threshold and check thresholds; empty when none are set.
+        """
+        return self._models.settings(name)
 
     async def classify(
         self,
@@ -178,16 +204,22 @@ class Classifier:
             model: Backup model for this call; else the configured one.
 
         Returns:
-            The checks asked, those that tripped, and the scores ``jev`` gave.
+            The checks asked, each at the threshold it was held to, those that
+            tripped, and the scores ``jev`` gave.
 
         Raises:
             ClassifierError: If no classifier has that name, it declares no
                 usable checks, or no model answered them properly.
         """
         definition = self._required(name)
-        checks = definition.checks
-        if not checks:
+        if not definition.checks:
             raise ClassifierError(f"classifier '{name}' has no usable checks")
+        # A name no check declares in the config is ignored.
+        held = self.settings(name).thresholds
+        checks = tuple(
+            replace(check, threshold=held.get(check.name, check.threshold))
+            for check in definition.checks
+        )
 
         async def scored(client: Asker) -> Checked:
             scores = await score_checks(client, definition.prompt, checks, text, name)
@@ -208,7 +240,11 @@ class Classifier:
         return await self.first_answer(definition, scored, named, backup=model)
 
     def order(
-        self, definition: ClassifierDef, backup: str | None = None
+        self,
+        definition: ClassifierDef,
+        backup: str | None = None,
+        *,
+        models: ClassifierModels | None = None,
     ) -> tuple[str, ...]:
         """List the models a classifier is asked with, the first one first.
 
@@ -216,14 +252,17 @@ class Classifier:
             definition: The classifier's definition.
             backup: Backup model for this call; else the configured one, else the
                 default model.
+            models: The models to order by; None is the ones in use now. The
+                settings page previews a save with the models it would write.
 
         Returns:
             One or two model names. With no first model configured that is
             ``jev`` if there is a TypeSafe key, else the backup alone.
         """
-        backup = backup or self._models.backup(definition.name) or self._default_model()
+        models = models or self._models
+        backup = backup or models.backup(definition.name) or self._default_model()
         keyed = self.typesafe is not None
-        first = self._models.first(definition, keyed=keyed) or backup
+        first = models.first(definition, keyed=keyed) or backup
         return (first,) if first == backup else (first, backup)
 
     async def first_answer[T](

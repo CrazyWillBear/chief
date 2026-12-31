@@ -3,6 +3,7 @@ unless the config names another model for them."""
 
 import asyncio
 import json
+import shutil
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,8 @@ from chief.adapters.base import Message
 from chief.audit import AuditLog
 from chief.boot.hooks import build_hooks
 from chief.budget import Budget
-from chief.config import Config
+from chief.classifiers import ClassifierRegistry
+from chief.config import ClassifierSettings, Config
 from chief.home import code_dir
 from chief.persistence.db import make_session_factory
 from chief.provider.base import Completion, ProviderEvent, ToolCall
@@ -47,7 +49,11 @@ async def test_build_hooks_reads_the_live_default_unless_pinned(
     monkeypatch.chdir(tmp_path)
     config = Config(
         models={"default": "boot", **models},
-        classifiers={"injection-screen": "own"} if "classifier" in models else {},
+        classifiers=(
+            {"injection-screen": ClassifierSettings(model="own")}
+            if "classifier" in models
+            else {}
+        ),
         classifiers_dir=code_dir() / "core-classifiers",
         db_path=tmp_path / "chief.db",
     )
@@ -136,3 +142,27 @@ async def test_a_global_change_reaches_the_booted_classifier_unless_pinned(
         assert provider.models == [expected]
     finally:
         await shutdown(app, streams)
+
+
+async def test_a_shipped_classifier_keeps_its_name_over_an_owner_file(
+    tmp_path: Path, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "classifiers"
+    folder.mkdir()
+    shutil.copy(code_dir() / "core-classifiers" / "wake-judge.md", folder)
+    (folder / "a-mine.md").write_text(
+        "---\nname: wake-judge\ndescription: Mine.\nlabels: [YES, NO]\n---\nMine.\n"
+    )
+    config = Config(
+        models={"default": "boot"}, classifiers_dir=folder, db_path=tmp_path / "c.db"
+    )
+    _, classifier, _ = build_hooks(
+        config,
+        FakeProvider([]),
+        Budget(make_session_factory(engine), cap_usd=0),
+        default_model=lambda: "boot",
+    )
+    core = ClassifierRegistry(code_dir() / "core-classifiers").get("wake-judge")
+    assert core is not None
+    assert classifier.definition("wake-judge") == core
