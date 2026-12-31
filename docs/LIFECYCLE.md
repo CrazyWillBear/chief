@@ -167,7 +167,9 @@ once no turn is running (never inside a running turn's tool round), fires
 any pending restart, then runs a turn with no user message, ends the record and
 fires any restart the turn itself requested. The call that just settled may have
 requested a restart, and the next turn's admission would otherwise block on it
-forever. Whichever turn holds the thread next stores what is queued and reads it, so
+forever. A message that restart holds may be ahead of the outcome's turn, or the chat
+gone, so `RestartController.closing_card` also fires it without a turn, once the
+outcome is stored or given up on and no answer is still being sent. Whichever turn holds the thread next stores what is queued and reads it, so
 an outcome behind a queued message is answered with it. A turn that a restart holds
 back has not begun, so an outcome is stored ahead of it: the restart waits for that,
 from the card's closing on. After a restart, all cards of one thread that it cut off
@@ -473,6 +475,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    ends the MCP servers and shells, then `os.execv`. An approved call, until its
    outcome is stored, and a scheduled command run outside a turn and count as one
    there (`outside_turn`), so an outcome is stored before any child process is ended.
+   A restart due when a closed card's call ends is fired from there (`closing_card`).
    See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever

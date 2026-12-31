@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
+from chief.agent.session import Session
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker
 from chief.audit import AuditLog
@@ -48,6 +49,10 @@ async def _nothing() -> None:
     pass
 
 
+async def _startable(asked: bool) -> bool:
+    return True
+
+
 class _Daemon:
     """One process: a chat whose ``gray`` calls are carded and ``restart`` is not."""
 
@@ -71,6 +76,13 @@ class _Daemon:
         self.steps: list[str] = []
         self.restart = RestartController(self._exec)
         self.restart.add_closer(self._end_children)
+        self.restart.set_subagent_wait(
+            lambda: "",
+            0,
+            answering=lambda: self.inflight.answering(),
+            updating=lambda: False,
+            ready=_startable,
+        )
         audit = AuditLog(state / "audit.jsonl")
 
         def tools(thread: str, channel: str) -> GatedTools:
@@ -105,7 +117,7 @@ class _Daemon:
             CardSurface(self.dispatcher, self.approvals),
             self.outcomes,
             self.dispatcher.deliver_outcome,
-            self.restart.outside_turn,
+            self.restart.closing_card,
         )
 
     def _registry(self) -> ToolRegistry:
@@ -114,6 +126,8 @@ class _Daemon:
         async def gray(text: str) -> str:
             if (finished := self.slow.get(text)) is not None:
                 await finished.wait()
+            if text == "restart":
+                self.restart.request()
             return f"ran:{text}"
 
         async def restart() -> str:
@@ -301,6 +315,107 @@ async def test_an_outcome_is_stored_though_a_held_turn_is_ahead_of_it(
     assert daemon.steps == IN_ORDER
     await asyncio.wait_for(turn, SOON)
     assert await _told_after_the_exec(tmp_path) == ({"ran:a", "ran:b"}, 1)
+
+
+async def _waiting(session: Session, turns: int) -> None:
+    """Wait until this many turns queue for the chat."""
+    async with asyncio.timeout(SOON):
+        while len(session.lock._waiters or ()) < turns:
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize("ahead", ["held already", "behind a compaction"])
+async def test_an_approved_calls_own_restart_fires_though_a_message_is_ahead(
+    ahead: str, start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = start([tool_turn("gray", {"text": "restart"}), text_turn("asked"), *SPARE])
+    await daemon.dispatcher.handle(_message("go"))
+    session = daemon.manager.peek(THREAD)
+    assert session is not None
+    if ahead == "held already":
+        reached, go_on = _block(
+            monkeypatch, daemon.store, "channel", lambda *_: not reached.is_set()
+        )
+        await daemon.approve(1)
+        await asyncio.wait_for(reached.wait(), SOON)
+        held = asyncio.create_task(daemon.dispatcher.handle(_message("next")))
+        async with asyncio.timeout(SOON):
+            while not session.busy:
+                await asyncio.sleep(0.005)
+        go_on.set()
+    else:
+        async with session.lock:
+            held = asyncio.create_task(daemon.dispatcher.handle(_message("next")))
+            await _waiting(session, 1)
+            await daemon.approve(1)
+            await _waiting(session, 2)
+
+    await asyncio.wait_for(daemon.execed.wait(), SOON)
+    assert daemon.steps == IN_ORDER
+    await asyncio.wait_for(held, SOON)
+    assert await _told_after_the_exec(tmp_path) == ({"ran:restart"}, 1)
+    assert daemon.steps == IN_ORDER, "it restarts once"
+
+
+@pytest.mark.parametrize("lost", ["its chat is deleted", "its chat can't be read"])
+async def test_an_approved_calls_own_restart_fires_though_its_outcome_has_no_turn(
+    lost: str, start: Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = start([tool_turn("gray", {"text": "restart"}), text_turn("asked"), *SPARE])
+    daemon.slow = {"restart": asyncio.Event()}
+    await daemon.dispatcher.handle(_message("go"))
+    await daemon.approve(1)
+    if lost == "its chat is deleted":
+        assert await daemon.manager.delete(THREAD)
+    else:
+
+        async def unreadable(thread_key: str) -> str | None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(daemon.store, "channel", unreadable)
+    daemon.slow["restart"].set()
+    await asyncio.wait_for(daemon.execed.wait(), SOON)
+
+
+async def test_an_outcome_stored_early_does_not_cut_off_a_reply_being_sent(
+    start: Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = start(
+        [
+            tool_turn("gray", {"text": "a"}),
+            tool_turn("restart", {}),
+            text_turn("restarting"),
+            *SPARE,
+        ]
+    )
+    daemon.slow = {"a": asyncio.Event()}
+    daemon.before_restart = lambda: daemon.approve(1)
+    sending, sent = asyncio.Event(), asyncio.Event()
+
+    async def send(thread_key: str, text: str) -> None:
+        if text == "restarting":
+            sending.set()
+            await sent.wait()
+
+    monkeypatch.setattr(daemon.adapter, "send", send)
+    turn = asyncio.create_task(daemon.dispatcher.handle(_message("go")))
+    await asyncio.wait_for(sending.wait(), SOON)
+    held = asyncio.create_task(daemon.dispatcher.handle(_message("next")))
+    session = daemon.manager.peek(THREAD)
+    assert session is not None
+    async with asyncio.timeout(SOON):
+        while not session.busy:
+            await asyncio.sleep(0.005)
+        daemon.slow["a"].set()
+        while await daemon.ledger.left_open():
+            await asyncio.sleep(0.005)
+    await asyncio.sleep(0.2)
+    assert daemon.steps == [], "the reply is still being sent"
+
+    sent.set()
+    await asyncio.wait_for(daemon.execed.wait(), SOON)
+    assert daemon.steps == IN_ORDER
+    await asyncio.wait_for(asyncio.gather(turn, held), SOON)
 
 
 async def test_an_outcome_is_stored_though_its_chat_is_still_resuming(
