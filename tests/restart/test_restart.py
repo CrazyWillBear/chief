@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -586,3 +587,99 @@ async def test_a_wait_that_ends_during_outside_work_is_dropped(tmp_path: Path) -
         assert not controller.waiting()
     await asyncio.sleep(0.2)
     assert fired == [] and not controller.requested()
+
+
+@pytest.mark.parametrize("now", [False, True])
+async def test_a_restart_asked_again_during_an_update_still_waits_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, now: bool
+) -> None:
+    monkeypatch.setattr("chief.restart.controller.UPDATE_POLL_SECONDS", 0.01)
+    fired: list[bool] = []
+    updating = [True]
+    running = Running("sub:cli:t1: busy")
+    restart = waiting_on(
+        RestartController(
+            lambda: fired.append(True), drain_timeout=0.05, instance_dir=tmp_path
+        ),
+        running,
+        updating=lambda: updating[0],
+    )
+    restart.request()
+    running.text = ""  # the subagents are gone; the update still holds the restart
+    await asyncio.sleep(0.3)
+    restart.request(now=now)  # ends the wait, but not the hold for the update
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(restart.fire_if_requested(), 0.2)
+    assert fired == []
+    updating[0] = False
+    await asyncio.wait_for(restart.fire_if_requested(), 1)
+    assert fired == [True]
+
+
+async def test_closing_during_an_update_hold_means_no_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.restart.controller.UPDATE_POLL_SECONDS", 0.01)
+    fired: list[bool] = []
+    restart = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        Running(""),
+        updating=lambda: True,
+    )
+    restart.request()
+    fire = asyncio.create_task(restart.fire_if_requested())
+    await asyncio.sleep(0.1)
+    restart.close()
+    await asyncio.wait_for(fire, 1)
+    assert fired == []
+
+
+async def test_a_turn_still_running_after_an_update_commits_before_the_exec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.restart.controller.UPDATE_POLL_SECONDS", 0.01)
+    fired: list[bool] = []
+    updating = [True]
+    restart = waiting_on(
+        RestartController(
+            lambda: fired.append(True), drain_timeout=0.5, instance_dir=tmp_path
+        ),
+        Running(""),
+        updating=lambda: updating[0],
+    )
+    await restart.enter_turn()
+    restart.request()
+    fire = asyncio.create_task(restart.fire_if_requested())
+    await asyncio.sleep(0.7)  # the drain gives up on the turn; the update holds
+    assert fired == []
+    updating[0] = False
+    await asyncio.sleep(0.2)  # the update is over, but the turn is still running
+    assert fired == []
+    restart.leave_turn()
+    await asyncio.wait_for(fire, 2)
+    assert fired == [True]
+
+
+async def test_the_update_probe_runs_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The probe spawns git, so on the loop it would stall every chat.
+    monkeypatch.setattr("chief.restart.controller.UPDATE_POLL_SECONDS", 0.01)
+    on_loop: list[bool] = []
+    updating = [True]
+
+    def probe() -> bool:
+        on_loop.append(threading.current_thread() is threading.main_thread())
+        return updating[0]
+
+    restart = waiting_on(
+        RestartController(lambda: None, instance_dir=tmp_path),
+        Running(""),
+        updating=probe,
+    )
+    restart.request()
+    fire = asyncio.create_task(restart.fire_if_requested())
+    await until(lambda: len(on_loop) >= 3)
+    updating[0] = False
+    await asyncio.wait_for(fire, 1)
+    assert not any(on_loop)

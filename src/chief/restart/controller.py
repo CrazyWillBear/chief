@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 # How long to let in-flight turns commit before restarting anyway. A stuck
 # turn must not wedge the restart forever.
 DRAIN_TIMEOUT_SECONDS = 30.0
+# How often to look whether an update still moves the code. Each look spawns git.
+UPDATE_POLL_SECONDS = 1.0
 
 
 async def _always_ready() -> bool:
@@ -183,9 +185,7 @@ class RestartController:
                         await asyncio.sleep(0.1)
             except TimeoutError:
                 logger.warning("restart goes ahead with subagents still running")
-            # An exec mid-sync leaves a release half installed.
-            while self._updating():
-                await asyncio.sleep(0.1)
+            await self._wait_out_update()
             if self._can_wait and self.works_outside():
                 self._waiting = False  # the desktop handover asks again
                 return
@@ -199,6 +199,20 @@ class RestartController:
         except Exception:
             self._waiting = False
             logger.exception("restart wait failed")
+
+    async def _wait_out_update(self) -> bool:
+        """Hold while an update moves the code; say whether it had to.
+
+        An exec mid-sync leaves a release half installed, so every exec waits here,
+        however its restart was asked for. The probe runs in a thread: it spawns git.
+        """
+        held = False
+        while (self._requested or self._waiting) and await asyncio.to_thread(
+            self._updating
+        ):
+            held = True
+            await asyncio.sleep(UPDATE_POLL_SECONDS)
+        return held
 
     async def fire_once_answered(
         self, answering: Callable[[], bool], within: float = DRAIN_TIMEOUT_SECONDS
@@ -286,8 +300,9 @@ class RestartController:
 
         Never returns when it restarts (``os.execv``). The drain is bounded: a
         turn that outlasts the timeout is left behind rather than blocking
-        forever. A request fires once; if the exec fails, its error is raised
-        and new turns are admitted again.
+        forever. An update still moving the code holds the exec, however the
+        restart was asked for. A request fires once; if the exec fails, its error
+        is raised and new turns are admitted again.
 
         Args:
             drain: Seconds to wait for the other turns, instead of the usual.
@@ -299,6 +314,20 @@ class RestartController:
             # Logged before the drain: another turn's exec, or a cancel, can end
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
+        await self._drain(drain)
+        # A turn that ran the update is still committing when the update ends.
+        if await self._wait_out_update():
+            await self._drain(self._drain_timeout)
+        if not self._requested:
+            return  # another turn fired it while this one waited
+        self._requested = False
+        try:
+            self._exec()
+        finally:
+            self._admitting.set()  # only reached when the exec did not happen
+
+    async def _drain(self, drain: float) -> None:
+        """Wait up to ``drain`` seconds for the active turns to end."""
         try:
             if self.busy():
                 await asyncio.wait_for(self._idle.wait(), drain)
@@ -308,13 +337,6 @@ class RestartController:
                 drain,
                 self._active,
             )
-        if not self._requested:
-            return  # another turn fired it while this one waited
-        self._requested = False
-        try:
-            self._exec()
-        finally:
-            self._admitting.set()  # only reached when the exec did not happen
 
     def _exec(self) -> None:
         """Run the hooks, write the notice, then restart."""

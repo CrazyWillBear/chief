@@ -241,7 +241,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   running, a request waits for them, up to `subagents.restart_wait_s`, while turns
   are still admitted; `SubagentPool.spawn` refuses new subagents meanwhile
   (`holds_spawns`). `now` ends the wait. `App.begin_stop` cancels it, so a shutdown
-  never execs; the boot revert (`update_guard`) never waits.
+  never execs; the boot revert (`update_guard`) never waits. Every exec waits for an
+  update still moving the code, so a restart due meanwhile holds new turns until it ends.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports
