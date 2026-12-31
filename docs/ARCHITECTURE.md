@@ -205,7 +205,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
   checks the names it uses against the live specs.
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
-  `permission_groups_pure.js`) is the page and its Permission groups tab, over
+  `permission_groups_pure.js`) is the page and its Permission groups tab, and
+  `general.js` (with `general_pure.js`) its General tab, over
+  `src/chief/web/general_routes.py`. The groups go over
   `src/chief/web/permission_group_routes.py`; the rules are in
   `src/chief/web/permission_groups.py`. What a chat is offered is decided in
   `src/chief/agent/tool_sets.py`, never there.

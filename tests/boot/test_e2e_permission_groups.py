@@ -60,6 +60,7 @@ async def _open(page: Page) -> None:
     if await page.locator("#menu").is_visible():
         await page.click("#menu")
     await page.click("#settings-open")
+    await page.click("#st-tab-groups")
     await expect(page.locator("#pg-list > li").first).to_be_visible()
 
 
