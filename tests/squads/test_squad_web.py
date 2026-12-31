@@ -498,15 +498,8 @@ async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
     provider.route("New, from lead,", pings("lead", 15))
     async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
         await client.post("/squads/create", json={"leader": "lead", "member": "a"})
-        assert app.peers is not None
-        router = app.peers.router
         await app.dispatcher.handle(owner("web", "web:lead", "go"))
-
-        async def paused() -> None:
-            while not router.paused_pairs():
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(paused(), timeout=10)
+        await wakes_done(app)  # ends once nothing wakes either of the pair
         page = await client.get("/squads/page", params={"squad": "squad-1"})
         assert page.json()["paused"] == [["web:a", "web:lead"]]
 
