@@ -738,6 +738,7 @@ class SessionManager:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
+                self.mcp.forget(thread_key)
                 for callback in self._on_delete:
                     callback(thread_key)
             return deleted

@@ -970,6 +970,39 @@ async def test_a_clear_applies_hand_edited_model_effort_and_mcp_globs(
     assert manager.mcp.shown("cli:t") == ("x",)
 
 
+async def test_a_hand_edit_to_the_mcp_globs_counts_until_the_session_is_created(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    await manager.create("cli:t", "cli")
+    path = session_dir("cli:t") / SETTINGS_FILE
+    path.write_text("mcp: {shown: [a]}\n")
+    assert manager.mcp.shown("cli:t") == ("a",)
+    path.write_text("mcp: {shown: [bb], hidden: [h]}\n")
+    assert manager.mcp.shown("cli:t") == ("bb",)
+
+    await manager.get_or_create("cli:t", "cli")
+    path.write_text("mcp: {shown: [later], hidden: [later]}\n")
+
+    assert manager.mcp.shown("cli:t") == ("bb",)
+    assert manager.mcp.hidden("cli:t") == ("h",)
+
+
+async def test_a_recreated_thread_does_not_keep_the_deleted_ones_mcp_globs(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("cli:t", "cli")
+    manager.mcp.set_shown("cli:t", ("a",))
+    manager.mcp.set_hidden("cli:t", ("h",))
+
+    assert await manager.delete("cli:t")
+    await manager.create("cli:t", "cli")
+
+    assert manager.mcp.shown("cli:t") == ()
+    assert manager.mcp.hidden("cli:t") == ()
+
+
 async def test_inject_refuses_a_lock_held_by_compact_or_wipe(
     store: MessageStore,
 ) -> None:
