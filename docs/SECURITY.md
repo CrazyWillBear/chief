@@ -696,12 +696,15 @@ Whose messages a chat may read is a permission of its own: `own` or `all`. The c
 own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
 tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
 takes nothing away that another gives. A member of a squad with members' talk off gets
-`all` only from its own setting. A chat with other people starts on `texting`, so on
-`own`. Only the owner changes it, by the chat's groups or in the files: no tool does,
-and an agent's write to them is always the owner's card. A chat an agent makes never
-gets more than its maker, and an explicit `all` is not copied. A bad `permissions`
-block counts as `own`. The panel warns before it gives a chat with other people a group
-with `all`: they could then have chief read them the owner's other chats.
+`all` only from its own setting. That includes every member whose chat has other people
+in it, as it can only be in such a squad. Its leader may still read everything: that it
+sends none of it there is a rule in a prompt and the card or judge on its message, not a lock. A
+chat with other people starts on `texting`, so on `own`. Only the owner changes it, by
+the chat's groups or in the files: no tool does, and an agent's write to them is always
+the owner's card. A chat an agent makes never gets more than its maker, and an explicit
+`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+it gives a chat with other people a group with `all`: they could then have chief read
+them the owner's other chats.
 
 The messages are asked for over a private line (`tools/shell/line.py`): each chat's
 shell starts with one end of a socket pair, so chief knows who asks by the end it
