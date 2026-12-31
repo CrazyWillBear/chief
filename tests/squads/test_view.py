@@ -267,16 +267,23 @@ STRANGERS_MAIL = (
 )
 
 
-async def test_a_stranger_member_is_not_charged_nor_charges_its_leader(
-    two: SquadService, stranger_site: str
+@pytest.fixture
+async def stranger_outside(two: SquadService, stranger_site: str) -> str:
+    """The key the spend of ``site``'s chat with others is stored under."""
+    return next(s.outside_key for s in await two.all() if s.key == stranger_site)
+
+
+async def test_a_stranger_member_is_charged_outside_its_squad_not_its_leader(
+    two: SquadService, stranger_site: str, stranger_outside: str
 ) -> None:
-    assert await two.charged_to(STRANGER) is None
-    assert await two.charged_to(STRANGER, mail("web:lead")) is None
+    assert await two.charged_to(STRANGER) == stranger_outside
+    assert await two.charged_to(STRANGER, mail("web:lead")) == stranger_outside
     assert await two.charged_to("web:a") == stranger_site
     for sender in STRANGERS_MAIL:
         opened = mail(sender, key=stranger_site)
-        assert await two.charged_to("web:lead", opened) is None
-        assert await two.charged_to("web:lead", opened | mail("web:other")) is None
+        assert await two.charged_to("web:lead", opened) == stranger_outside
+        both = opened | mail("web:other")
+        assert await two.charged_to("web:lead", both) == stranger_outside
 
 
 @pytest.mark.parametrize(
@@ -322,12 +329,24 @@ async def test_a_strangers_mail_does_not_free_a_turn_other_mail_opened_too(
             assert await two.charged_to("web:lead", opened) == stranger_site
 
 
-async def test_a_removed_strangers_unread_notice_does_not_charge_its_leader(
-    two: SquadService, stranger_site: str
+async def test_a_removed_strangers_unread_notice_is_charged_outside_its_leader(
+    two: SquadService, stranger_site: str, stranger_outside: str
 ) -> None:
     await two.remove("site", STRANGER)
     opened = mail(STRANGER, key=stranger_site)
-    assert await two.charged_to("web:lead", opened) is None
+    assert await two.charged_to("web:lead", opened) == stranger_outside
+
+
+async def test_only_a_stranger_members_plain_quiet_or_held_call_mail_limits_its_leader(
+    two: SquadService, stranger_site: str
+) -> None:
+    for sender in (STRANGER, f"{STRANGER} (quiet)", f"{STRANGER} (held call #1)"):
+        assert await two.limits_wake(sender, "web:lead")
+    for sender in (f"{STRANGER} (gated call #1)", "web:a", "chief", "web:other"):
+        assert not await two.limits_wake(sender, "web:lead")
+    assert not await two.limits_wake(STRANGER, "web:other")
+    await two.remove("site", STRANGER)
+    assert not await two.limits_wake(STRANGER, "web:lead")
 
 
 @pytest.fixture

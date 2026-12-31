@@ -71,12 +71,14 @@ def build_squad_page_routes(
         rows, older = await board.recent(squad.id, limit)
         direct, direct_older = await router.direct_log(squad.key, limit)
         spend = await stops.spend(squad)
+        outside = await stops.outside_spend(squad)
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
         inside = {squad.leader, *squad.members}
         working = await _answering(squad, rows, squads, manager)
         errors = {row["thread"]: row["error"] for row in await manager.list_sessions()}
         now = await statuses.listing({key: errors.get(key) for key in inside})
+        held = (await router.wake_limit.waiting()).get(squad.leader, [])
         instructions, instructions_problem = read_instructions(
             squad_instructions_file(squad.key)
         )
@@ -95,6 +97,9 @@ def build_squad_page_routes(
             "limit": squad.limit_usd,
             "spent": spend.spent,
             "uncosted": spend.uncosted,
+            "outside_spent": outside.spent,
+            "outside_uncosted": outside.uncosted,
+            "mail_waiting": [short_name(author) for author in held],
             "proxy": await squads.proxy_of(squad.leader),
             "members": [
                 {

@@ -112,6 +112,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
   chat with someone else is a member only while it is off, and turning it on is refused
   while one is. Such a member's messages, stop notices and held calls reach the leader as
   untrusted text, and it keeps its own permission groups and its own auto mode setting (below).
+  It wakes the leader, or keeps its running turn going, at most
+  `squads.outside_wakes_per_hour` times an hour, counted in memory so a restart resets the
+  count; its further mail waits for the leader's next wake, and a held call's notice is
+  never held back.
   **An agent that adds one always raises the owner's card,** with or without a message:
   it says that others are in that chat and that the leader's messages will direct it, and
   shows the first message. Neither auto mode, `approved` nor `"*"` skips it. The owner's

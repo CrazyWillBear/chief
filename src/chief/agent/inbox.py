@@ -130,6 +130,7 @@ class Inbox:
         load_mail: LoadMail = _no_mail,
         as_messages: AsMessages = one_each,
         on_read: Callable[[], None] = lambda: None,
+        on_drained: Callable[[], None] = lambda: None,
     ) -> None:
         """Create a closed, empty inbox.
 
@@ -138,10 +139,13 @@ class Inbox:
             as_messages: Builds the user messages it is read as; one per row by
                 default.
             on_read: Called each time the running turn has read some mail.
+            on_drained: Called each time the running turn has looked for unread
+                mail, whether or not there was any.
         """
         self._load_mail = load_mail
         self._as_messages = as_messages
         self._on_read = on_read
+        self._on_drained = on_drained
         # Mail waiting for the running turn, with its hook for a turn that ends
         # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
@@ -252,6 +256,7 @@ class Inbox:
         self._mail_read.update({row.id: row for row in rows})
         for mail_id in (*noted, *(row.id for row in rows)):
             self._mail.pop(mail_id, None)
+        self._on_drained()
         if rows:
             self._on_read()
         messages = await self._as_messages(rows)

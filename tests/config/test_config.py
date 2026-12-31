@@ -93,7 +93,8 @@ compaction:
   message_budget: 11
 stream: {channel_defaults: {cli: {deltas: true}}}
 subagents: {max_concurrent: 3, idle_timeout_s: 60, restart_wait_s: 30}
-squads: {max_members: 2, max_concurrent: 3, max_subagents: 4, quiet_minutes: 7}
+squads: {max_members: 2, max_concurrent: 3, max_subagents: 4,
+  quiet_minutes: 7, outside_wakes_per_hour: 4}
 peers: {loop_warn_count: 5, loop_window_s: 30}
 update: {autonomy: full, schedule: 0 9 * * *, source: /srv/chief}
 typesafe:
@@ -173,6 +174,7 @@ EVERY_FIELD = {
     "squads_max_concurrent": 3,
     "squads_max_subagents": 4,
     "squads_quiet_minutes": 7,
+    "squads_outside_wakes_per_hour": 4,
     "peers_loop_warn_count": 5,
     "peers_loop_window_s": 30,
     "update_autonomy": "full",
