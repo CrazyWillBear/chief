@@ -615,8 +615,8 @@ second answer is a no-op (the route reports 409).
 goes when the card closes: its call is still unanswered in the transcript, so a restart
 marks it interrupted. A parked card's row stays until its outcome is stored in the
 transcript, and the commit that stores the outcome deletes it. A restart does not drop an open row: the next boot tells the session what
-the row shows — "approved #N; it may have partly run", "denied #N", or that the call
-did not run — and forgets it. A row whose outcome was stored is never told again,
+the row shows — "approved #N" with its result unknown (it may have partly run, or
+finished), "denied #N", or that the call did not run — and forgets it. A row whose outcome was stored is never told again,
 even when the process stopped before that turn ended. An approved call is never run
 again at boot. The owner's answer is saved before the call runs. If it cannot be
 saved, the call does not run, the card closes as unsaved, and the session is told it

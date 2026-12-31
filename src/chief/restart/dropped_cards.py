@@ -1,11 +1,11 @@
 """Boot-side: tell the sessions whose approval cards a restart cut short.
 
 A card left open never ran its call, unless the owner's approval was saved: then it
-may have partly run. Its session is told once, as an outcome, and a held card's
-leader too. A session with several such cards hears of them in one turn. Every session
-is told, even one whose replayed turn ran: that turn may not be the one the card was
-parked in. The outcome's storing forgets the card, so a card heard once is never heard
-again.
+may have partly run, or finished, and its result is unknown. Its session is told once,
+as an outcome, and a held card's leader too. A session with several such cards hears of
+them in one turn. Every session is told, even one whose replayed turn ran: that turn may
+not be the one the card was parked in. The outcome's storing forgets the card, so a card
+heard once is never heard again.
 """
 
 import logging

@@ -124,7 +124,7 @@ async def test_an_unheld_dropped_card_tells_no_leader(
     assert told == []
 
 
-async def test_an_approved_card_is_told_it_may_have_partly_run(
+async def test_an_approved_card_is_told_its_result_is_unknown(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     ledger = OpenCardStore(make_session_factory(engine))
@@ -133,6 +133,7 @@ async def test_an_approved_card_is_told_it_may_have_partly_run(
     delivered = await run(await ledger.left_open(), ledger, surface(store, None, []))
     text = str(delivered[0][2])
     assert "approved #1" in text and "may have partly run" in text
+    assert "result is unknown" in text and "fail" not in text
     assert "did not run" not in text
     assert [c.id for c in await ledger.left_open()] == [1]
 

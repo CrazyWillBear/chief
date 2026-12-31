@@ -29,6 +29,7 @@ from chief.persistence.models import StrangerRow
 from chief.persistence.store import MessageStore
 from chief.policy import RICH, StreamPolicy
 from chief.provider.base import (
+    SENDER_KEY,
     Completion,
     ProviderError,
     ReasoningDelta,
@@ -36,7 +37,7 @@ from chief.provider.base import (
     ToolSpec,
     Usage,
 )
-from chief.provider.images import NOTICE_KEY
+from chief.provider.images import CARD_ID_KEY, NOTICE_KEY, SYNTHETIC_KEY
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
@@ -708,6 +709,54 @@ async def test_deliver_outcome_runs_a_turn_with_no_user_message(
         "tool",
         "assistant",
     ]
+
+
+async def test_an_outcome_behind_a_queued_message_is_read_once_in_its_turn(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two"), text_turn("extra")])
+    provider.gate = asyncio.Event()
+    dispatcher, adapter = make_inflight_dispatcher(
+        provider, store, InflightLog(tmp_path)
+    )
+    said: list[str] = []
+
+    async def owner_said(thread_key: str, text: str) -> None:
+        said.append(text)
+
+    dispatcher.set_on_owner_said(owner_said)
+    first = asyncio.create_task(dispatcher.handle(owner_message("first")))
+    await asyncio.wait_for(provider.entered.wait(), 5)
+    session = dispatcher._manager.peek("cli:t")
+    assert session is not None
+
+    async def waiting(turns: int) -> None:
+        async with asyncio.timeout(5):
+            while len(session.lock._waiters or ()) < turns:
+                await asyncio.sleep(0)
+
+    queued = asyncio.create_task(dispatcher.handle(owner_message("next")))
+    await waiting(1)
+    outcome = _outcome()
+    delivery = asyncio.create_task(dispatcher.deliver_outcome("cli", "cli:t", outcome))
+    await waiting(2)
+    provider.gate.set()
+    await asyncio.wait_for(asyncio.gather(first, queued, delivery), 5)
+
+    # Read in the queued message's turn, and no turn of its own follows.
+    result = outcome[1]["content"]
+    assert [str(call).count(result) for call in provider.calls] == [0, 1]
+    assert "next" in str(provider.calls[1][-1]["content"])
+    assert [text for _, text in adapter.sent] == ["one", "two"]
+    # Stored once, as chief's own call and its result; the owner said only the texts.
+    stored = await store.load("cli:t")
+    assert [m for m in stored if m.get(SYNTHETIC_KEY)] == [outcome[0]]
+    assert [m for m in stored if CARD_ID_KEY in m] == [outcome[1]]
+    assert outcome[1]["role"] == "tool"
+    owners = [str(m["content"]) for m in stored if m.get(SENDER_KEY) == "owner"]
+    assert len(owners) == 2 and not any(result in text for text in owners)
+    assert said == ["first", "next"]
+    assert InflightLog(tmp_path).take_interrupted() == []
 
 
 def make_inflight_dispatcher(

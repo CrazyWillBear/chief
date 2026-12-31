@@ -174,10 +174,11 @@ from the card's closing on. After a restart, all cards of one thread that it cut
 are told in one turn (`restart/dropped_cards.py`). A death after the pair is stored
 but before the turn runs leaves the record behind: the next boot's `replay` sees a
 system message with no text and runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
-unless the transcript still ends on a message no turn has answered). A death
-before the pair was stored loses the outcome (the queue is in memory): a crash, a
-stop, or a restart whose drain timed out behind a long turn. The record
-is dropped, and the card's row still tells the thread the call may have partly run.
+unless the transcript still ends on a message no turn has answered). Two
+rare limits remain, as the queue is in memory: an outcome is lost if chief crashes or
+stops before it is stored, or if a turn in its thread runs past the restart's
+30-second drain limit (`DRAIN_TIMEOUT_SECONDS`). The record is then dropped, and the
+card's row tells the thread that the call's result is unknown.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error
