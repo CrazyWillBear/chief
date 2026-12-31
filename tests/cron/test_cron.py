@@ -829,3 +829,67 @@ async def test_the_id_of_a_deleted_schedule_is_told_once(rig: Rig) -> None:
     assert await rig.service.delete(schedule)
     assert not await rig.service.delete(schedule)
     assert told == [schedule]
+
+
+async def test_forget_ends_a_running_command_and_never_starts_one_not_begun(
+    rig: Rig,
+) -> None:
+    started: list[int] = []
+    ended: list[int] = []
+    blocked = asyncio.Event()
+
+    async def run_command(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
+        started.append(schedule)
+        try:
+            await blocked.wait()
+        except asyncio.CancelledError:
+            ended.append(schedule)
+            raise
+        return {}
+
+    rig.boot(run_command=run_command)
+    running = await rig.add(command="sleep 9")
+    waiting = await rig.add(command="ls", spec="@every 120")
+    await rig.service._tick()  # first sighting starts both clocks
+    rig.now += timedelta(seconds=60)
+    await rig.service._tick()
+    async with asyncio.timeout(5):  # the first command begins, then blocks
+        while started != [running]:
+            await asyncio.sleep(0.001)
+    rig.now += timedelta(seconds=60)
+    await rig.service._tick()  # the second is due: its run is made, not begun
+    rig.service.forget(await rig.service.list_enabled())
+    await asyncio.gather(*rig.service._runs, return_exceptions=True)
+    assert started == [running]
+    assert ended == [running]
+    assert waiting not in started
+
+
+async def test_forget_leaves_a_prompt_run_going(rig: Rig) -> None:
+    finish = rig.slow["briefs"] = asyncio.Event()
+    await rig.add("briefs")
+    assert await rig.tick(minutes=1) == ["briefs"]
+    rig.service.forget(await rig.service.list_enabled())
+    finish.set()
+    await asyncio.gather(*rig.service._runs)
+    assert rig.stopped == []
+    assert len(rig.wakes) == 1
+
+
+async def test_a_command_deleted_after_it_came_due_never_runs(rig: Rig) -> None:
+    ran: list[int] = []
+
+    async def run_command(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
+        ran.append(schedule)
+        return {}
+
+    rig.boot(run_command=run_command)
+    schedule = await rig.add(command="ls")
+    [due] = await rig.service.list_enabled()
+    assert await rig.service.delete(schedule)
+    await rig.service._firing.run(due)
+    assert ran == []

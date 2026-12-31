@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -204,6 +204,21 @@ class CronService:
         if deleted:
             self._on_delete(schedule_id)
         return deleted
+
+    def forget(self, rows: Sequence[ScheduleRow]) -> None:
+        """Forget schedules that their chat's delete ended, and stop their commands.
+
+        A command run that has begun is cancelled, and one not yet begun never
+        starts. A prompt run goes on: cancelling a turn could replay it at boot.
+
+        Args:
+            rows: The schedules that ended, as the store deleted them.
+        """
+        for row in rows:
+            clock = self._clocks.pop(row.id, None)
+            if row.command and clock is not None and clock.run is not None:
+                clock.run.cancel()
+            self._on_delete(row.id)
 
     async def delete_waking(self, thread_key: str) -> None:
         """Delete every schedule that wakes a session.

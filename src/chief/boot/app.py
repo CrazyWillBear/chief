@@ -67,6 +67,7 @@ from chief.cron.updates import ensure_update_schedule
 from chief.daemon import App
 from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.dispatch import WEB_CHANNEL, Dispatcher
+from chief.ended_schedules import schedules_ended
 from chief.gate import GatedTools
 from chief.gate_surface import (
     approval_asker,
@@ -441,6 +442,15 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
+    core.manager.set_on_schedules_ended(
+        partial(
+            schedules_ended,
+            cron=core.cron,
+            audit=gate.audit,
+            channel=core.manager.channel,
+            leave_note=peers.router.leave_note,
+        )
+    )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = frozenset(config.provider_aliases)
     # A forward to the owner targets this row by its `(owner, primary)` tag,

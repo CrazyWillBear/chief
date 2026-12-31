@@ -81,6 +81,10 @@ class Firing:
     async def _fire(self, schedule: ScheduleRow) -> None:
         logger.info("schedule %s fired: %s", schedule.id, schedule.description)
         if schedule.command:
+            # Deleted after it came due, its chat's delete ended it: it must not run.
+            if await self._reread(schedule) is None:
+                logger.info("schedule %s was deleted before its run", schedule.id)
+                return
             await self._run_scheduled_command(
                 await self._chat_of(schedule), schedule.id, schedule.command
             )

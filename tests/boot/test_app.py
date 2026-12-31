@@ -16,6 +16,7 @@ import pytest
 from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
 from chief.approval_tools import PENDING_NOTE
+from chief.audit import AUDIT_NAME
 from chief.boot.app import App, build_app
 from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider
@@ -1087,3 +1088,33 @@ async def test_a_restart_waits_for_a_scheduled_command(
                 await asyncio.sleep(0.02)
     finally:
         await shutdown(app, streams)
+
+
+async def test_a_web_delete_ends_the_chats_schedules_and_tells_their_maker(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await app.store.ensure_session("web:a", "web")
+        await app.store.ensure_session("web:b", "web")
+        schedule = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+            made_by="web:b",
+        )
+
+        resp = await client.post("/delete", json={"thread": "web:a"})
+
+        assert resp.status_code == 200
+        assert await app.cron_service.list_enabled() == []
+        told = await app.store.unread_mail("web:b")
+        assert len(told) == 1
+        assert "schedules you made for it ended" in told[0].text
+        audit = (app.config.db_path.parent / AUDIT_NAME).read_text().splitlines()
+        ended = [entry for entry in map(json.loads, audit) if "schedule" in entry]
+        assert [(e["kind"], e["schedule"], e["chat"]) for e in ended] == [
+            ("schedule_ended", schedule, "web:a")
+        ]
