@@ -243,7 +243,7 @@ talk is off); Settings (the [members talk](#members-talk) switch, the starting p
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
 
-**Starting permission groups** are the names of the permission groups (see Tool lists in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too, or all of them if its maker has `full`, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. With none ticked, a squad makes members as before.
+**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too, or all of them if its maker has `full`, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another
@@ -416,7 +416,9 @@ reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 the web UI's Settings page: `web/permission_groups.py` has every rule (the order shown is
 in `web/group_order.py`), saves with
 `config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
-subagent spawns read too.
+subagent spawns read too. A rename or delete moves chats, agent files and squads
+(`web/group_moves.py`). Squads are in the database, so the route writes them first, with
+the squad lock held, then runs the file changes, and puts the squads back if those fail.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that

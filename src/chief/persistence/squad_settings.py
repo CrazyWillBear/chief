@@ -1,6 +1,6 @@
-"""Single-column changes to a squad's row, one commit each."""
+"""Single-column changes to squads' rows, one commit each."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy import update
 
@@ -82,19 +82,20 @@ class SquadSettings(ProxyStore):
             await db.commit()
         self._changed()
 
-    async def set_permission_groups(self, squad_id: int, names: Sequence[str]) -> None:
-        """Set the permission groups a squad's new members start with.
+    async def set_permission_groups(self, groups: Mapping[int, Sequence[str]]) -> None:
+        """Set the permission groups squads' new members start with, in one commit.
 
         Args:
-            squad_id: The squad.
-            names: The group names; empty clears them. Only new members get them.
+            groups: Each squad's group names; empty clears them. Only new members
+                get them.
         """
         async with self._factory() as db:
-            await db.execute(
-                update(SquadRow)
-                .where(SquadRow.id == squad_id)
-                .values(permission_groups=list(names) or None)
-            )
+            for squad_id, names in groups.items():
+                await db.execute(
+                    update(SquadRow)
+                    .where(SquadRow.id == squad_id)
+                    .values(permission_groups=list(names) or None)
+                )
             await db.commit()
         self._changed()
 

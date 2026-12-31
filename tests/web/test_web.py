@@ -26,10 +26,12 @@ from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SessionFiles
+from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
 from chief.provider.base import NOTE_PREFIX
 from chief.session_status import Board, SessionStatuses
+from chief.squads.changes import ChangeLock, HeldSquads
 from chief.subagents import AgentRegistry
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
@@ -79,6 +81,10 @@ def send_now(thread_key: str, text: str) -> bool:
 
 async def _no_wake(message: Message) -> None:
     raise AssertionError("unexpected wake")
+
+
+async def _no_squads_moved(squad_keys: set[str]) -> None:
+    pass
 
 
 def _palette() -> list[str]:
@@ -151,6 +157,7 @@ def build_app(
         _tool_servers(),
         root / "config.yaml",
     )
+    squads = HeldSquads(SquadStore(factory), ChangeLock(_no_squads_moved))
     app = build_web_app(
         Auth("hunter2"),
         adapter,
@@ -172,7 +179,7 @@ def build_app(
             *build_settings_routes(
                 manager, tool_sets, _tool_names, _tool_servers(), audience
             ),
-            *build_permission_group_routes(groups, manager, audience),
+            *build_permission_group_routes(groups, manager, audience, squads),
         ],
         chat_names=chat_names,
     )

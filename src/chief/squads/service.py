@@ -200,7 +200,7 @@ class SquadService(SquadCreation):
                 f"allow: {', '.join(missing)}"
             )
         async with self.changing(squad) as (_, found):
-            await self._store.set_permission_groups(found.id, unique)
+            await self._store.set_permission_groups({found.id: unique})
 
     async def set_members_talk(self, squad: str, talk: bool) -> Squad:
         """Turn the members' talk with each other and the group chat on or off.

@@ -6,10 +6,13 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.config import load_raw
+from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SessionFiles
+from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
 from tests.web.test_web import WebParts, build_app, login
 
@@ -91,6 +94,92 @@ async def test_a_change_that_reaches_other_people_asks_first(web: WebParts) -> N
     assert again.text == asked.text
     assert (await _post(web, "save", {**change, "agreed": asked.text})).text == ""
     assert (await _groups(web))["mine"]["allow"] == ["shell"]
+
+
+@pytest.fixture
+async def squads(engine: AsyncEngine, web: WebParts) -> SquadStore:
+    """Two squads that start members on ``mine``, one of them on nothing else."""
+    await _post(web, "save", NEW)
+    store = SquadStore(make_session_factory(engine))
+    crew = await store.insert("crew", "web:lead", made=False)
+    site = await store.insert("site", "web:boss", made=False)
+    both = {crew.id: ["mine"], site.id: ["mine", "basic"]}
+    await store.set_permission_groups(both)
+    return store
+
+
+async def _starting(squads: SquadStore) -> dict[str, tuple[str, ...]]:
+    return {squad.name: squad.permission_groups for squad in await squads.all()}
+
+
+RENAME = {
+    **NEW,
+    "name": "yours",
+    "was": "mine",
+    "before": {"allow": ["read_file"], "deny": [], "permissions": {"chats": None}},
+}
+DELETE = {"name": "mine", "replacement": "texting"}
+
+
+async def test_a_rename_and_a_delete_reach_every_squad(
+    web: WebParts, squads: SquadStore
+) -> None:
+    assert (await _groups(web))["mine"]["squads"] == ["crew", "site"]
+    assert (await _post(web, "save", RENAME)).text == ""
+    assert await _starting(squads) == {"crew": ("yours",), "site": ("yours", "basic")}
+
+    refused = await _post(web, "delete", {"name": "yours"})
+    assert refused.status_code == 409 and refused.text.endswith("\nsquad crew")
+    await _post(web, "delete", {**DELETE, "name": "yours"})
+    assert await _starting(squads) == {"crew": ("texting",), "site": ("basic",)}
+    assert "yours" not in await _groups(web)
+
+
+@pytest.mark.parametrize(("action", "body"), [("save", RENAME), ("delete", DELETE)])
+async def test_a_failed_file_write_puts_the_squads_back(
+    web: WebParts, squads: SquadStore, tmp_path: Path, action: str, body: object
+) -> None:
+    before = await _starting(squads)
+    web[4].files.set_tools_list("web:a", ["mine"])
+    stuck = tmp_path / "agents" / "z.md"
+    stuck.parent.mkdir(exist_ok=True)
+    stuck.write_text("---\nname: z\ntool_profile: &g mine\nmodel: *g\n---\nhi\n")
+
+    refused = await _post(web, action, body)
+
+    assert refused.status_code == 409 and "z.md" in refused.text
+    assert await _starting(squads) == before
+    assert web[4].files.naming("mine") == {"web:a": ["mine"]}
+
+
+@pytest.mark.parametrize(("action", "body"), [("save", RENAME), ("delete", DELETE)])
+async def test_nothing_changes_when_the_squads_cannot_be_written(
+    web: WebParts,
+    squads: SquadStore,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    body: object,
+) -> None:
+    async def full(store: SquadStore, groups: object) -> None:
+        raise OperationalError("UPDATE squads", {}, Exception("disk is full"))
+
+    before = await _starting(squads)
+    web[4].files.set_tools_list("web:a", ["mine"])
+    monkeypatch.setattr(SquadStore, "set_permission_groups", full)
+
+    refused = await _post(web, action, body)
+
+    assert refused.status_code == 409 and "Nothing was changed" in refused.text
+    assert await _starting(squads) == before
+    assert web[4].files.naming("mine") == {"web:a": ["mine"]}
+    assert "mine" in await _groups(web)
+
+
+async def test_a_question_moves_no_squad(web: WebParts, squads: SquadStore) -> None:
+    web[4].files.set_tools_list(STRANGER, ["mine"])
+    asked = await _post(web, "delete", {"name": "mine", "replacement": "developer"})
+    assert STRANGER in asked.text
+    assert (await _starting(squads))["crew"] == ("mine",)
 
 
 async def test_a_refusal_is_a_409_with_its_reason(web: WebParts) -> None:

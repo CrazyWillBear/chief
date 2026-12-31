@@ -120,7 +120,7 @@ async def store_groups(engine: AsyncEngine, squad: str, names: list[str]) -> Non
     """Store permission group names as the database has them, unchecked."""
     store = SquadStore(make_session_factory(engine))
     [found] = [s for s in await store.all() if s.name == squad]
-    await store.set_permission_groups(found.id, names)
+    await store.set_permission_groups({found.id: names})
 
 
 @pytest.fixture
@@ -972,6 +972,19 @@ async def test_an_agent_add_gets_only_the_groups_its_maker_has(
     )
     await squads.add("site", "newa", origin="web:chat")
     assert disk_settings("web:newa") == {"tools": {"set": ["basic", "file-ops"]}}
+
+
+async def test_an_agent_with_other_people_in_its_chat_makes_no_member(
+    squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A made member is a web chat, so starting groups never reach other people.
+    owner_only = partial(owner_audience, owner_handles=(HANDLE,))
+    monkeypatch.setattr(manager, "owner_only", owner_only)
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["texting"])
+    with pytest.raises(SquadError, match="other people"):
+        await squads.add("site", "newa", origin=STRANGER)
+    assert await manager.channel("web:newa") is None
 
 
 async def test_a_new_member_is_refused_while_a_stored_group_is_gone(

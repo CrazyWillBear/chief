@@ -238,15 +238,15 @@ async def test_a_new_squad_has_no_permission_groups(squads: SquadStore) -> None:
 
 async def test_permission_groups_round_trip(squads: SquadStore) -> None:
     squad = await squads.insert("site", "web:lead", made=False)
-    await squads.set_permission_groups(squad.id, ["basic", "file-ops"])
+    await squads.set_permission_groups({squad.id: ["basic", "file-ops"]})
     [stored] = await squads.all()
     assert stored.permission_groups == ("basic", "file-ops")
 
 
 async def test_setting_no_permission_groups_clears_them(squads: SquadStore) -> None:
     squad = await squads.insert("site", "web:lead", made=False)
-    await squads.set_permission_groups(squad.id, ["basic"])
-    await squads.set_permission_groups(squad.id, [])
+    await squads.set_permission_groups({squad.id: ["basic"]})
+    await squads.set_permission_groups({squad.id: []})
     [stored] = await squads.all()
     assert stored.permission_groups == ()
 

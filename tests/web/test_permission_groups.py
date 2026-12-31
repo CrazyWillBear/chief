@@ -12,6 +12,7 @@ from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.subagents import AgentRegistry
+from chief.web.group_moves import SquadsFirstError
 from chief.web.group_order import ordered, starting_place
 from chief.web.permission_groups import GroupError, PermissionGroups
 from tests.fakes import FakeProvider, text_turn
@@ -68,6 +69,7 @@ class Page:
         before = {key: now[key] for key in shown} if was else None
         others = changes.pop("others", [])
         agreed = changes.pop("agreed", "")
+        squads = changes.pop("squads", {})
         return self.groups.save(
             name,
             was=was,
@@ -75,6 +77,7 @@ class Page:
             **{**body, **changes},
             others=others,
             agreed=agreed,
+            squads=squads,
         )
 
     def agent(self, name: str, group: str) -> Path:
@@ -427,6 +430,52 @@ def test_a_rename_reaches_an_agent_file_that_mixes_the_old_key_with_tools(
     assert page.group("notes")["agents"] == ["old"]
     page.save("diary", was="notes")
     assert 'tool_profile: "diary"\ntools: [shell]' in path.read_text()
+
+
+def test_the_page_names_the_squads_that_start_members_on_a_group(page: Page) -> None:
+    squads = {"crew": ("notes", "gone"), "site": ("notes", "basic"), "shop": ()}
+    groups = {g["name"]: g for g in page.groups.read({}, squads)["groups"]}
+    assert groups["notes"]["squads"] == ["crew", "site"]
+    assert groups["notes"]["stranded"] == ["squad crew"]  # gone is no group
+    assert groups["basic"]["squads"] == ["site"]
+    assert groups["terminal"]["squads"] == [] and "gone" not in groups
+
+
+def test_a_rename_waits_until_the_squads_have_the_new_name(page: Page) -> None:
+    page.files.set_tools_list("web:a", ["notes"])
+    before = page.config.read_text()
+    squads = {"crew": ("basic", "notes"), "shop": ("basic",)}
+
+    with pytest.raises(SquadsFirstError) as first:
+        page.save("diary", was="notes", squads=squads)
+    assert first.value.moves == {"crew": ["basic", "diary"]}
+    assert page.config.read_text() == before
+    assert page.files.naming("notes") == {"web:a": ["notes"]}
+
+    page.save("diary", was="notes", squads={**squads, **first.value.moves})
+    assert page.files.naming("diary") == {"web:a": ["diary"]}
+
+
+def test_a_delete_replaces_only_a_squads_last_group(page: Page) -> None:
+    squads = {"crew": ("notes",), "odd": ("notes", "gone"), "site": ("notes", "basic")}
+    with pytest.raises(GroupError, match=r"take its place:\nsquad crew\nsquad odd$"):
+        page.groups.delete("notes", None, others=[], agreed="", squads=squads)
+
+    with pytest.raises(SquadsFirstError) as first:
+        page.groups.delete("notes", "texting", others=[], agreed="", squads=squads)
+    assert first.value.moves == {
+        "crew": ["texting"],
+        "odd": ["texting", "gone"],
+        "site": ["basic"],
+    }
+    assert "notes" in page.names()
+
+
+def test_a_squad_keeps_a_group_whose_broken_entry_goes(page: Page) -> None:
+    page.config.write_text("tool_profiles: {basic: {allow: 1}}\n")
+    squads = {"crew": ("basic",)}
+    page.groups.delete("basic", None, others=[], agreed="", squads=squads)
+    assert page.group("basic")["problem"] is None
 
 
 async def test_the_page_names_the_running_subagents_that_have_a_group(
