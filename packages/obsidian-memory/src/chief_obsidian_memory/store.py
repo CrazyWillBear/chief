@@ -12,7 +12,7 @@ inside the functions that need it so importing this module stays light.
 
 import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from chief_obsidian_memory.chunk import Chunk
@@ -34,6 +34,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, heading);
 """
 
 Row = tuple[str, str, str, float]
+# Given a note's vault-relative path: whether to leave its chunks out.
+Skip = Callable[[str], bool]
 
 logger = logging.getLogger(__name__)
 
@@ -186,13 +188,16 @@ def delete_note(conn: sqlite3.Connection, rel: str) -> None:
         conn.execute("DELETE FROM chunks WHERE note_path = ?", (rel,))
 
 
-def nearest(conn: sqlite3.Connection, vector: list[float], k: int) -> list[Row]:
+def nearest(
+    conn: sqlite3.Connection, vector: list[float], k: int, skip: Skip | None = None
+) -> list[Row]:
     """The ``k`` chunks closest to ``vector``.
 
     Args:
         conn: The store.
         vector: The query embedding.
         k: How many rows to return.
+        skip: The notes to leave out; the rows are still ``k`` without them.
 
     Returns:
         ``(note_path, heading, text, cosine similarity)`` rows, closest first.
@@ -202,7 +207,8 @@ def nearest(conn: sqlite3.Connection, vector: list[float], k: int) -> list[Row]:
     rows = conn.execute(
         "SELECT c.note_path, c.heading, c.text, v.distance "
         "FROM chunks_vec v JOIN chunks c ON c.id = v.rowid "
-        "WHERE v.embedding MATCH ? AND k = ? ORDER BY v.distance",
+        "WHERE v.embedding MATCH ? AND k = ? "
+        f"{_left_out(conn, 'v.rowid', skip)} ORDER BY v.distance",
         (serialize_float32(vector), k),
     ).fetchall()
     # vec0 is declared cosine, so distance maps back onto a similarity.
@@ -214,13 +220,16 @@ def nearest(conn: sqlite3.Connection, vector: list[float], k: int) -> list[Row]:
     ]
 
 
-def matching(conn: sqlite3.Connection, match: str, k: int) -> list[Row]:
+def matching(
+    conn: sqlite3.Connection, match: str, k: int, skip: Skip | None = None
+) -> list[Row]:
     """The ``k`` chunks best matching an FTS5 expression, by BM25.
 
     Args:
         conn: The store.
         match: An FTS5 ``MATCH`` expression, bound as a parameter.
         k: How many rows to return.
+        skip: The notes to leave out; the rows are still ``k`` without them.
 
     Returns:
         ``(note_path, heading, text, score)`` rows, best first; the score is
@@ -229,10 +238,20 @@ def matching(conn: sqlite3.Connection, match: str, k: int) -> list[Row]:
     rows = conn.execute(
         "SELECT chunks.note_path, chunks.heading, chunks.text, bm25(chunks_fts) "
         "FROM chunks_fts JOIN chunks ON chunks.id = chunks_fts.rowid "
-        "WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+        f"WHERE chunks_fts MATCH ? {_left_out(conn, 'chunks.id', skip)} "
+        "ORDER BY bm25(chunks_fts) LIMIT ?",
         (match, k),
     ).fetchall()
     return [(path, heading, text, -rank) for path, heading, text, rank in rows]
+
+
+def _left_out(conn: sqlite3.Connection, row_id: str, skip: Skip | None) -> str:
+    """The condition that keeps skipped notes' chunks out of a query."""
+    if skip is None:
+        return ""
+    conn.create_function("skipped", 1, skip)
+    # A subquery, which vec0 applies before it picks the k nearest.
+    return f"AND {row_id} IN (SELECT id FROM chunks WHERE NOT skipped(note_path))"
 
 
 def count(conn: sqlite3.Connection) -> int:

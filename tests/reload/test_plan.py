@@ -230,6 +230,8 @@ def test_an_always_saved_after_the_card_outlasts_the_change() -> None:
         policy=policy,
         approved_file=Path(),
         screened=[],
+        apply_settings=nothing,
+        reschedule=nothing,
         cards=nothing,
         restart=nothing,
         tell=nothing,
@@ -424,3 +426,11 @@ def test_a_pipe_in_place_of_a_notice_file_holds_nothing_up(tmp_path: Path) -> No
     told = ToldNames(path)
     told.add("a")  # nothing reads the pipe, so a write would wait for ever
     assert "a" in told
+
+
+def test_a_changed_setting_is_on_the_card_and_not_left_to_a_restart() -> None:
+    new = plan({}, {}, budget_cap_usd=5.0)
+    assert new.changes == ["budget.cap_usd: 0.0 -> 5.0"]
+    assert new.settings == {"budget_cap_usd"} and not new.restart
+    with pytest.raises(ReloadRefused, match="update.schedule"):
+        plan({}, {}, update_schedule="every day")

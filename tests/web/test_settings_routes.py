@@ -257,6 +257,28 @@ async def test_a_group_that_no_longer_exists_is_marked_and_gives_nothing(
     assert set(_states(body).values()) == {"off"}
 
 
+async def test_a_chat_with_others_already_on_a_wide_group_is_warned(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    async def steer(thread: str, group: str) -> list[dict[str, Any]]:
+        parts[4].files.set_tools_list(thread, [group])
+        body = (await _get(parts, thread)).json()
+        # The panel says it in its steer box alone, not in a notice too.
+        assert not [n for n in body["notices"] if "steer" in n]
+        return body["steer"]  # type: ignore[no-any-return]
+
+    [warned] = await steer(STRANGER, "full")
+    assert warned["group"] == "full"
+    assert "running actions on this machine or in your chats" in warned["words"]
+    assert await steer(STRANGER, "texting") == []
+    assert await steer("web:a", "full") == []
+
+
 @pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
 async def test_a_bad_list_in_a_chat_with_other_people_offers_nothing(
     others: WebParts, tools: str

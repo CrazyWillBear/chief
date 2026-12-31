@@ -8,7 +8,7 @@ owner, then sends it again with that text as ``agreed``.
 import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import Protocol
+from typing import Any, Protocol
 
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
@@ -20,8 +20,8 @@ from chief.agent.manager import SessionManager
 from chief.policy import Audience
 from chief.squads.changes import HeldSquads
 from chief.web.group_moves import Squads, SquadsFirstError
+from chief.web.json_routes import answering, string, strings
 from chief.web.permission_groups import GroupError, PermissionGroups
-from chief.web.request_body import Body, json_object, text_field
 
 logger = logging.getLogger(__name__)
 
@@ -58,18 +58,18 @@ def build_permission_group_routes(
         starting = {s.name: s.permission_groups for s in await squads.all()}
         return JSONResponse(groups.read(await chats(), starting))
 
-    async def place(body: Body) -> Response:
-        above = groups.place(_strings(body, "allow"), _strings(body, "deny"))
+    async def place(body: dict[str, Any]) -> Response:
+        above = groups.place(strings(body, "allow"), strings(body, "deny"))
         return JSONResponse({"above": above})
 
-    async def save(body: Body) -> Response:
-        was = text_field(body, "was")
+    async def save(body: dict[str, Any]) -> Response:
+        was = string(body, "was")
         before = body.get("before") if was else None
         if was and not isinstance(before, dict):
             raise HTTPException(400, "before must be an object")
         shown = before and {
-            "allow": _strings(before, "allow"),
-            "deny": _strings(before, "deny"),
+            "allow": strings(before, "allow"),
+            "deny": strings(before, "deny"),
             "permissions": before.get("permissions"),
         }
         given = body.get("permissions")
@@ -77,35 +77,35 @@ def build_permission_group_routes(
             raise HTTPException(400, "permissions must be an object")
         change = partial(
             groups.save,
-            text_field(body, "name"),
+            string(body, "name"),
             was=was,
             before=shown,
-            allow=_strings(body, "allow"),
-            deny=_strings(body, "deny"),
-            color=text_field(body, "color"),
-            agreed=text_field(body, "agreed"),
+            allow=strings(body, "allow"),
+            deny=strings(body, "deny"),
+            color=string(body, "color"),
+            agreed=string(body, "agreed"),
             permissions=given,
         )
         return PlainTextResponse(await _with_squads(squads, others, change) or "")
 
-    async def delete(body: Body) -> Response:
+    async def delete(body: dict[str, Any]) -> Response:
         change = partial(
             groups.delete,
-            text_field(body, "name"),
-            text_field(body, "replacement") or None,
-            agreed=text_field(body, "agreed"),
+            string(body, "name"),
+            string(body, "replacement") or None,
+            agreed=string(body, "agreed"),
         )
         return PlainTextResponse(await _with_squads(squads, others, change) or "")
 
-    async def order(body: Body) -> Response:
-        groups.reorder(_strings(body, "names"))
+    async def order(body: dict[str, Any]) -> Response:
+        groups.reorder(strings(body, "names"))
         return PlainTextResponse("")
 
     actions = {"place": place, "save": save, "delete": delete, "order": order}
     return [
         Route("/permission-groups", show, methods=["GET"]),
         *(
-            Route(f"/permission-groups/{name}", _answering(action), methods=["POST"])
+            Route(f"/permission-groups/{name}", answering(action), methods=["POST"])
             for name, action in actions.items()
         ),
     ]
@@ -153,26 +153,3 @@ async def _with_squads(
                     await squads.start_members_on({ids[n]: had[n] for n in moves})
                 except SQLAlchemyError:
                     logger.exception("could not put back the groups of %s", [*moves])
-
-
-def _answering(
-    action: Callable[[Body], Awaitable[Response]],
-) -> Callable[[Request], Awaitable[Response]]:
-    """Turn an action on a JSON object into a route that answers its refusals."""
-
-    async def route(request: Request) -> Response:
-        body = await json_object(request)
-        try:
-            return await action(body)
-        except GroupError as error:
-            return PlainTextResponse(str(error), status_code=409)
-
-    return route
-
-
-def _strings(body: Body, key: str) -> list[str]:
-    """Read a field that must be a list of texts."""
-    value = body.get(key)
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise HTTPException(400, f"{key} must be a list of texts")
-    return value

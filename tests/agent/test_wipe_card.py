@@ -33,13 +33,11 @@ from chief.gate_text import pending_text
 from chief.permissions import Permissions
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import ScheduleRow, WakeRow
-from chief.persistence.session_dirs import session_dir
-from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
 from chief.policy import Audience, owner_audience
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext, ToolRegistry
-from tests.fakes import FakeProvider
+from tests.fakes import FakeProvider, write_settings
 
 AGENT = ToolContext(thread_key="web:agent", channel="web")
 TOOLS = ("shell", "web_fetch", "read_file", "send_msg", "finish")
@@ -125,11 +123,6 @@ async def test_the_owner_typing_in_a_session_makes_its_wipe_a_card(
     rule = wipe_rule(manager)
     wipe = session_call("delete", "web:mine")
     assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE)
-
-
-def write_settings(thread: str, text: str) -> None:
-    session_dir(thread).mkdir(parents=True, exist_ok=True)
-    (session_dir(thread) / SETTINGS_FILE).write_text(text)
 
 
 async def made_by_agent(

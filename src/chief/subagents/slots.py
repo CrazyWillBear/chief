@@ -29,10 +29,20 @@ class MemberSlots:
             per_member: Most of those one member may hold.
             is_member: Tells whether a parent thread is a squad member.
         """
-        self._pool = asyncio.Semaphore(total)
+        self.resize(total)
         self._per_member = per_member
         self._is_member = is_member
         self._mine: dict[str, asyncio.Semaphore] = {}
+
+    def resize(self, total: int) -> None:
+        """Change how many members' subagent turns run at once.
+
+        Turns already running keep their slot, so it can be passed until they end.
+
+        Args:
+            total: The cap, across all members.
+        """
+        self._pool = asyncio.Semaphore(total)
 
     @asynccontextmanager
     async def hold(

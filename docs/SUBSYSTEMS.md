@@ -31,6 +31,7 @@ Routes, assembled in one `Starlette(routes=[...])` block in `app.py` — `/appro
 and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
 `/settings*` (a chat's settings panel) by `web/settings_routes.py` (its reads by
 `web/settings_view.py`),
+`/classifiers*` by `web/classifier_routes.py`,
 `/squads*` and `/proxy` by `web/squad_routes.py`, the squad page's read and writes by
 `web/squad_page_routes.py`, all spliced in (#267, #265, keeps `app.py` under the
 file-length cap):
@@ -61,6 +62,11 @@ made.
 | `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
 | `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
+| `GET /classifiers` | the Classifiers tab's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
+| `POST /classifiers/seen` | `{file, version}`: stop pointing out the checks an update added to that file; they go on running |
+| `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`; one of the owner's own also takes `body` (its question), `answers` and `yes`, refused when a watch would then fire on something else. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
+| `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
+| `POST /classifiers/create`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
@@ -462,7 +468,8 @@ approval card of their own (`agent/mcp_hide.py`), whichever session they are for
 subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-A session is offered what any of its permission groups allows, less what is off
+A session is offered what any of its permission groups allows, and in a chat with other
+people the MCP tools a package gives it (`chat_tools`), less what is off
 (`agent/tool_sets.py`; the groups and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 `HookRegistry.tool_lists` holds the groups packages register. The owner changes groups on
@@ -574,6 +581,10 @@ only `code` and `classifier` exist.
 | `instruction` | `{kind: classifier, ..., fire_label: "YES", instruction, scope}` |
 | `classifier` + `fire_label` | `{kind: classifier, classifier, fire_label, scope}` |
 
+`fire_label` may be left out when the classifier's file names its yes answer
+(`counts_as_yes`). The gate then waits for what the file names at that moment, so the
+owner can rename the answer without touching the monitor.
+
 Both classifier forms carry a `scope` — `{sender}` or `{thread_key}` — checked
 in `MonitorRouter.on_event` **before** the gate, so an out-of-scope event never reaches the
 model. The pattern form takes none. That is a prompt-injection boundary, not an
@@ -641,7 +652,7 @@ create time. A field outside that set would match `""` forever and never fire
 sender**, so matching a contact requires `field="sender"`.
 
 Create-time validation also requires exactly one of the three forms, a
-description, a context, `fire_label` with `classifier`, `field` only on the
+description, a context, `fire_label` with a `classifier` that has no `counts_as_yes`, `field` only on the
 pattern form, a scope on the classifier forms only, and that the named
 classifier **exists and declares that label**.
 
@@ -687,8 +698,7 @@ if anything differs from what was approved. Then, in this order:
 2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
    is named. Its own `on` tools and `permissions` stay either way, so the card shows them
    and counts them in what people there could steer. The same goes for the
-   `permissions` a new chat gets: those copied from its maker (`copied_limits`), else
-   those in a `Settings.yaml` left by a chat that is gone.
+   `permissions` a new chat gets: only those copied from its maker (`copied_limits`).
 3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
    wakes read. A group keeps its Messages name.
 4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat
@@ -722,7 +732,7 @@ there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
-`model | None`, `scores`, `checks`. A file that cannot be read or parsed (a non-list
+`model | None`, `scores`, `checks`, `counts_as_yes | None`. A file that cannot be read or parsed (a non-list
 `labels` included) is skipped with a warning naming it; asking for it by name then
 finds nothing, so the screen and auto mode fail closed.
 
@@ -764,8 +774,21 @@ ones that trip, and each one's score (None when a model other than `jev` answere
 `jev` gets one request with a Noul per check, the body plus that check's question; a
 score at or over the check's threshold trips it. Any other model names the tripped
 checks or `NONE` in one turn, with the same order and retries as above. The file is read
-on each call, so an edited threshold is live. **One malformed entry voids every check**,
+on each call, so an edited threshold is live; one in `config.yaml`
+(`classifiers.<name>.thresholds`) beats it. **One malformed entry voids every check**,
 and `check` then raises: a typo must not silently drop a safety check.
+
+### The Settings page's Classifiers tab
+
+`web/classifier_view.py` reads the page's state from disk on each call and never writes.
+`web/classifier_page.py` is the only writer: it plans a whole save first
+(`web/classifier_edits.py` has the checks, `web/classifier_words.py` the page's names,
+questions and warnings), then writes `config.yaml` and calls
+`Classifier.set_models`, then the files. `classifier_files.py` does every edit of a
+classifier file, for the page and for seeding, and keeps
+`classifiers/.chief-shipped.json`: per file, the shipped version the owner's copy was
+last settled against, the checks core has shipped, those it added, which of those the
+page has stopped pointing out, and the page's last write.
 
 ### validate() is part of the done-check
 

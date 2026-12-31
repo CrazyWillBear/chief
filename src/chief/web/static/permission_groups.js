@@ -19,13 +19,15 @@ function openSettings(){
     el("settings-open").setAttribute("aria-current", "page");
     renderHeader(); renderBuffers();
   }
-  loadGeneral(); loadGroups();
+  loadGeneral(); loadGroups(); loadClassifiers();
 }
 function closeSettings(){
-  if (!state.settings) return;
+  if (!state.settings) return true;
+  if (!mayLeaveSettings()) return false;
   state.settings = false; pgDialog.close(); pgDelete.close();
   el("pane").classList.remove("on-page"); el("settingspage").hidden = true;
   el("settings-open").removeAttribute("aria-current");
+  return true;
 }
 function settingsHeader(){
   el("title").textContent = "Settings"; el("title").title = "";
@@ -108,21 +110,21 @@ async function moveGroup(at, by){
   row?.querySelector(`.pg-${by < 0 ? "up" : "down"}:enabled, .pg-acts .magnet:enabled`)?.focus();
 }
 
-/* sends a change, first asking what the server wants agreed to. The reason it did not
-   happen, or null */
-async function postAgreed(url, body){
+/* posts a change the server may first want agreed to. It answers with the question
+   instead; the owner is asked it, and the change is sent again with the answer. The
+   reason it did not happen, or null, and `words` when the owner says no. `title` makes
+   the dialog's title from the question */
+async function sendAgreed(url, body, title, action, words){
   let question = "";
   const reason = await postJSON(url, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
-  const others = question.startsWith("Other people");
-  /* a chat's question names it by its key */
-  const shown = body.thread ? question.replace(body.thread, () => chatNamed(body.thread))
-    : withNames(question);
-  if (!await ask(others ? "Give other people more?" : "Give these chats the internet?",
-    shown, "Allow it"))
-    return "Nothing was changed.";
-  return postAgreed(url, {...body, agreed: question});
+  if (!await ask(title(question), withNames(question), action)) return words;
+  return sendAgreed(url, {...body, agreed: question}, title, action, words);
 }
+const sendGroup = (action, body) => sendAgreed("/permission-groups/" + action, body,
+  (question) => question.startsWith("Other people")
+    ? "Give other people more?" : "Give these chats the internet?",
+  "Allow it", "Nothing was changed.");
 function showProblem(id, reason){
   el(id).textContent = reason ?? ""; el(id).hidden = !reason;
 }
@@ -274,7 +276,7 @@ async function sayPlace(){
 el("pg-form").onsubmit = async (e) => {
   e.preventDefault();
   const save = el("pg-save"), was = pgWas; save.disabled = true;
-  const reason = await postAgreed("/permission-groups/save", {...pgDraft, name: pgName.value, was: was?.name ?? "",
+  const reason = await sendGroup("save", {...pgDraft, name: pgName.value, was: was?.name ?? "",
     before: was && {allow: was.allow, deny: was.deny, permissions: was.permissions},
     color: pgDialog.querySelector('[name="pg-color"]:checked').value});
   save.disabled = false;
@@ -310,7 +312,7 @@ function askDelete(group){
 el("pg-delete-form").onsubmit = async (e) => {
   e.preventDefault();
   const {name, changed} = pgWas, button = el("pg-delete-ok"); button.disabled = true;
-  const reason = await postAgreed("/permission-groups/delete", {name, replacement: pgInstead.value});
+  const reason = await sendGroup("delete", {name, replacement: pgInstead.value});
   button.disabled = false;
   showProblem("pg-delete-problem", reason);
   if (reason) return;

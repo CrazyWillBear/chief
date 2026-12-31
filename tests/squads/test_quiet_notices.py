@@ -698,3 +698,14 @@ async def test_a_leader_hung_mid_turn_is_reported_while_its_members_work(
     assert sent.to == PROXY
     assert sent.text.startswith(f"Session {LEAD} has been quiet")
     assert "waiting on the model" in sent.text
+
+
+async def test_zero_seconds_is_off_until_it_is_set_again(scene: Scene) -> None:
+    scene.session.running = True
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    scene.notices.set_quiet_seconds(0)
+    await scene.tick()
+    assert scene.outbox.sent == []
+    scene.notices.set_quiet_seconds(10 * MIN)
+    await scene.tick()
+    assert len(scene.outbox.sent) == 1

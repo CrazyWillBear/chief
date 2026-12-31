@@ -165,9 +165,17 @@ class ChatSetup:
         self._squads = squads
         self._aliases = model_aliases
         self._on_made = on_made
-        self._max_members = max_members
+        self.set_max_members(max_members)
         self._keeps_cards = keeps_cards
         self._lock = asyncio.Lock()
+
+    def set_max_members(self, max_members: int) -> None:
+        """Change the member limit the card says a squad is at.
+
+        Args:
+            max_members: Most members a squad takes without the owner's approval.
+        """
+        self._max_members = max_members
 
     async def plan(self, request: ChatRequest) -> ChatPlan:
         """Work out what a request would do; nothing is changed.
@@ -325,21 +333,15 @@ class ChatSetup:
         return tuple(tool for tool in on if tool not in off)
 
     async def _new_permissions(self, caller: str, key: str) -> Permissions:
-        """The permissions a new chat gets of its own: its maker's, else a left file's.
-
-        A chat that is gone can leave its file, which a new one then goes by where
-        nothing is copied over it.
-        """
-        files = self._manager.files
+        """The permissions a new chat gets of its own: those copied from its maker."""
         try:
+            limits = self._manager.files.limits_of(caller)
             copied = await copied_limits(
-                self._manager, files.limits_of(caller), caller, key, self._channel.name
+                self._manager, limits, caller, key, self._channel.name
             )
         except OSError as error:
             raise ChatError(f"{key} can't get a chat: {error}") from error
-        if "permissions" in copied:
-            return read_permissions(copied["permissions"])[0]
-        return files.permissions(key)
+        return read_permissions(copied.get("permissions", {}))[0]
 
     async def _squad(self, request: ChatRequest, key: str) -> tuple[Squad | None, str]:
         """The squad to join, or the name of the one it is in already."""

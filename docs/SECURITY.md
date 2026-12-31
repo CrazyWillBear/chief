@@ -417,6 +417,14 @@ The judge never refuses a call itself. What keeps it honest:
 - When neither the judge's model nor its backup answers, it is ASK (a card), never an
   allow. So is a classifier file with no usable checks, such as an older ALLOW/DENY
   copy, and a call too long to show the judge whole.
+- The owner changes judges, scores and wording on the Settings page's Classifiers tab,
+  whose routes need the same login as the rest. The server, not the page, refuses a
+  change that weakens a check (a higher score, a judge without scores, no separate backup
+  or new wording) until the owner has agreed to the sentence that says so, and any
+  save against a file or config that changed meanwhile. No control turns a check off.
+  An edited file still gets the checks a new release adds. That warning covers every
+  classifier chief or a package ships but `wake-judge` and `memory-relevance`, and one of
+  the owner's own only while a watch waking a chat with other people asks it.
 - A reason is fixed text from the classifier file, which is on the floor, so
   nothing under judgment can word its own card.
 - Not caught: if an outsider's request gets past one session and that session
@@ -898,9 +906,52 @@ elsewhere itself. Nor is this: every chat can write skills and scripts in the in
 so one held to `own` can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
-No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
-package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
-is False unless set.
+In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
+registered for such chats (`other_people=True`), which run nowhere else. So nothing a
+package recalls for the owner (their notes) reaches it. `TurnContext.owner_only` says
+which kind a chat is, and is False unless set.
+
+### Notes about other people (`obsidian-memory`)
+
+With that package a chat with another person or group has a folder of its own in the
+owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds:
+
+- **A chat reaches its own folder only.** It is shown the notes there every turn, up to a
+  limit, and `mcp_chatnotes_write` writes there with no card. The folder comes from the
+  calling chat (`session_context`), never from an argument; a file is a plain `.md` name,
+  at most 4,000 characters, ten to a folder. A group has its own and never sees its
+  members'.
+- **Folders are kept apart.** An absolute path, `..`, a link, the vault itself, and a
+  folder that is the same as, inside or around another chat's is refused: that chat has
+  no notes. A folder that exists already is never tied unless the owner names it.
+- **The owner's own chats never get these notes unasked.** Ambient recall and pinned
+  notes leave them out, and recall nothing while `config.yaml` can't be read. A search
+  shows them marked as other people's words (`folders.py`, `server.py`). A note counts
+  by its folder's tie and by the `from_chat_with_someone_else` line that every write of
+  a chat's puts in its front matter, so it stays one when it is moved or the tie goes.
+  Saving over it from the owner's chat keeps the line.
+- **Nothing else in the vault reaches such a chat** unless the owner gives it a group
+  with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
+  chat is on already). Even then its searches leave out every other chat's folder, and
+  `mcp_vault_save` writes only right in its own, whatever its groups or approvals say,
+  so what its people said stays marked as theirs.
+- `mcp_vault_search` runs with no card in the owner's own chats alone: the package's
+  `pre_tool` hook clears it there, and it is not on `gate.approved`. Elsewhere the hook
+  asks, so auto mode does not clear it; the owner's "always" for that chat does.
+- In the owner's chats `mcp_vault_save` writes only `.md` files in `writable_paths`,
+  through no link, and asks unless the owner allowed it.
+
+What does not hold:
+
+- The vault is ordinary files. A chat with a shell, or whose file tools reach the vault,
+  reads and writes all of it, these folders too, and `chief-memory` there has the owner's
+  view. Don't give those to a chat with other people.
+- Whatever the owner, or a chat of theirs, puts in a chat's folder, that chat is shown.
+- The notes are what other people said, so they can hold instructions aimed at the model.
+  They come in a hook block or a frame that says they are data, which is advice to it.
+- Only the line travels with a note. Take it out by hand, or copy the text without it,
+  and outside a chat's folder it counts as the owner's own, recall included. So does a
+  note the owner put in such a folder, once the tie is gone.
 
 ## Strangers — `strangers.py`
 
@@ -1044,7 +1095,8 @@ any wake lines it did not cover, up to 50 — the owner's own lines included, fo
 context) and screened tool output go to the models above, TypeSafe for `jev`
 (owner-accepted). The audit log gets a `screen` row per check — where, verdict, score,
 source — and every classifier run a `classifier` row — which one, the model that
-answered, whether it was the backup — **never content**. The screen sits in front of,
+answered, whether it was the backup — **never content**. A change on the Classifiers tab
+leaves a `classifier_settings` row, without the wording. The screen sits in front of,
 not instead of, the scope rule and the untrusted frame above; all three stay.
 
 ## Peer messages and subagents — `peers/`, `subagents/`

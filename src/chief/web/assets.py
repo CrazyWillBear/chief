@@ -38,6 +38,8 @@ SCRIPT_PARTS = (
     "chat_panel.js",  # the open chat's settings panel, and the rank in the header
     "chat_panel_groups.js",  # its permission groups: the chips and the search to add
     "chat_panel_tools.js",  # its second level: each tool On, Ask or Off
+    "classifiers.js",  # the settings page's classifiers tab: the list and each page
+    "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
     "general_pure.js",  # what the General tab and a chat's settings say in words
     "general.js",  # the settings page's General tab, and what the open chat runs on
     "markdown.js",  # the markdown renderer

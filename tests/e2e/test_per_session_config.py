@@ -105,7 +105,9 @@ async def e2e_daemon(
         yield Daemon(app, web, provider)
 
 
-def write_session_instructions(thread: str, text: str) -> None:
+async def write_session_instructions(d: Daemon, thread: str, text: str) -> None:
+    # The row first: a chat being made starts with empty files.
+    await d.app.store.ensure_session(thread, "web")
     session_dir(thread).mkdir(parents=True, exist_ok=True)
     (session_dir(thread) / INSTRUCTIONS_FILE).write_text(text)
 
@@ -180,7 +182,7 @@ async def test_session_turn_assembles_tagged_prompt_and_ephemeral_hook(
 ) -> None:
     provider = FakeProvider([text_turn("first"), text_turn("second")])
     async with e2e_daemon(tmp_path, sock_path, monkeypatch, provider) as d:
-        write_session_instructions("web:a", SESSION_NOTE)
+        await write_session_instructions(d, "web:a", SESSION_NOTE)
         assert await say(d, "web:a", "/model vendor/x") == (
             "model set to vendor/x for this thread"
         )
@@ -338,7 +340,7 @@ async def test_spawn_agent_with_no_name_applies_overrides(
     async with e2e_daemon(
         tmp_path, sock_path, monkeypatch, provider, **SPAWN_PASSES
     ) as d:
-        write_session_instructions("web:a", SESSION_NOTE)
+        await write_session_instructions(d, "web:a", SESSION_NOTE)
         assert await say(d, "web:a", "SPAWN-GENERAL") == "spawned it"
         hold.set()
         await until(lambda: "the parent got it" in web_text(d, "web:a"))
@@ -378,7 +380,7 @@ async def test_clear_keeps_the_session_dir_and_delete_removes_it(
 ) -> None:
     provider = FakeProvider([text_turn("kept")])
     async with e2e_daemon(tmp_path, sock_path, monkeypatch, provider) as d:
-        write_session_instructions("web:a", SESSION_NOTE)
+        await write_session_instructions(d, "web:a", SESSION_NOTE)
         await say(d, "web:a", "/model vendor/x")
         assert await say(d, "web:a", "hi") == "kept"
         assert session_dir("web:a").is_dir()

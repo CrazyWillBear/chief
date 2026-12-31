@@ -31,6 +31,8 @@ def build_reload(
     servers: tuple[ServerConfig, ...],
     *,
     screened: list[str],
+    apply_settings: Callable[[Config, set[str]], None],
+    reschedule: Callable[[Config], Awaitable[None]],
     warn: Callable[[Iterable[ServerConfig]], Awaitable[None]],
     aliases: Mapping[str, Any],
     root: Path,
@@ -47,6 +49,8 @@ def build_reload(
         manager: Runs the MCP servers.
         servers: The server configs chief booted with.
         screened: The tool globs the injection screen reads live.
+        apply_settings: Sets changed settings (``boot/reload_settings.py``).
+        reschedule: Replaces the update schedule.
         warn: Tells the owner of names a server no longer reads from the instance.
         aliases: The live alias table.
         root: The instance dir.
@@ -62,11 +66,19 @@ def build_reload(
             groups = new.tool_profiles
         compactor = core.manager.compactor
         limit = None if compactor is None else compactor.default_limit
+        # The classifiers ask what the Settings page last saved. ``downgrade`` is read
+        # at boot alone, so one that save only read along is not running.
+        asked = core.classifier.models
+        models = {k: v for k, v in asked.roles.items() if k != "downgrade"}
+        if "downgrade" in running.models:
+            models["downgrade"] = running.models["downgrade"]
         return replace(
             running,
-            models={**running.models, "default": core.manager.default_model},
+            models={**models, "default": core.manager.default_model},
+            classifiers=dict(asked.own),
             compaction_limit=running.compaction_limit if limit is None else limit,
             compaction_idle_global_s=core.idle.global_s,
+            default_effort=core.manager.defaults.effort,
             provider_aliases=dict(aliases),
             tool_profiles=groups,
         )
@@ -87,6 +99,8 @@ def build_reload(
         policy=gate.policy,
         approved_file=config.db_path.parent / APPROVED_NAME,
         screened=screened,
+        apply_settings=apply_settings,
+        reschedule=reschedule,
         warn=warn,
         cards=core.cards,
         restart=core.restart,

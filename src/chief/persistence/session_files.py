@@ -27,8 +27,9 @@ cannot be used (YAML that does not parse, over the cap, not a mapping, unreadabl
 a symlinked folder, which is never followed) makes every call in its chat ask the owner,
 turns auto mode off, and refuses writes until it is fixed. A bad single key is kept as
 written and reported; ``_EFFECT`` says what it does. A write of any key keeps the rest
-of the file as it is. The owner is told once (``take_problem``). Removal unlinks a
-symlinked folder rather than delete through it.
+of the file as it is. Both files are removed when a chat is made (``reset``), so it
+takes nothing from one that is gone. The owner is told once (``take_problem``).
+Removal unlinks a symlinked folder rather than delete through it.
 """
 
 import logging
@@ -443,6 +444,22 @@ class SessionFiles:
         """
         self._store_many(thread_key, limits)
 
+    def reset(self, thread_key: str, limits: dict[str, object]) -> None:
+        """Remove a new chat's left files, then write its ``limits``.
+
+        Nothing is deleted through a symlinked folder, which is never followed.
+
+        Raises:
+            OSError: If a file cannot be removed or saved.
+        """
+        folder = session_dir(thread_key, self._root)
+        if folder.is_dir() and not folder.is_symlink():
+            for name in (SETTINGS_FILE, INSTRUCTIONS_FILE):
+                (folder / name).unlink(missing_ok=True)
+        self._forget(thread_key)
+        if limits:
+            self.set_limits(thread_key, limits)
+
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
 
@@ -625,6 +642,10 @@ class SessionFiles:
                 logger.warning("could not unlink %s", folder, exc_info=True)
         else:
             shutil.rmtree(folder, ignore_errors=True)
+        self._forget(thread_key)
+
+    def _forget(self, thread_key: str) -> None:
+        """Drop what was read of a thread's files, and any notice about them."""
         self._cache.pop(thread_key, None)
         self._problems.pop(thread_key, None)
         self._instr_told = {key for key in self._instr_told if key[0] != thread_key}

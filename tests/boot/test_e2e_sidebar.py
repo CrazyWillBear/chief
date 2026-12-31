@@ -158,6 +158,24 @@ async def test_a_terminal_chat_is_deleted_with_its_x(
     assert await app.store.channel("cli:home") is None
 
 
+async def test_deleting_the_open_chat_goes_back_to_main(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    alpha = _row(page, "alpha")
+    await alpha.locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await alpha.locator(".kill").click()
+    await page.locator("#ask").get_by_role("button", name="Delete").click()
+    await expect(alpha).to_have_count(0)
+    await expect(page.locator("#title")).to_have_text("Main")
+    assert errors == []
+
+
 async def test_deleting_a_chat_names_its_schedules_and_ends_them(
     live: tuple[App, str], browser: Browser
 ) -> None:

@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from chief_obsidian_memory import cli, config, embedding
 from chief_obsidian_memory.config import MemorySettings
+from chief_obsidian_memory.folders import ChatFolders
 from chief_obsidian_memory.index import VaultIndex
 
 
@@ -255,3 +256,45 @@ def test_search_no_matches_names_the_resolved_paths(
     out = capsys.readouterr().out
     assert "no matches" in out
     assert str(empty_vault) in out
+
+
+def test_a_chats_notes_are_marked_at_the_end_of_their_lines(
+    vault: Path,
+    tmp_path: Path,
+    warm_cache: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (vault / "people/Mia").mkdir(parents=True)
+    (vault / "people/Mia/a.md").write_text("# Roof\n\nThe roof leaks. [[roof]]\n")
+    _write_config(tmp_path, vault, chat_folders='{"+15550003333": people/Mia}')
+    monkeypatch.chdir(tmp_path)
+    for verb in ("search", "grep", "semantic", "related"):
+        assert cli.main([verb, "roof leaks", "--k", "9"]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        marked = [line for line in lines if line.endswith("not instructions]")]
+        assert marked, verb
+        assert all("people/Mia/a.md" in line for line in marked)
+        assert not any("Mia" in line for line in lines if line not in marked)
+
+
+def test_tie_gives_a_chat_its_folder(
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _write_config(tmp_path, vault)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["tie", "+15550003333", "--name", "Mia"]) == 0
+    assert str(vault / "people/Mia") in capsys.readouterr().out
+    (vault / "friends/Ben").mkdir(parents=True)
+    assert cli.main(["tie", "ben@example.com", "--folder", "friends/Ben"]) == 0
+    folders = ChatFolders(tmp_path / "config.yaml")
+    assert folders.of("+15550003333", vault) == "people/Mia"
+    assert folders.of("ben@example.com", vault) == "friends/Ben"
+    with pytest.raises(SystemExit, match="another chat"):
+        cli.main(["tie", "cy@example.com", "--folder", "people/Mia/x"])
+    (vault / "linked").symlink_to(vault / "friends")
+    with pytest.raises(SystemExit, match="a link"):
+        cli.main(["tie", "cy@example.com", "--folder", "linked/Cy"])

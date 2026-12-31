@@ -104,6 +104,10 @@ class MemorySettings:
     ``pinned_cap_tokens``, on every owner turn, ahead of the recall block and
     regardless of ``ambient_n``. A missing file is skipped.
 
+    ``chat_notes_cap_tokens`` — the cap on the notes a chat with other people gets
+    from its own folder every turn. Which folder is whose (``chat_folders``) is read
+    live instead, by ``folders``.
+
     The gate's model is not configured here: ``memory-relevance`` is a classifier
     like any other, and ``classifiers.memory-relevance.model`` gives it its own.
     """
@@ -125,6 +129,7 @@ class MemorySettings:
     excerpt_tokens: int = 250
     pinned_notes: tuple[str, ...] = ()
     pinned_cap_tokens: int = 800
+    chat_notes_cap_tokens: int = 2000
 
     @classmethod
     def from_config(cls, mapping: Mapping[str, Any] | None) -> "MemorySettings":
@@ -155,3 +160,14 @@ class MemorySettings:
                 f"obsidian_memory.ambient_n must be >= 1, got {settings.ambient_n}"
             )
         return settings
+
+
+def first_vault(settings: MemorySettings) -> Path | None:
+    """Return the first configured vault path that exists, or None.
+
+    Args:
+        settings: Supplies ``vault_paths``.
+    """
+    return next(
+        (path for p in settings.vault_paths if (path := Path(p)).is_dir()), None
+    )

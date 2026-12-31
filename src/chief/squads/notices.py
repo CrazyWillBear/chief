@@ -300,7 +300,8 @@ class QuietNotices(Periodic):
             manager: Finds a member's live session and the leader's channel.
             cards: Lists a member's open approval cards and held calls.
             has_subagents: Tells whether a member has subagents running.
-            quiet_seconds: How long a member must be quiet before it is reported.
+            quiet_seconds: How long a member must be quiet before it is reported;
+                0 is off.
             clock: The wall clock in epoch seconds; a test injects its own.
         """
         super().__init__(_QUIET_TICK_SECONDS)
@@ -310,15 +311,25 @@ class QuietNotices(Periodic):
         self._manager = manager
         self._cards = cards
         self._has_subagents = has_subagents
-        self._quiet_seconds = quiet_seconds
+        self.set_quiet_seconds(quiet_seconds)
         self._clock = clock
         # Per member: the output last notified of, and the transcript last read
         # with the newest message it had then.
         self._told: dict[str, float] = {}
         self._transcripts: dict[str, tuple[float | None, Activity]] = {}
 
+    def set_quiet_seconds(self, quiet_seconds: float) -> None:
+        """Change how long a member must be quiet before it is reported.
+
+        Args:
+            quiet_seconds: The time; 0 turns the notices off.
+        """
+        self._quiet_seconds = quiet_seconds
+
     async def tick(self) -> None:
         """Check every squad member, and every proxied session, once."""
+        if not self._quiet_seconds:
+            return
         now = self._clock()
         squads = await self._squads.all()
         proxies = await self._squads.proxies()

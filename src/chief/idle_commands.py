@@ -112,6 +112,14 @@ class IdleCompactCommand:
         self._store = store
         self._default_s = default_s
 
+    def set_default(self, seconds: int) -> None:
+        """Change what ``on`` means.
+
+        Args:
+            seconds: The idle limit.
+        """
+        self._default_s = seconds
+
     async def handle(self, args: str, message: Message) -> str:
         """Run ``/idle-compact [global] ...``.
 

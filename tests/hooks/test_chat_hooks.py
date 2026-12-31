@@ -3,6 +3,8 @@
 import asyncio
 import logging
 
+import pytest
+
 from chief.hooks import (
     HookRegistry,
     PackageHookRegistrar,
@@ -74,3 +76,21 @@ async def test_a_line_that_is_not_text_counts_as_a_failure() -> None:
     assert await chat_card_lines(registry, 0.05, logger, *CHAT, MAKER) == [
         "odd: could not say what it will do"
     ]
+
+
+def test_packages_name_the_tools_a_chat_gets_and_a_failed_one_gives_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    registry = HookRegistry()
+
+    @PackageHookRegistrar(registry, "broken").chat_tools
+    def broken(thread_key: str) -> set[str]:
+        raise RuntimeError("no")
+
+    @PackageHookRegistrar(registry, "notes").chat_tools
+    def notes(thread_key: str) -> set[str]:
+        return {"mcp_notes_write"} if thread_key == CHAT[0] else set()
+
+    assert registry.chat_tools(CHAT[0]) == {"mcp_notes_write"}
+    assert registry.chat_tools("cli:other") == frozenset()
+    assert "chat_tools hook 'broken' failed" in caplog.text

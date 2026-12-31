@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -13,6 +13,9 @@ ChatReadyHook = Callable[[str, str, bool], Awaitable[None]]
 #: Asked ``(thread_key, name, is_group, maker_thread)`` for a line on the owner's card;
 #: ``maker_thread`` is the calling thread, None when the chat is there already.
 ChatCardHook = Callable[[str, str, bool, str | None], Awaitable[str | None]]
+#: Asked ``(thread_key)`` which MCP tools a chat with others gets on top of its lists.
+#: Asked on every model call, so it must be quick.
+ChatToolsHook = Callable[[str], Collection[str]]
 
 
 async def tell_chat_ready(

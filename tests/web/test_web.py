@@ -15,8 +15,11 @@ from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
+from chief.audit import AuditLog
 from chief.bus import EventBus
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.config import load_config
 from chief.config.schema import ToolProfile
 from chief.contacts import Roster
 from chief.home import chief_home, instance_id
@@ -39,6 +42,9 @@ from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
 from chief.web.chat_names import ChatNames
+from chief.web.classifier_page import ClassifierPage
+from chief.web.classifier_routes import build_classifier_routes
+from chief.web.classifier_view import ClassifierView
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
 from chief.web.settings_routes import build_settings_routes
@@ -155,6 +161,25 @@ def build_app(
     manager.mcp.opt_in.update(name for name in servers if servers[name] in opt_in)
     approvals = ApprovalBroker()
     statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
+    audit = AuditLog(root / "audit.jsonl")
+    config = load_config(root / "config.yaml")
+    settings = Classifier(
+        FakeProvider([]),
+        ClassifierRegistry(root / "classifiers"),
+        "m",
+        models=ClassifierModels(config.models, config.classifiers),
+        audit=audit,
+    )
+    view = ClassifierView(
+        settings,
+        config,
+        root / "classifiers",
+        root / "config.yaml",
+        Path(__file__).resolve().parents[2],
+        root / "cloned",
+        root / "installed.yaml",
+        lambda: "default-model",
+    )
     groups = PermissionGroups(
         tool_sets,
         manager.files,
@@ -198,6 +223,12 @@ def build_app(
                 frozenset({"fast"}),
             ),
             *build_permission_group_routes(groups, manager, audience, squads),
+            *build_classifier_routes(
+                view,
+                ClassifierPage(view, settings, audit, audience),
+                audit,
+                monitors,
+            ),
         ],
         chat_names=chat_names,
     )

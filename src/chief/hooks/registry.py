@@ -1,6 +1,7 @@
 """HookRegistry: package-tagged agent-loop hook registrations, and their facade.
 
-Ten kinds, each an async callable a package registers under its name:
+Eleven kinds, each a callable a package registers under its name, all async but
+``chat_tools``:
 
 - ``pre_turn`` ``(turn) -> str | None`` — context added to every turn, as a
   user-role block just before the user's message, never saved by default
@@ -11,6 +12,8 @@ A context hook's ``preserve_message`` flag, set at registration, flips its
 kind's default: a preserved block is stored as a normal transcript message
 (kept across turns and restarts, compacted like any turn); an unpreserved one
 is recomputed and never saved. Neither ever sits in the system message.
+Context hooks run in the owner's own chats alone; a ``pre_turn`` one registered
+with ``other_people`` runs in the chats with other people instead, and only there.
 - ``post_turn`` ``(result, messages) -> None`` — observes a finished turn
 - ``post_tool`` ``(call, result) -> Annotate | Veto | None`` — screens a tool
   result before the model sees it (:mod:`chief.hooks.posttool`)
@@ -26,6 +29,8 @@ is recomputed and never saved. Neither ever sits in the system message.
   for the card that asks the owner to set up a chat with others
   (:mod:`chief.hooks.chats`)
 - ``chat_ready`` ``(thread_key, name, is_group)`` — told once that chat is set up
+- ``chat_tools`` ``(thread_key) -> names`` — the package's MCP tools that chat gets
+  whatever permission group it is on, if it has other people in it
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)
 
@@ -44,11 +49,12 @@ placement in the assembled prompt is deterministic regardless of the order it
 registered or was discovered in.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple, overload
 
 from chief.config.schema import ToolProfile
-from chief.hooks.chats import ChatCardHook, ChatReadyHook
+from chief.hooks.chats import ChatCardHook, ChatReadyHook, ChatToolsHook
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import FailClosed, PostToolHook
 from chief.hooks.pretool import (
@@ -58,6 +64,8 @@ from chief.hooks.pretool import (
     SessionMadeHook,
 )
 from chief.hooks.scope import ScopeHook
+
+logger = logging.getLogger(__name__)
 
 PreTurnHook = Callable[[TurnContext], Awaitable[str | None]]
 SessionStartHook = Callable[[TurnContext], Awaitable[str | None]]
@@ -74,6 +82,9 @@ class ContextHook(NamedTuple):
     fn: ContextHookFn
     # Whether its output is saved into the transcript or recomputed each time.
     preserve_message: bool
+    # Whether it runs in chats with other people, and only those, instead of in
+    # the owner's own.
+    other_people: bool = False
 
 
 class HookRegistry:
@@ -91,6 +102,7 @@ class HookRegistry:
         self._session_made: list[tuple[str, SessionMadeHook]] = []
         self._chat_card: list[tuple[str, ChatCardHook]] = []
         self._chat_ready: list[tuple[str, ChatReadyHook]] = []
+        self._chat_tools: list[tuple[str, ChatToolsHook]] = []
         self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
@@ -98,7 +110,12 @@ class HookRegistry:
         self.tool_lists: dict[str, ToolProfile] = {}
 
     def register_pre_turn(
-        self, package: str, fn: PreTurnHook, *, preserve_message: bool | None = None
+        self,
+        package: str,
+        fn: PreTurnHook,
+        *,
+        preserve_message: bool | None = None,
+        other_people: bool = False,
     ) -> None:
         """Register a ``pre_turn`` hook.
 
@@ -107,9 +124,11 @@ class HookRegistry:
             fn: The hook callable.
             preserve_message: Save its output into the transcript; None takes
                 the kind's default, False (recomputed every turn).
+            other_people: Run it in chats with other people, and only there,
+                instead of in the owner's own.
         """
         keep = False if preserve_message is None else preserve_message
-        self._pre_turn.append(ContextHook(package, fn, keep))
+        self._pre_turn.append(ContextHook(package, fn, keep, other_people))
 
     def register_session_start(
         self,
@@ -215,6 +234,15 @@ class HookRegistry:
         """
         self._chat_ready.append((package, fn))
 
+    def register_chat_tools(self, package: str, fn: ChatToolsHook) -> None:
+        """Register a ``chat_tools`` hook.
+
+        Args:
+            package: Name of the contributing package.
+            fn: The hook callable.
+        """
+        self._chat_tools.append((package, fn))
+
     def register_scope(self, package: str, fn: ScopeHook) -> None:
         """Register a package's one ``scope`` hook; the last one wins.
 
@@ -270,6 +298,20 @@ class HookRegistry:
         """Return the ``chat_ready`` hooks as ``(package, hook)``, by package name."""
         return sorted(self._chat_ready, key=lambda entry: entry[0])
 
+    def chat_tools(self, thread_key: str) -> frozenset[str]:
+        """Return the MCP tools packages give a chat with other people.
+
+        Args:
+            thread_key: The chat; a hook that fails for it gives it nothing.
+        """
+        names: set[str] = set()
+        for package, fn in self._chat_tools:
+            try:
+                names.update(fn(thread_key))
+            except Exception:
+                logger.error("chat_tools hook %r failed", package, exc_info=True)
+        return frozenset(names)
+
     def keeps_cards(self) -> list[tuple[str, KeepsCardsHook]]:
         """Return the ``keeps_cards`` hooks as ``(package, hook)``, by package name."""
         return sorted(self._keeps_cards, key=lambda entry: entry[0])
@@ -308,11 +350,16 @@ class PackageHookRegistrar:
 
     @overload
     def pre_turn(
-        self, /, *, preserve_message: bool | None = None
+        self, /, *, preserve_message: bool | None = None, other_people: bool = False
     ) -> Callable[[PreTurnHook], PreTurnHook]: ...
 
     def pre_turn(
-        self, fn: PreTurnHook | None = None, /, *, preserve_message: bool | None = None
+        self,
+        fn: PreTurnHook | None = None,
+        /,
+        *,
+        preserve_message: bool | None = None,
+        other_people: bool = False,
     ) -> PreTurnHook | Callable[[PreTurnHook], PreTurnHook]:
         """Register a ``pre_turn`` hook under this package.
 
@@ -320,6 +367,8 @@ class PackageHookRegistrar:
             fn: The hook callable, when used bare as ``@hooks.pre_turn``.
             preserve_message: Save its output into the transcript (default
                 False: recomputed every turn, never saved).
+            other_people: Run it in chats with other people, and only there,
+                instead of in the owner's own. What it returns, they may read.
 
         Returns:
             ``fn`` unchanged, or a decorator that registers and returns it.
@@ -327,7 +376,10 @@ class PackageHookRegistrar:
 
         def register(hook: PreTurnHook) -> PreTurnHook:
             self._registry.register_pre_turn(
-                self._package, hook, preserve_message=preserve_message
+                self._package,
+                hook,
+                preserve_message=preserve_message,
+                other_people=other_people,
             )
             return hook
 
@@ -461,6 +513,18 @@ class PackageHookRegistrar:
             ``fn`` unchanged, so this works as a decorator.
         """
         self._registry.register_chat_ready(self._package, fn)
+        return fn
+
+    def chat_tools(self, fn: ChatToolsHook) -> ChatToolsHook:
+        """Register a ``chat_tools`` hook under this package.
+
+        Args:
+            fn: The hook callable.
+
+        Returns:
+            ``fn`` unchanged, so this works as a decorator.
+        """
+        self._registry.register_chat_tools(self._package, fn)
         return fn
 
     def scope(self, fn: ScopeHook) -> ScopeHook:

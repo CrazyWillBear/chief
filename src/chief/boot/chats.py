@@ -18,7 +18,7 @@ def build_chats(
     squads: Squads,
     model_aliases: frozenset[str],
     on_made: SessionMadeHook,
-) -> None:
+) -> ChatSetup | None:
     """Give agents ``chat_setup``, where there is a channel to set chats up on.
 
     Args:
@@ -28,11 +28,14 @@ def build_chats(
         model_aliases: Model aliases a made session may use.
         on_made: Runs the session-made hooks for each session the tool makes.
 
+    Returns:
+        What sets chats up; None where there is no channel.
+
     Raises:
         ValueError: If the core has no approval-card path, which every set-up needs.
     """
     if not config.imessage_enabled:
-        return
+        return None
     if core.ask is None:
         raise ValueError("chat_setup needs the approval-card path, which is not wired")
     channel = IMessageChats(
@@ -64,3 +67,4 @@ def build_chats(
         hooks_timeout=config.hooks_timeout_seconds,
         tell_owner=owner_notifier(core.dispatcher, primary_target(config)),
     )
+    return setup

@@ -28,7 +28,7 @@ from chief.persistence.instructions_edit import (
 from chief.persistence.session_settings import RULE_LISTS
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.web.chat_names import owner_name
-from chief.web.request_body import Body, json_object, text_field
+from chief.web.json_routes import Body, json_object, string
 from chief.web.settings_view import NO_WALLS, SettingsView
 from chief.web.tool_choices import (
     DEFAULT,
@@ -98,7 +98,7 @@ def build_settings_routes(
 
         async def route(request: Request) -> Response:
             body = await json_object(request)
-            thread = text_field(body, "thread")
+            thread = string(body, "thread")
             channel = await manager.channel(thread)
             if channel is None:
                 return PlainTextResponse("unknown chat", status_code=404)
@@ -120,7 +120,7 @@ def build_settings_routes(
         if chat.thread == MAIN:
             raise HTTPException(409, "the main chat keeps its name")
         try:
-            chosen = owner_name(text_field(body, "name"))
+            chosen = owner_name(string(body, "name"))
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
         files.set(chat.thread, "name", chosen or None)
@@ -134,7 +134,7 @@ def build_settings_routes(
         )
 
     async def groups(chat: _Chat, body: Body) -> None:
-        add, remove = text_field(body, "add"), text_field(body, "remove")
+        add, remove = string(body, "add"), string(body, "remove")
         if bool(add) == bool(remove):
             raise HTTPException(400, "name one permission group to add or remove")
         if add and add not in tool_sets.list_names():
@@ -195,7 +195,7 @@ def build_settings_routes(
         if len(named) != 1:
             raise HTTPException(400, f"name one permission: {' or '.join(CHOICES)}")
         name = named[0]
-        value = text_field(body, name)
+        value = string(body, name)
         if value and value not in CHOICES[name]:
             raise HTTPException(400, f"{name} must be {', '.join(CHOICES[name])}")
         if name == "internet" and not view.walled:
@@ -218,12 +218,12 @@ def build_settings_routes(
     async def instructions(chat: _Chat, body: Body) -> None:
         replace_instructions(
             files.instructions_path(chat.thread),
-            text_field(body, "text"),
-            text_field(body, "before"),
+            string(body, "text"),
+            string(body, "before"),
         )
 
     async def model(chat: _Chat, body: Body) -> None:
-        if not (chosen := text_field(body, "model").strip()):
+        if not (chosen := string(body, "model").strip()):
             await manager.clear_model(chat.thread, chat.channel)
             return
         known = validate_model_name(
@@ -232,13 +232,13 @@ def build_settings_routes(
         await manager.set_model(chat.thread, chat.channel, known)
 
     async def effort(chat: _Chat, body: Body) -> None:
-        level = text_field(body, "effort").strip()
+        level = string(body, "effort").strip()
         if len(level) > _EFFORT_MAX or len(level.split()) > 1:
             raise HTTPException(400, "write the effort as one word, such as high")
         await manager.set_effort(chat.thread, chat.channel, level or None)
 
     async def autocompact(chat: _Chat, body: Body) -> str:
-        text = text_field(body, "limit").strip()
+        text = string(body, "limit").strip()
         setting = parse_limit(text)
         if text and setting is None:
             raise HTTPException(400, BAD_LIMIT)
@@ -248,7 +248,7 @@ def build_settings_routes(
         which = body.get("list")
         if which not in RULE_LISTS:
             raise HTTPException(400, "list must be allow or ask")
-        files.remove_rule(chat.thread, which, text_field(body, "rule"))
+        files.remove_rule(chat.thread, which, string(body, "rule"))
 
     async def auto(chat: _Chat, body: Body) -> None:
         value = body.get("auto")
@@ -299,5 +299,5 @@ def _going_online(chat: _Chat, asked: str) -> str:
 
 def _ask_first(question: str, body: Body) -> None:
     """Raise a question, unless there is none or it is agreed to."""
-    if question and text_field(body, "agreed") != question:
+    if question and string(body, "agreed") != question:
         raise _Question(question)

@@ -1,6 +1,7 @@
 """Pinned notes: fixed vault notes injected on every owner turn."""
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from chief.tools.nofollow import open_resolved
@@ -13,25 +14,67 @@ _HEADER = (
 )
 
 
-def pinned_block(vault: Path, settings: MemorySettings) -> str | None:
+def pinned_block(
+    vault: Path, settings: MemorySettings, skip: Callable[[str], bool]
+) -> str | None:
     """Read the configured pinned notes into one labeled, capped block.
 
     Args:
         vault: The vault root the pinned paths are relative to.
         settings: Supplies ``pinned_notes`` and ``pinned_cap_tokens``.
+        skip: Whether a note is in a chat's own folder, whose notes are never pinned.
 
     Returns:
         The block, or None when no pinned note exists. Missing, unreadable and
-        vault-escaping paths are skipped silently. Each note gets an equal share
-        of the cap, so one long note cannot push the others out.
+        vault-escaping paths are skipped silently. The cap is shared
+        (:func:`capped`), so one long note cannot push the others out.
     """
-    sections = [s for rel in settings.pinned_notes if (s := _section(vault, rel))]
+    sections = [
+        section
+        for rel in settings.pinned_notes
+        if not skip(rel) and (section := _section(vault, rel))
+    ]
+    return capped(_HEADER, sections, settings.pinned_cap_tokens)
+
+
+def joined(header: str, sections: list[str]) -> str:
+    """Join sections under a header, uncut.
+
+    Args:
+        header: The line above them.
+        sections: The sections.
+    """
+    return "\n\n".join([header, *sections])
+
+
+def capped(header: str, sections: list[str], cap_tokens: int) -> str | None:
+    """Join sections under a header, cutting the longest where they pass the cap.
+
+    Each gets an equal share, and what a short one leaves goes to the longer ones.
+
+    Args:
+        header: The line above them.
+        sections: The sections.
+        cap_tokens: The cap over the whole block.
+
+    Returns:
+        The block, or None without a section.
+    """
     if not sections:
         return None
-    room = settings.pinned_cap_tokens * CHARS_PER_TOKEN - len(_HEADER)
-    share = max(0, room) // len(sections)
-    body = "\n\n".join(clip_chars(section, share) for section in sections)
-    return clip_tokens(f"{_HEADER}\n\n{body}", settings.pinned_cap_tokens)
+    cap = cap_tokens * CHARS_PER_TOKEN
+    if len(whole := joined(header, sections)) <= cap:
+        return whole
+    # Three more for each: the blank line above it and the mark of a cut.
+    room = max(0, cap - len(header) - 3 * len(sections))
+    share = 0
+    for done, size in enumerate(sorted(map(len, sections))):
+        share = room // (len(sections) - done)
+        if size > share:
+            break
+        room -= size
+    cut = [clip_chars(section, share) for section in sections]
+    return clip_tokens(joined(header, cut), cap_tokens)
 
 
 def _section(vault: Path, rel: str) -> str | None:

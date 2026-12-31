@@ -16,7 +16,7 @@ from chief.contacts import CONTACTS_NAME
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.squads import SquadStore
-from tests.boot.browser import live_config, login, serving, wait_for
+from tests.boot.browser import live_config, login, open_settings, serving, wait_for
 from tests.boot.test_e2e_squads import _hold_sessions, browser
 from tests.boot.test_settings_panel import PHONE
 from tests.fakes import FakeProvider, text_turn
@@ -60,9 +60,7 @@ async def _settings(
 
 
 async def _open(page: Page) -> None:
-    if await page.locator("#menu").is_visible():
-        await page.click("#menu")
-    await page.click("#settings-open")
+    await open_settings(page)
     await page.click("#st-tab-groups")
     await expect(page.locator("#pg-list > li").first).to_be_visible()
 

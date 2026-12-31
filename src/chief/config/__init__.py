@@ -12,20 +12,28 @@ from chief.config.schema import (
     AliasSpec,
     AlwaysScope,
     BackendSpec,
+    ClassifierSettings,
     Config,
     ConfigError,
     ToolProfile,
 )
-from chief.config.write import edit_tool_profiles, merge_config, turn_off
+from chief.config.write import (
+    edit_classifiers,
+    edit_tool_profiles,
+    merge_config,
+    turn_off,
+)
 
 __all__ = [
     "OFF",
     "AliasSpec",
     "AlwaysScope",
     "BackendSpec",
+    "ClassifierSettings",
     "Config",
     "ConfigError",
     "ToolProfile",
+    "edit_classifiers",
     "edit_tool_profiles",
     "load_config",
     "load_raw",

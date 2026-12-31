@@ -96,6 +96,21 @@ async def test_an_allow_here_rule_clears_a_call_in_its_chat(tmp_path: Path) -> N
     assert result == "ran:x"
 
 
+async def test_an_allow_here_rule_clears_a_call_a_hook_would_ask_about(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        here=_here(tmp_path, allow=("gray",)),
+        others=True,
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+    )
+    assert await gated.dispatch(_gray()) == "ran:x"
+    assert questions == seen == []
+
+
 async def test_an_allow_here_rule_does_not_clear_a_call_in_another_chat(
     tmp_path: Path,
 ) -> None:

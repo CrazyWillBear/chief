@@ -7,6 +7,7 @@ are not what they look like. A notice goes into the primary thread's
 history, which outlives a closed browser, and is sent live best effort.
 """
 
+import difflib
 import hashlib
 import json
 import logging
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from chief.classifier_defs import ClassifierRegistry
+from chief.classifier_files import load_records
 from chief.classifier_models import JEV, ClassifierModels
 from chief.config.schema import TEXTING, Config
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
@@ -33,10 +35,17 @@ _TEXTING_TOLD = "chats-on-texting"
 _JEV_KEYLESS_TOLD = "jev-without-a-key"
 _FILES_DECIDE_TOLD = "classifier-files-that-decide"
 _NO_FILE_TOLD = "classifiers-without-a-file"
+#: Diff lines a notice shows, which is about a screen.
+# ponytail: a long diff is cut short; the owner opens both files for the rest. Page it
+# in the web page if a real edit keeps running past this.
+_DIFF_LINES = 30
 
 
 async def report_stale_copies(
-    app: "App", data_dir: Path, kept: Sequence[tuple[str, Path | None]]
+    app: "App",
+    data_dir: Path,
+    kept: Sequence[tuple[str, Path | None]],
+    home: Path,
 ) -> None:
     """Tell the owner each edited copy this release did not update.
 
@@ -51,14 +60,16 @@ async def report_stale_copies(
     Args:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
-        kept: ``(instance-relative path, shipped copy)`` for each edited copy, or
-            ``(instance-relative path, None)`` for each edited copy of a core file
-            no longer shipped.
+        kept: ``(instance-relative path, shipped copy)`` for each classifier kept
+            with the owner's wording, or ``(instance-relative path, None)`` for each
+            edited copy of a core file no longer shipped.
+        home: The instance directory, where the owner's copies are.
     """
     if not kept:
         return
     marker = data_dir / MARKER_FILE
     told = _read_marker(marker)
+    records = load_records(home / "classifiers")
     changed = False
     for instance_path, shipped in kept:
         if shipped is None:
@@ -69,12 +80,13 @@ async def report_stale_copies(
                 "yours if you no longer want it."
             )
         else:
-            digest = hashlib.sha256(shipped.read_bytes()).hexdigest()
-            text = (
-                f"`{instance_path}` differs from the shipped copy, so this release "
-                "did not update it. Compare it with the shipped copy in the package "
-                "and merge by hand."
-            )
+            record = records.get(Path(instance_path).name)
+            added = record.added if record is not None else ()
+            # Once more when core adds checks to a copy already reported.
+            digest = hashlib.sha256(
+                shipped.read_bytes() + ",".join(added).encode()
+            ).hexdigest()
+            text = _edited_text(instance_path, shipped, home, added)
         if told.get(instance_path) == digest:
             continue
         if await _tell(app, text):
@@ -82,6 +94,43 @@ async def report_stale_copies(
             changed = True
     if changed:
         _write_marker(marker, told)
+
+
+def _edited_text(
+    instance_path: str, shipped: Path, home: Path, added: Sequence[str]
+) -> str:
+    """The notice for a classifier kept with the owner's wording, and its choices."""
+    names = ", ".join(f"`{name}`" for name in added)
+    gained = f" Core's new checks {names} were added to it and run." if added else ""
+    return (
+        f"`{instance_path}` has your edits, so this release kept your wording.{gained} "
+        "Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
+        f"{_diff_block(home / instance_path, shipped)}"
+        "To settle it, open Settings, then Classifiers, on the web page. **Use "
+        "chief's version** puts core's wording back and keeps yours under "
+        "`classifiers/kept`. **Keep mine** keeps yours and stops this notice."
+    )
+
+
+def _diff_block(yours: Path, shipped: Path) -> str:
+    """The owner's copy against core's, as a fenced diff; empty when there is none."""
+    if not yours.is_file():
+        return ""
+    # unified_diff opens with its two file headers, which the notice does not need.
+    body = list(
+        difflib.unified_diff(
+            yours.read_text(encoding="utf-8", errors="replace").splitlines(),
+            shipped.read_text(encoding="utf-8", errors="replace").splitlines(),
+            "yours",
+            "core",
+            lineterm="",
+        )
+    )[2:]
+    if not body:
+        return ""
+    if len(body) > _DIFF_LINES:
+        body = [*body[:_DIFF_LINES], "..."]
+    return "```diff\n" + "\n".join(body) + "\n```\n"
 
 
 async def report_texting_chats(app: "App", data_dir: Path) -> None:
@@ -159,7 +208,9 @@ def _jev_without_a_key(config: Config) -> str | None:
     models = ClassifierModels(config.models, config.classifiers)
     definitions = ClassifierRegistry(config.classifiers_dir).scan()
     places = [f"`models.{role}`" for role, m in config.models.items() if m == JEV]
-    places += [f"`classifiers.{n}`" for n, m in config.classifiers.items() if m == JEV]
+    places += [
+        f"`classifiers.{n}`" for n, s in config.classifiers.items() if s.model == JEV
+    ]
     places += [f"the `model:` of `{d.name}`" for d in definitions if d.model == JEV]
     if not places:
         return None
@@ -200,13 +251,13 @@ def _files_that_decide(config: Config) -> str | None:
 
 
 def _names_without_a_file(config: Config) -> str | None:
-    """Name each entry under ``classifiers:`` that sets a model for no classifier."""
+    """Name each entry under ``classifiers:`` that sets anything for no classifier."""
     known = {d.name for d in ClassifierRegistry(config.classifiers_dir).scan()}
     names = [f"`{name}`" for name in config.classifiers if name not in known]
     if not names:
         return None
     return (
-        f"`classifiers:` in config.yaml sets a model for {', '.join(names)}, but no "
+        f"`classifiers:` in config.yaml sets something for {', '.join(names)}, but no "
         "usable classifier file has that name, so it does nothing. Check the spelling "
         "and the file, or install the package it belongs to."
     )

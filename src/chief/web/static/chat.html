@@ -150,6 +150,7 @@
       <div id="st-tabs" class="sp-tabs" role="tablist" aria-label="Settings sections">
         <button id="st-tab-general" type="button" role="tab" aria-controls="st-general" aria-selected="true">General</button>
         <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="false" tabindex="-1">Permission groups</button>
+        <button id="st-tab-classifiers" type="button" role="tab" aria-controls="st-classifiers" aria-selected="false" tabindex="-1">Classifiers</button>
       </div>
       <section id="st-general" class="sp-part" role="tabpanel" aria-labelledby="st-tab-general">
         <p class="meta">These count for every chat that has none of its own. A change
@@ -188,7 +189,43 @@
           <button id="pg-new" class="box" type="button">New group</button></div>
         <ol id="pg-list" class="sp-list"></ol>
       </section>
+      <section id="st-classifiers" class="sp-part" role="tabpanel" aria-labelledby="st-tab-classifiers" hidden>
+        <div id="cl-home">
+        <p class="meta">A classifier answers a yes or no question for chief. Judges, scores,
+          wording and your own classifiers' questions save from the bar when you press Save.
+          Restoring, keeping, creating and deleting act at once, once you confirm.</p>
+        <div id="cl-notices"></div>
+        <h3>Who judges</h3>
+        <div class="cl-who">
+          <label>Judge <select id="cl-judge"></select></label>
+          <label>Backup <select id="cl-backup"></select></label>
+        </div>
+        <p id="cl-key" class="meta"></p>
+        <p id="cl-week" class="meta"></p>
+        <div class="sp-bar"><h3>What gets judged</h3>
+          <button id="cl-new" class="box" type="button">New classifier</button></div>
+        <ol id="cl-list" class="sp-list"></ol>
+        <section id="cl-left" class="cl-part" aria-labelledby="cl-left-title" hidden>
+          <h3 id="cl-left-title">Left over</h3>
+          <p class="meta">The package is gone and nothing uses the file.</p>
+          <ol id="cl-gone" class="sp-list"></ol>
+        </section>
+        </div>
+        <div id="cl-page" hidden></div>
+      </section>
     </section>
+    <div id="cl-bar" class="cl-bar" role="region" aria-label="Changes not saved" hidden>
+      <div class="cl-bar-in">
+        <div class="cl-say">
+          <ul id="cl-changes"></ul>
+          <p id="cl-bar-note" class="set-notice" hidden></p>
+        </div>
+        <div class="cl-bar-buttons">
+          <button id="cl-undo" class="box" type="button">Undo</button>
+          <button id="cl-save" class="box on" type="button" disabled>Save</button>
+        </div>
+      </div>
+    </div>
     <div id="dock">
       <button id="jump" class="box" type="button" hidden>New messages below</button>
       <div id="toast" role="status" aria-live="polite" hidden></div>
