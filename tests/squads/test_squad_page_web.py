@@ -24,6 +24,7 @@ from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER
 from tests.squads.test_board_daemon import at_call, let_through
 from tests.squads.test_repo_git import make_repo
+from tests.squads.test_service import store_groups
 from tests.squads.test_squad_daemon import on_web, wakes_done
 
 
@@ -584,9 +585,7 @@ async def test_a_stored_group_that_is_gone_is_marked_missing_and_refuses_a_new_m
 ) -> None:
     async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
         await made_squad(client)
-        store = SquadStore(make_session_factory(app.engine))
-        [squad] = await store.all()
-        await store.set_permission_groups(squad.id, ["basic", "gone"])
+        await store_groups(app.engine, "squad-1", ["basic", "gone"])
 
         page = await page_of(client)
         assert {"name": "gone", "chosen": True, "missing": True} in page[

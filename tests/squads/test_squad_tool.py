@@ -18,9 +18,7 @@ from chief.boot.app import App
 from chief.card_frame import card_frame
 from chief.config import ToolProfile
 from chief.peers.envelope import CHIEF
-from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
-from chief.persistence.squads import SquadStore
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
 from chief.squads.instructions import save_instructions
@@ -28,6 +26,7 @@ from chief.squads.service import SquadService
 from chief.squads.tool_spec import SQUAD_SPEC
 from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
+from tests.squads.test_service import store_groups
 from tests.squads.test_squad_daemon import (
     member_turns,
     on_web,
@@ -85,13 +84,6 @@ async def results(app: App, thread: str) -> list[str]:
     return [
         str(m["content"]) for m in await app.store.load(thread) if m["role"] == "tool"
     ]
-
-
-async def set_groups(app: App, squad: str, names: list[str]) -> None:
-    """Store a squad's permission groups as the database has them, unchecked."""
-    store = SquadStore(make_session_factory(app.engine))
-    [found] = [s for s in await store.all() if s.name == squad]
-    await store.set_permission_groups(found.id, names)
 
 
 def runs_of(provider: FakeProvider, marker: str) -> list[tuple[str, str | None]]:
@@ -367,7 +359,7 @@ async def test_a_leader_recruit_gets_only_the_groups_the_leader_also_has(
     # Only a list that allows the squad tool lets a leader use it.
     lead = {"lead": ToolProfile(allow=("squad",))}
     async with squad_of_two(tmp_path, sock_path, provider, tool_profiles=lead) as app:
-        await set_groups(app, "site", ["basic", "lead"])
+        await store_groups(app.engine, "site", ["basic", "lead"])
         folder = session_dir("web:lead")
         folder.mkdir(parents=True, exist_ok=True)
         (folder / SETTINGS_FILE).write_text("tools:\n  set: [lead]\n")
@@ -384,7 +376,7 @@ async def test_a_leader_recruit_is_refused_with_the_reason_while_a_group_is_gone
     add = {"action": "add", "name": "site", "session": "b"}
     provider.route("LEAD-GO", [tool_turn("squad", add), text_turn("recruited")])
     async with squad_of_two(tmp_path, sock_path, provider) as app:
-        await set_groups(app, "site", ["basic", "gone"])
+        await store_groups(app.engine, "site", ["basic", "gone"])
         await app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO recruit"))
         [refused] = await results(app, "web:lead")
         assert "gone" in refused and "no new member" in refused
