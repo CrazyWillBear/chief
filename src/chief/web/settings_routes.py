@@ -129,7 +129,7 @@ def build_settings_routes(
         options: list[dict[str, object]] = []
         if not other_people:
             # Saved as no list, so a chat with others made from this one takes texting.
-            options.append({"value": "", "label": "Everything"})
+            options.append({"value": "", "label": _full_label(tool_sets)})
         for name in tool_sets.list_names():
             if name == FULL and not other_people:
                 continue
@@ -269,7 +269,13 @@ def build_settings_routes(
         if not row["editable"]:
             return PlainTextResponse("this tool can't be changed here", status_code=409)
         return await saved(
-            thread, lambda: files.set_tool(thread, tool, state, extra=other_people)
+            thread,
+            lambda: files.set_tool(
+                thread,
+                tool,
+                state,
+                extra=other_people or not tool_sets.full_is_everything,
+            ),
         )
 
     async def set_permissions(request: Request) -> Response:
@@ -316,6 +322,14 @@ def build_settings_routes(
         Route("/settings/forget", forget, methods=["POST"]),
         Route("/settings/auto", set_auto_mode, methods=["POST"]),
     ]
+
+
+def _full_label(tool_sets: ToolSets) -> str:
+    """What the select calls ``full`` in an owner's chat."""
+    if tool_sets.full_is_everything:
+        return "Everything"
+    deny = [entry.removeprefix("server:") for entry in tool_sets.lists[FULL].deny]
+    return f"full, without {', '.join(deny)}" if deny else FULL
 
 
 def _is_name(rule: str) -> bool:

@@ -619,3 +619,87 @@ def test_a_group_that_only_leaves_tools_out_gives_a_chat_no_permission(
     assert sets.skipped("web:a", other_people=False) == ["most"]
     held = sets.permissions("web:a", other_people=False, cut_off=False)
     assert held == Permissions("own", "ask")
+
+
+MAIL_OUT = ("server:mail",)
+
+
+def _changed_full(root: Path, *allow: str, text: str = "") -> ToolSets:
+    """The lists, with ``full`` leaving mail out but for the tools named."""
+    sets = _sets(root, text)
+    full = ToolProfile(("*", *allow), MAIL_OUT, Permissions("all"))
+    sets.set_profiles({**LISTS, "full": full})
+    return sets
+
+
+def test_a_tool_named_in_allow_stays_when_the_rest_of_its_server_is_out(
+    tmp_path: Path,
+) -> None:
+    sent = "mcp_mail_send"
+    assert not _changed_full(tmp_path).admits("cli:t", sent, other_people=False)
+    sets = _changed_full(tmp_path, sent)
+    assert sets.admits("cli:t", sent, other_people=False)
+    assert sets.admits("cli:t", "shell", other_people=False)
+    # Only a server gives way; a glob does not.
+    glob = ToolProfile(("*", sent), ("mcp_mail_*",))
+    sets.set_profiles({"full": glob})
+    assert not sets.admits("cli:t", sent, other_people=False)
+
+
+@pytest.mark.parametrize(
+    ("group", "allow", "covered"),
+    [
+        ("research", (), True),
+        ("basic", (), True),  # Exa is another server
+        ("developer", (), True),  # some of its tools are not registered
+        ("online", (), True),  # its permission is held to the maker's apart
+        ("mail", (), False),
+        ("mail", ("mcp_mail_send",), False),  # not what the server adds later
+        ("send", (), False),
+        ("send", ("mcp_mail_send",), True),
+        ("later", (), False),  # a mail tool that is not registered now
+        ("later", ("mcp_mail_new",), True),
+        ("mail-glob", (), False),
+        ("mcp-glob", (), False),
+        ("nosuch", (), False),
+        ("full", (), True),
+    ],
+)
+def test_a_changed_full_covers_only_groups_it_offers_whole(
+    tmp_path: Path, group: str, allow: tuple[str, ...], covered: bool
+) -> None:
+    sets = _changed_full(tmp_path, *allow)
+    sets.set_profiles(
+        {
+            **LISTS,
+            "full": sets.lists["full"],
+            "mail": ToolProfile(("server:mail",)),
+            "send": ToolProfile(("mcp_mail_send",)),
+            "later": ToolProfile(("mcp_mail_new",)),
+            "mail-glob": ToolProfile(("mcp_mail_*",)),
+            "mcp-glob": ToolProfile(("mcp_*",)),
+        }
+    )
+    assert sets.all_of(["full"], group) is covered
+    given = [ALL_TOOLS[0], "mcp_mail_send"]
+    if group not in ("nosuch", "online"):
+        more = sets.offers_more({"set": group}, "cli:t", given, other_people=False)
+        assert more is not covered
+
+
+def test_several_groups_together_may_cover_one(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    assert sets.all_of(["files", "terminal"], "reader")
+    assert not sets.all_of(["files"], "reader")
+    assert not sets.all_of(["developer"], "full")
+
+
+def test_what_full_left_out_counts_as_new_when_it_is_back(tmp_path: Path) -> None:
+    sets = _changed_full(tmp_path, text="tools: {set: full}\n")
+    for full in (("*",), ("*", "mcp_mail_new")):
+        deny = MAIL_OUT if len(full) > 1 else ()
+        lists = {**sets.lists, "full": ToolProfile(full, deny, Permissions("all"))}
+        # With no mail tool registered, too.
+        for tools in (list(ALL_TOOLS), ["shell"]):
+            assert sets.newly_steerable("cli:t", ["full"], lists, tools) == OTHER
+        assert sets.widened(lists, ["shell"])

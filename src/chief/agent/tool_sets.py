@@ -15,7 +15,8 @@ panel warns about. The block is read live, so an edit applies to the next model 
 and so does a change to the groups (``set_profiles``).
 """
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
@@ -26,7 +27,7 @@ from chief.permissions import DEFAULTS, Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.skills import LOAD_SKILL
-from chief.tools.registry import matches
+from chief.tools.registry import group_admits, matches
 
 # The squad tools' names. They live here, not in squads, because agent cannot
 # import squads; squads imports them from here.
@@ -92,8 +93,7 @@ _BASIC = (
     *sorted(REPORTING_TOOLS),
 )
 _FILE_OPS = ("read_file", "write_file", "edit_file")
-# The built-in lists. config's tool_profiles may redefine any but full
-# (config/coerce.py).
+# The built-in lists. config's tool_profiles may redefine any (config/coerce.py).
 BUILT_IN_LISTS = {
     TEXTING: ToolProfile(allow=(REPLY, _EXA, SEND_MSG)),
     "basic": ToolProfile(allow=_BASIC),
@@ -151,6 +151,12 @@ class ToolSets:
         self._lists = {**self._shipped, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
+
+    @property
+    def full_is_everything(self) -> bool:
+        """Whether ``full`` leaves no tool out, as chief ships it."""
+        full = self._lists[FULL]
+        return "*" in full.allow and not full.deny
 
     @property
     def lists(self) -> Mapping[str, ToolProfile]:
@@ -244,9 +250,7 @@ class ToolSets:
             other_people: Whether the session's chat reaches anyone but the owner.
             lists: Every list by name, where a change would leave others.
         """
-        if block is LOCKED_TOOLS:
-            return DEFAULTS
-        profiles = self._usable(_set_names(block, other_people=other_people), lists)
+        profiles = self._profiles(block, other_people=other_people, lists=lists)
         return widest(profile.permissions for profile in profiles)
 
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
@@ -279,12 +283,19 @@ class ToolSets:
         if widest([held, given]) != held:
             return True
         taken = _off(block)
+        lists = self._profiles(self._files.tools(target), other_people=other_people)
+        known = {*tool_names, *taken}
+        if any(
+            _open_gains(profile, lists, known, str)
+            for profile in self._profiles(block, other_people=other_people)
+        ):
+            return True
         return any(
             name not in taken
             and self._block_lists(block, name, other_people=other_people)
             and not always_offered(name, other_people=other_people)
             and not self._listed(target, name, other_people=other_people)
-            for name in (*tool_names, *_patterns(self._lists), *_on(block))
+            for name in (*tool_names, *_patterns(self._lists.values()), *_on(block))
         )
 
     def newly_steerable(
@@ -337,7 +348,8 @@ class ToolSets:
 
         In words, each once and in order.
         """
-        candidates = (*tool_names, *_patterns(self._lists), *_patterns(lists))
+        listed = [*self._lists.values(), *lists.values()]
+        candidates = (*tool_names, *_patterns(listed))
         words = [
             steer_words(name, self._servers)
             for name in candidates
@@ -345,14 +357,12 @@ class ToolSets:
             and self._block_lists(after, name, other_people=True, lists=lists)
             and not self._block_lists(before, name, other_people=True)
         ]
-        held, offered = (
-            []
-            if block is LOCKED_TOOLS
-            else self._usable(_set_names(block, other_people=True), table)
-            for block, table in ((before, self._lists), (after, lists))
-        )
+        held = self._profiles(before, other_people=True)
+        offered = self._profiles(after, other_people=True, lists=lists)
         known = {*tool_names, *_off(before)}
-        words += [word for p in offered for word in _open_gains(p, held, known)]
+        words += [
+            word for p in offered for word in _open_gains(p, held, known, steer_words)
+        ]
         given = self.given(after, other_people=True, lists=lists)
         words += permission_words(given, self.given(before, other_people=True))
         return dict.fromkeys(filter(None, words))
@@ -381,6 +391,26 @@ class ToolSets:
                 with no list named, such a chat takes ``texting``, another ``full``.
         """
         return _set_names(self._files.tools(thread_key), other_people=other_people)
+
+    def all_of(self, names: Sequence[str], group: str) -> bool:
+        """Tell whether lists together offer every tool that another one does.
+
+        Tools a server adds later count too, and when in doubt they are not covered.
+
+        Args:
+            names: The lists held.
+            group: The other one.
+        """
+        if group in names:
+            return True
+        held, other = self._usable(names), self._lists.get(group)
+        if other is None or _open_gains(other, held, set(), str):
+            return False
+        candidates = {*self._servers, *_patterns([*held, other])}
+        return not any(
+            self._admits(other, name) and not any(self._admits(p, name) for p in held)
+            for name in candidates
+        )
 
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
         """Return the lists a session names that are unknown or give nothing.
@@ -437,8 +467,16 @@ class ToolSets:
         """
         self._files.set_tools_list(thread_key, names)
 
+    def _profiles(
+        self, block: _Block, *, other_people: bool, lists: _Lists | None = None
+    ) -> list[ToolProfile]:
+        """Return the lists a ``tools`` block offers from; none for a bad block."""
+        if block is LOCKED_TOOLS:
+            return []
+        return self._usable(_set_names(block, other_people=other_people), lists)
+
     def _usable(
-        self, names: list[str], lists: _Lists | None = None
+        self, names: Sequence[str], lists: _Lists | None = None
     ) -> list[ToolProfile]:
         """Return the named lists, less any that is unknown or gives nothing."""
         lists = self._lists if lists is None else lists
@@ -447,9 +485,7 @@ class ToolSets:
 
     def _admits(self, profile: ToolProfile, name: str) -> bool:
         """Whether a list offers ``name``."""
-        return matches(name, profile.allow, self._servers) and not matches(
-            name, profile.deny, self._servers
-        )
+        return group_admits(name, profile.allow, profile.deny, self._servers)
 
 
 def _gives(profile: ToolProfile) -> bool:
@@ -482,9 +518,9 @@ def _set_names(block: _Block, *, other_people: bool) -> list[str]:
     return [str(name) for name in value] if isinstance(value, list) else [str(value)]
 
 
-def _patterns(lists: _Lists) -> list[str]:
+def _patterns(lists: Iterable[ToolProfile]) -> list[str]:
     """Every list's entries: they stand for tools no server registers now but may."""
-    entries = [(*profile.allow, *profile.deny) for profile in lists.values()]
+    entries = [(*profile.allow, *profile.deny) for profile in lists]
     return ["*", *(pattern for entry in entries for pattern in entry)]
 
 
@@ -501,38 +537,61 @@ def _off(block: _Block) -> dict[str, str]:
 
 
 def _open_gains(
-    offered: ToolProfile, held: list[ToolProfile], known: set[str]
+    offered: ToolProfile,
+    held: list[ToolProfile],
+    known: set[str],
+    say: Callable[[str], str | None],
 ) -> list[str]:
-    """What a list's globs and ``server:`` entries offer beyond the lists held.
+    """What a list offers beyond the lists held, of the tools not registered now.
 
-    In words, also for tools not registered now. When in doubt it counts, as one held
-    list must cover an entry alone.
+    That is its globs, its ``server:`` entries, and a server's tools it names. When in
+    doubt it counts, as one held list must cover an entry alone.
 
     Args:
         offered: The list.
         held: The lists the chat has now.
         known: Tools that are registered or switched off, which are compared by name.
+        say: Puts an entry in words; None for one that does not matter.
     """
     words: list[str] = []
     for entry in offered.allow:
-        if not _is_open(entry) or entry == _EXA:
+        if entry in known or say(entry) is None:
             continue
         gains: list[list[str]] = [
             [
                 word
                 for deny in profile.deny
-                # Beside a glob, a denied tool's own name is compared already.
-                if (_is_open(deny) or not _has_glob((entry,)))
+                if _leaves_out(deny, entry, profile, offered)
                 and deny not in known
-                and not _within(deny, offered.deny)
-                and (word := steer_words(deny))
+                and (word := say(deny))
             ]
             for profile in held
             if _within(entry, profile.allow)
         ]
-        least = min(gains, key=len, default=[STEERS_OTHER])
+        # A tool's own name that no list held lets in is compared already.
+        uncovered = [say(entry) or ""] if _is_open(entry) else []
+        least = min(gains, key=len, default=uncovered)
         words += least
     return words
+
+
+def _leaves_out(deny: str, entry: str, held: ToolProfile, offered: ToolProfile) -> bool:
+    """Whether a held list's ``deny`` may take out later tools that ``entry`` offers."""
+    named = not _is_open(entry)
+    if deny.startswith("server:"):
+        # A server's tools are named after it, up to the first wildcard here.
+        start = f"mcp_{deny.removeprefix('server:')}_"
+        text = re.split(r"[*?[]", entry)[0]
+        if entry.startswith("server:"):
+            touches = entry == deny
+        else:
+            touches = text.startswith(start) or (not named and start.startswith(text))
+        if named:  # its own name in a list's allow beats the server's entry there
+            return touches and entry not in held.allow
+        return touches and not _within(deny, offered.deny)
+    # Beside a glob or a tool's name, a denied tool's own name is compared already.
+    compared = not _is_open(deny) and not entry.startswith("server:")
+    return not named and not compared and not _within(deny, offered.deny)
 
 
 def _is_open(entry: str) -> bool:
