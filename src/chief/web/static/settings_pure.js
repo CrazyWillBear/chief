@@ -1,4 +1,4 @@
-/* The tools-and-rules panel's pure helpers: a tool's plain title, the order its
+/* The chat panel's pure helpers for its tools: a tool's plain title, the order its
    groups show in, the filter, and who took a tool. Run under node with
    buffers_pure.js and tools_pure.js. */
 /* a built-in tool's title, or an MCP tool's plain name: "mcp_google_list_events" ->

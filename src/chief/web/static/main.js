@@ -72,6 +72,7 @@ function ask(title, body, action){
 }
 
 function renderHeader(){
+  renderPanelIcon();
   if (state.page) return pageHeader();
   if (state.settings) return settingsHeader();
   const s = sessionOf(state.current), done = finishedOf(state.current);
@@ -81,7 +82,7 @@ function renderHeader(){
   document.title = threadTitle(state.current) + " \u2013 Chief";
   el("model").textContent = done ? "Finished in " + done.squad
     : (s && s.model) || "Default model";
-  el("policy-btn").hidden = !!done || !!(s && s.draft);
+  el("model").classList.toggle("spare", !done);
   el("readonly").hidden = !group; el("finishedonly").hidden = !done;
   el("f").hidden = ro;
   input.disabled = ro;
@@ -100,7 +101,7 @@ function switchTo(tk){
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
   if (open){ toBottom(); fillOlder(); } else openThread(tk);
-  if (!sessionOf(tk)?.draft) loadPolicy(tk);
+  loadPanel();
   if (!input.disabled) input.focus();
 }
 

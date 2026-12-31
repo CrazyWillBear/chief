@@ -15,7 +15,7 @@ system. Three places mint it:
 - `adapters/socket.py` — unconditional. The local Unix socket *is* the trust
   boundary.
 - `web/app.py` — unconditional, gated only by the session cookie check. Its state-changing
-  routes (the chat's Tools and rules panel under `/settings*` included) take JSON bodies,
+  routes (the chat's settings panel under `/settings*` included) take JSON bodies,
   only as `application/json` (`Auth.guard`: else a 415), and are not behind any Origin
   check: the cookie is `SameSite=Strict`, so a cross-site page sends none of them, and a
   browser asks before it sends another origin's JSON. A change through the panel counts as the owner typing in that

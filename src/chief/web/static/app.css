@@ -220,15 +220,9 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .heading h1,.heading p{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 #menu,#offline{display:none;}
 #topbar .magnet + .magnet{margin-left:-.25rem;}
-#policy,#rowmenu,dialog{color:var(--ink); background:var(--page); border:2px solid var(--line);
+#rowmenu,dialog{color:var(--ink); background:var(--page); border:2px solid var(--line);
   border-radius:12px;}
-#policy{position:fixed; inset:4.4rem 1.25rem auto auto; margin:0;
-  width:min(23rem,calc(100vw - 2rem)); padding:1rem 1.2rem;}
-#policy h2,dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
-#policy label{display:flex; align-items:center; justify-content:space-between;
-  gap:1rem; padding:.45rem 0; line-height:1.4;}
-#policy select,#set-auto{background:var(--page); border:2px solid var(--line);
-  border-radius:8px; padding:.3rem .4rem;}
+dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .switch{appearance:none; flex:none; width:44px; height:24px; margin:0; padding:3px;
   border:2px solid var(--line); border-radius:12px; cursor:pointer;
   transition:background-color .3s,border-color .3s;}
@@ -236,42 +230,92 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
   background:var(--line); transition:transform .3s ease-out,background-color .3s;}
 .switch:checked{background:var(--ink); border-color:var(--ink);}
 .switch:checked::before{transform:translateX(20px); background:var(--page);}
-.pol-foot{display:flex; justify-content:space-between; align-items:center;
-  min-height:2rem; margin-top:.4rem; font-size:.85rem; color:var(--muted);}
 
-/* ---- tools and rules panel ---- */
-/* only the body scrolls: the title and Close stay where they are */
-#tools-panel[open]{display:flex; flex-direction:column; max-height:calc(100vh - 2rem);
-  overflow:hidden;}
-/* the padding keeps focus rings inside the scrolling edge */
-#set-body{flex:1 1 auto; min-height:0; overflow:auto; margin:0 -.4rem; padding:.3rem .4rem;}
-#tools-panel .set-help{margin-top:.8rem; color:var(--muted); font-size:.9rem;
-  line-height:1.4;}
-#set-auto:disabled{opacity:.5;}
-#tools-panel label.set-auto-row{display:flex; justify-content:space-between;
-  align-items:center; gap:1rem; margin:.6rem 0;}
-#set-filter{width:100%; margin:.4rem 0; padding:.4rem .6rem; background:var(--page);
-  color:var(--ink); border:2px solid var(--line); border-radius:8px;}
-.set-group h3,#tools-panel h3{font-size:.95rem; margin:.8rem 0 .2rem;}
+/* ---- the chat's settings, beside it ---- */
+#pane.with-panel{display:grid; grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 23rem;}
+.with-panel #topbar{grid-column:1/-1;}
+.with-panel :is(#scroll,#dock){grid-column:1;}
+#chat-panel{grid-area:2/2/4/3; display:flex; flex-direction:column; min-height:0;
+  background:var(--page); border-left:2px solid var(--soft); line-height:1.4;}
+.cp-head{padding:.4rem 1.2rem .5rem;}
+.cp-head h2{font-size:1.15rem; overflow-wrap:anywhere;}
+.cp-head .link{margin-left:-.3rem;}
+#cp-leave{display:none;}
+:is(#cp-title,#cp-groups-h):focus{outline:none;}
+#cp-body{flex:1; min-height:0; overflow-y:auto; padding:0 1.2rem 1.4rem;
+  overflow-wrap:anywhere;}
+#cp-main > *{padding:.9rem 0; border-top:2px solid var(--soft);}
+#cp-main h3{font-size:1rem; margin:0 0 .3rem;}
+#cp-main h4{font-size:.9rem; margin:.5rem 0 0;}
+#chat-panel .meta{color:var(--muted); font-size:.85rem;}
+#chat-panel .bad{color:var(--bad);}
+#chat-panel :is(.link,select,textarea,input):disabled{opacity:.5; cursor:default;}
+#cp-main label{display:flex; align-items:center; justify-content:space-between;
+  gap:.4rem 1rem; padding:.3rem 0;}
+#chat-panel :is(select,textarea,input:not([type=radio],[type=checkbox])){min-width:0;
+  background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.3rem .5rem;}
+#cp-main label :is(select,#cp-limit){flex:0 1 12rem; width:12rem;}
+#cp-main fieldset{border:0; margin:0; padding:0; min-width:0;}
+#cp-main legend{padding:0;}
+#cp-instructions{display:block; width:100%; resize:vertical; margin-bottom:.3rem;}
+#cp-instructions-form .cp-line{margin-top:.4rem; justify-content:flex-start;}
+.cp-line{display:flex; align-items:center; justify-content:space-between; gap:.6rem;}
+.cp-line > span:first-child{min-width:0;}
+#cp-name{font-weight:700;}
+#cp-name-box{flex:1;}
+#chat-panel ul{list-style:none;}
+.cp-chips{display:flex; flex-wrap:wrap; gap:.4rem;}
+.cp-chip{display:flex; align-items:center; gap:.4rem; padding:.15rem .3rem .15rem .6rem;
+  border:2px solid var(--group,var(--line)); border-radius:999px;}
+.cp-chip.gone{border-style:dashed; color:var(--muted);}
+.cp-chip.gone .swatch{display:none;}
+.cp-chip .link{color:inherit; line-height:1;}
+.cp-warn{margin-top:.6rem; padding:.6rem .8rem; border:2px solid var(--need); border-radius:12px;
+  font-size:.9rem;}
+.cp-next{display:flex; align-items:center; gap:.6rem; width:100%; text-align:left;
+  padding:.5rem .8rem; border:2px solid var(--line);}
+.cp-next > :first-child{flex:1;}
+.cp-next::after{content:""; width:.45rem; height:.45rem; border:solid currentColor;
+  border-width:1.5px 1.5px 0 0; transform:rotate(45deg);}
+.cp-pick{display:flex; align-items:flex-start; gap:.7rem; width:100%; text-align:left;
+  margin-bottom:.5rem; padding:.6rem .8rem; border:2px solid var(--soft);}
+.cp-pick .swatch{margin-top:.25rem;}
+.cp-pick-name{font-weight:700;}
+@media (hover:hover){:is(.cp-next,.cp-pick):enabled:hover{border-color:var(--ink);}}
+.cp-from{display:block; font-size:.85rem; color:var(--muted);}
+#cp-see summary{display:flex; align-items:center; gap:.45rem; cursor:pointer;}
+#cp-see summary h3{margin:0;}
+#set-filter{width:100%; margin:.4rem 0;}
+.set-group h3{font-size:.95rem; margin:.8rem 0 .2rem;}
 .set-row{display:flex; flex-wrap:wrap; justify-content:space-between;
   align-items:center; gap:.4rem .8rem; padding:.35rem 0;}
-.set-name{overflow-wrap:anywhere;}
 .set-words{display:flex; flex-direction:column; flex:1 1 8rem; min-width:0;}
 .set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
   overflow-wrap:anywhere;}
 .set-note,.set-fixed{color:var(--muted); font-size:.85rem;}
-:is(#tools-panel,#settingspage,.pg-dialog) .set-notice{color:var(--bad); font-size:.9rem; line-height:1.4;
-  margin:.4rem 0; overflow-wrap:anywhere;}
+.set-notice{color:var(--bad); font-size:.9rem; line-height:1.4; margin:.4rem 0;
+  overflow-wrap:anywhere;}
 .set-states{display:flex; gap:.3rem;}
 .set-state{cursor:pointer; padding:.25rem .6rem;
   border:2px solid var(--line); border-radius:12px; font-size:.85rem;}
 .set-state:has(input:checked){background:var(--ink); color:var(--page);
   border-color:var(--ink);}
 .set-state:has(input:disabled){opacity:.5; cursor:default;}
+.set-state:has(input:focus-visible){outline:2px solid var(--link); outline-offset:2px;}
 .set-state input{position:absolute; opacity:0; pointer-events:none;}
-.set-list{list-style:none; padding:0; margin:0;}
-.set-rule{display:flex; justify-content:space-between; align-items:center;
-  gap:.5rem; padding:.2rem 0; overflow-wrap:anywhere;}
+
+/* the header's mark: the chat's top group ringed and named, then a dot for each other
+   one that adds something */
+.under{display:flex; align-items:center; gap:.7rem; min-width:0;}
+#rank{display:flex; align-items:center; gap:.3rem; min-width:0; padding:.1rem .2rem;
+  margin-left:-.2rem; font-size:.8rem; color:var(--muted); border-radius:8px;}
+#rank:hover{color:var(--ink);}
+#rank .swatch{width:.6rem; height:.6rem;}
+#rank .ringed{width:.5rem; height:.5rem; margin:.25rem;
+  box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--group);}
+.rank-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+#unsaved{position:absolute; left:50%; bottom:-.35rem; transform:translateX(-50%);
+  font-size:.62rem; line-height:1; white-space:nowrap; color:var(--need);}
 
 /* ---- composer ---- */
 #dock{position:relative; width:100%; max-width:calc(var(--column) + 3rem);
@@ -328,18 +372,24 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   background:var(--page);}
 .err{color:var(--bad);}
 
-/* narrow screens: the sidebar slides over the chat */
+/* no room for the chat list, which slides over the chat instead (chat_panel.js says when) */
+.narrow #menu{display:grid;}
+.narrow #offline{display:block; color:var(--bad);}  /* its usual place is in the drawer */
+.narrow #buffers{position:fixed; inset:0 auto 0 0; width:min(82vw,300px); z-index:10;
+  padding-right:1.1rem;
+  visibility:hidden; transform:translateX(-100%);
+  transition:transform .35s ease-out,visibility .35s;}
+.narrow .drawer #buffers{transform:none; visibility:visible;}
+.narrow .drawer #scrim{position:fixed; inset:0; z-index:9; background:rgb(20 10 14/.45);}
 @media (max-width:760px){
-  #menu{display:grid;}
-  #offline{display:block; color:var(--bad);}  /* its usual place is in the drawer */
   #topbar{padding:.5rem .75rem;}
-  #buffers{position:fixed; inset:0 auto 0 0; width:min(82vw,300px); z-index:10;
-    padding-right:1.1rem;
-    visibility:hidden; transform:translateX(-100%);
-    transition:transform .35s ease-out,visibility .35s;}
-  .drawer #buffers{transform:none; visibility:visible;}
-  .drawer #scrim{position:fixed; inset:0; z-index:9; background:rgb(20 10 14/.45);}
   #dock{padding:0 .75rem .75rem;}
+  #pane:not(.on-page) #model.spare{display:none;}
+  /* the panel takes the whole screen; a notice still shows, over it */
+  #pane.with-panel{display:flex;}
+  #chat-panel{position:fixed; inset:0; z-index:8; border:0; padding-top:.4rem;}
+  #cp-leave{display:block;}
+  .with-panel #toast{position:fixed; inset:auto .75rem .25rem; z-index:9;}
   /* a narrow header words Stopped as a pause mark */
   .squad .label{position:absolute; width:1px; height:1px; overflow:hidden;
     clip-path:inset(50%);}

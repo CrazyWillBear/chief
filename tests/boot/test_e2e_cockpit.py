@@ -143,6 +143,7 @@ async def test_cockpit_live_mirror_tools_and_controls(
         # AC: a stream-policy toggle changes live behavior — turning the send
         # guard off means the next send dispatches with no confirm at all.
         await page.click("#policy-btn")
+        await expect(page.locator("#pol-guard")).to_be_checked()  # read by now
         await page.uncheck("#pol-guard")
         await _wait_guard_cleared(page)
         await page.keyboard.press("Escape")

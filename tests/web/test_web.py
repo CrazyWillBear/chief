@@ -1448,7 +1448,7 @@ async def test_policy_override_survives_a_fresh_manager_lookup(
 async def test_policy_panel_and_route_wired_into_the_page(web: WebParts) -> None:
     client, *_ = web
     await login(client)
-    assert 'id="policy"' in (await client.get("/")).text
+    assert 'id="pol-guard"' in (await client.get("/")).text
     js = (await client.get("/app.js")).text
     assert "/policy" in js and "loadPolicy" in js and "savePolicy" in js
 

@@ -39,7 +39,7 @@ def replace_instructions(path: Path, text: str, before: str) -> None:
     if now not in (before.strip(), text):
         raise InstructionsError(
             "the instructions changed since you opened them, so nothing was saved; "
-            "copy your text, then reload the page"
+            "copy your text before you open them again"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     data = f"{text}\n" if text else ""
