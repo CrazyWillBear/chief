@@ -201,6 +201,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
   (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
   checks the names it uses against the live specs.
+- **Chats with others** — `src/chief/chats/`: `setup.py` holds the steps of the
+  `chat_setup` tool and their undo, `card.py` its one card, `tool.py` the tool,
+  `channel.py` what a messaging channel supplies, `imessage.py` iMessage's side. Wired by
+  `src/chief/boot/chats.py`. See
+  [SUBSYSTEMS.md](./SUBSYSTEMS.md#chats-with-others--srcchiefchats).
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
   `permission_groups_pure.js`) is the page and its Permission groups tab, over
   `src/chief/web/permission_group_routes.py`; the rules are in

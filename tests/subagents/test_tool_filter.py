@@ -153,6 +153,7 @@ class Inner:
             spec("squad_task"),
             spec("text_owner"),
             spec("reply"),
+            spec("chat_setup"),
             spec("read_file", read_only=True),
         ]
 
