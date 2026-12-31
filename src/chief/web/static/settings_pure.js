@@ -16,7 +16,7 @@ function titleIn(tool){
 /* chief's own tools by what they are for; one that is in no list is chief's own business */
 const OWN_HEADINGS = [
   ["Talking", ["reply", "send_msg", "text_owner", "group_chat"]],
-  ["Chats and subagents", ["session", "spawn_agent", "squad", "squad_task", "finish"]],
+  ["Chats and subagents", ["session", "chat_setup", "spawn_agent", "squad", "squad_task", "finish"]],
   ["This computer", ["shell", "read_file", "write_file", "edit_file"]],
   ["Timing", ["schedule", "monitor"]],
   ["chief itself", []]];

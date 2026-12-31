@@ -184,7 +184,8 @@ def test_in_total_counts_what_it_has_no_room_to_name() -> None:
     services = [
         {"name": f"mcp_s{n}_x", "server": f"s{n}", "powerful": False} for n in range(4)
     ]
-    tools = [*own, *services, {"name": "off", "server": None, "powerful": False}]
+    off = {"name": "off", "server": None, "powerful": False}
+    tools: list[dict[str, Any]] = [*own, *services, off]
     on = {t["name"]: "on" for t in tools[:-1]}
     said = call("inTotal", {**page(), "tools": tools}, chat(on, tools))
     assert said["can"] == (

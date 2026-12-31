@@ -56,9 +56,15 @@ function serviceState(page, group, server){
   return some ? "some" : "none";
 }
 
-/* whether tools a service gets later come in: a pattern may let in some of them */
-const letsInLater = (page, group, server) => !group.deny.includes(serverEntry(server))
-  && (hasAll(group) || group.allow.includes(serverEntry(server)));
+/* whether tools a service gets later come in: its entry lets in all of them; `*`, or
+   for an opt_in one a pattern of that service (`*` never does), may let in some */
+function letsInLater(page, group, server){
+  const entry = serverEntry(server);
+  const wide = toolsOf(page, server).some((t) => t.opt_in)
+    ? openers(group.allow, {server, opt_in: true}).some((e) => /[*?[]/.test(e))
+    : hasAll(group);
+  return !group.deny.includes(entry) && (wide || group.allow.includes(entry));
+}
 
 function setService(page, group, server, choice){
   const tools = toolsOf(page, server), entry = serverEntry(server);

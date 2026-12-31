@@ -1,15 +1,15 @@
-"""Reads the ``tools`` block of a chat's Settings.yaml (``chief.agent.tool_sets``)."""
+"""What a chat's ``tools`` block in its Settings.yaml says, entry by entry."""
 
 from collections.abc import Mapping
 
 from chief.config.schema import FULL, TEXTING
 
-#: The block, None when the chat has none.
+# None when the chat has none.
 Block = Mapping[str, object] | None
 
 
 def set_names(block: Block, *, other_people: bool) -> list[str]:
-    """Return the permission groups a block names, or the default one.
+    """Return the list names a ``tools`` block picks, or the default one.
 
     Args:
         block: The block.
@@ -32,8 +32,8 @@ def tools_named(block: Block, key: str) -> list[str]:
     return list(names) if isinstance(names, list) else []
 
 
-def tools_off(block: Block) -> dict[str, str]:
-    """Return what a block takes away, each with who took it.
+def off_tools(block: Block) -> dict[str, str]:
+    """Return the tools a ``tools`` block takes away, each with who took it.
 
     Args:
         block: The block.
@@ -50,7 +50,7 @@ def taken(block: Block, name: str, servers: Mapping[str, str]) -> bool:
         name: The tool's name.
         servers: Each MCP tool's server name.
     """
-    off = tools_off(block)
+    off = off_tools(block)
     if name in off or name not in servers:
         return name in off
     return f"server:{servers[name]}" in off and name not in tools_named(block, "on")

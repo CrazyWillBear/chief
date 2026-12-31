@@ -131,7 +131,7 @@ class SessionFiles:
         return self._string(thread_key, "name")
 
     def effort(self, thread_key: str) -> str | None:
-        """Return the thread's ``/effort`` level, or None for the model's default."""
+        """Return the thread's ``/effort`` level, or None for the default."""
         return self._string(thread_key, "effort")
 
     def autocompact(self, thread_key: str) -> int | float | None:

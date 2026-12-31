@@ -40,15 +40,16 @@ from chief.agent.steering import (
     STEERS_OTHER,
     permission_words,
     steer_words,
+    worst_first,
 )
-from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
-from chief.agent.tools_block import (
+from chief.agent.tool_blocks import (
     Block,
+    off_tools,
     set_names,
     taken,
     tools_named,
-    tools_off,
 )
+from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.permissions import Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
@@ -329,7 +330,7 @@ class ToolSets:
             return True
         now = self._files.tools(target)
         lists = self._profiles(self._files.tools(target), other_people=other_people)
-        known = {*tool_names, *tools_off(block)}
+        known = {*tool_names, *off_tools(block)}
         named = servers_named(self._lists.values(), self._opt_in)
         if any(
             open_gains(profile, lists, known, str, self._opt_in)
@@ -449,7 +450,7 @@ class ToolSets:
         ]
         held = self._profiles(before, other_people=True)
         offered = self._profiles(after, other_people=True, lists=lists)
-        known = {*tool_names, *tools_off(before)}
+        known = {*tool_names, *off_tools(before)}
         words += [
             word
             for p in offered
@@ -459,27 +460,29 @@ class ToolSets:
         words += permission_words(given, self.given(before, other_people=True))
         return dict.fromkeys(filter(None, words))
 
-    def steerable(self, names: list[str]) -> list[str]:
-        """Say in words what lists together would let a chat's people steer."""
-        words: list[str | None] = []
-        worst = list(STEERS)  # in the order to say them, the terminal first
+    def steerable(
+        self, names: list[str], on: Sequence[str] = (), own: Permissions | None = None
+    ) -> list[str]:
+        """Say in words what lists together would let a chat's people steer.
+
+        Args:
+            names: The lists.
+            on: The tools the chat has on top of them.
+            own: The chat's own ``permissions``, which beat the lists'.
+        """
+        words = [steer_words(tool, self._servers) for tool in on]
         for profile in self._usable(names):
             globbed = has_glob(profile.allow)
-            tools = (
-                STEERS
-                if globbed
-                else sorted(
-                    profile.allow,
-                    key=lambda t: worst.index(t) if t in worst else len(worst),
-                )
-            )
+            tools = STEERS if globbed else worst_first(profile.allow)
             words += [
                 steer_words(tool) for tool in tools if self._admits(profile, tool)
             ]
             if globbed:
                 # A pattern also offers tools that are not registered yet.
                 words.append(STEERS_OTHER)
-            words += permission_words(profile.permissions)
+        given = self.given({"set": names}, other_people=True)
+        held: dict[str, Any] = dict(own.entries()) if own else {}
+        words += permission_words(replace(given, **held))
         return list(dict.fromkeys(filter(None, words)))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str]:
@@ -552,7 +555,7 @@ class ToolSets:
         Args:
             thread_key: The session.
         """
-        return tools_off(self._files.tools(thread_key))
+        return off_tools(self._files.tools(thread_key))
 
     def _profiles(
         self, block: Block, *, other_people: bool, lists: _Lists | None = None
@@ -563,7 +566,7 @@ class ToolSets:
         """
         if block is LOCKED_TOOLS:
             return []
-        off = tools_off(block)
+        off = off_tools(block)
         return [
             replace(p, allow=tuple(entry for entry in p.allow if entry not in off))
             for p in self._usable(set_names(block, other_people=other_people), lists)

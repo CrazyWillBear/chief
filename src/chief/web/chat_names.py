@@ -74,8 +74,13 @@ def owner_name(raw: str) -> str:
     return name
 
 
-def _contact(raw: str | None, limit: int) -> str | None:
-    """A contact's name cleaned and cut; None when blank or a name the page reserves."""
+def contact_name(raw: str | None, limit: int) -> str | None:
+    """Clean and cut a contact's name; None when blank or a name the page reserves.
+
+    Args:
+        raw: The name.
+        limit: The most characters the result may have.
+    """
     name = _clean(raw or "", limit)
     return None if not name or _seen(name).casefold() in RESERVED else name
 
@@ -85,7 +90,7 @@ def _people(handles: Sequence[str], contacts: dict[str, str]) -> list[str]:
     named: list[str] = []
     plain: list[str] = []
     for handle in handles:
-        if name := _contact(contacts.get(handle), PERSON_MAX):
+        if name := contact_name(contacts.get(handle), PERSON_MAX):
             named.append(name)
         elif label := _clean(handle, PERSON_MAX):
             plain.append(label)
@@ -111,7 +116,7 @@ def _label(
     """One chat's label, or None when today's text is right."""
     if group is not None:
         return _group_label(group, contacts)
-    if name := _contact(contacts.get(thread), NAME_MAX):
+    if name := contact_name(contacts.get(thread), NAME_MAX):
         return name
     # The marker keeps a sender id such as "Main" from passing for the page's own chat.
     sender = _clean(thread, NAME_MAX)

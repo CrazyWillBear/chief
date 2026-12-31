@@ -229,7 +229,9 @@ path the shell can write and then opens it must do the same, resolving with
    is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
    (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
+   has no network and cannot write the floor), `session`, `schedule` and `monitor`,
+   `chat_setup` (its `start` always raises an owner card of its own; a session whose chat
+   reaches anyone but the owner, or a subagent, has neither action), and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread, or a task call
    for a member whose chat has other people in it.
@@ -299,9 +301,9 @@ path the shell can write and then opens it must do the same, resolving with
    and `search` are not listed. `launchctl` is not listed either: the wall
    refuses job creation in every profile, so a grant could not help.
    On macOS 26.5.2, `imsg chats` reads offline without a refusal, so reads stay
-   card-free. An offline Apple event is refused as Finder not running (`-600`),
-   and an offline `open` fails with LaunchServices error `-54`; both signatures
-   hold the call for the gate. macOS's own Apple event permission refusal
+   card-free. An offline Apple event is refused as Finder not running (`-600`)
+   or as a privilege violation (`-10004`), and an offline `open` fails with
+   LaunchServices error `-54`; these signatures hold the call for the gate. macOS's own Apple event permission refusal
    (`-1743`) is not a network signature, since a network grant cannot fix it. A
    granted Apple event has not been seen to work: Terminal on the test Mac has no
    Automation permission. A known command is matched by its program's
@@ -693,7 +695,8 @@ queues behind the very turn it would unblock.
 
 A chat whose audience is not the owner has no owner-only floor on its tools. What it is
 offered is the chat's `tools` block: `set` names one or more permission groups (`texting`
-unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them.
+unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them,
+one tool or a whole MCP server (`server:<name>`) at a time.
 Setting a tool to On or to Ask in the panel puts it in `on` if no group gives it, so a
 group's tool goes with the group; Ask also saves its `ask` rule, so each call is carded.
 
@@ -734,8 +737,9 @@ channel opens it. A chat it does make gets its
 permission groups by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
 that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
-adds a group to a chat: the owner does it in the panel or the file, and an agent's write
-to that file is always the owner's card.
+adds a group to a chat, except `chat_setup`, whose owner card names the group, and what it
+and the chat's own tools and permissions let people there steer. Otherwise the owner does
+it in the panel or the file, and an agent's write to that file is always the owner's card.
 
 ### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
 
@@ -801,7 +805,7 @@ nothing restarts when it changes; a run that has begun isn't stopped.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
 The Permission groups page asks before any group gives `yes`, the owner's own chats
-included. The panel and that page ask before a chat with other people gets `yes`, by its
+included, and so does the panel before a chat's commands would newly get `yes`. Both ask before a chat with other people gets `yes`, by its
 own setting or through a group, as for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`

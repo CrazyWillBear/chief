@@ -5,8 +5,10 @@ import asyncio
 from dataclasses import replace
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.agent.model_defaults import ModelDefaults
 from chief.budget import Budget
 from chief.persistence.db import make_session_factory
 from chief.provider.base import Completion, ToolCall, ToolSpec, Usage
@@ -229,6 +231,26 @@ async def test_a_run_sends_its_agent_effort_on_every_call() -> None:
     deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
     await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert [s.effort for s in provider.samplings] == ["high"]
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "asked"),
+    [(None, None, "high"), (None, "low", "low"), ("haiku", None, None)],
+)
+async def test_a_run_with_no_effort_takes_the_default_on_the_default_model(
+    model: str | None, effort: str | None, asked: str | None
+) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    run = make_run(agent=replace(AGENT, model=model, effort=effort))
+    defaults = ModelDefaults("n", "high")
+    deps = RunDeps(
+        provider,
+        lambda: defaults.model,
+        asyncio.Semaphore(1),
+        default_effort=defaults.effort_for,
+    )
+    await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
+    assert [s.effort for s in provider.samplings] == [asked]
 
 
 async def test_a_run_whose_parent_squad_is_stopped_makes_no_call() -> None:

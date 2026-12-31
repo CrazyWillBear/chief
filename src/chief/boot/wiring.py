@@ -27,6 +27,7 @@ from chief.agent.windows import WindowResolver
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, CardLedger
 from chief.audit import AUDIT_NAME, AuditLog
+from chief.autocompact_command import AutocompactCommand
 from chief.boot.monitors import contacts_roster, photo_stash
 from chief.budget import Budget
 from chief.bus import EventBus
@@ -65,6 +66,7 @@ from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.chat_names import ChatNames
+from chief.web.general_routes import build_general_routes
 from chief.web.live import mark_chat_read
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
@@ -332,6 +334,9 @@ def build_adapters(
                     ),
                     tool_names,
                     frozenset(config.provider_aliases),
+                ),
+                *build_general_routes(
+                    core.manager, commands.models, AutocompactCommand(core.manager)
                 ),
                 *build_permission_group_routes(
                     PermissionGroups(

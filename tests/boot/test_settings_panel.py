@@ -161,7 +161,9 @@ async def test_every_built_in_tool_has_a_title(
         register(self, tool, **kwargs)
 
     monkeypatch.setattr(ToolRegistry, "register", capture)
-    await build_app(live_config(tmp_path, sock_path), FakeProvider([]))
+    # iMessage on, so the tool that sets its chats up is registered too.
+    config = live_config(tmp_path, sock_path, imessage_enabled=True)
+    await build_app(config, FakeProvider([]))
 
     titled = run_js(
         read("tools_pure.js")

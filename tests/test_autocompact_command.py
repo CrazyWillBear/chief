@@ -11,8 +11,8 @@ from chief.agent.windows import WindowResolver
 from chief.autocompact_command import (
     USAGE,
     AutocompactCommand,
+    limit_text,
     parse_limit,
-    shown_setting,
 )
 from chief.config import load_config
 from chief.persistence.session_files import SessionFiles
@@ -84,8 +84,8 @@ def test_parse_limit_reads_plain_k_and_m_amounts(text: str, tokens: int) -> None
 
 
 @pytest.mark.parametrize("setting", [100_000, 123_456, 0.4, 0.125, 1.0])
-def test_a_shown_setting_reads_back_the_same(setting: int | float) -> None:
-    assert parse_limit(shown_setting(setting)) == setting
+def test_a_limit_text_reads_back_the_same(setting: int | float) -> None:
+    assert parse_limit(limit_text(setting)) == setting
 
 
 @pytest.mark.parametrize(

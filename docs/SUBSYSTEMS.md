@@ -35,6 +35,15 @@ and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
 `web/squad_page_routes.py`, all spliced in (#267, #265, keeps `app.py` under the
 file-length cap):
 
+The chat's settings panel (`static/chat_panel*.js`) opens beside the chat from the
+header's icon. Its first level has the permission groups as chips, each removed by its
+dot and added by a search beside them; what they come to "In total"; what they let
+other people in the chat steer; permissions; instructions; model, asking and what is
+shown; and Delete. Its second level, "Each tool", has each tool On, Ask or Off: chief's
+own by what they are for, then one section per MCP server with a switch for all its
+tools. A change saves at once, and one that must be agreed to is asked where it was
+made.
+
 | Route | Purpose |
 |---|---|
 | `GET /` | login page or chat page |
@@ -46,8 +55,11 @@ file-length cap):
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
-| `GET /settings` | `?thread=`: all a chat's settings panel shows: `notices` (what is wrong in its file and how to fix it), `finished`, `other_people`, `name` (the owner's own, else null), `made_by`, `squad`, `groups` (its permission groups, each `{name, missing}`), `steer` (`{group, words}` for each group that lets other people steer something, `{tool, words}` for each tool set to On here by itself), `tools` (each `{name, group, state: on\|ask\|off, holder, editable, fixed, note, groups, changed}`: `groups` give it here, `changed` was set in this chat, `holder` is the session that took an off tool or `owner`, `fixed` a reporting tool, always on), `permissions` (`{chats, internet, files}`, each `{set, now, from}`: the chat's own setting, what counts now, and the groups that widen it), `instructions` (`{text, problem}`), `model`, `default_model`, `effort`, `autocompact`, `always_here`, `ask_rules`, `auto`, `locked` (its file can't be used); 404 for an unknown chat |
-| `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tool, state: on\|ask\|off\|default}`, `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included: it names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
+| `GET /settings` | `?thread=`: all a chat's settings panel shows: `notices` (what is wrong in its file and how to fix it), `finished`, `other_people`, `name` (the owner's own, else null), `made_by`, `squad`, `groups` (its permission groups, each `{name, missing}`), `steer` (`{group, words}` for each group that lets other people steer something, `{tool, words}` for each tool set to On here by itself), `tools` (each `{name, group, state: on\|ask\|off, base, holder, editable, fixed, note, groups, sends, changed}`: `group` is `Built in` or the MCP server, `groups` give it here, `base` is its state where the chat says nothing of it, `sends` marks Message another chat where other people write, `changed` was set in this chat, `holder` is the session that took an off tool or `owner`, `fixed` a reporting tool, always on), `services_off` (MCP servers off as a whole, each with who took it), `permissions` (`{chats, internet, files}`, each `{set, now, from}`: the chat's own setting, what counts now, and the groups that widen it; `internet` also has `unset`, why, where `shell.sandbox` is false), `instructions` (`{text, problem}`), `model`, `default_model`, `effort`, `autocompact`, `always_here`, `ask_rules`, `auto`, `locked` (its file can't be used); 404 for an unknown chat |
+| `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
+| `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
+| `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
+| `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
@@ -410,8 +422,8 @@ under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 `gate_surface.approval_asker` before a change. `agent.mcp_globs.McpGlobs` loads
 them when the thread's session is created, reads them live on every model call,
 and writes the file before it changes its live copy (`persistence/session_files.py`).
-Until that session exists, `McpGlobs` answers from the file, so the web chat's Tools
-and rules panel shows what the first turn will be offered.
+Until that session exists, `McpGlobs` answers from the file, so the web chat's settings
+panel shows what the first turn will be offered.
 `SessionFiles` caches each file until its mtime or size changes, so a write
 keeps a hand edit; the live globs pick it up after a restart or `/clear`. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
@@ -635,6 +647,44 @@ context.channel`, `wake_channel=context.channel`,
 `wake_thread=context.thread_key`. All failures return `"error: ..."` strings
 rather than raising — this file is the reference pattern for new tools.
 
+## Chats with others — `src/chief/chats/`
+
+`chat_setup` (`start`/`stop`) gives a person or group a chat of its own, after one owner
+card that says what is new, kept or changed. `ChatSetup.plan` works all of it out and
+refuses what can't be done before the card; `carry_out` plans again under a lock and stops
+if anything differs from what was approved. Then, in this order:
+
+1. **Session**, by `create_made`; one there already is kept.
+2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
+   is named. Its own `on` tools and `permissions` stay either way, so the card shows them
+   and counts them in what people there could steer. The same goes for the
+   `permissions` a new chat gets: those copied from its maker (`copied_limits`), else
+   those in a `Settings.yaml` left by a chat that is gone.
+3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
+   wakes read. A group keeps its Messages name.
+4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat
+   alone (`predicate.watches_only`) is reused, and re-pointed if it woke another session;
+   its description then becomes the usual one. The card quotes the old description and a
+   judge's instruction.
+   Its description never holds a group's name: people in the group choose it, and a wake
+   shows the description outside the untrusted frame.
+5. **Squad**, if named: the caller must lead it. Last, since taking a squad's only member
+   out again would delete the squad.
+
+A failed step undoes the earlier ones in reverse, and the error names any it could not. A
+stopped turn doesn't cut it short; a killed process does, and calling the tool again fills
+in the rest. Afterwards the packages' `chat_ready` hooks run, which undo nothing: the owner
+is told which failed ([EXTENDING.md](./EXTENDING.md)).
+
+`stop` deletes the monitors for that chat alone that wake its session, with no card. The
+chat, its history and its squad place stay.
+
+A channel supplies a `ChatChannel` (`channel.py`): how to find a person or group, the
+predicate that watches one, the tool that answers there, and how to save a name. iMessage's
+(`src/chief/imessage_chats.py`) is the only one, so the tool exists only where
+`imessage.enabled` is on. It finds groups in chief's own `chat.db` alone, as chief can't
+send to one it isn't in.
+
 ## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 
 An internal categorical-label operation over the model seam. **Internal only —
@@ -732,7 +782,8 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   send_msg(to=X)` on the run's first question, after which it is async.
   **Model and effort** precedence: the spawn's `model`/`effort`, then the agent
   file's `model`/`effort`, then the live default model (a run with neither
-  effort sends the alias's level, else medium). A spawn
+  effort takes the default effort on the default model, else the alias's level,
+  else medium: CONFIG.md, "Which effort a call sends"). A spawn
   `model` is checked with the `/model` rules (`validate_model_name`: a configured
   alias, the default, or a `vendor/model` name) and an unknown one returns
   `error: …` before any run starts; there is no approval card. A file's `model`
@@ -754,7 +805,7 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 
 Lifecycle (`subagents/drive.py` `drive`): each turn is the standard
 `agent.loop.run_turn` on `definition.model or default_model` with its
-`definition.effort`, with a no-op
+`definition.effort` or the default effort, with a no-op
 `on_delta`, the core `post_tool` screen, the run's inbox as the loop's `drain`,
 and `stop` once `finish` was called. Cost is recorded under `subagent:<name>`
 per model call (`on_usage`), so a cancelled or failed turn's spend still counts.
@@ -930,7 +981,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves
-  it off.
+  it off. The card that sets up a chat with other people (`chat_setup`) says so when auto
+  mode will be on in it.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
   reads only `sessions`: it shows the old pin again for a chat that had one, even if the

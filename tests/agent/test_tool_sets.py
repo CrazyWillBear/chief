@@ -347,6 +347,21 @@ def test_the_warning_names_the_terminal_before_what_else_a_list_gives(
     assert words[0] == "terminal commands, which reach past this chat"
 
 
+def test_a_chats_own_tools_and_permissions_count_in_the_warning(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    wide = Permissions(chats="all", files="any")
+    words = sets.steerable(["texting"], ["shell", "reply"], wide)
+    assert words == [
+        "terminal commands, which reach past this chat",
+        "reading all your chats",
+        "reading every file chief can, other chats' settings included",
+    ]
+    # Its own entry beats what a group gives.
+    assert sets.steerable(["reader"], own=Permissions(chats="own")) == [
+        word for word in sets.steerable(["reader"]) if word != "reading all your chats"
+    ]
+
+
 def test_reply_and_send_msg_never_warn(tmp_path: Path) -> None:
     assert steer_words("reply") is None
     assert steer_words("send_msg") is None

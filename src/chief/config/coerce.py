@@ -248,17 +248,34 @@ def aliases(raw: Any) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for name, raw_spec in mapping(raw, "provider_aliases").items():
         spec = dict(mapping(raw_spec, f"provider_aliases.{name}"))
-        effort = spec.get("effort")
-        # YAML reads a bare ``off``/``no`` as False, which is what the owner meant.
-        if effort is False or (isinstance(effort, str) and effort.lower() == OFF):
-            spec["effort"] = OFF
-        elif effort is True:
-            raise ConfigError(
-                f"provider_aliases.{name}.effort: YAML read a bare on/true, which "
-                "names no level — quote the level you meant, or write off"
-            )
+        if "effort" in spec:
+            spec["effort"] = effort(spec["effort"], f"provider_aliases.{name}.effort")
         out[name] = spec
     return out
+
+
+def effort(raw: Any, key: str) -> Any:
+    """Coerce an effort level, reading YAML's ``off`` as off and blank as unset.
+
+    Args:
+        raw: The raw value.
+        key: The yaml key it was read from.
+
+    Returns:
+        The level, :data:`OFF` or None; any other shape is left to the schema.
+
+    Raises:
+        ConfigError: If it is a bare on/true, which names no level.
+    """
+    # YAML reads a bare ``off``/``no`` as False, which is what the owner meant.
+    if raw is False or (isinstance(raw, str) and raw.lower() == OFF):
+        return OFF
+    if raw is True:
+        raise ConfigError(
+            f"{key}: YAML read a bare on/true, which names no level — quote the "
+            "level you meant, or write off"
+        )
+    return None if raw == "" else raw
 
 
 def classifier_models(raw: Any) -> dict[str, str]:

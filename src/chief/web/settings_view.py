@@ -17,7 +17,7 @@ from chief.agent.mcp_globs import mcp_hidden, mcp_offered
 from chief.agent.steering import SENDS_UNASKED, steer_words
 from chief.agent.tool_names import SEND_MSG
 from chief.agent.tool_sets import ToolSets, always_offered
-from chief.autocompact_command import shown_setting
+from chief.autocompact_command import limit_text
 from chief.permissions import defaults
 from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
 from chief.policy import Audience
@@ -93,7 +93,7 @@ class SettingsView:
             "model": files.model(thread),
             "default_model": self._manager.default_model,
             "effort": files.effort(thread),
-            "autocompact": None if limit is None else shown_setting(limit),
+            "autocompact": None if limit is None else limit_text(limit),
             "always_here": list(files.rules(thread, "allow")),
             "ask_rules": [rule for rule in asks if not _is_name(rule)],
             "auto": files.auto(thread),

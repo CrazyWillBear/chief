@@ -342,7 +342,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
    ink, Ask is amber and Off is grey, so a long column can be scanned */
 .cp-seg{display:inline-flex; flex:none; gap:2px; padding:2px; border:2px solid var(--soft);
   border-radius:12px; align-self:start; justify-self:start;}
-.cp-seg .set-state{position:relative; display:grid; place-items:center; min-width:2.6rem;
+.cp-seg .set-state{display:grid; place-items:center; min-width:2.6rem;
   height:1.6rem; padding:0 .5rem; border:0; border-radius:8px; font-size:.82rem;
   color:var(--muted); white-space:nowrap;}
 @media (hover:hover){.cp-seg .set-state:hover:not(:has(:disabled,:checked)){
@@ -415,7 +415,8 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
   overflow-wrap:anywhere;}
 .set-note{color:var(--muted); font-size:.85rem;}
-.set-state{cursor:pointer; padding:.25rem .6rem;
+/* relative: holds the hidden radio, else focusing it scrolls the dialog around it */
+.set-state{position:relative; cursor:pointer; padding:.25rem .6rem;
   border:2px solid var(--line); border-radius:12px; font-size:.85rem;}
 .set-state:has(input:checked){background:var(--ink); color:var(--page);
   border-color:var(--ink);}

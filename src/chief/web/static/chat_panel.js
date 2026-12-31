@@ -138,7 +138,7 @@ async function loadPanel(redraw = false){
   const sig = JSON.stringify([panelView, state.models, threadTitle(thread),
     !!sessionOf(thread)?.shielded]);
   if (sig === panelSig && !panelStale) return;
-  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel();
+  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel(); loadRuns(thread);
 }
 
 /* the pill at the panel's end; `undo` puts back what was done */

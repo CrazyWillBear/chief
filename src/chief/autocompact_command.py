@@ -51,15 +51,22 @@ def _format(n: int) -> str:
     return f"{n // 1000}k" if n and n % 1000 == 0 else f"{n:,}"
 
 
-def shown_setting(setting: int | float) -> str:
-    """Show a limit setting in words :func:`parse_limit` reads back."""
-    if isinstance(setting, int):
-        return _format(setting).replace(",", "")
-    return f"{setting * 100:g}%"
-
-
 def _percent(share: float) -> str:
-    return f"{shown_setting(share)} of the window"
+    return f"{limit_text(share)} of the window"
+
+
+def limit_text(setting: int | float) -> str:
+    """Write a limit setting the way :func:`parse_limit` reads it.
+
+    Args:
+        setting: Tokens as an int, or a share of the window as a float.
+
+    Returns:
+        For example ``100k`` or ``40%``.
+    """
+    if isinstance(setting, float):
+        return f"{setting * 100:g}%"
+    return _format(setting).replace(",", "")
 
 
 def _shown(setting: int | float, window: int) -> str:
@@ -196,15 +203,9 @@ class AutocompactCommand:
         """Save the default in config.yaml and live, or with None clear it."""
         if message.sender != OWNER:
             return OWNER_ONLY
-        measured = await self._usage(message)
-        if measured is None:
-            return NOT_CONFIGURED
-        if (refusal := _refusal(setting, measured[1])) is not None:
-            return refusal
-        saved = setting or 0  # 0 in config.yaml means none is set
-        if (error := save_compaction("limit", saved)) is not None:
+        thread, channel = message.thread_key, message.channel
+        if (error := await self.save_default(setting, thread, channel)) is not None:
             return error
-        self._manager.set_default_autocompact(saved)
         measured = await self._usage(message, own=False)
         if measured is None:
             return NOT_CONFIGURED
@@ -218,14 +219,46 @@ class AutocompactCommand:
             built_in = "the built-in " if setting is None else ""
             shown = _shown(limit.share or limit.asked, limit.window)
             lead = f"Default limit is now {built_in}{shown}."
-        return f"{lead} {await self._own_count()}" + _explain(limit)
+        own, chats = await self.own_count()
+        return f"{lead} {own} of {chats} chats keep their own." + _explain(limit)
 
-    async def _own_count(self) -> str:
+    async def save_default(
+        self,
+        setting: int | float | None,
+        thread: str,
+        channel: str,
+        name: str = "this chat",
+    ) -> str | None:
+        """Save the default limit in config.yaml and live, or with None clear it.
+
+        Args:
+            setting: Tokens as an int, or a share of the window as a float.
+            thread: The chat whose smallest workable limit it is checked against.
+            channel: That chat's channel.
+            name: What a refusal calls that chat.
+
+        Returns:
+            Why nothing changed, or None once it is saved.
+        """
+        session = await self._manager.get_or_create(thread, channel)
+        measured = await session.usage()
+        if measured is None:
+            return NOT_CONFIGURED
+        if (refusal := _refusal(setting, measured[1], name)) is not None:
+            return refusal
+        saved = setting or 0  # 0 in config.yaml means none is set
+        if (error := save_compaction("limit", saved)) is not None:
+            return error
+        self._manager.set_default_autocompact(saved)
+        return None
+
+    async def own_count(self) -> tuple[int, int]:
+        """Count the chats with their own limit, and all chats."""
         rows = await self._manager.list_sessions()
         own = sum(
             self._manager.files.autocompact(row["thread"]) is not None for row in rows
         )
-        return f"{own} of {len(rows)} chats keep their own."
+        return own, len(rows)
 
     async def _usage(
         self, message: Message, *, own: bool = True
@@ -234,11 +267,13 @@ class AutocompactCommand:
         return await session.usage(own=own)
 
 
-def _refusal(setting: int | float | None, limit: Limit) -> str | None:
+def _refusal(
+    setting: int | float | None, limit: Limit, name: str = "this chat"
+) -> str | None:
     """Refuse a setting below the smallest that works; None when it is fine."""
     if setting is None or limit_tokens(setting, limit.window) >= limit.floor:
         return None
     return (
-        "error: the smallest limit that works for this chat is "
+        f"error: the smallest limit that works for {name} is "
         f"{_format(limit.floor)}; nothing changed."
     )

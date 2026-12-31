@@ -3,7 +3,7 @@
 The web page and the panel warn with these before other people get more.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Final
 
 from chief.agent.reply_reminder import GROUP_CHAT
@@ -30,6 +30,7 @@ POWERFUL = frozenset(
         "squad",
         "schedule",
         "monitor",
+        "chat_setup",
         "switch_model",
         "restart",
         "rollback",
@@ -62,6 +63,16 @@ PERMISSION_WORDS: Final = {
         "reading every file chief can, other chats' settings included",
     ),
 }
+
+
+def worst_first(tools: Iterable[str]) -> list[str]:
+    """Order tool names for a warning, the terminal first.
+
+    Args:
+        tools: The names.
+    """
+    order = list(STEERS)
+    return sorted(tools, key=lambda t: order.index(t) if t in order else len(order))
 
 
 def steer_words(tool: str, servers: Mapping[str, str] | None = None) -> str | None:

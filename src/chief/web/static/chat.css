@@ -186,6 +186,13 @@ details[open]::details-content{height:auto; opacity:1;}
   background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.35rem .5rem;}
 #task-edit textarea{width:100%; resize:vertical;}
 
+/* ---- the settings page's General tab, and what the open chat runs on ---- */
+#st-general .sp-form{margin-top:1.6rem;}
+#st-general .sp-form label{font-weight:700;}
+#st-general :is(input,select){font-weight:400; width:min(24rem,100%);}
+#pol-runs{margin-bottom:.4rem; color:var(--muted); font-size:.85rem; white-space:pre-line;
+  overflow-wrap:anywhere;}
+
 /* ---- the settings page ---- */
 #settings-open{display:flex; align-items:center; gap:.4rem; margin-bottom:.4rem;
   padding:.3rem 0; color:var(--ink);}
