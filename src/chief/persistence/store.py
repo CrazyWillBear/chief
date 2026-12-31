@@ -12,13 +12,13 @@ from sqlalchemy import (
     and_,
     delete,
     func,
-    or_,
     select,
     update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.mail import MailStore, forget_read, mark_read
+from chief.persistence.chat_schedules import ChatScheduleStore, schedules_query
+from chief.persistence.mail import forget_read, mark_read
 from chief.persistence.membership import leave
 from chief.persistence.models import (
     FinishedSessionRow,
@@ -30,32 +30,6 @@ from chief.persistence.models import (
 )
 from chief.provider.base import SENDER_KEY, is_note
 from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
-
-# A command schedule is its chat's only if the chat is at least as old as it: a
-# chat made later under the same name must not inherit the command.
-_OWN_CHAT = SessionRow.created_at <= ScheduleRow.created_at
-
-
-def _owned_schedules() -> Select[tuple[ScheduleRow]]:
-    """The schedules that belong to a chat that exists.
-
-    Those are the ones that wake it, and its own commands.
-    """
-    return (
-        select(ScheduleRow)
-        .join(SessionRow, SessionRow.thread_key == ScheduleRow.wake_thread)
-        .where(or_(ScheduleRow.command.is_(None), _OWN_CHAT))
-    )
-
-
-def _schedules_of(thread_key: str) -> Select[tuple[ScheduleRow]]:
-    """The schedules a chat's delete ends: those that wake it, and its own commands."""
-    return (
-        _owned_schedules()
-        .where(ScheduleRow.wake_thread == thread_key)
-        .order_by(ScheduleRow.id)
-    )
-
 
 # A row's only_for. "page": folded away, above the line, or the original of a kept
 # message the model reads trimmed; then its trimmed copy is the next row. "model":
@@ -147,7 +121,7 @@ async def _folded_before(db: AsyncSession, thread_key: str, before: int | None) 
     return found is not None
 
 
-class MessageStore(MailStore):
+class MessageStore(ChatScheduleStore):
     """Reads and writes session transcripts, one commit per operation."""
 
     async def ensure_session(
@@ -373,55 +347,6 @@ class MessageStore(MailStore):
             )
             await db.commit()
 
-    async def schedules_of(self, thread_key: str) -> list[ScheduleRow]:
-        """List the schedules a chat's delete would end.
-
-        Args:
-            thread_key: The chat's key.
-
-        Returns:
-            Those schedules in id order; none for a chat with no row.
-        """
-        async with self._factory() as db:
-            return list(await db.scalars(_schedules_of(thread_key)))
-
-    async def left_behind(self) -> list[ScheduleRow]:
-        """List the schedules whose chat is gone; a delete would have ended them.
-
-        Such a schedule is left by a delete from before schedules ended with their
-        chat, or is a command made under a chat since deleted. It still runs.
-
-        Returns:
-            Those schedules in id order.
-        """
-        owned = _owned_schedules().with_only_columns(ScheduleRow.id)
-        async with self._factory() as db:
-            return list(
-                await db.scalars(
-                    select(ScheduleRow)
-                    .where(ScheduleRow.id.not_in(owned))
-                    .order_by(ScheduleRow.id)
-                )
-            )
-
-    async def chat_behind(self, thread_key: str, at: datetime) -> str | None:
-        """Find a chat by its key, if the chat existed at ``at``.
-
-        Args:
-            thread_key: The chat's key.
-            at: The moment; a chat created after it is a newer chat by that name.
-
-        Returns:
-            The key, or None when there is no such chat or it is newer.
-        """
-        async with self._factory() as db:
-            key: str | None = await db.scalar(
-                select(SessionRow.thread_key).where(
-                    SessionRow.thread_key == thread_key, SessionRow.created_at <= at
-                )
-            )
-        return key
-
     async def delete_session(self, thread_key: str) -> list[ScheduleRow]:
         """Delete a thread's session row, transcript, mail, squad place and schedules.
 
@@ -435,7 +360,7 @@ class MessageStore(MailStore):
             The schedules that ended, so their makers can be told.
         """
         async with self._factory() as db:
-            ended = list(await db.scalars(_schedules_of(thread_key)))
+            ended = list(await db.scalars(schedules_query(thread_key)))
             await db.execute(
                 delete(ScheduleRow).where(ScheduleRow.id.in_([row.id for row in ended]))
             )
