@@ -222,7 +222,7 @@ async def test_a_squad_whose_members_talk_takes_no_chat_with_others(
     rig: ChatRig,
 ) -> None:
     await with_squad(rig, talk=True)
-    with pytest.raises(ChatError, match="Members can talk"):
+    with pytest.raises(ChatError, match="where members can't talk"):
         await rig.setup.plan(ChatRequest("web:lead", "Bo", squad="site"))
 
 
@@ -490,7 +490,7 @@ async def test_a_refused_join_undoes_all_though_the_chat_is_in_another_squad(
         await join(*args, **kwargs)
 
     monkeypatch.setattr(rig.squads, "add", beaten_to_it)
-    with pytest.raises(ChatError, match="in squad other.*all undone"):
+    with pytest.raises(ChatError, match="is in other. Take it out first.*all undone"):
         await rig.go(ChatRequest("web:lead", MIA, "Mia", squad="site"))
     assert await rig.watches() == []
 

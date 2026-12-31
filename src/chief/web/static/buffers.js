@@ -107,7 +107,7 @@ function renderRow(s, squad){
   li.classList.toggle("unread", isNew); markOpen(open, here);
   li.classList.toggle("shielded", !!s.shielded);
   check.hidden = !s.verified; check.dataset.words = s.verified ? "Verified" : "";
-  li.classList.toggle("member", member); li.draggable = !s.draft;
+  li.classList.toggle("member", member);
   paintIcon(icon, s);
   name.textContent = title; name.title = s.channel === "web" ? title : s.thread;
   when.textContent = s.draft ? "" : ago(s.last, Date.now());
@@ -122,10 +122,36 @@ function renderRow(s, squad){
   return li;
 }
 
+/* the rows' order on screen: the owner's own, or the latest message first */
+const shownOrder = () =>
+  sidebarOrder(state.sessions, state.squads, state.view === "mine" ? state.order : []);
+
+/* each browser keeps its own choice of the two; the order itself is the server's */
+function setView(view){
+  state.view = view; el(`view-${view}`).checked = true;
+  try { localStorage.setItem("view", view); }
+  catch { /* storage blocked: the choice just won't persist */ }
+  renderBuffers();
+}
+try { if (localStorage.getItem("view") === "latest") state.view = "latest"; }
+catch { /* storage blocked: My order */ }
+el(`view-${state.view}`).checked = true;
+["mine", "latest"].forEach((v) => { el(`view-${v}`).onchange = () => setView(v); });
+
+/* from this page's move, or the "order" frame every open page gets. A move across the
+   pinned edge also pins or unpins its chat, or its squad's leader */
+function showOrder(order, key, pinned){
+  rowChanges++; state.order = order;
+  const lead = state.squads.find((g) => g.key === key)?.leader ?? key;
+  if (pinned !== undefined && sessionOf(lead)) sessionOf(lead).pinned = pinned;
+  renderBuffers();
+}
+
 function renderBuffers(){
+  if (moving) return;  /* the rows hold still under a drag, which ends with this */
   const rows = [];
   let home;  /* the squad the row before was in */
-  for (const s of sidebarOrder(state.sessions, state.squads)){
+  for (const s of shownOrder()){
     const squad = squadOf(state.squads, s.thread);
     if (squad && squad !== home){
       const head = headOf[squad.name] ||= squadRow(squad.name);
@@ -249,7 +275,7 @@ const deleteWords = (tk, wakes) => ["Everything said in this chat is erased. Thi
   comesBack(tk), wakes].filter(Boolean).join("\n");
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
-  if (home?.leader === tk && home.members.length) return leaderOut(home, true);
+  if (home?.leader === tk && home.members.length) return leaderOut(home, true, () => delBuf(tk));
   const got = await endingSchedules([tk]);
   if (!got) return;
   const schedules = scheduleQuestion(got, [tk]);
@@ -288,9 +314,11 @@ const loadSessions = () => sessionsLoad = sessionsLoad.then(fetchSessions, fetch
 /* the chats and the squads; a failed fetch keeps what the sidebar showed */
 async function fetchSessions(){
   const before = rowChanges;
-  const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
+  const [fetched, squads, order] = await Promise.all(
+    ["/sessions", "/squads", "/order"].map(getJSON));
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
   readStatuses(fetched || []);
+  state.order = order ?? state.order;
   /* a renamed chat or a changed contacts file: the page's posts and answers name chats
      too, so every section repaints, and so do the permission groups */
   if (learnNames(fetched || [])){
@@ -299,7 +327,8 @@ async function fetchSessions(){
   }
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
-    state.finished = squads.finished;
+    state.finished = squads.finished; state.problems = squads.problems;
+    state.proxied = squads.proxied; state.outside = squads.outside;
     const open = state.page && state.squads.find((g) => g.key === state.pageKey);
     if (open && open.name !== state.page){  /* renamed: follow it */
       state.page = open.name; refreshPage();

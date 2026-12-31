@@ -35,6 +35,7 @@ from chief.squads.roster import (
 from chief.squads.seats import Seat, Seats
 from chief.squads.task_text import open_section
 from chief.squads.text import (
+    LEADER_FIRST,
     SquadError,
     cut_text,
     leader_choices,
@@ -132,6 +133,38 @@ class SquadService(SquadCreation):
         if found.stopped and key in found.members:
             await self._seats.wake([key])
         return not set(found.members) - {key}
+
+    async def place(self, squad: str, who: str, before: str | None) -> None:
+        """Put a member just before another in its squad's order.
+
+        Args:
+            squad: The squad's name.
+            who: The member's name or thread key.
+            before: The thread key of the member it goes before; None, or one that
+                has left, puts it last.
+
+        Raises:
+            SquadError: If there is no such squad, the session is not a member, or
+                ``before`` is the leader.
+        """
+        async with self.changing(squad) as (_, found):
+            key = key_in(found, who)
+            if before == found.leader:
+                raise SquadError(LEADER_FIRST)
+            if key == found.leader:
+                raise SquadError(
+                    f"{short_name(key)} leads squad {found.name}, and a leader "
+                    "stays first"
+                )
+            await self._store.place_member(found, key, before)
+
+    async def drop_problems(self) -> dict[str, dict[str, str]]:
+        """Say why sessions can't lead or join a squad; see :meth:`Seats.problems`."""
+        return await self._seats.problems(await self._store.all())
+
+    async def drop_warnings(self) -> dict[str, list[str]]:
+        """Say what a drop should warn of; see :meth:`Seats.warnings`."""
+        return await self._seats.warnings()
 
     async def rename(self, squad: str, name: str) -> str:
         """Rename a squad.

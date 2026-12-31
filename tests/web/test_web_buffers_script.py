@@ -108,13 +108,9 @@ def test_pinned_chats_lead_and_each_group_keeps_its_usual_order() -> None:
     assert call(both) == [[2, 4, 1, 3], [1, 2, 3, 4]]
 
 
-SITE = '{name: "site", leader: "web:lead", members: ["web:a", "web:b"]}'
-SHOP = '{name: "shop", leader: "web:shop", members: []}'
+SITE = '{key: "1@site", name: "site", leader: "web:lead", members: ["web:a", "web:b"]}'
+SHOP = '{key: "2@shop", name: "shop", leader: "web:shop", members: []}'
 SQUADS = f"[{SITE}, {SHOP}]"
-
-
-def move(frm: str, to: dict[str, Any]) -> Any:
-    return call(f'squadMove({SQUADS}, "{frm}", {json.dumps(to)})')
 
 
 def order(rows: str, squads: str = SQUADS) -> list[str]:
@@ -167,43 +163,39 @@ def test_sorting_leaves_the_sessions_as_they_were() -> None:
     assert call(both) == [2, ["web:x", "web:lead"]]
 
 
-def test_a_move_out_of_a_squad_removes_a_member_or_asks_its_leader() -> None:
-    assert move("web:a", {"out": True}) == {
-        "path": "remove",
-        "body": {"squad": "site", "session": "web:a"},
-    }
-    assert move("web:shop", {"out": True}) == {"leaderLeaves": call(f"{SHOP}")}
-    asked = move("web:lead", {"out": True})
-    assert asked == {"leaderLeaves": call(f"{SITE}")}
-    assert move("web:x", {"out": True}) is None
+def arranged(rows: str, saved: list[str]) -> list[str]:
+    program = f"sidebarOrder({rows}, {SQUADS}, {json.dumps(saved)})"
+    threads: list[str] = call(f"{program}.map((s) => s.thread)")
+    return threads
 
 
-def test_a_move_onto_a_squad_adds_and_onto_its_own_squad_does_nothing() -> None:
-    assert move("web:x", {"squad": "site"}) == {
-        "path": "add",
-        "body": {"squad": "site", "session": "web:x"},
-    }
-    assert move("web:a", {"squad": "site"}) is None
-    assert move("web:a", {"thread": "web:b"}) is None
-    assert move("web:x", {"thread": "web:a"}) == {
-        "path": "add",
-        "body": {"squad": "site", "session": "web:x"},
-    }
+ROWS = (
+    '[{thread: "web:x", created: "2026-01-02"}, {thread: "web:y", created: '
+    '"2026-01-03"}, {thread: "web:a"}, {thread: "web:lead", created: "2026-01-01"}]'
+)
 
 
-def test_a_move_onto_a_lone_chat_makes_a_squad_led_by_it() -> None:
-    assert move("web:x", {"thread": "web:y"}) == {
-        "path": "create",
-        "body": {"leader": "web:y", "member": "web:x"},
-    }
-    assert move("web:x", {"thread": "web:x"}) is None
+def test_a_saved_order_ranks_chats_and_squads_and_ignores_what_is_gone() -> None:
+    saved = ["web:y", "gone", "1@site", "web:x"]
+    assert arranged(ROWS, saved) == ["web:y", "web:lead", "web:a", "web:x"]
+    assert arranged(ROWS, []) == order(ROWS)
 
 
-def test_a_member_dropped_on_a_lone_chat_goes_to_the_service_to_refuse() -> None:
-    assert move("web:a", {"thread": "web:y"}) == {
-        "path": "create",
-        "body": {"leader": "web:y", "member": "web:a"},
-    }
+def test_a_chat_the_order_lacks_goes_on_top_newest_made_first() -> None:
+    """By when it was made: a message in one must not move it past another."""
+    assert arranged(ROWS, ["1@site"]) == ["web:y", "web:x", "web:lead", "web:a"]
+    draft = ROWS.replace("[", '[{thread: "web:new"}, ', 1)
+    assert arranged(draft, ["1@site"])[0] == "web:new"
+
+
+def test_a_new_squad_takes_its_leaders_place() -> None:
+    saved = ["web:x", "web:lead", "web:y"]
+    assert arranged(ROWS, saved) == ["web:x", "web:lead", "web:a", "web:y"]
+
+
+def test_pinned_chats_lead_a_saved_order_too() -> None:
+    rows = ROWS.replace('"web:x"', '"web:x", pinned: true')
+    assert arranged(rows, ["web:y", "web:x", "1@site"])[:2] == ["web:x", "web:y"]
 
 
 def test_a_status_says_its_words_and_an_unknown_one_says_none() -> None:

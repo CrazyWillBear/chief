@@ -15,11 +15,19 @@ from starlette.routing import Route
 
 from chief.approvals import ApprovalBroker, Card
 from chief.persistence.squads import Squad
+from chief.squads.instructions import has_instructions
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import CARD_WARNING, SquadError, kept_notice, skipped_note
+from chief.squads.text import (
+    CARD_WARNING,
+    LEADER_FIRST,
+    SquadError,
+    kept_notice,
+    short_name,
+    skipped_note,
+)
 
 Body = dict[str, Any]
 
@@ -29,6 +37,7 @@ def build_squad_routes(
     models: Set[str],
     approvals: ApprovalBroker,
     covered: Callable[[str], Awaitable[bool]],
+    known: Callable[[str], Awaitable[bool]],
 ) -> list[Route]:
     """Build the routes that show and change squads and proxies.
 
@@ -40,6 +49,7 @@ def build_squad_routes(
         approvals: The open cards, counted for each squad's badge.
         covered: Tells whether a package decides a thread's calls in place of
             approval cards.
+        known: Tells whether a chat is there to be seated.
 
     Returns:
         The ``/squads`` and ``/proxy`` routes.
@@ -59,7 +69,13 @@ def build_squad_routes(
             for done in await squads.finished_sessions()
         ]
         return JSONResponse(
-            {"models": sorted(models), "squads": views, "finished": finished}
+            {
+                "models": sorted(models),
+                "squads": views,
+                "finished": finished,
+                "problems": await squads.drop_problems(),
+                **await squads.drop_warnings(),
+            }
         )
 
     async def shown_proxy(request: Request) -> Response:
@@ -74,6 +90,18 @@ def build_squad_routes(
     async def proxy(body: Body) -> None:
         await squads.set_proxy(text_of(body, "thread"), text_of(body, "proxy") or OFF)
 
+    async def must_exist(body: Body, *fields: str) -> None:
+        """Refuse to make anew a chat the page names as there, deleted since.
+
+        A drop and a promotion say ``existing``; other requests may name a chat to
+        be made.
+        """
+        if body.get("existing") is not True:
+            return
+        for key in (text_of(body, field) for field in fields):
+            if key and not await known(key):
+                raise SquadError(f"{short_name(key)} is gone, so nothing was changed")
+
     async def joining(change: Awaitable[object]) -> str:
         """Make a change that may seat a member; say who lost their proxy by it."""
         before = await squads.proxies()
@@ -81,6 +109,7 @@ def build_squad_routes(
         return _sentence(direct_note(before, await squads.proxies()))
 
     async def create(body: Body) -> str:
+        await must_exist(body, "leader", "member")
         warning = ""
 
         async def settled() -> None:
@@ -96,8 +125,12 @@ def build_squad_routes(
         return "; ".join(filter(None, (note, warning)))
 
     async def add(body: Body) -> str:
+        await must_exist(body, "session")
+        # Before the add: a refusal after it would leave the session in the squad.
+        if any(s.leader == text_of(body, "before") for s in await squads.all()):
+            raise SquadError(LEADER_FIRST)
         model, effort = _seat(body)
-        _, note = await add_for_owner(
+        seat, note = await add_for_owner(
             squads,
             text_of(body, "squad"),
             text_of(body, "session"),
@@ -106,12 +139,22 @@ def build_squad_routes(
             temporary=body.get("temporary") is True,
             message=text_of(body, "message"),
         )
+        if before := text_of(body, "before"):
+            await squads.place(text_of(body, "squad"), seat.thread_key, before)
         return _sentence(note)
+
+    async def place(body: Body) -> None:
+        await squads.place(
+            text_of(body, "squad"),
+            text_of(body, "session"),
+            text_of(body, "before") or None,
+        )
 
     async def remove(body: Body) -> None:
         await squads.remove(text_of(body, "squad"), text_of(body, "session"))
 
     async def leader(body: Body) -> str:
+        await must_exist(body, "session")
         model, effort = _seat(body)
         return await joining(
             squads.set_leader(
@@ -141,6 +184,7 @@ def build_squad_routes(
         Route("/proxy", answering(proxy), methods=["POST"]),
         Route("/squads/create", answering(create), methods=["POST"]),
         Route("/squads/add", answering(add), methods=["POST"]),
+        Route("/squads/place", answering(place), methods=["POST"]),
         Route("/squads/remove", answering(remove), methods=["POST"]),
         Route("/squads/leader", answering(leader), methods=["POST"]),
         Route("/squads/delete", answering(delete), methods=["POST"]),
@@ -222,5 +266,7 @@ def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
         "members": list(squad.members),
         "made": made,
         "stopped": squad.stopped,
+        "members_talk": squad.members_talk,
         "waiting": waiting,
+        "instructions": has_instructions(squad.key),
     }

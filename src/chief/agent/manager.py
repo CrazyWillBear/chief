@@ -362,6 +362,10 @@ class SessionManager:
         """Return a thread's origin channel, or None for an unknown thread."""
         return await self._store.channel(thread_key)
 
+    async def channels(self) -> dict[str, str]:
+        """Map every stored thread's key to its origin channel."""
+        return await self._store.channels()
+
     async def list_sessions(self) -> list[dict[str, Any]]:
         """List every thread still in use, with its model override and sidebar pin.
 

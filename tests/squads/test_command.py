@@ -274,7 +274,7 @@ async def test_a_chat_with_others_joins_and_leaves_by_command_once_members_canno
     command: SquadCommand, squads: SquadService, manager: SessionManager
 ) -> None:
     await run(command, "new site")
-    assert "can't be a member while" in await run(command, f"add site {STRANGER}")
+    assert "where members can't talk" in await run(command, f"add site {STRANGER}")
     await squads.set_members_talk("site", False)
     joined = await run(command, f"add site {STRANGER}")
     assert "joined squad site" in joined and "Instructions.md" not in joined
@@ -452,7 +452,7 @@ async def test_a_refused_member_gives_the_ones_before_it_their_proxies_back(
     await proxy(command, "other", thread="web:b")
     before = await squads.proxies()
     reply = await run(command, "new site --members a,b,lead")
-    assert reply.startswith("error: lead is already in squad site")
+    assert reply.startswith("error: lead is already in site")
     assert await state(squads) == {}
     assert await squads.proxies() == before
 
@@ -476,7 +476,7 @@ async def test_a_proxy_that_cannot_be_given_back_hides_neither_error_nor_the_res
 
     monkeypatch.setattr(squads, "set_proxy", only_b)
     reply = await run(command, "new site --members a,b,lead")
-    assert reply.startswith("error: lead is already in squad site")
+    assert reply.startswith("error: lead is already in site")
     assert await squads.proxies() == {"web:b": "web:main"}
     assert "web:a" in caplog.text and "no session called" in caplog.text
 

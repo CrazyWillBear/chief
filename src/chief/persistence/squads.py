@@ -20,6 +20,7 @@ from chief.persistence.models import (
     SquadRow,
     SquadWorktreeRow,
 )
+from chief.persistence.sidebar import moved, save_beside
 from chief.persistence.squad_settings import SquadSettings
 from chief.persistence.tasks import TaskStore
 from chief.persistence.worktrees import Worktree, worktree_of
@@ -35,8 +36,9 @@ class Squad:
         leader: The leading thread's key; never among ``members``.
         leader_made: Whether the leader's session was created for the squad.
         key: Its identity, which no other squad ever gets.
-        members: Each member's thread key, in join order, mapped to whether its
-            session was created for the squad.
+        members: Each member's thread key, mapped to whether its session was created
+            for the squad: the ones the owner placed in that order, then the rest in
+            join order.
         stopped: Whether ``/squad stop`` holds its members (not its leader).
         repo: The git repo the squad works on, if it has one.
         landing: The owner's note on how the squad's work lands.
@@ -146,6 +148,8 @@ class SquadStore(SquadSettings):
                 .outerjoin(SquadMemberRow, SquadMemberRow.squad_id == SquadRow.id)
                 .order_by(
                     SquadRow.id,
+                    SquadMemberRow.place.is_(None),
+                    SquadMemberRow.place,
                     SquadMemberRow.created_at,
                     literal_column("squad_members.rowid"),
                 )
@@ -211,8 +215,9 @@ class SquadStore(SquadSettings):
                 await join(db, row.id, thread_key, member_made)
                 await take_seat(db, row.id, thread_key)
                 members[thread_key] = member_made
-            await db.commit()
             squad = _squad(row)
+            await save_beside(db, squad.key, leader)
+            await db.commit()
         self._changed()
         squad.members.update(members)
         return squad
@@ -232,6 +237,27 @@ class SquadStore(SquadSettings):
             await join(db, squad_id, thread_key, made, temporary)
             await take_seat(db, squad_id, thread_key)
             await _close_off(db, squad_id, thread_key)
+            await db.commit()
+        self._changed()
+
+    async def place_member(
+        self, squad: Squad, thread_key: str, before: str | None
+    ) -> None:
+        """Put a member just before another in its squad's order.
+
+        Args:
+            squad: The squad as it is now.
+            thread_key: The member to place.
+            before: The member it goes before; None, or one that left, is last.
+        """
+        order = moved(list(squad.members), [thread_key], before)
+        async with self._factory() as db:
+            for place, key in enumerate(order):
+                await db.execute(
+                    update(SquadMemberRow)
+                    .where(SquadMemberRow.thread_key == key)
+                    .values(place=place)
+                )
             await db.commit()
         self._changed()
 

@@ -112,7 +112,11 @@ class SquadCreation(SquadProxies):
         async with self.holding() as squads:
             found = find(squads, squad)
             await self._seats.joining(
-                squads, thread_key, talks=found.members_talk, channel=channel
+                squads,
+                thread_key,
+                talks=found.members_talk,
+                channel=channel,
+                into=found,
             )
             return found
 
@@ -158,7 +162,7 @@ class SquadCreation(SquadProxies):
         """
         async with self.changing(squad, approved) as (squads, found):
             seat = await self._seats.joining(
-                squads, who, model, effort, talks=found.members_talk
+                squads, who, model, effort, talks=found.members_talk, into=found
             )
             if seat.created:
                 self._seats.check_groups(found, origin)
