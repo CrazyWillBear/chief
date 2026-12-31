@@ -243,7 +243,9 @@ path the shell can write and then opens it must do the same, resolving with
    (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor` (once past
-   the card for another chat, above), and
+   the card for another chat, above), `chat_setup` (its `start` always raises an owner card
+   of its own; a session whose chat reaches anyone but the owner, or a subagent, has
+   neither action), and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread, or a task call
    for a member whose chat has other people in it.
@@ -734,8 +736,9 @@ channel opens it. A chat it does make gets its
 permission groups by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
 that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
-adds a group to a chat: the owner does it in the panel or the file, and an agent's write
-to that file is always the owner's card.
+adds a group to a chat, except `chat_setup`, whose owner card names the group, and what it
+and the chat's own tools and permissions let people there steer. Otherwise the owner does
+it in the panel or the file, and an agent's write to that file is always the owner's card.
 
 ### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
 

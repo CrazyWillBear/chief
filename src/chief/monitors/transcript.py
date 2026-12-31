@@ -157,7 +157,7 @@ def render(
     for line in lines:
         new = new_after is not None and line.id > new_after and not line.mine
         who = "you" if line.mine else labels[line.sender]
-        text = _quote(line.text)
+        text = quote(line.text)
         if withhold and not namer.trusted(line):
             text = WITHHELD
         mark = NEW_MARK if new else ""
@@ -165,7 +165,12 @@ def render(
     return "\n".join(out)
 
 
-def _quote(text: str) -> str:
+def quote(text: str) -> str:
+    """Quote text as it is written, on one line whatever separators it has.
+
+    Args:
+        text: Text somebody else chose.
+    """
     quoted = json.dumps(text, ensure_ascii=False)
     for raw, escaped in _SEPARATORS.items():
         quoted = quoted.replace(raw, escaped)
