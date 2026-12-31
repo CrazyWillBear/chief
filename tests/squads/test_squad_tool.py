@@ -17,9 +17,10 @@ from chief.approvals import Card
 from chief.boot.app import App
 from chief.card_frame import card_frame
 from chief.peers.envelope import CHIEF
+from chief.persistence.instructions_edit import replace_instructions
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
-from chief.squads.instructions import save_instructions
+from chief.squads.instructions import squad_instructions_file
 from chief.squads.service import SquadService
 from chief.squads.tool_spec import SQUAD_SPEC
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -284,7 +285,7 @@ async def test_adding_a_chat_with_others_always_asks_the_owner(
 
         # The text the chat would get is named once there is any.
         [site] = await squads.all()
-        save_instructions(site.key, "Ship on Fridays.")
+        replace_instructions(squad_instructions_file(site.key), "Ship on Fridays.", "")
         answer(app, "web:lead", f"no {second}")
         await going
         refused = await results(app, "web:lead")
