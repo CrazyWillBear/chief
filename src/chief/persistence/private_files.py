@@ -57,7 +57,8 @@ def take_over(db_path: Path, root: Path = Path(".")) -> None:
         root: The instance dir.
 
     Raises:
-        OSError: A file could not be copied; the next call tries again.
+        OSError: A read position could not be copied; the next call tries again. Any
+            other file that can't be copied is left where it was.
     """
     folder = state_dir(root / db_path)
     marker = folder / _TAKEN
@@ -72,7 +73,14 @@ def take_over(db_path: Path, root: Path = Path(".")) -> None:
         if not stat.S_ISREG(mode):
             logger.warning("%s is not a file, so it is not taken in", old)
             continue
-        copy_whole(old, new)
+        try:
+            copy_whole(old, new)
+        except OSError:
+            # Going on without a read position would skip the waiting texts.
+            if old.name.startswith(IMESSAGE_CURSOR):
+                raise
+            logger.exception("could not take in %s; leaving it", old)
+            continue
         try:
             old.unlink()
         except OSError:

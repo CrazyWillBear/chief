@@ -103,6 +103,25 @@ def test_a_copy_that_fails_is_tried_again(
     assert (tmp_path / "store/state" / CURSOR).read_text() == "41"
 
 
+@pytest.mark.parametrize("name", [private_files.MONITOR_SEEN, *BESIDE_DB[:4]])
+def test_only_an_unreadable_read_position_stops_the_take_over(
+    tmp_path: Path, name: str
+) -> None:
+    unreadable = _write(_old(tmp_path, name), "41")
+    unreadable.chmod(0)
+    other = _write(_old(tmp_path, private_files.UPDATE_STATUS), "{}")
+
+    if name.startswith(CURSOR):
+        with pytest.raises(PermissionError):
+            take_over(DB, tmp_path)
+        assert not (tmp_path / "store/state/taken-over").exists()
+    else:
+        take_over(DB, tmp_path)
+        assert (tmp_path / "store/state" / private_files.UPDATE_STATUS).exists()
+        assert not other.exists()
+    assert unreadable.exists()
+
+
 def test_a_hand_back_returns_each_file_and_the_next_upgrade_takes_the_newer(
     tmp_path: Path,
 ) -> None:
