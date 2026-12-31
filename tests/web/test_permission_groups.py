@@ -141,10 +141,10 @@ def test_the_page_names_who_uses_a_group(page: Page) -> None:
     chats = {"web:a": False, "web:b": False, "+1555": True}
 
     notes = page.group("notes", chats)
-    assert notes["chats"] == [{"thread": "web:a", "only": False}]
-    assert notes["agents"] == ["helper"]
-    assert page.group("full", chats)["chats"] == [{"thread": "web:b", "only": True}]
-    assert page.group("texting", chats)["chats"] == [{"thread": "+1555", "only": True}]
+    assert (notes["chats"], notes["agents"]) == (["web:a"], ["helper"])
+    assert notes["stranded"] == ["subagent helper"]  # web:a has basic too
+    assert page.group("full", chats)["chats"] == ["web:b"]
+    assert page.group("texting", chats)["chats"] == ["+1555"]
 
 
 def test_a_saved_group_applies_at_once_and_keeps_the_rest_of_the_file(

@@ -81,6 +81,11 @@ def ordered(
     return order
 
 
+def _without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfile]:
+    """The groups a chat can be on, but for one that is to go."""
+    return {n: p for n, p in lists.items() if n != gone and p.allow}
+
+
 @dataclass
 class _Disk:
     """config.yaml's groups as the file has them now.
@@ -140,14 +145,13 @@ class PermissionGroups:
         """
         disk = self._disk()
         lists = self._lists(disk)
-        used: dict[str, list[dict[str, object]]] = {}
+        used: dict[str, list[str]] = {}
         for thread, other_people in chats.items():
             if self._files.tools(thread) is LOCKED_TOOLS:
                 continue  # its setting can't be read, so it uses none
             chosen = self._sets.chosen(thread, other_people=other_people)
             for name in dict.fromkeys(chosen):
-                use = {"thread": thread, "only": len(set(chosen)) == 1}
-                used.setdefault(name, []).append(use)
+                used.setdefault(name, []).append(thread)
         notices = [disk.problem] if disk.problem else []
         if not disk.problem and not disk.broken and lists != self._sets.lists:
             notices.append(
@@ -287,19 +291,15 @@ class PermissionGroups:
             self._write({name: None}, order, disk)
             self._sets.set_profiles(self._disk().profiles)
             return None
-        lists = {n: p for n, p in self._lists(disk).items() if n != name}
-        if replacement and not (replacement in lists and lists[replacement].allow):
+        lists = _without(self._lists(disk), name)
+        if replacement and replacement not in lists:
             raise GroupError(f"Pick another group to take the place of {name}.")
-        moves = self._moves(name, replacement, lists)
-        stranded = [
-            t for t, names in moves.items() if not any(n in lists for n in names)
-        ]
-        agents = [f"subagent {agent}" for agent in self._agents.using(name).values()]
-        if not replacement and (stranded or agents):
+        if not replacement and (stranded := self._stranded(name, lists)):
             raise GroupError(
-                f"{name} is the only group of {', '.join([*stranded, *agents])}. "
+                f"{name} is the only group of {', '.join(stranded)}. "
                 "Pick a group to take its place."
             )
+        moves = self._moves(name, replacement, lists)
         if not agreed and (question := self._question(moves, lists, others)):
             return question
         order.remove(name)
@@ -378,7 +378,7 @@ class PermissionGroups:
         name: str,
         disk: _Disk,
         lists: Mapping[str, ToolProfile],
-        chats: list[dict[str, object]],
+        chats: list[str],
     ) -> dict[str, Any]:
         problem = disk.broken.get(name)
         profile = ToolProfile() if problem else lists[name]
@@ -392,6 +392,7 @@ class PermissionGroups:
             "problem": problem,
             "chats": chats,
             "agents": list(self._agents.using(name).values()),
+            "stranded": self._stranded(name, _without(lists, name)),
         }
 
     def _known(self, name: str, disk: _Disk) -> None:
@@ -452,6 +453,15 @@ class PermissionGroups:
                 name for name in dict.fromkeys(kept) if name and name != old
             ]
         return moved
+
+    def _stranded(self, name: str, left: Mapping[str, ToolProfile]) -> list[str]:
+        """Name each chat and subagent that would have none of the groups ``left``."""
+        chats = [
+            thread
+            for thread, names in self._moves(name, None, left).items()
+            if not any(n in left for n in names)
+        ]
+        return chats + [f"subagent {a}" for a in self._agents.using(name).values()]
 
     def _question(
         self,
