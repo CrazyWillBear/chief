@@ -76,10 +76,10 @@ def edit_tool_profiles(
 
     def change(document: CommentedMap) -> None:
         if entries:
-            before = _others(document, entries)
+            kept = _others(document, entries)
             _edit_entries(document, entries)
-            after = _others(document, entries)
-            if shared := [key for key in before if before[key] != after.get(key)]:
+            now = _others(document, entries)
+            if shared := [key for key in kept if kept[key] != now.get(key)]:
                 raise ConfigError(
                     f"{', '.join(shared)} would change too, as it shares its "
                     "settings through a YAML anchor; write each one out in the "
