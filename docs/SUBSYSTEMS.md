@@ -386,6 +386,17 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 `include_tools` / `exclude_tools` globs (`ServerConfig.tool_enabled`); a filtered
 tool never reaches the registry, so neither its spec nor its dispatch exists.
 
+Servers can change while chief runs. `McpManager.prepare` connects a new or changed one
+beside those that run and shows none of its tools; `swap` then puts it in, takes others
+away and brings what is recorded of their tools along (the registry, the gate's server
+table, the opt-in sets and the groups' list of opt-in servers) in one step that never
+waits. Nothing changes if a server can't start. A tool name a server has stays with it, on
+a swap as on a reconnect; only at boot does the last one take it. Once that server is
+removed or stops listing the tool, the name can go to another that lists it, and a saved
+"always" for the name then covers that one. A call to a removed server's tool gets an error that says so. An `auth: oauth` server can be
+added or removed, but not prepared beside itself, as logins are kept by name.
+`McpManager.failed` has the reason for each one that did not start.
+
 An `opt_in: true` server's tools do register, and their names go into a shared
 set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 `SessionManager.mcp.registered`. Every session's dispatcher (`boot/app.py`
