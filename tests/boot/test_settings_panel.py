@@ -295,7 +295,8 @@ async def test_a_refused_choice_is_taken_back_when_another_read_overtakes(
 ) -> None:
     async with cockpit(thread=ANA) as (_, page):
         await _panel(page)
-        await page.evaluate("loadPanel()")  # so the read of its opening is done with
+        # Opening it redraws too, which must not take the choice back by itself.
+        await page.wait_for_function("!panelStale")
         chosen = page.get_by_role("radio", name="All chats")
         await chosen.check(force=True)
         held: list[Route] = []
