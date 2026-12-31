@@ -20,8 +20,12 @@ python3 "$H" chats                           # the chats you may read, last used
 - Both print `--before` for the older ones when there may be more. A search that took
   long stops early and prints it too, even with nothing found yet.
 - `--limit` sets how many messages (at most 100). `--json` prints the raw answer.
-- What a compaction folded away is there too, each message once and in full. Cleared
-  or deleted messages are not there any more.
+- What a compaction folded away is there too, each message once. Cleared or deleted
+  messages are not there any more.
+- A search looks through whole messages, but `read` shows the first 4000 characters of
+  each: search for words near the missing part to see it.
+- A compaction gives a chat's newest messages new numbers. If one ran since, search again
+  instead of going on from an old `--before` or `--around`.
 
 ## Which chats you may read
 

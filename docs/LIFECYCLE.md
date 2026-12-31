@@ -256,7 +256,7 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
    `refuse_over_budget` commits the user message and a refusal to the transcript
    and **never reaches the provider**. Otherwise the downgrade model is swapped in.
 2. `_maybe_compact()` → `Compactor.compact`, then `MessageStore.shorten` in one
-   commit (the folded rows stay for the page only), then in-memory history. The
+   commit (the folded rows stay for the page and the `chat-history` skill), then in-memory history. The
    thread's own model writes the note from the whole transcript
    (`agent/compaction_note.py`); a `CompactionError` is logged and
    the turn goes ahead on the full history — a compaction that fails changes
