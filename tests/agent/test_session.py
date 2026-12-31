@@ -11,7 +11,6 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.compaction import Compactor
-from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.inbox import Injected, WokenBy
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import (
@@ -43,6 +42,7 @@ from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import (
     DEFAULT_SAMPLING,
+    NOTE_PREFIX,
     Completion,
     Provider,
     ProviderError,

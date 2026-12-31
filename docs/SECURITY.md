@@ -1069,6 +1069,17 @@ Ordering: acquired before the update check, `load_config()`, `build_app` and
 run before it. `AlreadyRunning` exits with a plain message rather than a
 traceback.
 
+## Shortened chats — `persistence/store.py`
+
+Shortening a chat (at its limit, `/compact`, or once idle) does not delete the
+older messages. They stay in `chief.db` marked `only_for = 'page'`, and the
+signed-in owner's web page loads them above a line that opens to the summary
+chief works from. A kept message whose long tool output or arguments chief now
+reads trimmed stays in full the same way, below the line. They stay until the chat is cleared (`/clear`), pruned
+(`/prune`) or deleted. The model, packages, other sessions and the `chat-history` skill
+are never given them. Anything that can read the database file can read them, so the full
+older text sits on disk until one of those removes it.
+
 ## Web auth — `web/auth.py`
 
 The only thing standing in front of `web/app.py` minting `sender="owner"`.
