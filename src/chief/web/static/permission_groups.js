@@ -74,6 +74,10 @@ function groupRow(group, at){
   if (group.problem || !group.shipped){
     const del = groupButton(make("button", "link", "Delete"), "delete", name, `Delete ${name}`);
     del.onclick = () => askDelete(group); acts.append(del);
+  } else if (group.changed){
+    const back = groupButton(make("button", "link", "Back to the original"), "original", name,
+      `Put ${name} back to the original`);
+    back.onclick = () => askDelete(group); acts.append(back);
   }
   li.dataset.name = name; li.append(swatch(group.color), words, acts); return li;
 }
@@ -111,7 +115,9 @@ async function sendGroup(action, body){
   let question = "";
   const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
-  if (!await ask("Give other people more?", withNames(question), "Allow it"))
+  const others = question.startsWith("Other people");
+  if (!await ask(others ? "Give other people more?" : "Give these chats the internet?",
+    withNames(question), "Allow it"))
     return "Nothing was changed.";
   return sendGroup(action, {...body, agreed: question});
 }
@@ -122,7 +128,8 @@ function showProblem(id, reason){
 /* ---- the editor ---- */
 function editGroup(group){
   pgWas = group; pgSome = new Set();
-  pgDraft = {allow: [...group?.allow ?? []], deny: [...group?.deny ?? []]};
+  pgDraft = {allow: [...group?.allow ?? []], deny: [...group?.deny ?? []],
+    permissions: {...group?.permissions}};
   el("pg-title").textContent = group ? `Change ${group.name}` : "New permission group";
   pgName.value = group?.name ?? ""; pgName.disabled = !!group?.shipped;
   el("pg-name-note").hidden = !group?.shipped;
@@ -163,16 +170,37 @@ function drawEditor(){
     const box = section("Written by hand", "Kept as they are. Change them in config.yaml.");
     box.append(list); sections.push(box);
   }
+  const forChats = pgDraft.allow.length > 0 || !pgWas || !forSubagents(pgWas);
+  setItems(el("pg-gives"), forChats ? [permissionSection()] : []);
   const shown = sections.filter(Boolean);
   setItems(pgTools, shown); body.scrollTop = scroll;
   el("pg-nothing").hidden = !!shown.length;
-  const chosen = pgDraft.allow.length > 0;
-  el("pg-subagents").hidden = chosen || !pgWas || !forSubagents(pgWas);
-  el("pg-says").textContent = chosen
-    ? groupSentence(pgPage, {...pgDraft, permissions: pgWas?.permissions}) : "";
+  el("pg-subagents").hidden = forChats;
+  el("pg-says").textContent = pgDraft.allow.length || GIVES.some((g) => gives(pgDraft.permissions, g))
+    ? groupSentence(pgPage, {...pgDraft, deny: pgDraft.allow.length ? pgDraft.deny : []}) : "";
   sayPlace();
 }
-function redraft(draft){ pgDraft = draft; drawEditor(); }
+function redraft(draft){ pgDraft = {...pgDraft, ...draft}; drawEditor(); }
+
+/* what the chats with the group may do, beside its tools. A group only gives, so each
+   is a switch */
+function permissionSection(){
+  const box = section("Permissions", "");
+  box.append(...GIVES.map((give) => {
+    const row = make("div", "pg-gives"), label = make("label"), input = make("input", "switch");
+    input.type = "checkbox"; input.dataset.key = "gives " + give.name;
+    input.checked = gives(pgDraft.permissions, give);
+    input.onchange = () => redraft({
+      permissions: switched(pgDraft.permissions, pgWas?.permissions, give, input.checked)});
+    label.append(span(null, give.label), input); row.append(label);
+    if (give.note){
+      const note = make("p", "meta", give.note); note.id = "pg-note-" + give.name;
+      input.setAttribute("aria-describedby", note.id); row.append(note);
+    }
+    return row;
+  }));
+  return box;
+}
 
 function section(title, note){
   const box = make("fieldset"); box.append(make("legend", null, title));
@@ -195,7 +223,9 @@ function serviceSection(server){
   if (finding && !rows.length) return null;
   const now = serviceState(pgPage, pgDraft, server);
   const choice = now === "none" && pgSome.has(server) ? "some" : now;
-  const box = section(serviceName(server), tools.length ? "" : "Not connected now.");
+  const box = section(serviceName(server), !tools.length ? "Not connected now."
+    : tools.some((t) => t.opt_in) ? "Off by default: a chat has it only from a group that has it here."
+    : "");
   box.append(choices("pg-service " + server, tools.length ? SERVICE_CHOICES
     : SERVICE_CHOICES.filter(([value]) => value !== "some"), choice, (value) => {
     pgSome.delete(server);
@@ -204,7 +234,12 @@ function serviceSection(server){
   }));
   if (choice === "all")
     box.append(make("p", "meta", "Also covers tools it gets later."
-      + (tools.length ? " Untick one to leave it out." : "")));
+      + (tools.length ? " Untick one to leave it out"
+        + (hasAll(pgDraft) ? ", and those it gets later with it." : ".") : "")));
+  if (hasAll(pgDraft) && choice !== "all")
+    box.append(make("p", "meta", letsInLater(pgPage, pgDraft, server)
+      ? "Tools it gets later are let in. Pick All, then None, to leave those out too."
+      : "Tools it gets later stay out until you tick them."));
   if (finding || choice !== "none") box.append(...rows);
   return box;
 }
@@ -253,11 +288,15 @@ el("pg-form").onsubmit = async (e) => {
 /* ---- deleting ---- */
 function askDelete(group){
   pgWas = group;
-  /* a broken entry over a group that comes with chief: that one is back once it goes */
+  /* an entry over a group that comes with chief: that one is back once it goes */
   const stranded = group.shipped ? [] : group.stranded;
-  el("pg-delete-title").textContent = `Delete ${group.name}?`;
-  el("pg-delete-body").textContent = group.shipped
-    ? `The broken entry goes, and the ${group.name} that comes with chief is back.`
+  el("pg-delete-title").textContent = group.changed
+    ? `Put ${group.name} back to the original?` : `Delete ${group.name}?`;
+  el("pg-delete-ok").textContent = group.changed ? "Put it back" : "Delete";
+  el("pg-delete-body").textContent = group.changed
+    ? `Your changes to it go, its color and permissions too, and the ${group.name} that `
+      + "comes with chief is back. Chats that have it keep it."
+    : group.shipped ? `The broken entry goes, and the ${group.name} that comes with chief is back.`
     : stranded.length ? `It is the only group of ${stranded.map(chatNamed).join(", ")}.`
     : "Chats and squads that have it keep their other groups.";
   el("pg-instead-row").hidden = pgInstead.disabled = !stranded.length;
@@ -268,12 +307,12 @@ function askDelete(group){
 }
 el("pg-delete-form").onsubmit = async (e) => {
   e.preventDefault();
-  const {name} = pgWas, button = el("pg-delete-ok"); button.disabled = true;
+  const {name, changed} = pgWas, button = el("pg-delete-ok"); button.disabled = true;
   const reason = await sendGroup("delete", {name, replacement: pgInstead.value});
   button.disabled = false;
   showProblem("pg-delete-problem", reason);
   if (reason) return;
-  pgDelete.close(); notice(`Deleted ${name}.`); await loadGroups();
+  pgDelete.close(); notice(changed ? `${name} is back to the original.` : `Deleted ${name}.`); await loadGroups();
 };
 
 el("settings-open").onclick = openSettings;

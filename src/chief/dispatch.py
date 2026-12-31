@@ -623,21 +623,30 @@ class Dispatcher:
                 raise
 
     async def deliver_outcome(
-        self, channel: str, thread_key: str, pair: list[dict[str, Any]]
+        self,
+        channel: str,
+        thread_key: str,
+        pairs: list[dict[str, Any]],
+        stored: Callable[[], None] | None = None,
     ) -> None:
-        """Hand a parked call's outcome to its thread and run the turn it owes.
+        """Hand parked calls' outcomes to their thread and run the turn they owe.
 
-        The pair (a synthetic ``approval_result`` call and its result) is queued
-        on the session, then stored once the thread's lock frees; the model
+        Each pair (a synthetic ``approval_result`` call and its result) is queued
+        on the session, then stored once no turn is running; the model
         reads it as a tool result, never as something the owner typed.
 
         Args:
             channel: The thread's channel.
-            thread_key: The thread the parked call belongs to.
-            pair: The synthetic assistant message and the tool result.
+            thread_key: The thread the parked calls belong to.
+            pairs: A synthetic assistant message and its tool result, per call.
+            stored: Called once they are stored, for a call this process ran: a
+                restart waits for that. None for one the last process left.
         """
-        # Behind the boot's replays of this thread, as any new message is.
-        await self.after_resume(thread_key)
+        if stored is None:
+            # Behind the boot's replays of this thread, as any new message is. A
+            # call that just ran can't wait: a replay that asked for a restart ends
+            # only once the outcome is stored.
+            await self.after_resume(thread_key)
         # A deleted thread must not come back: its outcome has nowhere to go.
         if await self._manager.channel(thread_key) is None:
             return
@@ -648,15 +657,18 @@ class Dispatcher:
         ticket = self.track(message)
         # Nothing awaited between the two: a turn that frees the lock takes
         # whatever is queued, and a second delivery then finds nothing to run.
-        session.queue_outcome(pair)
+        session.queue_outcome(pairs, stored)
         policy = await self._policy(channel, thread_key)
-        if frame := tool_frame(
-            policy,
-            thread_key,
-            name=pair[0][SYNTHETIC_KEY],
-            call_id=pair[0]["tool_calls"][0]["id"],
-        ):
-            self.tapped(thread_key, frame)
+        for asked in pairs:
+            if SYNTHETIC_KEY in asked and (
+                frame := tool_frame(
+                    policy,
+                    thread_key,
+                    name=asked[SYNTHETIC_KEY],
+                    call_id=asked["tool_calls"][0]["id"],
+                )
+            ):
+                self.tapped(thread_key, frame)
         await self._run_owed(message, ticket, session=session)
 
     async def record_notice(self, channel: str, thread_key: str, text: str) -> bool:

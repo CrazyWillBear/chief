@@ -617,3 +617,37 @@ async def test_reading_all_chats_warns_in_a_chat_with_other_people(
     assert options["reader"]["warn"] == warn
     assert options["reader"]["label"] == "reader (reads all chats)"
     assert options["texting"]["label"] == "texting"
+
+
+async def test_a_tool_a_changed_full_leaves_out_is_put_on_in_one_chat(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    full = ToolProfile(("*",), ("shell",))
+    panel = build_app(engine, files=SessionFiles(tmp_path), profiles={"full": full})[1]
+    await _signed_in(panel)
+    files = panel[4].files
+    body = await _panel(panel)
+    assert _states(body)["shell"] == "off"
+    assert body["lists"]["options"][0] == {"value": "", "label": "full, without shell"}
+
+    assert await _tool(panel, "on") == 200
+    assert _states(await _panel(panel))["shell"] == "on"
+    assert files.tools("web:a") == {"on": ["shell"]}
+    assert await _tool(panel, "off") == 200
+    assert _states(await _panel(panel))["shell"] == "off"
+    # One that full has needs no word of its own, so it still follows full.
+    assert await _tool(panel, "off", tool="read_file") == 200
+    assert await _tool(panel, "on", tool="read_file") == 200
+    assert files.tools("web:a") == {"off": {"shell": "owner"}}
+
+
+async def test_an_opt_in_tool_the_chats_group_names_shows_on(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    group = ToolProfile(("server:google",))
+    panel = build_app(engine, files=SessionFiles(tmp_path), profiles={"docs": group})[1]
+    await _signed_in(panel)
+    panel[4].mcp.opt_in.add(MCP_TOOL)
+    assert _rows(await _panel(panel))[MCP_TOOL]["state"] == "off"
+    panel[4].files.set_tools_list("web:a", ["docs"])
+    assert _rows(await _panel(panel))[MCP_TOOL]["state"] == "on"

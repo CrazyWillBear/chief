@@ -131,6 +131,28 @@ def matches(
     return any(fnmatch.fnmatchcase(tool, pattern) for pattern in patterns)
 
 
+def group_admits(
+    tool: str,
+    allow: tuple[str, ...],
+    deny: tuple[str, ...],
+    servers: Mapping[str, str] | None = None,
+) -> bool:
+    """Whether a permission group's lists let a tool in.
+
+    ``deny`` beats ``allow``, but for a tool ``allow`` names exactly: that one stays in
+    when ``deny`` leaves out the rest of its server.
+
+    Args:
+        tool: The tool's name.
+        allow: The group's ``allow``.
+        deny: The group's ``deny``.
+        servers: As for :func:`matches`.
+    """
+    if tool in allow:
+        deny = tuple(entry for entry in deny if not entry.startswith("server:"))
+    return matches(tool, allow, servers) and not matches(tool, deny, servers)
+
+
 class FilteredDispatcher:
     """A ToolDispatcher that shows and runs only the tools ``allowed`` admits.
 

@@ -84,16 +84,17 @@ def restarted(card_id: int, call: str, answer: str | None = None) -> Outcome:
         answer: The owner's verdict if one was saved before the restart, else None.
 
     Returns:
-        The outcome: a denial, an approval whose call may have partly run, or a
-        call that did not run.
+        The outcome: a denial, an approval whose call's result is unknown,
+        or a call that did not run.
     """
     if answer == Approval.DENY.value:
         return Outcome("restarted", f"denied #{card_id}: {call} did not run.")
     if answer is not None:
         return Outcome(
             "restarted",
-            f"approved #{card_id}: {call}; it may have partly run, "
-            "check before asking again.",
+            f"approved #{card_id}: {call}; its result is unknown: chief restarted "
+            "before it was stored. It may have partly run, or finished. Check before "
+            "asking again.",
         )
     return Outcome(
         "restarted",
