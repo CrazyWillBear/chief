@@ -25,6 +25,7 @@ from chief.subagents import AgentRegistry
 from chief.subagents.pool import SubagentPool
 from chief.tools.registry import matches
 from chief.web.group_order import Weight, ordered, starting_place
+from chief.web.json_routes import Refusal
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ COLORS = ("ink", "purple", "blue", "teal", "green", "gold", "rust", "berry")
 _NAME_MAX = 40
 
 
-class GroupError(ValueError):
+class GroupError(Refusal):
     """Why a change to a group was refused, in words for the owner."""
 
 
