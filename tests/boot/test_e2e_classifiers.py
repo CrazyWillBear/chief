@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
+from playwright.async_api import Browser, Locator, Page, Route, ViewportSize, expect
 
 from chief.boot.app import App
 from chief.home import code_dir
 from chief.instance_seed import seed_instance
-from tests.boot.browser import live_config, login, open_settings, serving
+from tests.boot.browser import live_config, login, open_settings, serving, wait_for
 from tests.boot.test_e2e_permission_groups import SPILLING
 from tests.boot.test_e2e_squads import browser
 from tests.boot.test_settings_panel import PHONE
@@ -426,6 +426,26 @@ async def test_ask_for_a_watch_writes_the_request_into_the_message_box_unsent(
         await row.get_by_role("button", name="Ask chief for a watch").click()
         await expect(page.locator("#cl-list")).to_be_hidden()
         await expect(page.locator("#input")).to_have_value(WATCH_REQUEST)
+
+
+async def test_a_watch_request_before_any_chat_is_open_goes_to_the_main_chat(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await _new(page, "Is this an escalation?")
+        # the first list of chats arrives only once Settings covers the chat
+        held: list[Route] = []
+        await page.route("**/sessions", lambda route: held.append(route))
+        await page.reload()
+        await open_settings(page)
+        await wait_for(lambda: bool(held))
+        await held[0].continue_()
+        await page.wait_for_function("state.sessions.length > 0")
+        await page.click("#st-tab-classifiers")
+        row = await _open(page, "escalations")
+        await row.get_by_role("button", name="Ask chief for a watch").click()
+        await expect(page.locator("#input")).to_have_value(WATCH_REQUEST)
+        await expect(page.locator("#title")).to_have_text("Main")
 
 
 async def test_delete_asks_first_keeps_a_copy_and_drops_the_row(

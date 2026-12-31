@@ -19,10 +19,11 @@ function clOwn(row){
   return [...out, buttons];
 }
 
-/* writes the request for a watch into the message box, for the owner to send. The box is
-   on the main chat when it is disabled. Nothing is written while Settings stays open. */
+/* writes the request for a watch into the message box, for the owner to send. It goes to
+   the main chat when the box is disabled, or when Settings opened before any chat did.
+   Nothing is written while Settings stays open. */
 function clAskWatch(request){
-  const to = input.disabled ? "web:main" : state.current;
+  const to = input.disabled || !state.current ? "web:main" : state.current;
   switchTo(to);
   if (state.settings || state.current !== to) return;
   input.value = input.value ? `${input.value}\n${request}` : request;
