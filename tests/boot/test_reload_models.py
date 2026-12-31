@@ -156,6 +156,7 @@ async def test_the_address_the_key_and_the_temperature(
     await ask(box)
     assert backends.sent[-1] == Sent("https://two/v1", "sk-second", "test-model", 0.5)
     assert manager(box).peek("cli:t1") is session
+    assert manager(box).compactor._resolver._base_url == "https://two/v1"
     assert "sk-" not in card + audit(box)
     await nothing_left(box)
 
@@ -333,6 +334,7 @@ async def test_a_refused_config_shows_no_key(box: Box, backends: Backends) -> No
         {"provider_backends": NEAR, "provider_aliases": {"f": {"backend": "x"}}},
         {"provider_backends": {"near": "sk-inline"}},
         {"models": {"default": {"api_key": "sk-inline"}}},
+        {"classifiers": {"wake-judge": {"model": {"api_key": "sk-inline"}}}},
     ):
         box.write({}, **bad)
         said.append(await command(box, "/reload", "error:"))

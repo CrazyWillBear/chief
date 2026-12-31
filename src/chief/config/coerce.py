@@ -305,7 +305,9 @@ def classifier_models(raw: Any) -> dict[str, str]:
             continue
         if not isinstance(model, str):
             raise ConfigError(
-                f"classifiers.{name}.model: must be a model name, got {model!r}"
+                # The type only: a mapping here may hold a credential.
+                f"classifiers.{name}.model: must be a model name, got "
+                f"{type(model).__name__}"
             )
         out[str(name)] = model
     return out
