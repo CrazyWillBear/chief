@@ -490,6 +490,11 @@ class SessionManager:
         await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "autocompact", limit)
 
+    @property
+    def compactor(self) -> Compactor | None:
+        """What shortens the chats and holds the default limit, if anything does."""
+        return self._compactor
+
     def set_default_autocompact(self, limit: int | float) -> None:
         """Change the live default limit; chats without their own follow it at once.
 

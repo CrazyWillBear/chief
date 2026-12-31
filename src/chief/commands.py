@@ -24,6 +24,8 @@ from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
 
+_EFFORT_SOURCES = {"chat": "this thread", "default": "follows the default"}
+
 CommandHandler = Callable[[str, Message], Awaitable[str]]
 
 
@@ -270,7 +272,7 @@ class CommandSet:
                 reply += f" — it applies after switching models: {unsent}"
             return reply
         level, source = self.models.effort(session.effort, session.model)
-        line = f"effort: {level} ({source})"
+        line = f"effort: {level} ({_EFFORT_SOURCES.get(source, source)})"
         return f"{line} — not sent: {unsent}" if unsent else line
 
     async def _effort_global(self, args: str, message: Message) -> str:

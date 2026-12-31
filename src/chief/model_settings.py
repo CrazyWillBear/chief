@@ -6,6 +6,7 @@ saved changes nothing. Which effort counts when: ``chief.agent.model_defaults``.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 
 from chief.agent.manager import SessionManager
 from chief.config import OFF, AliasSpec, ConfigError, merge_config
@@ -16,6 +17,10 @@ _ONE_WORD = (
     "an effort is one word, such as low, medium, high, xhigh or max; off sends "
     "none, and default clears it"
 )
+
+
+#: Where a chat's effort comes from: its own, the default one, its alias, or medium.
+EffortSource = Literal["chat", "default", "config", "built-in"]
 
 
 @dataclass(frozen=True)
@@ -87,7 +92,7 @@ class ModelSettings:
         self._manager.defaults.effort = saved
         return None
 
-    def effort(self, own: str | None, model: str) -> tuple[str, str]:
+    def effort(self, own: str | None, model: str) -> tuple[str, EffortSource]:
         """Pick the effort a chat runs on.
 
         Args:
@@ -99,9 +104,9 @@ class ModelSettings:
             that :meth:`takes_effort` denies is sent none.
         """
         if own:
-            return own, "this thread"
+            return own, "chat"
         if default := self._manager.defaults.effort_for(model):
-            return default, "follows the default"
+            return default, "default"
         alias = self._aliases.get(model)
         if alias and alias.effort and self.takes_effort(model):
             return alias.effort, "config"
