@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
@@ -23,7 +24,7 @@ from chief.cron.updates import UPDATE_DESCRIPTION, ensure_update_schedule
 from chief.dispatch import Dispatcher
 from chief.owner import primary_target
 from chief.persistence.db import make_session_factory
-from chief.persistence.models import ScheduleRow
+from chief.persistence.models import ScheduleRow, SessionRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
@@ -257,7 +258,10 @@ async def test_a_command_belongs_to_the_chat_that_made_it_not_to_its_name(
     await rig.add("web:a", command="ls")
     await rig.tick()
     await rig.tick(minutes=1)
-    await rig.store.delete_session("web:a")
+    # A chat gone without its schedules: a delete from before they ended with it.
+    async with rig.factory() as db:
+        await db.execute(delete(SessionRow).where(SessionRow.thread_key == "web:a"))
+        await db.commit()
     await rig.tick(minutes=1)
     await rig.store.ensure_session("web:a", "web")
     await rig.tick(minutes=1)

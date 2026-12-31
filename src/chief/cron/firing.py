@@ -10,7 +10,8 @@ from typing import Any
 from chief.adapters.base import SYSTEM, HandleMessage, Message
 from chief.agent.wipe import ShieldedError
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import ScheduleRow, SessionRow
+from chief.persistence.models import ScheduleRow
+from chief.persistence.store import MessageStore
 
 logger = logging.getLogger(__name__)
 
@@ -168,11 +169,9 @@ class Firing:
 
     async def _chat_of(self, schedule: ScheduleRow) -> str | None:
         """The chat that made the schedule, not a later one by the same name."""
-        async with self._factory() as db:
-            chat = await db.get(SessionRow, schedule.wake_thread)
-        if chat is None or chat.created_at > schedule.created_at:
-            return None
-        return chat.thread_key
+        return await MessageStore(self._factory).chat_behind(
+            schedule.wake_thread, schedule.created_at
+        )
 
     async def _run_scheduled_command(
         self, thread: str | None, schedule_id: int, command: str

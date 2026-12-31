@@ -1,0 +1,136 @@
+"""A chat's delete ends the schedules that are its own, and nothing else."""
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.persistence.db import make_session_factory
+from chief.persistence.models import ScheduleRow, SessionRow
+from chief.persistence.store import MessageStore
+
+OLD = datetime(2026, 1, 1, tzinfo=UTC)
+NEW = OLD + timedelta(days=1)
+
+
+async def chat(engine: AsyncEngine, key: str, created: datetime) -> None:
+    async with make_session_factory(engine)() as db:
+        db.add(
+            SessionRow(
+                thread_key=key,
+                channel="web",
+                read_to=OLD,
+                created_at=created,
+            )
+        )
+        await db.commit()
+
+
+async def schedule(
+    engine: AsyncEngine,
+    *,
+    wake: str,
+    created: datetime,
+    command: str | None = None,
+    made_by: str | None = None,
+) -> int:
+    async with make_session_factory(engine)() as db:
+        row = ScheduleRow(
+            description="d",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread=wake,
+            prompt="" if command else "p",
+            command=command,
+            made_by=made_by,
+            created_at=created,
+        )
+        db.add(row)
+        await db.commit()
+        return row.id
+
+
+async def remaining(engine: AsyncEngine) -> list[int]:
+    async with make_session_factory(engine)() as db:
+        return list(await db.scalars(select(ScheduleRow.id).order_by(ScheduleRow.id)))
+
+
+async def made_by_of(engine: AsyncEngine, schedule_id: int) -> str | None:
+    async with make_session_factory(engine)() as db:
+        row = await db.get(ScheduleRow, schedule_id)
+        assert row is not None
+        return row.made_by
+
+
+async def test_a_delete_ends_the_wake_and_command_rows_of_that_chat_only(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    await chat(engine, "web:b", OLD)
+    wake_a = await schedule(engine, wake="web:a", created=NEW)
+    command_a = await schedule(engine, wake="web:a", created=NEW, command="ls")
+    other = await schedule(engine, wake="web:b", created=NEW)
+
+    ended = await store.delete_session("web:a")
+
+    assert [row.id for row in ended] == [wake_a, command_a]
+    assert await remaining(engine) == [other]
+
+
+async def test_a_command_made_under_an_earlier_chat_of_the_name_stays(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    earlier = await schedule(engine, wake="web:a", created=OLD, command="ls")
+    await chat(engine, "web:a", NEW)
+
+    assert await store.delete_session("web:a") == []
+
+    assert await remaining(engine) == [earlier]
+
+
+async def test_a_nonexistent_chat_ends_nothing(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ghost = await schedule(engine, wake="web:ghost", created=NEW)
+
+    assert await store.delete_session("web:ghost") == []
+
+    assert await remaining(engine) == [ghost]
+
+
+async def test_a_delete_clears_the_maker_of_schedules_the_chat_made(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    await chat(engine, "web:b", OLD)
+    made = await schedule(engine, wake="web:b", created=NEW, made_by="web:a")
+
+    await store.delete_session("web:a")
+
+    assert await remaining(engine) == [made]
+    assert await made_by_of(engine, made) is None
+
+
+async def test_a_clear_keeps_every_schedule(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    kept = [
+        await schedule(engine, wake="web:a", created=NEW),
+        await schedule(engine, wake="web:a", created=NEW, command="ls"),
+    ]
+
+    await store.clear("web:a")
+
+    assert await remaining(engine) == kept
+
+
+async def test_schedules_of_lists_what_a_delete_would_end(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    wake = await schedule(engine, wake="web:a", created=NEW)
+    await schedule(engine, wake="web:ghost", created=NEW)
+
+    assert [row.id for row in await store.schedules_of("web:a")] == [wake]
+    assert await store.schedules_of("web:ghost") == []
