@@ -6,6 +6,7 @@
 #older,#log{display:flex; flex-direction:column; gap:1.1rem;}
 #older:not(:empty){margin-bottom:1.1rem;}
 .shortened{border-top:2px solid var(--line); padding-top:.2rem;}
+.retry{align-self:flex-start;}
 .msg{overflow-wrap:anywhere;}
 .owner .body{white-space:pre-wrap;}
 .owner{align-self:flex-end; max-width:min(80%,34rem);}

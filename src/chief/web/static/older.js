@@ -77,8 +77,18 @@ async function loadOlder(){
   state.busy = true;
   const data = await getJSON(olderUrl(state.tk, state.before));
   state.busy = false;
-  if (!data || state !== older) return false;
+  if (state !== older) return false;
+  if (!data){
+    /* at the top nothing scrolls, so no scroll event would ask again: offer a retry */
+    if (!olderBox.querySelector(".retry")){
+      const retry = make("button", "link retry", "Couldn\u2019t load older messages. Try again");
+      retry.type = "button"; retry.onclick = fillOlder;
+      olderBox.prepend(retry);
+    }
+    return false;
+  }
   const fromBottom = scroller.scrollHeight - scroller.scrollTop;
+  olderBox.querySelector(".retry")?.remove();
   olderBox.prepend(rowsInto(data.rows));
   state.before = data.before;
   /* the view keeps showing what it showed, whatever the step added above it */

@@ -210,3 +210,25 @@ async def test_the_first_shortening_while_open_keeps_the_view_and_loads_what_it_
     await expect(page.get_by_text("m0", exact=True)).to_have_count(1)
     await expect(page.get_by_text("m259", exact=True)).to_have_count(1)
     await expect(page.locator(".shortened")).to_have_count(1)
+
+
+async def test_a_failed_older_step_offers_a_retry_that_loads_it(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.locator(".shortened")).to_have_count(1)
+
+    async def fail(route: Route) -> None:
+        await route.fulfill(status=500)
+
+    await page.route("**/history/older*", fail)
+    await page.evaluate("document.getElementById('scroll').scrollTop = 0")
+    await expect(page.locator("#older .retry")).to_be_visible()
+    await expect(page.locator(".shortened")).to_have_count(1)
+
+    await page.unroute("**/history/older*")
+    await page.locator("#older .retry").click()
+    await expect(page.locator(".shortened")).to_have_count(2)
+    await expect(page.locator("#older .retry")).to_have_count(0)
