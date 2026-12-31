@@ -28,6 +28,7 @@ from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry, TurnContext
 from chief.hooks.pretool import CURRENT_TURN
+from chief.mcpclient.manager import McpVisibility
 from chief.peers.envelope import PeerMessage, mail_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
@@ -1001,6 +1002,33 @@ async def test_a_recreated_thread_does_not_keep_the_deleted_ones_mcp_globs(
 
     assert manager.mcp.shown("cli:t") == ()
     assert manager.mcp.hidden("cli:t") == ()
+
+
+async def test_a_turn_that_outlives_its_deleted_chat_keeps_its_hidden_globs(
+    store: MessageStore,
+) -> None:
+    registry = ToolRegistry()
+
+    async def search() -> str:
+        return "found"
+
+    registry.register(Tool(ToolSpec("mcp_exa_search", "", {"type": "object"}), search))
+    provider = FakeProvider([text_turn("ok")])
+    visible = McpVisibility(
+        registry,
+        opt_in=set(),
+        shown=tuple,
+        registered={"mcp_exa_search"},
+        hidden=lambda: manager.mcp.hidden("cli:t"),
+    )
+    manager = make_manager(provider, store, registry=visible)
+    session = await manager.get_or_create("cli:t", "cli")
+    manager.mcp.set_hidden("cli:t", ("mcp_exa_*",))
+
+    assert await manager.delete("cli:t")
+    await session.run_turn("go", noop_delta, sender="owner")
+
+    assert provider.tool_specs == [[]]
 
 
 async def test_inject_refuses_a_lock_held_by_compact_or_wipe(

@@ -69,10 +69,10 @@ class McpGlobs:
         self._hidden[thread_key] = self._files.mcp(thread_key, "hidden")
 
     def forget(self, thread_key: str) -> None:
-        """Drop a deleted thread's live globs.
+        """Drop the live globs a deleted thread left under this key.
 
         Args:
-            thread_key: The thread.
+            thread_key: The thread being made anew.
         """
         self._shown.pop(thread_key, None)
         self._hidden.pop(thread_key, None)

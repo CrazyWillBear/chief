@@ -266,6 +266,8 @@ class SessionManager:
         That is the template for iMessage, else empty. An empty file is left out of
         the prompt, so this only gives the agent a file it can edit.
         """
+        # Not when the old chat is deleted: a turn it still has must keep its hide list.
+        self.mcp.forget(thread_key)
         self._on_new(thread_key)
         if channel != IMESSAGE_CHANNEL:
             self._files.seed_instructions(thread_key, "")
@@ -738,7 +740,6 @@ class SessionManager:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
-                self.mcp.forget(thread_key)
                 for callback in self._on_delete:
                     callback(thread_key)
             return deleted
