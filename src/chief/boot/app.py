@@ -105,6 +105,7 @@ from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
+from chief.subagents.passable import PassableGroups
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
@@ -169,6 +170,14 @@ async def _build_agent_core(
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+    # What a spawn may be given: the same live state as the chat's own offer.
+    spawn_groups = PassableGroups(
+        tool_sets,
+        registry.specs,
+        audience,
+        lambda: manager.mcp,
+        gate.policy.rules.mcp_servers,
+    )
     primary = primary_target(config)
 
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
@@ -232,6 +241,11 @@ async def _build_agent_core(
             registry,
             offers,
             admits=partial(tool_sets.admits, thread_key, other_people=other_people),
+            notes=(
+                {}
+                if subagent
+                else {"spawn_agent": partial(spawn_groups.describe, context)}
+            ),
         )
         gated = GatedTools(
             registry=SubagentScope(offered) if subagent else offered,
@@ -355,6 +369,7 @@ async def _build_agent_core(
         hooks,
         cards,
         tool_sets,
+        spawn_groups,
         post_tool,
         ask,
         tools_factory,
@@ -436,8 +451,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         agents_dir=config.agents_dir,
         root=root,
         tool_sets=core.tool_sets,
-        tool_profiles=config.tool_profiles,
-        mcp_servers=mcp_servers,
+        spawn_groups=core.spawn_groups,
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
         sealed=sealed,

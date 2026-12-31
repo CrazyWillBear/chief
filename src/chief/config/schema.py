@@ -89,8 +89,8 @@ class AlwaysScope:
     hook: str = ""
 
 
-# The built-in tool list a chat with other people takes when it names none; config's
-# tool_profiles may redefine it, but then it needs an allow.
+# The built-in permission group a chat with other people takes when it names none;
+# config's tool_profiles may redefine it, but then it needs an allow.
 TEXTING = "texting"
 # The built-in list of every tool, which an owner's chat takes when it names none.
 FULL = "full"
@@ -98,7 +98,7 @@ FULL = "full"
 
 @dataclass(frozen=True)
 class ToolProfile:
-    """A named subagent tool profile (``tool_profiles``): allow and deny globs.
+    """A named permission group (``tool_profiles``): allow and deny globs.
 
     An empty ``allow`` admits every tool; ``deny`` then subtracts.
     """
@@ -252,7 +252,7 @@ class Config:
     squads_max_subagents: PositiveInt = 6
     # Minutes a member may go without output before its leader is told; 0 is off.
     squads_quiet_minutes: NonNegativeInt = 10
-    # Named subagent tool profiles (``tool_profile`` in an agent file or a
+    # Named permission groups (``permission_groups`` in an agent file or a
     # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
     # Peer messaging loop guard: past this many messages between one pair of

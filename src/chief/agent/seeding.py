@@ -114,8 +114,8 @@ async def create_made(
     The new session gets the maker's limits (:func:`copied_limits`), then the maker
     is recorded and the ``session_made`` hooks run. Without a maker, it is only
     created. A maker with other people in its chat makes only chats with other
-    people, each held to the tool lists the maker is held to. An owner's chat makes
-    one with other people on ``texting`` alone.
+    people, each held to the permission groups the maker is held to. An owner's chat
+    makes one with other people on ``texting`` alone.
 
     Args:
         manager: Creates the session.

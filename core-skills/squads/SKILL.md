@@ -136,7 +136,7 @@ worktree on branch `squad/<squad>/<name>`, made from the last commit, so uncommi
 changes are not in it. Members commit on their own branch.
 
 Before calling code work finished, a member has a review subagent check it
-(`spawn_agent wait=true tool_profile=readonly`) and fixes what it finds.
+(`spawn_agent wait=true permission_groups=["readonly"]`) and fixes what it finds.
 
 Nothing is merged or pushed for you. If how work lands is not decided, ask the owner
 first (`messaging` says how to reach them) and only then record the answer with

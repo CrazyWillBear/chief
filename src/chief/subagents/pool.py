@@ -147,7 +147,15 @@ class SubagentPool:
             ],
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id)
-        tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
+        # The chat's offer is read per call and only takes tools away; ``had`` keeps
+        # a tool it did not offer at the spawn out even if it is offered later.
+        had = frozenset(spec.name for spec in gated.specs())
+        tools = RunTools(
+            FilteredTools(
+                gated, (*admits, lambda spec: spec.name in had), subagent=True
+            ),
+            run,
+        )
         waiter: asyncio.Future[str] | None = None
         if wait:
             waiter = asyncio.get_running_loop().create_future()

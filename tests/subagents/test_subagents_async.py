@@ -40,6 +40,7 @@ SUB_PROMPT = "You are a focused researcher."
 AGENT_MD = f"""---
 name: researcher
 description: Reads things and summarizes.
+permission_groups: [full]
 ---
 {SUB_PROMPT}
 """
@@ -203,7 +204,7 @@ async def test_a_spawn_model_and_effort_reach_the_subagent_through_boot(
         assert subcalls == [("vendor/pick", "high")]
 
 
-async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_boot(
+async def test_a_spawn_group_and_deny_shape_the_subagent_tools_through_boot(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -213,7 +214,7 @@ async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_bo
     provider.route(
         "SPAWN-LEAN",
         [
-            spawn(tool_profile="lean", deny_tools=["read_file"]),
+            spawn(permission_groups=["lean"], deny_tools=["read_file"]),
             text_turn("spawned it"),
         ],
     )

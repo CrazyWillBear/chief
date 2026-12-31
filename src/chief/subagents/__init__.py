@@ -1,9 +1,9 @@
 """Subagents: named agent definitions, their tool filter, and the spawn tool.
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
-description, optional tool_profile, tools and deny_tools globs, model and
-effort; body: its system prompt). A spawn's own tool lists only narrow the
-file's (``chief.subagents.tool_filter``).
+description, optional permission_groups, tools and deny_tools globs, model and
+effort; body: its system prompt). What the file grants caps the run, and a
+spawn's own groups and tools only narrow it (``chief.subagents.tool_filter``).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
@@ -14,11 +14,12 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
-from chief.config import OFF, ToolProfile
+from chief.config import OFF
+from chief.config.coerce import list_problem
 from chief.provider.base import ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -28,7 +29,6 @@ from chief.subagents.tool_filter import (
     SubagentScope,
     ToolFilter,
     ToolFilterError,
-    resolve_tool_filter,
 )
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -44,6 +44,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:  # the pool imports this module's AgentDef
+    from chief.subagents.passable import PassableGroups
     from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -81,9 +82,10 @@ class AgentDef:
     tools: tuple[str, ...]  # allow globs; empty = every tool (minus spawn)
     model: str | None
     effort: str | None = None
-    tool_profile: str | None = None
+    permission_groups: tuple[str, ...] = ()  # the run's groups, added up
     deny_tools: tuple[str, ...] = ()
-    #: Why the file can't run (a bad tool list); spawn_agent reports it.
+    #: Why the file can't run (a bad permission group, tool or deny entry);
+    #: spawn_agent reports it.
     invalid: str | None = None
 
 
@@ -127,9 +129,17 @@ def _parse(path: Path) -> AgentDef | None:
         # this one as unknown.
         logger.warning("subagent %s: skipped: %s", path, exc)
         return None
-    lists = {key: meta.get(key) or [] for key in ("tools", "deny_tools")}
+    lists = {
+        "permission_groups": _groups(meta),
+        "tools": meta.get("tools") or [],
+        "deny_tools": meta.get("deny_tools") or [],
+    }
     bad = [key for key, value in lists.items() if not _names(value)]
-    profile = meta.get("tool_profile")
+    problem = f"{bad[0]} must be a list of names or globs" if bad else None
+    if meta.get("tool_profile") and meta.get("permission_groups"):
+        problem = problem or (
+            "names both tool_profile and permission_groups; keep permission_groups"
+        )
     return AgentDef(
         name=str(meta.get("name") or path.stem),
         description=str(meta.get("description") or "").strip(),
@@ -137,10 +147,18 @@ def _parse(path: Path) -> AgentDef | None:
         tools=tuple(lists["tools"]) if not bad else (),
         model=meta.get("model"),
         effort=_effort(meta.get("effort")),
-        tool_profile=str(profile) if profile else None,
+        permission_groups=tuple(lists["permission_groups"]) if not bad else (),
         deny_tools=tuple(lists["deny_tools"]) if not bad else (),
-        invalid=f"{bad[0]} must be a list of tool names or globs" if bad else None,
+        invalid=problem,
     )
+
+
+def _groups(meta: Mapping[str, object]) -> Any:
+    """The file's groups; the older single ``tool_profile`` is a list of one."""
+    if meta.get("permission_groups"):
+        return meta["permission_groups"]
+    profile = meta.get("tool_profile")
+    return [str(profile)] if profile else []
 
 
 def _names(value: object) -> TypeGuard[list[str]]:
@@ -168,8 +186,11 @@ _SPAWN_SPEC = ToolSpec(
         "question, after which it runs on async. action=list shows your "
         "running subagents; action=cancel needs `id` and stops one of them. "
         "`model` and `effort` override the agent file's values for this spawn. "
-        "`tool_profile` (`readonly` or a configured one), `tools` (allow) and "
-        "`deny_tools` take globs and only narrow the agent's tools."
+        "`permission_groups` (required unless the agent file sets them) name what "
+        "the subagent may use, added up; `tools` adds single tools and `deny_tools` "
+        "takes them away (both take globs). It never gets more than this chat or "
+        "its agent file allows, and a change to this chat while it runs only takes "
+        "tools away."
     ),
     parameters={
         "type": "object",
@@ -180,7 +201,10 @@ _SPAWN_SPEC = ToolSpec(
             "wait": {"type": "boolean"},
             "model": {"type": "string", "description": "spawn: validated like /model"},
             "effort": {"type": "string", "description": "spawn: reasoning effort"},
-            "tool_profile": {"type": "string", "description": "spawn: e.g. readonly"},
+            "permission_groups": {
+                **_GLOBS,
+                "description": 'spawn: the groups to pass on, e.g. ["readonly"]',
+            },
             "tools": _GLOBS,
             "deny_tools": _GLOBS,
             "id": {"type": "string", "description": "cancel: the subagent id"},
@@ -195,8 +219,7 @@ def register_spawn_tool(
     pool: "SubagentPool",
     model_aliases: frozenset[str],
     default_model: Callable[[], str],
-    tool_profiles: Mapping[str, ToolProfile],
-    mcp_servers: Mapping[str, str] | None = None,
+    groups: "PassableGroups",
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
 
@@ -207,9 +230,8 @@ def register_spawn_tool(
         model_aliases: Configured aliases a spawn's ``model`` may name.
         default_model: The live default model, read at each spawn to validate
             a ``model`` against.
-        tool_profiles: The configured ``tool_profiles`` a ``tool_profile``
-            may name besides ``readonly``.
-        mcp_servers: Each MCP tool's server name (live), for ``server:`` entries.
+        groups: The permission groups a chat can pass on, and the checks on a
+            spawn's groups and lists.
     """
 
     async def spawn_agent(
@@ -220,7 +242,7 @@ def register_spawn_tool(
         wait: bool = False,
         model: str = "",
         effort: str = "",
-        tool_profile: str = "",
+        permission_groups: list[str] | None = None,
         tools: list[str] | None = None,
         deny_tools: list[str] | None = None,
         id: str = "",  # noqa: A002 - tool arg
@@ -243,8 +265,8 @@ def register_spawn_tool(
         if definition is None:
             known = ", ".join(d.name for d in agents.scan()) or "none"
             return f"error: no agent named '{name}' (known: {known})"
-        spawn = (tool_profile, tools or [], deny_tools or [])
-        admits = _layers(definition, spawn, tool_profiles, mcp_servers)
+        spawn = (permission_groups or [], tools or [], deny_tools or [])
+        admits = _layers(definition, spawn, groups, context)
         if isinstance(admits, str):
             return admits
         if model:
@@ -266,27 +288,32 @@ def register_spawn_tool(
 
 def _layers(
     definition: AgentDef,
-    spawn: tuple[str, object, object],
-    profiles: Mapping[str, ToolProfile],
-    servers: Mapping[str, str] | None,
+    spawn: tuple[object, object, object],
+    groups: "PassableGroups",
+    context: ToolContext,
 ) -> list[ToolFilter] | str:
     """The agent file's tool filter, then the spawn's, or the error to return."""
     try:
         if definition.invalid:
             raise ToolFilterError(definition.invalid)
-        own = resolve_tool_filter(
-            definition.tool_profile,
-            definition.tools,
-            definition.deny_tools,
-            profiles,
-            servers,
+        own = groups.layer(
+            definition.permission_groups, definition.tools, definition.deny_tools
         )
     except ToolFilterError as exc:
         return f"error: agent '{definition.name}' is invalid: {exc}"
-    profile, allow, deny = spawn
-    if not (_names(allow) and _names(deny)):
-        return "error: tools and deny_tools must be lists of tool names or globs"
+    asked, allow, deny = spawn
+    if not (_names(asked) and _names(allow) and _names(deny)):
+        return (
+            "error: permission_groups, tools and deny_tools must be lists of names "
+            "or globs"
+        )
+    # Checked here too: a spawn with no groups narrows by nothing, so no layer sees
+    # its tools against its deny_tools.
+    if problem := list_problem(allow, deny):
+        return f"error: {problem}"
+    if problem := groups.problem(context, asked, bool(definition.permission_groups)):
+        return f"error: {problem}"
     try:
-        return [own, resolve_tool_filter(profile, allow, deny, profiles, servers)]
+        return [own, groups.layer(asked, allow if asked else (), deny)]
     except ToolFilterError as exc:
         return f"error: {exc}"

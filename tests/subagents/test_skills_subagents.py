@@ -11,10 +11,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from chief.adapters.base import Message
+from chief.agent.mcp_globs import McpGlobs
+from chief.agent.tool_sets import ToolSets
 from chief.audit import AuditLog
 from chief.config import ToolProfile
 from chief.home import code_dir
 from chief.hooks.posttool import PostTool
+from chief.persistence.session_files import SessionFiles
 from chief.provider.base import Completion, ToolCall, ToolSpec
 from chief.skills import Skill, SkillLibrary, register_skill_tools
 from chief.subagents import (
@@ -24,6 +27,7 @@ from chief.subagents import (
     register_spawn_tool,
 )
 from chief.subagents.drive import RunDeps
+from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.subagents.tool_filter import ToolFilter, resolve_tool_filter
 from chief.tools import Tool, ToolContext, ToolRegistry
@@ -41,6 +45,7 @@ Say hello enthusiastically.
 AGENT_MD = """---
 name: researcher
 description: Reads things and summarizes.
+permission_groups: [full]
 tools: [echo]
 ---
 You are a focused researcher. Answer tersely.
@@ -350,6 +355,13 @@ def spawn_registry(
     """A registry with spawn_agent over a real pool whose runs get the echo
     tools (ungated here; the gated path is covered in test_subagents_async)."""
     registry = echo_registry()
+    files = SessionFiles(tmp_path / "chats")
+    groups = PassableGroups(
+        ToolSets(files, tool_profiles or {}),
+        registry.specs,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+    )
     deps = RunDeps(
         provider, lambda: DEFAULT_MODEL, asyncio.Semaphore(2), post_tool=post_tool
     )
@@ -367,7 +379,7 @@ def spawn_registry(
         pool,
         model_aliases=model_aliases,
         default_model=lambda: DEFAULT_MODEL,
-        tool_profiles=tool_profiles or {},
+        groups=groups,
     )
     return registry
 
@@ -392,7 +404,7 @@ async def _ok() -> str:
 
 
 def only(*names: str) -> ToolFilter:
-    return resolve_tool_filter(None, names, (), {})
+    return resolve_tool_filter([], names, (), {})
 
 
 async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> None:
@@ -401,8 +413,8 @@ async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> Non
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
-    wide = resolve_tool_filter(None, ("echo", "hidden", "restart"), (), {})
-    narrow = resolve_tool_filter(None, (), ("hidden",), {})
+    wide = resolve_tool_filter([], ("echo", "hidden", "restart"), (), {})
+    narrow = resolve_tool_filter([], (), ("hidden",), {})
     filtered = FilteredTools(registry, (wide, narrow), subagent=True)
     # send_msg is always admitted, restart never, whatever the layers say.
     assert [s.name for s in filtered.specs()] == ["echo", "send_msg"]
@@ -544,6 +556,7 @@ name: pinned
 description: Runs on a pinned model and effort.
 model: a/b
 effort: low
+permission_groups: [full]
 ---
 You are pinned. Answer tersely.
 """
