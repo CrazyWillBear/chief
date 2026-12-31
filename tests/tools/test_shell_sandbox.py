@@ -628,6 +628,19 @@ def test_linux_prefix_closes_a_folder_but_for_what_is_shown(tmp_path: Path) -> N
     assert prefix[-3:] == ("--remount-ro", str(root), "--")
 
 
+def test_linux_prefix_closes_a_folder_inside_a_read_only_one(tmp_path: Path) -> None:
+    root = _view(tmp_path)
+    mine = root / "sessions" / "mine"
+
+    prefix = _linux(tmp_path, read_only=(root.parent,), closed=root, shown=(mine,))
+
+    args = " ".join(prefix)
+    # Bound after, the outer folder would put back all that is in the closed one.
+    outer = f"--ro-bind {root.parent} {root.parent} "
+    assert args.index(outer) < args.index(f"--tmpfs {root} ")
+    assert f"--ro-bind {mine} {mine}" in args
+
+
 def test_macos_prefix_closes_a_folder_but_for_what_is_shown(tmp_path: Path) -> None:
     root = _view(tmp_path)
     mine = root / "sessions" / "mine"

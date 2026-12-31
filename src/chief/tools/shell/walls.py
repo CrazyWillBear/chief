@@ -159,8 +159,8 @@ def macos_args(
     return [*params, "-p", profile]
 
 
-def _self_binds(folders: Iterable[Path]) -> list[str]:
-    return [arg for folder in folders for arg in ("--bind", str(folder), str(folder))]
+def _binds(flag: str, paths: Iterable[Path]) -> list[str]:
+    return [arg for path in paths for arg in (flag, str(path), str(path))]
 
 
 def linux_args(
@@ -198,15 +198,19 @@ def linux_args(
     # (EBUSY) and the walled path under it can't be swapped out. These come
     # first: a later recursive bind would cover the read-only mounts.
     ancestors = renamable_ancestors([*read_only, *hidden])
+
+    def inside(path: Path) -> bool:
+        return closed is not None and path.is_relative_to(closed)
+
+    args += _binds("--bind", (a for a in ancestors if not inside(a)))
+    args += _binds("--ro-bind", (p for p in read_only if not inside(p)))
+    args += _binds("--bind", writable)
+    # After those: one of a folder around the closed one would put it all back.
     if closed is not None:
 
         def seen(path: Path) -> bool:
-            return not path.is_relative_to(closed) or any(
-                path.is_relative_to(entry) for entry in shown
-            )
+            return not inside(path) or any(path.is_relative_to(e) for e in shown)
 
-        # The folders above it first, as their bind would cover the closed one.
-        args += _self_binds(a for a in ancestors if not a.is_relative_to(closed))
         args += ["--tmpfs", str(closed)]
         for entry in shown:
             if entry.is_symlink():
@@ -217,18 +221,14 @@ def linux_args(
         # A mount over what is not shown would put it back, so only what is seen
         # gets one; a shown entry of a read-only folder is made read-only itself.
         kept = [e for e in shown if any(e.is_relative_to(r) for r in read_only)]
-        read_only = list(dict.fromkeys([*filter(seen, read_only), *kept]))
-        ancestors = [a for a in ancestors if a.is_relative_to(closed) and seen(a)]
+        args += _binds("--bind", (a for a in ancestors if inside(a) and seen(a)))
+        within = (p for p in read_only if inside(p) and seen(p))
+        args += _binds("--ro-bind", dict.fromkeys([*within, *kept]))
         hidden = [
             path
             for path in hidden
             if seen(path) or any(entry.is_relative_to(path) for entry in shown)
         ]
-    args += _self_binds(ancestors)
-    for path in read_only:
-        args += ["--ro-bind", str(path), str(path)]
-    for path in writable:
-        args += ["--bind", str(path), str(path)]
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     # /etc/resolv.conf often points into a resolver dir, so a shell with a
     # network needs them left in place.

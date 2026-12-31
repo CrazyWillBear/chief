@@ -408,18 +408,17 @@ async def _build_agent_core(
         row = None if key.schedule is None else await cron.find(key.schedule)
         if row is not None and audience(row.wake_channel, row.wake_thread):
             return None
-        thread = key.thread
+        thread, found = key.thread, None
         channel = None if thread is None else await manager.channel(thread)
         if thread is not None and channel is not None:
             if key.schedule is None and audience(channel, thread):
                 return None
             found = await reach(ToolContext(thread, channel))
-            if found.guests:
-                return guest_walls(config, Path.cwd(), found)
-        # Nobody to ask: it sees no folder of any chat.
-        private_now = await asyncio.to_thread(closed_to_guests)
-        unplaced = Reach(anywhere=False, guests=True, private=private_now)
-        return guest_walls(config, Path.cwd(), unplaced)
+        if found is None or not found.guests:
+            # Nobody to ask: it sees no folder of any chat.
+            private_now = await asyncio.to_thread(closed_to_guests)
+            found = Reach(anywhere=False, guests=True, private=private_now)
+        return await asyncio.to_thread(guest_walls, config, Path.cwd(), found)
 
     shell_service.reads_all = reads_all_chats
     shell_service.walls_of = walls_of
