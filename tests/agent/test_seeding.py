@@ -100,3 +100,46 @@ async def test_a_made_session_never_writes_into_an_existing_session(
     await manager.set_model("web:a", "web", "opus")
     assert not await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
     assert disk_settings("web:a") == {"model": "opus"}
+
+
+@pytest.mark.parametrize(
+    ("maker", "cut_off", "made"),
+    [
+        ("", False, {}),
+        ("permissions: {chats: own}", False, {"permissions": {"chats": "own"}}),
+        ("permissions: {chats: all}", False, {}),
+        ("", True, {"permissions": {"chats": "own"}}),
+        ("permissions: {chats: all}", True, {}),
+    ],
+)
+async def test_a_made_session_reads_no_more_chats_than_its_maker(
+    manager: SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    maker: str,
+    cut_off: bool,
+    made: dict[str, object],
+) -> None:
+    write_maker(maker)
+    monkeypatch.setattr(manager.squads, "cut_off", lambda thread: cut_off)
+    assert await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    assert disk_settings("web:a") == made
+
+
+async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
+    store: MessageStore,
+) -> None:
+    manager = SessionManager(
+        provider=FakeProvider([]),
+        tools_factory=lambda thread, channel: ToolRegistry(),
+        store=store,
+        default_model="default-model",
+        system_prompt="s",
+        max_concurrent=4,
+        audience=lambda channel, thread: channel == "web",
+    )
+    await store.ensure_session("web:maker", "web")
+    write_maker("tools: {set: full}\npermissions: {chats: all}")
+    assert await create_made(
+        manager, ALIASES, "+15550000001", "imessage", "web:maker", None
+    )
+    assert disk_settings("+15550000001") == {"tools": {"set": ["texting"]}}

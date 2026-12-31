@@ -35,10 +35,14 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   to the instance (you *can* `write_file` into `secrets/`, `data/`, the code
   checkout, and elsewhere), so the approval gate is the only guard; be
   deliberate.
-- `restart`: reboots the daemon so config, MCP, package and prompt changes
-  load. It commits nothing and runs no checks. It is refused when `config.yaml`
-  fails to load — fix the file and call it again. It fires after your turn
-  ends; pass a `reason`, which is posted when you're back.
+- `restart`: reboots the daemon so changes to config, MCP servers and package
+  hooks load. Skills, agents, classifiers and your prompts need none, nor does a
+  package that brings only skills (the `package-manager` skill says which do). It
+  cuts off running subagents and open approval cards. It commits nothing and
+  runs no checks. It is refused when chief could not start from `config.yaml` (it
+  will not load, an alias names an unknown backend, or quiet hours or shell
+  folders do not parse) — fix the file and call it again. It fires after your
+  turn ends; pass a `reason`, which is posted when you're back.
 
 Nothing is versioned or rolled back for you. `data/config-history/` holds a copy
 of every `config.yaml` that booted healthy, so a bad config can be restored from

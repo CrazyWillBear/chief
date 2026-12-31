@@ -1,36 +1,157 @@
-"""The ``python -m chief.install`` CLI: dispatch over the lifecycle ops.
-
-The argument parser — the CLI's public surface — lives in :mod:`.cli`.
-"""
+"""The ``python -m chief.install`` CLI: its commands, and what each one runs."""
 
 import argparse
 import asyncio
 import getpass
+import logging
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from chief.config import load_config
+from chief.config import Config, load_config
 from chief.handover import DESKTOP, running_job
 from chief.home import chief_home, code_dir, enter_home
-from chief.install.account_setup import setup_account
-from chief.install.cli import AS_OWNER, FORWARDED, parse_args
+from chief.install.account_setup import StepFailed, setup_account
 from chief.install.lifecycle import (
     uninstall,
     wait_for_desktop,
     wait_for_health,
     web_url,
 )
+from chief.install.look import bullet, error, heading, note, ok
 from chief.install.posture import read_posture
 from chief.install.service import ServiceManager
-from chief.install.update import update
+from chief.install.update_box import update_box
 from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import command_line, refused, send_once
+from chief.startcheck import check_startable
 
 DEFAULT_CONFIG = Path("config.yaml")
 DEFAULT_CONFIG_TEMPLATE = code_dir() / "config.default.yaml"
+DEFAULT_LAUNCHER = Path("/usr/local/bin/chief")
+
+#: Commands the owner runs as themselves, for the sudo they need. Everything else
+#: runs as chief, in its instance (launcher.sh).
+AS_OWNER = frozenset({"account", "service-install", "uninstall"})
+
+# Owner commands the running daemon answers. Their words are forwarded exactly
+# as typed, so argparse never reads a dash in a name or message as its own flag.
+FORWARDED = {
+    "squad": "a /squad command, run by the daemon",
+    "session": "a /session command, run by the daemon",
+}
+
+
+def _path(typed: str) -> Path:
+    """Resolve a path argument now: the command runs from the instance dir."""
+    return Path(typed).absolute()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argparse parser for every install and lifecycle command.
+
+    Returns:
+        The parser, with one required subcommand.
+    """
+    parser = argparse.ArgumentParser(
+        prog="python -m chief.install",
+        description="chief install + lifecycle commands",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, text in FORWARDED.items():  # parse_args reads these words itself
+        sub.add_parser(name, help=text)
+    wizard = sub.add_parser("wizard", help="run the first-run wizard")
+    wizard.add_argument("--non-interactive", action="store_true")
+    wizard.add_argument(
+        "--env-stdin",
+        action="store_true",
+        help="also read NAME=value lines, the CHIEF_* answers, from stdin",
+    )
+    account = sub.add_parser("account", help="give chief its own account (install.sh)")
+    account.add_argument("--non-interactive", action="store_true")
+    account.add_argument("--tree", type=_path, default=code_dir())
+    account.add_argument(
+        "--report", type=_path, default=None, help="write key=value facts here"
+    )
+    service_install = sub.add_parser(
+        "service-install", help="install + start the autostart service"
+    )
+    service_install.add_argument("--launcher", type=_path, default=DEFAULT_LAUNCHER)
+    service_install.add_argument(
+        "--desktop",
+        action="store_true",
+        help="on a Mac: move chief into its own desktop once that is open",
+    )
+    service_install.add_argument(
+        "--no-start",
+        action="store_true",
+        help="leave starting it to the next boot",
+    )
+    status = sub.add_parser("status", help="service + web UI state")
+    status.add_argument("--port", type=int, default=None)
+    update_cmd = sub.add_parser("update", help="get the newest release and packages")
+    update_cmd.add_argument("--repo", type=_path, default=code_dir())
+    update_cmd.add_argument(
+        "--packages-only",
+        action="store_true",
+        help="fetch newer packages and leave core alone",
+    )
+    check = sub.add_parser("check-updates", help="is a newer core release out?")
+    check.add_argument("--repo", type=_path, default=code_dir())
+    uninstall_cmd = sub.add_parser("uninstall", help="remove service + launcher")
+    uninstall_cmd.add_argument("--launcher", type=_path, default=DEFAULT_LAUNCHER)
+    uninstall_cmd.add_argument("--purge-data", action="store_true")
+    uninstall_cmd.add_argument("--yes", action="store_true")
+    uninstall_cmd.add_argument(
+        "--remove-account",
+        action="store_true",
+        help="also delete chief's account, its home and the shared group",
+    )
+    uninstall_cmd.add_argument(
+        "--keep-account",
+        action="store_true",
+        help="keep chief's account without being asked",
+    )
+    health = sub.add_parser("await-health", help="wait until the web UI answers")
+    health.add_argument("--timeout", type=float, default=120.0)
+    health.add_argument("--port", type=int, default=None)
+    health.add_argument(
+        "--desktop",
+        action="store_true",
+        help="wait until chief runs in its own desktop (a Mac)",
+    )
+    sub.add_parser("web-url", help="print the web UI's address")
+    compact_cmd = sub.add_parser(
+        "compact", help="force-compact a thread's history via the running daemon"
+    )
+    compact_cmd.add_argument(
+        "thread", help="thread_key to compact (e.g. your iMessage handle)"
+    )
+    compact_cmd.add_argument(
+        "focus", nargs="*", help="what the note should concentrate on"
+    )
+    compact_cmd.add_argument(
+        "--socket", default=None, help="daemon socket path (default: from config)"
+    )
+    return parser
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse the command line; a forwarded command keeps its words exactly.
+
+    Args:
+        argv: The arguments after the program name; None reads ``sys.argv``.
+
+    Returns:
+        The parsed arguments; a forwarded command has ``words`` instead of its
+        own options.
+    """
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in FORWARDED:
+        return argparse.Namespace(command=argv[0], words=argv[1:])
+    return build_parser().parse_args(argv)
 
 
 def ensure_config(
@@ -53,14 +174,37 @@ def ensure_config(
     return True
 
 
-def _update(repo_dir: Path) -> int:
-    """Run ``chief update`` against the configured source."""
+def _startable_config() -> Config | None:
+    """Load the config the way a start would, or say why chief could not start from it.
+
+    Returns:
+        The config, or ``None`` after printing the reason to stderr.
+    """
+    try:
+        return check_startable()
+    except Exception as exc:
+        # Any failure to load or build refuses the command: a config chief cannot
+        # start from leaves it down, and nothing rolls a start back.
+        print(
+            "error: chief could not start from config.yaml; nothing changed\n"
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+
+
+def _update(repo_dir: Path, packages_only: bool) -> int:
+    """Run ``chief update`` against the configured sources."""
+    config = _startable_config()
+    if config is None:
+        return 1
     switched: list[str] = []
-    code = update(
+    code = update_box(
         repo_dir=repo_dir,
-        source=load_config().update_source,
+        config=config,
         on_switched=switched.append,
         retry_reverted=True,
+        packages_only=packages_only,
     )
     if switched:
         print(
@@ -105,16 +249,12 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         ensure_config()
         given = sys.stdin.read().splitlines() if args.env_stdin else []
         answers = dict(line.split("=", 1) for line in given if "=" in line)
-        result = run_wizard(
+        run_wizard(
             secrets_dir=Path("secrets"),
             config_path=DEFAULT_CONFIG,
             io=WizardIO(),
             interactive=not args.non_interactive,
             env={**os.environ, **answers},
-        )
-        print(
-            f"wizard done: password {result.password}, model auth "
-            f"{result.model_auth}, budget {result.budget}."
         )
         return 0
     if command == "account":
@@ -127,18 +267,22 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             tree=args.tree,
             report=args.report,
         )
-        print(f"account: chief runs as {setup.user}")
+        if setup.manual:
+            print(heading("Good to know for later"))
         for line in setup.manual:
-            print(f"  - {line}")
+            print(bullet(line))
+        print()
         return 0
     if command == "service-install":
         service = ServiceManager.detect()
         service.desktop = args.desktop
         started = service.install(launcher=args.launcher, start=not args.no_start)
         print(
-            "autostart service installed and started."
-            if started
-            else "autostart service installed, not started yet."
+            ok(
+                "autostart service installed and started"
+                if started
+                else "autostart service installed, not started yet"
+            )
         )
         return 0
     if command == "status":
@@ -155,7 +299,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         print(f"posture: {state.summary()}")
         return 0
     if command == "update":
-        return _update(args.repo)
+        return _update(args.repo, args.packages_only)
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.
@@ -193,7 +337,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             if args.desktop and running_job(chief_home()) != DESKTOP:
                 print("chief started in its desktop, but did not stay there.")
                 return 1
-            print(f"web UI is up: {url}")
+            print(ok(f"The web page is up: {url}"))
             return 0
         print(
             f"chief's web UI did not answer within {args.timeout:.0f}s: {url} "
@@ -225,6 +369,23 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     raise AssertionError(f"unhandled command: {command}")
 
 
+class _Asides(logging.Handler):
+    """Shows a library's or the config's warnings as asides."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        print(note(self.format(record), sys.stderr), file=sys.stderr)
+
+
+def _quiet_level(args: argparse.Namespace) -> int:
+    """Pick which log lines the terminal gets."""
+    # install.sh runs these two right after a plain await-health, which loaded the same
+    # config and gave its warnings already.
+    again = args.command == "web-url" or (
+        args.command == "await-health" and args.desktop
+    )
+    return logging.ERROR if again else logging.WARNING
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch one lifecycle command.
 
@@ -235,11 +396,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         The process exit code.
     """
     args = parse_args(argv)
+    logging.basicConfig(
+        level=_quiet_level(args), format="%(message)s", handlers=[_Asides()]
+    )
     try:
         # The rest run as chief. These run as the owner, who has no instance.
         if args.command not in AS_OWNER:
             enter_home()
         return _dispatch(args)
+    except StepFailed as exc:
+        print(f"\n{exc.shown}", file=sys.stderr)
+        return 1
     except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"\n{error(str(exc))}", file=sys.stderr)
         return 1

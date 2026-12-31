@@ -28,8 +28,7 @@ IGNORED = (
     "*.log",
     "data/chief.lock",
     "data/chief.lock.*",
-    "data/state/desktop_waiting",
-    "data/state/imessage_*",  # texts still to be sent
+    "data/state/",  # messages not yet answered, and texts still to be sent
     "data/audit.jsonl",
     "data/update_status.json",
     f"{DECISIONS_DIR}/",  # conversation text, deleted after a week
@@ -156,13 +155,14 @@ def clear_locks(git_dir: Path) -> None:
                     logger.exception("could not remove %s", path)
 
 
-def write_excludes(git_dir: Path) -> None:
-    """Add any :data:`IGNORED` pattern missing from ``info/exclude``.
+def write_excludes(git_dir: Path, more: Sequence[str] = ()) -> None:
+    """Add any :data:`IGNORED` pattern, or one of ``more``, ``info/exclude`` lacks.
 
     Untracked, so no turn or rollback can change it.
 
     Args:
         git_dir: The instance's ``.git``.
+        more: Patterns only this instance has.
 
     Raises:
         OSError: The file could not be read or written.
@@ -170,7 +170,7 @@ def write_excludes(git_dir: Path) -> None:
     exclude = git_dir / "info" / "exclude"
     exclude.parent.mkdir(exist_ok=True)
     text = exclude.read_text() if exclude.exists() else ""
-    missing = [line for line in IGNORED if line not in text.splitlines()]
+    missing = [line for line in (*IGNORED, *more) if line not in text.splitlines()]
     if missing:
         gap = "\n" if text and not text.endswith("\n") else ""
         exclude.write_text(text + gap + "\n".join(missing) + "\n")
@@ -180,14 +180,17 @@ def write_excludes(git_dir: Path) -> None:
 RM_BATCH = 500
 
 
-def unstage_unsafe(git: Callable[..., "CompletedProcess[str] | None"]) -> None:
+def unstage_unsafe(
+    git: Callable[..., "CompletedProcess[str] | None"], more: Sequence[str] = ()
+) -> None:
     """Drop from the index what history must never hold.
 
     Args:
         git: Runs one git command in the instance; None when it could not.
+        more: Patterns only this instance has.
     """
     # A .gitignore negation outranks info/exclude; command-line patterns don't.
-    excludes = (f"--exclude={pattern}" for pattern in IGNORED)
+    excludes = (f"--exclude={pattern}" for pattern in (*IGNORED, *more))
     found = git("ls-files", "-z", "--cached", "--ignored", *excludes)
     paths = [p for p in found.stdout.split("\0") if p] if found else []
     # A nested repo is a gitlink; once tracked, git checks its status, which

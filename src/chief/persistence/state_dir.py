@@ -1,4 +1,4 @@
-"""The folder holding the database and in-flight record, read-only to the shell.
+"""The folder holding the database and in-flight record, hidden from the shell.
 
 ``db_path`` still names the data dir (its parent) and the database's file name;
 the file itself lives one folder down, so the wall can cover the journals sqlite

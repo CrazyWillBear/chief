@@ -12,9 +12,9 @@ function paintPosts(view, numbers){
 
 /* says under a post which of the sessions it woke are working on an answer */
 function paintAnswering(li, names){
-  const are = names.length > 1 ? "are" : "is";
+  const shown = names.map(shownAs), are = shown.length > 1 ? "are" : "is";
   li.append(make("p", "answering",
-    names.length ? `${nameList(names)} ${are} working on an answer` : ""));
+    shown.length ? `${nameList(shown)} ${are} working on an answer` : ""));
 }
 
 /* when a post or a direct send was made, as the posts say it: "just now" or "X ago" */
@@ -27,7 +27,7 @@ function agoText(at){
    told by the flag, as a session may be called "the owner" too */
 function postItem(p, numbers){
   const li = make("li", "post"), body = make("div", "md");
-  const author = p.owner ? "You" : p.author;
+  const author = p.owner ? "You" : shownAs(p.author);
   li.append(make("p", "meta", `${author}, ${agoText(p.at)}`), body);
   setMarkdown(body, p.text); linkTasks(body, numbers);  /* markdown renders no raw HTML */
   return li;

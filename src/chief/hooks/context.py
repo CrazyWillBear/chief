@@ -58,12 +58,15 @@ class SquadSeat:
         name: Its name now.
         leader: The leading thread's key now.
         origin: The chat or leader whose auto-mode setting the squad was made with.
+        outside: Whether someone other than the owner is in the thread's own chat.
+            A setting of the squad's never applies to such a thread.
     """
 
     key: str
     name: str
     leader: str
     origin: str | None = None
+    outside: bool = False
 
 
 async def _no_seat(thread_key: str) -> SquadSeat | None:

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.handover import take_turn
-from chief.home import code_dir, enter_home, seed_instance
+from chief.home import code_dir, enter_home
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
@@ -130,7 +130,8 @@ async def tell_after_resumes(
 ) -> None:
     """Tell the owner what this release left to settle once the resumes are done.
 
-    That is the edited copies of shipped files, and the chats now on ``texting``.
+    That is the edited copies of shipped files, the chats now on ``texting``, and
+    classifier models that are not what they look like.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a
@@ -144,7 +145,11 @@ async def tell_after_resumes(
             shipped.
         resuming: The resume tasks from ``resume_messages``.
     """
-    from chief.stale_copies import report_stale_copies, report_texting_chats
+    from chief.stale_copies import (
+        report_classifier_models,
+        report_stale_copies,
+        report_texting_chats,
+    )
 
     if resuming:
         await asyncio.wait(resuming)
@@ -156,6 +161,10 @@ async def tell_after_resumes(
         await report_texting_chats(app, data_dir)
     except Exception:
         logger.exception("could not report the chats now on the texting list")
+    try:
+        await report_classifier_models(app, data_dir)
+    except Exception:
+        logger.exception("could not report the classifiers' models")
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:
@@ -259,6 +268,7 @@ async def amain() -> None:
     try:
         from chief.boot.app import build_app
         from chief.config import load_config
+        from chief.persistence.stopping import end_tasks
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
         from chief.restart.dropped_cards import tell_dropped
         from chief.restart.resume import resume_plan
@@ -272,6 +282,8 @@ async def amain() -> None:
             if isinstance(entry, dict) and entry.get("source") == "bundled"
         )
         kept: list[tuple[str, Path | None]] = []
+        from chief.instance_seed import seed_instance
+
         for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()
@@ -289,7 +301,7 @@ async def amain() -> None:
         raise
     record_config(instance_dir / "config.yaml", config.db_path.parent)
     # Held on to until shutdown.
-    packing = accept_boot(app, instance_dir)  # noqa: F841
+    packing = accept_boot(app, instance_dir)
     # Held on to until shutdown: it waits for its thread's resume, started below.
     reporting = asyncio.create_task(report_restart(app, instance_dir))
     await deliver_subagent_notices(app, config.db_path.parent)
@@ -327,10 +339,7 @@ async def amain() -> None:
     # A resumed turn still running is cut off by app.stop like any other; its
     # record survives, and the next boot gives up on it (one retry). A restart
     # notice still waiting on its resume was sent live, but is never recorded.
-    telling.cancel()
-    dropping.cancel()
-    reporting.cancel()
-    await asyncio.wait({telling, dropping, reporting})
+    await end_tasks((telling, dropping, reporting, packing))
     await app.stop()
     logger.info("chief stopped")
 

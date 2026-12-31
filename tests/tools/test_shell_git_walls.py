@@ -3,9 +3,13 @@
 import subprocess
 from pathlib import Path
 
-from chief.boot.walls import prepare_read_only
+import pytest
+
+from chief import instance_repo
+from chief.boot.walls import prepare_hidden, prepare_read_only
 from chief.config import Config
 from chief.instance_git import InstanceHistory
+from chief.tools.shell.sandbox import git_box
 from tests.tools.test_shell_sandbox import _service
 
 # The shell's own git must not pick up the test machine's config either.
@@ -47,13 +51,13 @@ async def test_live_shell_reads_the_instance_git_but_cannot_write_it(
 ) -> None:
     inst, history, read_only = await _instance(tmp_path)
     (inst / "notes.md").write_text("v1\n")
-    assert await history.commit_turn("t", "one")
+    assert await history.commit_turn("t")
     (inst / "notes.md").write_text("v2\n")
     before = _snapshot(inst / ".git")
     service = _service(inst, read_only=read_only)
     try:
         for read in (
-            "git log --format=%s | grep -q '^t: one'",
+            "git log --format=%s | grep -q '^t: notes.md'",
             "git diff HEAD -- notes.md | grep -q '^+v2'",
             "git show HEAD:notes.md | grep -q v1",
         ):
@@ -104,7 +108,7 @@ async def test_a_nested_repo_cannot_run_its_filter_at_auto_commit(
         for turn in (plant, "echo dat3 > sub/f"):
             result = await service.run("t", _CLEAN + turn)
             assert result["exit_code"] == 0, result["stderr"]
-            await history.commit_turn("t", "turn")
+            await history.commit_turn("t")
             assert not marker.exists()
     finally:
         await service.aclose()
@@ -114,7 +118,7 @@ async def test_a_nested_repo_cannot_run_its_filter_at_auto_commit(
 async def test_rollback_never_restores_behind_the_walls(tmp_path: Path) -> None:
     inst, history, _ = await _instance(tmp_path)
     (inst / "notes.md").write_text("mine\n")
-    assert await history.commit_turn("t", "note")
+    assert await history.commit_turn("t")
     # A forged commit, made here as if the walls had failed, whose parent holds
     # a planted config.yaml and classifier.
     evil = _git(inst, "hash-object", "-w", "--stdin", stdin="evil\n")
@@ -148,7 +152,7 @@ async def _plant_then_commit(tmp_path: Path, plant: str) -> Path:
     marker = tmp_path / "pwned"
     planted = plant.format(evil=tmp_path / "evil", up=tmp_path, marker=marker)
     subprocess.run(_CLEAN + planted, shell=True, cwd=inst, check=True)
-    await history.commit_turn("t", "turn")
+    await history.commit_turn("t")
     return marker
 
 
@@ -180,3 +184,39 @@ async def test_a_broken_head_never_sends_git_up_to_a_parent_repo(
         + " && echo garbage > .git/HEAD",
     )
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("db_path", ["data/chief.db", "elsewhere/chief.db"])
+async def test_a_tracked_file_the_box_now_hides_stops_no_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_path: str
+) -> None:
+    """An older release tracked the in-flight record, which git can't read now."""
+    inst = tmp_path / "inst"
+    (inst / "secrets").mkdir(parents=True)
+    config = Config(db_path=Path(db_path))
+    record = inst / Path(db_path).parent / "state/inflight_turns.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("[1]")
+    older = tuple(p for p in instance_repo.IGNORED if p != "data/state/")
+    with monkeypatch.context() as patched:
+        patched.setattr(instance_repo, "IGNORED", older)
+        await InstanceHistory(inst).ensure()
+    tracked = str(record.relative_to(inst))
+    assert tracked in _git(inst, "ls-files").splitlines()
+
+    read_only, hidden = prepare_read_only(config, inst), prepare_hidden(config, inst)
+    await _service(inst, read_only=read_only).aclose()  # skips without a sandbox
+    box = git_box(inst, (inst / "secrets", *hidden), (), (), read_only)
+    assert box.commit
+    history = InstanceHistory(inst, read_only, box, hidden)
+    await history.ensure()
+    record.write_text("[2]")
+    (inst / "notes.md").write_text("v1")
+    assert await history.commit_turn("t")
+    assert tracked not in _git(inst, "ls-files").splitlines()
+    (inst / "notes.md").write_text("v2")
+    sha = await history.commit_turn("t")
+    assert sha
+    assert (await history.rollback(sha)).startswith("restored")
+    assert (inst / "notes.md").read_text() == "v1"
+    assert record.read_text() == "[2]"

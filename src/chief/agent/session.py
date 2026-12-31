@@ -34,6 +34,7 @@ from chief.agent.inbox import (
     Injected,
     OnInterim,
     OnMail,
+    WokenBy,
     one_each,
 )
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
@@ -88,7 +89,7 @@ async def _never_stopped() -> str | None:
     return None
 
 
-async def _never_charged(woken_by: frozenset[str]) -> str | None:
+async def _never_charged(woken_by: WokenBy) -> str | None:
     """Charge the thread's calls to no squad (the default)."""
     return None
 
@@ -164,7 +165,7 @@ class Session:
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
-        on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
+        on_turn_end: Callable[[str], Awaitable[object]] | None = None,
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
@@ -172,7 +173,7 @@ class Session:
         tasks_reader: Callable[[], Awaitable[str]] | None = None,
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
-        charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
+        charged_to: Callable[[WokenBy], Awaitable[str | None]] | None = None,
         on_activity: Callable[[], None] | None = None,
         on_busy: Callable[[], None] | None = None,
         reply: Reply | None = None,
@@ -220,8 +221,8 @@ class Session:
                 None for a session that is in no squad.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
-            on_turn_end: Given the thread key and user text after every turn,
-                failed ones included.
+            on_turn_end: Given the thread key after every turn, failed ones
+                included.
             default_model: Returns the model a thread with no override runs on,
                 read at call time so a changed default applies at once.
             settings_problem: Returns a pending settings-file problem to tell
@@ -236,9 +237,9 @@ class Session:
             stop_text: Returns why the thread takes no model call, or None when
                 it may (``SquadLink.stop_text``). Checked before each turn and
                 before each model call.
-            charged_to: Returns the squad a model call is charged to, given the
-                senders of the mail that opened the turn and the squad keys it
-                carries; None charges none.
+            charged_to: Returns the squad a model call is charged to, given
+                each sender of the mail that opened the turn, with the squad key
+                that mail carries; None charges none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
             on_activity: Called whenever the session starts or ends a turn or a
@@ -620,7 +621,7 @@ class Session:
                     self._on_activity()
                     # Last, so a cancelled stamp can't strand the gate.
                     await self._stamp_turn_end()
-                    await self._record_change(user_text)
+                    await self._record_change()
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -629,12 +630,12 @@ class Session:
         except Exception:
             logger.exception("could not record a turn's end on %s", self.thread_key)
 
-    async def _record_change(self, user_text: str) -> None:
+    async def _record_change(self) -> None:
         """Run the turn-end hook; a failure only logs, never costs a reply."""
         if self._on_turn_end is None:
             return
         try:
-            await self._on_turn_end(self.thread_key, user_text)
+            await self._on_turn_end(self.thread_key)
         except Exception:
             logger.exception("turn-end hook failed on %s", self.thread_key)
 
@@ -651,7 +652,7 @@ class Session:
         on_reasoning: OnDelta | None,
         ticket: TurnTicket | None,
         is_group: bool | None,
-        woken_by: frozenset[str],
+        woken_by: WokenBy,
     ) -> TurnResult:
         self._typed = typed_by_owner(opening, self._typed)
         await self._repair_unanswered()
@@ -768,7 +769,7 @@ class Session:
         result = await settle_budget(self._budget, result, status)
         return await self._settle_sampling(result)
 
-    def _on_usage(self, spend: SpendStop, woken_by: frozenset[str]) -> OnUsage:
+    def _on_usage(self, spend: SpendStop, woken_by: WokenBy) -> OnUsage:
         """Count each model call as it lands: to the turn's stop, and the budget."""
 
         async def on_usage(usage: Usage) -> None:

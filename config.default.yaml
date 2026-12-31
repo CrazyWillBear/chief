@@ -8,19 +8,27 @@
 # OPENROUTER_API_KEY (or secrets/openrouter_api_key), CHIEF_PROVIDER_BASE_URL.
 
 # Model roles. Core ships exactly one — the agent invents further roles via
-# self-config. Two optional roles are honored when present, never required:
-# `downgrade` (used when the budget is exhausted), `cheap-judgment`
-# (monitor model-predicates), `default_classifier`, and `screen_fallback` (the
-# injection screen's model when TypeSafe has no key or fails — e.g. `haiku`
-# aliased onto the anthropic backend below).
+# self-config. Three optional roles are honored when present, never required:
+# `downgrade` (used when the budget is exhausted), `classifier` (answers the
+# classifiers: the injection screen, monitor judges, auto mode's checks, memory
+# relevance) and `classifier_backup` (answers when that one fails). Either may be
+# `jev`, which is TypeSafe (below), or any other model. Unset: `jev` if there is a
+# TypeSafe key, with the default model as its backup. docs/CONFIG.md has the order.
 models:
   # Changed live, and written back here, by `/model-global <model>`.
   default: qwen/qwen3-coder
+  # classifier: jev
+  # classifier_backup: haiku   # an alias, as under provider_aliases below
   # Sampling temperature for every LLM call (agent, monitors, compaction).
   # 0.0 = deterministic, best for agent reliability. Override if a swapped-in
   # model degrades at exactly 0. Applies to all roles, not just default; a
   # model whose alias says `temperature: off` is sent none.
   temperature: 0.0
+
+# A model for one classifier, by its name; beats `models.classifier` and the
+# `model:` in its file.
+# classifiers:
+#   wake-judge: {model: haiku}
 
 # OpenAI-compatible endpoint the DEFAULT/legacy backend streams from. Default =
 # OpenRouter; leave it unless pointing chief's fallback backend at another
@@ -54,10 +62,10 @@ provider_base_url: https://openrouter.ai/api/v1
 #     haiku: {backend: anthropic, model: claude-haiku-5-5, effort: low}
 #     opus: {backend: proxy, model: claude-opus-5-6, effort: high}
 
-# TypeSafe (System One): classifier backend and the core prompt-injection
-# screen on monitor events and shell / mcp_* / spawn_agent results. The key is
-# secrets/typesafe_api_key (or env TYPESAFE_API_KEY); without one the screen
-# runs on models.screen_fallback. docs/SECURITY.md "Injection screen".
+# TypeSafe (System One) answers the classifiers whose model is `jev`, among them
+# the prompt-injection screen on monitor events and shell / mcp_* / spawn_agent
+# results. The key is secrets/typesafe_api_key (or env TYPESAFE_API_KEY); without
+# one their backup model answers. docs/SECURITY.md "Injection screen".
 # typesafe:
 #   screen_threshold: 0.85  # Noul score at or above this flags
 #   timeout_s: 10
@@ -127,7 +135,7 @@ quiet_hours: ""
 #     opt_in: true
 
 # Packages: bundled defaults live in packages_dir; more come from the public
-# chief-packages repo (cloned into data/packages by the chief-pkg CLI on first
+# chief-packages repo (cloned into data/packages by the `update` tool on first
 # run). Discover with `chief-pkg list`/`search`; install/uninstall are
 # document-driven (see the package-manager skill). packages_dir defaults to the
 # bundled `packages/` in the code checkout; relative paths are under ~/.chief.

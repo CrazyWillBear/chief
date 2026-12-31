@@ -3,7 +3,7 @@
 from datetime import date
 from pathlib import Path
 
-from chief.config import AliasSpec, BackendSpec, Config, turn_off
+from chief.config import AliasSpec, BackendSpec, Config, ConfigError, turn_off
 from chief.provider.anthropic import AnthropicProvider
 from chief.provider.base import Provider
 from chief.provider.openrouter import OpenRouterProvider
@@ -34,7 +34,7 @@ def build_provider(
         The provider to run turns on.
 
     Raises:
-        ValueError: At boot, if an alias names a backend that was never assembled.
+        ConfigError: If an alias names a backend that was never assembled.
     """
     table = dict(config.provider_aliases) if aliases is None else aliases
 
@@ -67,8 +67,8 @@ def _routed(config: Config) -> Provider:
     aliases: dict[str, tuple[str, str]] = {}
     for name, alias in config.provider_aliases.items():
         if alias.backend not in backends:
-            raise ValueError(
-                f"provider alias '{name}' names unknown backend '{alias.backend}'"
+            raise ConfigError(
+                f"provider_aliases.{name}.backend: unknown backend '{alias.backend}'"
             )
         aliases[name] = (alias.backend, alias.model)
     return RouterProvider(default=default, backends=backends, aliases=aliases)

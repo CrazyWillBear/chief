@@ -30,7 +30,11 @@ from tests.squads.test_squad_daemon import on_web
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 ALPHA, BETA, GAMMA = "web:alpha", "web:beta", "web:gamma ray"
 

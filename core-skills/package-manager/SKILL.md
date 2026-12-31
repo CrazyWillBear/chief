@@ -9,8 +9,8 @@ A package is a directory with a `manifest.yaml`, an `INSTALL.md`, an
 `UNINSTALL.md`, and usually a `skills/` dir. Discovery is a small CLI you run
 through the `shell` tool; install and uninstall are **document-driven** — you
 follow the package's own `INSTALL.md` / `UNINSTALL.md` using your file tools
-(`read_file`, `write_file`, `edit_file`), the `shell` tool, and `restart`. There
-is no install/uninstall tool.
+(`read_file`, `write_file`, `edit_file`), the `shell` tool, and sometimes
+`restart`. There is no install/uninstall tool.
 
 ## Discover — `chief-pkg`
 
@@ -20,23 +20,35 @@ holds `config.yaml`, `secrets/`, `data/` and `skills/`; the code is elsewhere):
 - `chief-pkg list` — every available package (bundled + cloned).
 - `chief-pkg search <query>` — match by name/description.
 - add `--installed` to either to see only what's installed.
-- `chief-pkg update` — pull the packages clone and report what moved.
+- the `update` tool with `packages_only` — fetch the newest packages and list what
+  each changed installed one needs. Nothing restarts.
 
 Each line shows the name, `[installed|available]`, source (`bundled`/`cloned`),
 and the **on-disk path** — read and edit the package right there. Bundled
 packages live under `packages/` in the code checkout; cloned ones under
-`data/packages/` in the instance (the CLI clones the chief-packages repo the
-first time it runs). Bundled wins a name collision. In a package's own docs,
+`data/packages/` in the instance, a clone of `packages_repo`. Bundled wins a name collision. In a package's own docs,
 `<pkg>` means that path.
 
-Every `chief-pkg` run pulls the clone first, so cloned packages are current
-without you asking. It fails soft — on a slow or offline network you get a
-warning on stderr and the previous clone, never a hang.
+In the sandboxed shell `chief-pkg` shows the clone as it is and fetches nothing. No
+cloned packages in the list, or one that may be old: call the `update` tool with
+`packages_only` first. (In an unsandboxed shell every `chief-pkg` run fetches first,
+and `chief-pkg update` does what the tool does.)
 
-**`chief-pkg update` is not `chief update`.** This one moves *cloned* packages
-only (data you read; nothing restarts). The `update` tool moves core and the
-*bundled* packages — they live in core's own git repo — and restarts the
-daemon. A bundled package edit therefore needs `update`, not this.
+*Bundled* packages live in core's own git repo: only a core update (the `update` tool
+without `packages_only`) moves them, and it restarts you.
+
+## After an update — what a package needs
+
+The answer names each installed package whose files changed. Do what it says there;
+nothing in `skills/` or `config.yaml` has changed by itself.
+
+- **copy its skill** — compare `skills/<name>` with the package's, keep the owner's and
+  your own changes, and bring in the rest.
+- **config.yaml / INSTALL.md / install.sh** — read the new files and do what is new, as
+  for an install.
+- **Python environment** — the owner's step: give them the command (below).
+- **restart** — do it last. Its new hooks load only then. Until then, a server that
+  starts again by itself may already run the new files.
 
 ## When the shell is sandboxed (the usual case)
 
@@ -67,6 +79,19 @@ overrides the steps below and every package doc**: run no `install.sh`,
   (`echo "$CHIEF_CODE"`), e.g.
   `cd ~/.chief && UV_PROJECT=<code> bash <package>/install.sh`.
 
+## When a restart is needed
+
+A `restart` cuts off running subagents and open approval cards, so do one only
+for what loads at boot.
+
+- **Needed**, at install and removal: a package with hooks, an MCP server, gate
+  entries or any other change to `config.yaml`, or one named in
+  `typesafe.screen_tools`. Its `manifest.yaml` (`hooks`, `mcp_servers`,
+  `config_keys`) and `install.sh` show which.
+- **Not needed**: a package that brings only skills, even if its own doc still
+  asks for one. A skill added, edited or removed is live within about five
+  seconds.
+
 ## Install (follow the package's `INSTALL.md`)
 
 1. `chief-pkg search <what the owner wants>` to find it and its path.
@@ -90,8 +115,7 @@ overrides the steps below and every package doc**: run no `install.sh`,
    shell-append blocks to `config.yaml`: a duplicated block fails the restart
    gate, and nothing rolls a bad value back
    (`data/config-history/` holds every config that booted healthy).
-5. `restart` — config lands by disk reload. The skill files need no restart;
-   they go live within about five seconds.
+5. `restart` if the package needs one (above).
 6. Verify before reporting success: `chief-pkg verify <name>` must print
    "fully installed" (it checks the registry entry, skills, config keys, and
    secrets), then confirm the capability with one real call.
@@ -107,4 +131,4 @@ overrides the steps below and every package doc**: run no `install.sh`,
    `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`. Its **final step
    deletes the `UNINSTALL.md` itself**; the vanished file is the completion
    signal.
-3. `restart` to bring the removal live.
+3. `restart` if the package needed one (above).

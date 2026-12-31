@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 
 from chief.adapters.base import OWNER, Adapter, HandleMessage, Message
+from chief.persistence.stopping import end_tasks
 from chief.socket_client import FRAME_LIMIT
 
 logger = logging.getLogger(__name__)
@@ -47,11 +48,7 @@ class SocketAdapter(Adapter):
         """Close the server, cancel in-flight handlers and remove the socket."""
         if self._server is not None:
             self._server.close()  # no new client; the open ones are closed below
-        # A snapshot: a finished handler drops itself from the set as we wait.
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await end_tasks(self._tasks)
         for writer in list(self._connections):
             writer.close()
         if self._server is not None:

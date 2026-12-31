@@ -20,15 +20,14 @@ from typing import Any
 
 import pytest
 
-from chief.config import load_config
+from chief.config import Config, load_config
 from chief.home import chief_home, code_dir, instance_id
 from chief.hooks.context import TurnContext
 from chief.install import (
     updatecheck,
-    wizard_steps,
+    wizard,
 )
-from chief.install.cli import build_parser, parse_args
-from chief.install.commands import ensure_config, main
+from chief.install.commands import build_parser, ensure_config, main, parse_args
 from chief.install.lifecycle import wait_for_health
 from chief.install.updatecheck import UpdateStatus
 from chief.install.wizard import WizardIO, WizardResult, run_wizard
@@ -209,7 +208,7 @@ def make_io(
 @pytest.mark.parametrize(
     ("before", "answers", "env", "status", "after"),
     [
-        ("", ["25", ""], None, "set", wizard_steps.DEFAULT_UPDATE_SPEC),
+        ("", ["25", ""], None, "set", wizard.DEFAULT_UPDATE_SPEC),
         ("", ["25", "n"], None, "skipped", ""),
         ("0 4 * * *", [], {}, "kept", "0 4 * * *"),
         ("", [], {"CHIEF_UPDATE_SCHEDULE": "30 2 * * 0"}, "set", "30 2 * * 0"),
@@ -407,7 +406,7 @@ def test_wizard_typesafe_key_is_optional(tmp_path: Path) -> None:
     assert again.screen == "kept"
 
 
-def test_wizard_skipped_typesafe_says_the_fallback(tmp_path: Path) -> None:
+def test_wizard_skipped_typesafe_says_who_answers(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(CONFIG)
     io, said = make_io()
@@ -420,7 +419,7 @@ def test_wizard_skipped_typesafe_says_the_fallback(tmp_path: Path) -> None:
         validate=lambda k: None,
     )
     assert result.screen == "skipped"
-    assert any("screen_fallback" in line for line in said)
+    assert any("models.classifier_backup" in line for line in said)
     headless, _ = make_io()
     result = run_wizard(
         secrets_dir=tmp_path / "s2",
@@ -600,7 +599,7 @@ def test_update_step_edits_only_the_update_blocks_schedule(tmp_path: Path) -> No
         'backups:\n  schedule: ""\nupdate:\n  autonomy: clean-only\n  schedule: ""\n'
     )
     io = WizardIO(say=lambda _: None)
-    result = wizard_steps.update_step(
+    result = wizard.update_step(
         config, io, interactive=False, env={"CHIEF_UPDATE_SCHEDULE": "0 9 * * *"}
     )
     assert result == "set"
@@ -692,3 +691,38 @@ def test_bootstrap_only_reuses_a_clone_that_has_an_account(
         assert left == ["chief"]
     else:
         assert len(left) == 1 and left[0].startswith("chief.old-")
+
+
+def test_chief_update_refuses_a_config_it_could_not_start_from(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (chief_home() / "config.yaml").write_text(
+        "provider_aliases:\n  opus: {backend: typo, model: m}\n"
+    )
+    updated: list[dict[str, object]] = []
+
+    def fake_update(**kwargs: object) -> int:
+        updated.append(kwargs)
+        return 0
+
+    monkeypatch.setattr("chief.install.commands.update_box", fake_update)
+    assert main(["update"]) == 1
+    assert updated == []
+    assert "provider_aliases.opus.backend" in capsys.readouterr().err
+
+
+def test_chief_update_checks_the_config_then_updates_from_its_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (chief_home() / "config.yaml").write_text("update:\n  source: /srv/releases\n")
+    sources: list[object] = []
+
+    def fake_update(**kwargs: object) -> int:
+        config = kwargs["config"]
+        assert isinstance(config, Config)
+        sources.append(config.update_source)
+        return 0
+
+    monkeypatch.setattr("chief.install.commands.update_box", fake_update)
+    assert main(["update"]) == 0
+    assert sources == ["/srv/releases"]

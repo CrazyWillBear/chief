@@ -8,6 +8,7 @@ as a message from chief.
 import json
 
 from chief.gate_text import HELD, leader_call_text
+from chief.policy import frame_untrusted
 from chief.provider.base import ToolCall
 
 # The leader decides on what it reads, so it sees far more than an announce line.
@@ -53,21 +54,26 @@ def held_notice(call: ToolCall, reason: str, network: str | None = None) -> str:
     return "\n".join(lines)
 
 
-def leader_notice(member: str, card_id: int, notice: str) -> str:
+def leader_notice(
+    member: str, card_id: int, notice: str, *, outside: bool = False
+) -> str:
     """Build the message that tells a leader about a member's held call.
 
     Args:
         member: The member's thread key.
         card_id: The call's number.
         notice: The call and reason, from :func:`held_notice`.
+        outside: Whether the member's chat has someone other than the owner in it.
+            Then the call is that person's words, so it is framed as untrusted text.
 
     Returns:
         The message, with what the leader can do about it.
     """
     name = _line(member)
+    body = frame_untrusted(notice) if outside else notice
     return (
         f"A risk check stopped a call by your squad's member {name}. It is held "
-        f"as #{card_id} and has not run.\n{notice}\n"
+        f"as #{card_id} and has not run.\n{body}\n"
         f"Either message {name} another way to do it (send_msg), or ask the owner "
         f"to approve this exact call: squad action=escalate id={card_id}, with an "
         "optional note. You can't approve it: only the owner can approve."
@@ -90,21 +96,26 @@ def leader_expired(member: str, card_id: int) -> str:
     )
 
 
-def leader_dropped(member: str, card_id: int, call: str) -> str:
+def leader_dropped(
+    member: str, card_id: int, call: str, *, outside: bool = False
+) -> str:
     """Build the message that tells a leader a restart cut a held call short.
 
     Args:
         member: The member's thread key.
         card_id: The call's number.
         call: The call, by tool name and arguments.
+        outside: Whether the member's chat has someone other than the owner in it;
+            then the call is framed as untrusted text, as in :func:`leader_notice`.
 
     Returns:
         The message.
     """
+    shown = frame_untrusted(_line(call)) if outside else _line(call)
     return (
         f"The held call #{card_id} by {_line(member)} did not run: chief restarted "
-        f"before the owner answered it ({_line(call)}). If it is still wanted, "
-        "have the member try it again."
+        f"before the owner answered it. The call was:\n{shown}\n"
+        "If it is still wanted, have the member try it again."
     )
 
 

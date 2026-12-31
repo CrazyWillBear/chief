@@ -114,8 +114,6 @@ def approval_parker(
     Returns:
         An async callable that parks a card; see ``gate_cards.ParkApproval``.
     """
-    # Referenced here so a follow-up isn't collected while its card is open.
-    follow_ups: set[asyncio.Task[None]] = set()
 
     async def tell(ctx: ToolContext, card: Card, outcome: Outcome) -> None:
         outcomes.record(ctx.thread_key, card.id, outcome.text)
@@ -170,9 +168,7 @@ def approval_parker(
         send = cards.sender(ctx, notice)
         card = await cards.approvals.park(ctx.thread_key, question, send, call=call)
         outcomes.parked(card)
-        task = asyncio.create_task(follow_up(ctx, card, call, settle))
-        follow_ups.add(task)
-        task.add_done_callback(follow_ups.discard)
+        cards.approvals.follow(asyncio.create_task(follow_up(ctx, card, call, settle)))
         return Parked(card.id, card.held)
 
     return park
