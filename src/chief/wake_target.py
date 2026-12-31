@@ -94,6 +94,7 @@ async def repoint(
     default_channel: str,
     default_thread: str,
     stored: Stored | None = None,
+    description: str | None = None,
 ) -> tuple[RetargetStatus, str]:
     """Point ``row``'s wake at ``target`` and commit.
 
@@ -108,6 +109,7 @@ async def repoint(
         default_channel: Channel used when ``target`` is None.
         default_thread: Thread used when ``target`` is None.
         stored: What the owner was shown the row holds; None when no card was needed.
+        description: What the row is for from now on; None keeps it.
 
     Returns:
         The status and the new wake thread (empty unless ``"ok"``).
@@ -122,6 +124,8 @@ async def repoint(
         there = await db.get(type(row), row.id, populate_existing=True)
         if there is None or stored != stored_words(row):
             return "changed", ""
+    if description is not None:
+        row.description = description  # after the re-read, which would drop it
     row.wake_channel, row.wake_thread = resolved
     await db.commit()
     return "ok", resolved[1]

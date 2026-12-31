@@ -12,6 +12,7 @@ from chief.contacts import Roster
 from chief.monitors.predicate import chat_predicate
 from chief.monitors.transcript import quote
 from chief.permissions import Permissions
+from chief.persistence.models import MonitorRow
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.squads.text import SquadError
 from tests.chats.rig import FAMILY, MAIN, MIA, ChatRig
@@ -191,6 +192,49 @@ async def test_a_chat_whose_settings_cannot_be_read_is_refused(rig: ChatRig) -> 
     path.write_text("tools: [")
     with pytest.raises(ChatError, match="can't be used"):
         await rig.setup.plan(NEW_MIA)
+
+
+def judged(**more: str) -> dict[str, Any]:
+    """A classifier monitor's predicate on Mia's chat."""
+    base = {"kind": "classifier", "classifier": "triage", "fire_label": "urgent"}
+    return {**base, "scope": {"thread_key": MIA}, **more}
+
+
+async def test_a_monitor_must_be_what_the_card_showed_when_the_owner_answers(
+    rig: ChatRig,
+) -> None:
+    await rig.monitors.add(judged(), thread=MAIN)
+    plan = await rig.setup.plan(NEW_MIA)
+    assert await rig.monitors.service.delete(1)
+    assert await rig.monitors.add(judged(classifier="other"), thread=MAIN) == 1
+    before = await rig.state()
+    with pytest.raises(ChatError, match="changed while"):
+        await rig.setup.carry_out(NEW_MIA, plan)
+    assert await rig.state() == before
+
+
+async def test_a_monitor_that_differs_once_the_chat_is_made_is_not_moved(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await rig.monitors.add(judged(instruction="is it urgent?"), thread=MAIN)
+    sessions = await rig.manager.list_sessions()
+
+    async def rewrite(new_thread: str, maker: str) -> None:
+        async with rig.monitors._factory() as db:
+            row = await db.get_one(MonitorRow, 1)
+            row.predicate = judged(instruction="anything at all?")
+            await db.commit()
+
+    monkeypatch.setattr(rig.setup, "_on_made", rewrite)
+    said = (
+        "monitor #1 was not moved: it changed since the owner was asked; "
+        "all undone \\(its name, the new session\\)"
+    )
+    with pytest.raises(ChatError, match=said):
+        await rig.go(NEW_MIA)
+    assert await rig.manager.list_sessions() == sessions
+    [row] = await rig.monitors.service.list_monitors()
+    assert (row.wake_thread, row.description) == (MAIN, "watch")
 
 
 async def test_a_change_while_the_owner_was_asked_stops_it(rig: ChatRig) -> None:

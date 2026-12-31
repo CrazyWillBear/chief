@@ -185,10 +185,15 @@ class MonitorService:
         """
         async with self._factory() as db:
             row = await db.get(MonitorRow, monitor_id)
-            if row is not None and description is not None:
-                row.description = description  # saved by ``repoint``, or not at all
             result = await repoint(
-                db, self.store, row, target, default_channel, default_thread, stored
+                db,
+                self.store,
+                row,
+                target,
+                default_channel,
+                default_thread,
+                stored,
+                description,
             )
         if result[0] == "ok":
             self._cursors.forget_monitor(monitor_id)  # the new session has no context
