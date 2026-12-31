@@ -42,12 +42,18 @@ def make(
 ) -> MakeRig:
     """Register the real package with ``config.yaml`` in the working folder."""
 
-    def build(ties: dict[str, str] | None = None, vault: Path = vault) -> HookRegistry:
+    def build(
+        ties: dict[str, str] | None = None,
+        vault: Path = vault,
+        installed: bool = True,
+    ) -> HookRegistry:
         registry = HookRegistry()
         judge = FakeProvider([])
         context = _context(judge, vault, tmp_path / "data", engine, ambient_n=1)
         block = {**context.config["obsidian_memory"], "chat_folders": ties or {}}
         config = {"obsidian_memory": block, "imessage": {"owner_handles": [OWNER]}}
+        if installed:
+            config["mcp_servers"] = {"chatnotes": {"command": ["chief-memory"]}}
         (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
         monkeypatch.chdir(tmp_path)
         register(context, PackageHookRegistrar(registry, "obsidian-memory"))
@@ -123,6 +129,15 @@ async def test_without_a_vault_nothing_is_set_up(make: MakeRig, tmp_path: Path) 
     assert await tell_chat_ready(registry, 5.0, logger, BEN, "Ben", False) == []
     assert registry.chat_tools(MIA) == frozenset()
     assert await _shown(registry, MIA) == "[]"
+
+
+async def test_nothing_is_promised_before_the_notes_server_is_installed(
+    make: MakeRig, vault: Path
+) -> None:
+    registry = make(installed=False)
+    assert await _card(registry, BEN, "Ben") == ""
+    assert await tell_chat_ready(registry, 5.0, logger, BEN, "Ben", False) == []
+    assert not (vault / "people").exists()
 
 
 async def test_a_broken_config_gives_no_notes_and_no_tool(

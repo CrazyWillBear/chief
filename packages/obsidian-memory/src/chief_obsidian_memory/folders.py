@@ -45,6 +45,7 @@ class ChatFolders:
         self._read_at: tuple[int, int] | None = None
         self._usable: dict[str, str] = {}
         self._named: list[str] = []
+        self._installed = False
         # The ties already logged as behind a link.
         self._told: set[tuple[str, str]] = set()
 
@@ -81,6 +82,15 @@ class ChatFolders:
         """
         self._refresh()
         return self._named
+
+    def installed(self) -> bool:
+        """Whether install.sh has added the server a chat writes its notes with.
+
+        Raises:
+            FolderError: config.yaml can't be read.
+        """
+        self._refresh()
+        return self._installed
 
     def keeper(self, vault: Path) -> Callable[[str], str | None]:
         """Return a lookup of the chat's folder that a note of the vault is in.
@@ -130,16 +140,18 @@ class ChatFolders:
                 at = (stat.st_mtime_ns, stat.st_size)
             if at == self._read_at:
                 return
-            block = load_raw(self.config).get("obsidian_memory")
+            raw = load_raw(self.config)
         except Exception as exc:
             # The type only: the error can quote the file, which may hold credentials.
             raise FolderError(
                 f"{self.config} can't be read: {type(exc).__name__}"
             ) from None
+        block, servers = raw.get("obsidian_memory"), raw.get("mcp_servers")
         ties = block.get("chat_folders") if isinstance(block, Mapping) else None
         if ties is not None and not isinstance(ties, Mapping):
             raise FolderError("obsidian_memory.chat_folders must map chats to folders")
         self._take(ties or {})
+        self._installed = isinstance(servers, Mapping) and "chatnotes" in servers
         self._read_at = at
 
     def _take(self, ties: Mapping[Any, Any]) -> None:

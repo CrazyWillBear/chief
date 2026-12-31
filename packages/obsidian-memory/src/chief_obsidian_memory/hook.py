@@ -189,8 +189,9 @@ def _register_chat_notes(
     async def chat_card(
         thread_key: str, name: str, _is_group: bool, _maker: str | None
     ) -> str | None:
+        # Updated code on an install from before the notes server: it can't write.
         vault = first_vault(settings)
-        if vault is None:
+        if vault is None or not folders.installed():
             return None
         does = "it reads it every turn and writes there without asking"
         if (held := folders.of(thread_key, vault)) is not None:
@@ -202,7 +203,7 @@ def _register_chat_notes(
     @hooks.chat_ready
     async def chat_ready(thread_key: str, name: str, _is_group: bool) -> None:
         # Not in a thread: another change to config.yaml could be lost.
-        if (vault := first_vault(settings)) is not None:
+        if (vault := first_vault(settings)) is not None and folders.installed():
             tie(vault, folders, thread_key, name)
 
 

@@ -111,10 +111,11 @@ def build_settings_routes(
                 "This chat has several permission groups, which add up. "
                 f"Change them in {path}."
             )
-            if other_people and (words := tool_sets.steerable(chosen)):
-                messages.append(
-                    f"Together they let its people steer: {', '.join(words)}."
-                )
+        # The select warns as a group is picked; one it is already on, here: a group
+        # can gain tools after that, as ``full`` does when a package is installed.
+        if other_people and (words := tool_sets.steerable(chosen)):
+            who = "Together they let" if len(chosen) > 1 else "Its permission group lets"
+            messages.append(f"{who} its people steer: {', '.join(words)}.")
         return messages
 
     def listed(thread: str) -> list[str]:
