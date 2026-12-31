@@ -11,10 +11,18 @@ import importlib
 import subprocess
 import sys
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, MetaData, UniqueConstraint, inspect, text
+from sqlalchemy import (
+    Connection,
+    MetaData,
+    UniqueConstraint,
+    insert,
+    inspect,
+    text,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.home import code_dir
@@ -199,6 +207,7 @@ async def test_init_schema_adds_squad_spend_and_limit_and_keeps_rows(
         ).one()
     assert "squad" in spend_cols
     assert "limit_usd" in squad_cols
+    assert "permission_groups" in squad_cols
     assert tuple(spend) == ("web:t", 0.5, None)
     assert tuple(squad) == ("site", 0, None, None)
 
@@ -307,7 +316,7 @@ def _broken(conn: Connection) -> list[str]:
                 mapped.nullable and not column["nullable"]
             ):
                 broken.append(name)
-        # Boot adds columns only, never an index or a unique rule.
+        # Boot adds no unique rule, and only the one index it names.
         indexes = {index["name"] for index in database.get_indexes(table)}
         broken += [str(i.name) for i in model.indexes if i.name not in indexes]
         rules = [set(r["column_names"]) for r in database.get_unique_constraints(table)]
@@ -334,6 +343,29 @@ async def test_a_database_from_the_last_release_works_with_these_models(
     await init_schema(engine, on_trial=True)
     async with engine.begin() as conn:
         assert await conn.run_sync(_broken) == []
+    await engine.dispose()
+
+
+async def test_the_last_release_still_works_on_a_database_from_these_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed update goes back to it, and it finds the newer indexes there."""
+    engine = make_engine(tmp_path / "newer.db")
+    await init_schema(engine)
+    released = _released_metadata(tmp_path, monkeypatch)
+    said = {"role": "user", "content": "hi"}
+    async with engine.begin() as conn:
+        await conn.run_sync(released.create_all)
+        await conn.execute(
+            insert(released.tables["messages"]).values(
+                thread_key="cli:t", message=said, created_at=datetime.now(UTC)
+            )
+        )
+        indexes = await conn.run_sync(lambda c: inspect(c).get_indexes("messages"))
+    assert "ix_messages_model_view" in {index["name"] for index in indexes}
+    await init_schema(engine)
+    store = MessageStore(make_session_factory(engine))
+    assert await store.load("cli:t") == [said]
     await engine.dispose()
 
 

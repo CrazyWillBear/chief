@@ -27,6 +27,7 @@ from chief.agent.windows import WindowResolver
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, CardLedger
 from chief.audit import AUDIT_NAME, AuditLog
+from chief.autocompact_command import AutocompactCommand
 from chief.boot.monitors import contacts_roster, photo_stash
 from chief.budget import Budget
 from chief.bus import EventBus
@@ -59,10 +60,12 @@ from chief.restart.inflight import InflightLog
 from chief.screen_outage import ScreenOutage
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
+from chief.squads.changes import HeldSquads
 from chief.subagents import AgentRegistry
 from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
+from chief.tools.files import Confine
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
@@ -70,6 +73,7 @@ from chief.web.chat_names import ChatNames
 from chief.web.classifier_page import ClassifierPage
 from chief.web.classifier_routes import build_classifier_routes
 from chief.web.classifier_view import ClassifierView
+from chief.web.general_routes import build_general_routes
 from chief.web.live import mark_chat_read
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
@@ -116,6 +120,8 @@ class Core:
     spawn_groups: PassableGroups
     # The classifiers the settings page reads, and the one that answers.
     classifier: Classifier
+    # Which files a call's chat reaches; the gate asks the same one.
+    reach: Confine
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.
@@ -258,6 +264,7 @@ def build_adapters(
     commands: CommandSet,
     approvals: ApprovalBroker,
     broker: OAuthBroker,
+    squads: HeldSquads,
     squad_routes: list[Route],
     statuses: SessionStatuses,
     tool_servers: Mapping[str, str],
@@ -274,6 +281,7 @@ def build_adapters(
         commands: Command set whose palette feeds the web UI.
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
+        squads: The squads, which follow a renamed or deleted permission group.
         squad_routes: The web sidebar's squad routes.
         statuses: Each chat's status, for the sidebar.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
@@ -353,6 +361,9 @@ def build_adapters(
                 *build_settings_routes(
                     core.manager, core.tool_sets, tool_names, tool_servers, audience
                 ),
+                *build_general_routes(
+                    core.manager, commands.models, AutocompactCommand(core.manager)
+                ),
                 *build_permission_group_routes(
                     PermissionGroups(
                         core.tool_sets,
@@ -364,6 +375,7 @@ def build_adapters(
                     ),
                     core.manager,
                     audience,
+                    squads,
                 ),
                 *build_classifier_settings(config, core, audit),
             ],

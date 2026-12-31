@@ -19,7 +19,7 @@ from chief.config import ToolProfile
 from chief.config.coerce import READONLY, list_problem
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import FilteredDispatcher, ToolContext, ToolDispatcher
-from chief.tools.registry import matches
+from chief.tools.registry import group_admits, matches
 
 ToolFilter = Callable[[ToolSpec], bool]
 
@@ -39,6 +39,7 @@ SUBAGENT_NEVER = frozenset(
         "finish",
         "text_owner",
         "reply",
+        "chat_setup",
     }
 )
 
@@ -50,9 +51,9 @@ class FilteredTools(FilteredDispatcher):
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
     ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
-    a squad belongs to its sessions, and only a session's own turn texts the owner
-    or replies in its chat. It also never gets a tool it did not have when this was
-    made, whatever its chat or its groups offer later.
+    a squad belongs to its sessions, and only a session's own turn texts the owner,
+    replies in its chat or sets up a chat with others. It also never gets a tool it
+    did not have when this was made, whatever its chat or its groups offer later.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"
@@ -161,9 +162,7 @@ def _in_group(
     named = lists.get(group)
     if named is None:  # deleted since the filter was made
         return False
-    return (
-        not named.allow or matches(spec.name, named.allow, servers)
-    ) and not matches(spec.name, named.deny, servers)
+    return group_admits(spec.name, named.subagent_allow, named.deny, servers)
 
 
 #: Native tools that know a subagent's call from its parent's.

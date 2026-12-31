@@ -18,6 +18,7 @@ import yaml
 
 from chief.adapters.base import Message
 from chief.handover import BOOT, DESKTOP_CLOSED, JOB_ENV
+from chief.mcpclient.config import ServerConfig
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
@@ -351,6 +352,9 @@ async def test_an_opt_in_servers_tools_reach_only_a_session_that_enables_them(
     app, streams = await boot(config, provider)
     try:
         send_frame(streams, "hi")
+        card = (await read_finals(streams, 1))[0]
+        assert "approve showing MCP tools" in card["text"]
+        send_frame(streams, "yes 1")
         await read_finals(streams, 1)
         send_frame(streams, "hi", thread="t2")
         await read_finals(streams, 1)
@@ -462,5 +466,56 @@ async def test_a_subagent_sees_its_parents_opt_ins_from_settings_yaml(
         await read_finals(streams, 1)
         other = await wait_for_call(provider, "T2-HI")
         assert not any(n.startswith("mcp_testsrv_") for n in offered(provider, other))
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_a_server_swapped_in_and_out_reaches_the_next_model_call(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    command = write_server(tmp_path)
+    calls = [tool_turn("mcp_late_add", {"a": 1, "b": 2}), text_turn("3")]
+    gone = [tool_turn("mcp_late_add", {"a": 1, "b": 2}), text_turn("gone")]
+    provider = FakeProvider([text_turn("none yet"), *calls, *gone])
+    config = make_config(
+        tmp_path, sock_path, gate_approved=("*",), typesafe_screen_tools=("shell",)
+    )
+    app, streams = await boot(config, provider)
+    manager = app.mcp_manager
+    try:
+        send_frame(streams, "one")
+        await read_finals(streams, 1)
+        assert "mcp_late_add" not in offered(provider, 0)
+
+        late = ServerConfig(name="late", command=command)
+        manager.swap([await manager.prepare(late)], [])
+        send_frame(streams, "two")
+        await read_finals(streams, 1)
+        assert "mcp_late_add" in offered(provider, 1)
+        assert "3" in json.dumps(provider.calls[2][-1])
+
+        manager.swap([], ["late"])
+        send_frame(streams, "three")
+        await read_finals(streams, 1)
+        assert "mcp_late_add" not in offered(provider, 3)
+        assert "'late' was removed" in json.dumps(provider.calls[4][-1])
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_an_opt_in_server_swapped_in_is_off_until_a_group_names_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    config = make_config(tmp_path, sock_path)
+    app, streams = await boot(config, FakeProvider([]))
+    try:
+        sets = app.dispatcher._manager.tool_sets
+        late = ServerConfig(name="late", command=write_server(tmp_path), opt_in=True)
+        app.mcp_manager.swap([await app.mcp_manager.prepare(late)], [])
+        assert sets.is_opt_in("mcp_late_add")
+        assert not sets.names_tool("web:a", "mcp_late_add", other_people=False)
+        assert "mcp_late_add" in app.dispatcher._manager.mcp.opt_in
+        app.mcp_manager.swap([], ["late"])
+        assert not app.dispatcher._manager.mcp.opt_in
     finally:
         await shutdown(app, streams)

@@ -12,7 +12,8 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -39,6 +40,7 @@ from chief.agent.inbox import (
 )
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
+from chief.agent.model_defaults import ModelDefaults
 from chief.agent.prompt import (
     INSTRUCTIONS_PATH,
     SOUL_PATH,
@@ -166,7 +168,7 @@ class Session:
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
         on_turn_end: Callable[[str], Awaitable[object]] | None = None,
-        default_model: Callable[[], str] | None = None,
+        defaults: ModelDefaults | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
         standing_reader: Callable[[], Awaitable[str]] | None = None,
@@ -178,6 +180,7 @@ class Session:
         on_busy: Callable[[], None] | None = None,
         reply: Reply | None = None,
         mail_messages: AsMessages = one_each,
+        on_mail_drained: Callable[[], None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -188,8 +191,8 @@ class Session:
             store: Persisted transcripts.
             model: The thread's model override, None to follow the default;
                 settable later via ``model_override``.
-            effort: The thread's ``/effort`` level, None for the model's
-                default; settable later via ``effort``.
+            effort: The thread's ``/effort`` level, None for the default;
+                settable later via ``effort``.
             system_prompt: Base system prompt, injected at call time.
             history: Loaded transcript; extended in place.
             turn_semaphore: Shared cap on turns running at once.
@@ -223,8 +226,8 @@ class Session:
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key after every turn, failed ones
                 included.
-            default_model: Returns the model a thread with no override runs on,
-                read at call time so a changed default applies at once.
+            defaults: The model and effort of a thread with none of its own,
+                read on each turn so a changed default applies at once.
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
@@ -239,7 +242,8 @@ class Session:
                 before each model call.
             charged_to: Returns the squad a model call is charged to, given
                 each sender of the mail that opened the turn, with the squad key
-                that mail carries; None charges none.
+                that mail carries: the squad's key, its outside key for a chat
+                with others, or None for none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
             on_activity: Called whenever the session starts or ends a turn or a
@@ -251,10 +255,11 @@ class Session:
                 loop reminds a silent turn; None where the turn's text does.
             mail_messages: Builds the user messages the thread's unread mail is
                 read as; one per message by default.
+            on_mail_drained: Called each time a turn has read all of its unread mail.
         """
         self.thread_key = thread_key
         self.model_override = model
-        self._default_model = default_model
+        self._defaults = defaults
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
         self._read_standing = standing_reader
@@ -302,10 +307,21 @@ class Session:
         # behind it can be told why it waits.
         self._compacting = False
         self._inbox = Inbox(
-            partial(store.unread_mail, thread_key), mail_messages, self._on_activity
+            partial(store.unread_mail, thread_key),
+            mail_messages,
+            self._on_activity,
+            on_mail_drained or (lambda: None),
         )
-        # Closed approval cards' messages, appended when the lock next frees.
-        self._outcomes: list[dict[str, Any]] = []
+        # Closed approval cards' messages, each with what to call once it is stored.
+        self._outcomes: list[
+            tuple[list[dict[str, Any]], Callable[[], None] | None]
+        ] = []
+        self._storing = asyncio.Lock()  # held while outcomes are stored
+        # Set once their own turn failed to store them: they wait for any next turn.
+        self._outcomes_stranded = False
+        # Set while the lock's holder waits to begin its turn, behind a restart or
+        # the cap: the transcript is still free to take an outcome.
+        self._not_begun = False
         self.restart(history)
 
     def restart(self, history: list[dict[str, Any]]) -> None:
@@ -317,6 +333,7 @@ class Session:
             history: The transcript to go on from; extended in place.
         """
         self._messages = history
+        self._outcome_owed = False  # whether a stored outcome waits for a turn
         self._typed = typed_by_owner(history)
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
@@ -334,9 +351,9 @@ class Session:
         """The model calls use: the thread's override, else the live default."""
         if self.model_override is not None:
             return self.model_override
-        if self._default_model is None:
+        if self._defaults is None:
             raise RuntimeError("session has neither a model override nor a default")
-        return self._default_model()
+        return self._defaults.model
 
     @property
     def busy(self) -> bool:
@@ -443,9 +460,10 @@ class Session:
             await announce(on_compact)
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
-        async with self._lock:
+        async with self._next_turn():
             if on_turn is not None:
                 on_turn()
+            await self._try_store_outcomes()
             return await self._admitted(
                 lambda: [user_message(user_text, at, images, sender)],
                 user_text,
@@ -462,19 +480,70 @@ class Session:
                 on_mail,
             )
 
-    def queue_outcome(self, messages: list[dict[str, Any]]) -> None:
-        """Hold a closed card's outcome messages for the next outcome turn.
+    @asynccontextmanager
+    async def _next_turn(self) -> AsyncIterator[None]:
+        """Hold the thread for one turn, which begins once it is admitted."""
+        async with self._lock:
+            self._not_begun = True
+            try:
+                yield
+            finally:
+                self._not_begun = False
+                # An outcome stored ahead of this turn is written without the lock.
+                async with self._storing:
+                    pass
+
+    def queue_outcome(
+        self,
+        messages: list[dict[str, Any]],
+        stored: Callable[[], None] | None = None,
+    ) -> None:
+        """Hold a closed card's outcome messages for the thread's next turn.
 
         Args:
             messages: The synthetic assistant call and the tool result answering
-                it, appended whole once the thread's lock frees.
+                it, appended whole once no turn is running.
+            stored: Called once they are in the stored transcript.
         """
-        self._outcomes.extend(messages)
+        self._outcomes.append((messages, stored))
+        self._outcomes_stranded = False
 
     @property
     def outcome_queued(self) -> bool:
-        """Whether a closed card's outcome is waiting for the next outcome turn."""
-        return bool(self._outcomes)
+        """Whether a closed card's outcome is waiting for a turn that is on its way."""
+        waiting = bool(self._outcomes) and not self._outcomes_stranded
+        return waiting or self._outcome_owed
+
+    async def _store_outcomes(self) -> None:
+        """Store the queued outcomes; the caller knows that no turn is running."""
+        async with self._storing:
+            queued = list(self._outcomes)
+            if not queued:
+                return
+            # Answer a cut-off call first, or the pair lands ahead of it.
+            await self._repair_unanswered()
+            await self._commit([m for messages, _ in queued for m in messages])
+            # Only now: after a failed write the next turn stores them.
+            del self._outcomes[: len(queued)]
+            self._outcome_owed = True
+            for _, stored in queued:
+                if stored is not None:
+                    stored()
+
+    async def _store_own_outcomes(self) -> None:
+        """Store the queued outcomes for the turn they are owed, or fail it."""
+        try:
+            await self._store_outcomes()
+        except Exception:
+            self._outcomes_stranded = True
+            raise
+
+    async def _try_store_outcomes(self) -> None:
+        """Store the queued outcomes; a failure only logs, never costs a turn."""
+        try:
+            await self._store_outcomes()
+        except Exception:
+            logger.exception("could not store outcomes on %s yet", self.thread_key)
 
     async def run_outcome_turn(
         self,
@@ -495,7 +564,7 @@ class Session:
 
         No one typed anything: the outcomes are appended first, then the turn
         runs on them and on all unread mail. The messages land between turns,
-        never inside a tool round, because the thread's lock is already held.
+        never inside a tool round.
 
         Args:
             on_delta: Receives streamed answer text.
@@ -518,15 +587,13 @@ class Session:
             queued outcomes and the mail (and, on resume, nothing is left
             unanswered).
         """
-        async with self._lock:
-            opening, self._outcomes = self._outcomes, []
+        if self._not_begun:
+            # The turn ahead may wait for a restart, which waits for this outcome.
+            await self._store_own_outcomes()
+        async with self._next_turn():
+            await self._store_own_outcomes()
             mail_opens = False
-            if opening:
-                # Answer a cut-off call first, or the pair lands ahead of it.
-                await self._repair_unanswered()
-                await self._store.append(self.thread_key, opening)
-                self._messages.extend(opening)
-            elif not (resume and _owes_reply(self._messages)):
+            if not (self._outcome_owed or (resume and _owes_reply(self._messages))):
                 if not await self._store.owes_wake(self.thread_key):
                     return None
                 mail_opens = True
@@ -534,7 +601,11 @@ class Session:
             # just holds it there, like any turn: firing here would not wait for
             # the reply another turn is still sending.
             if before is not None and not mail_opens:
-                await before()
+                try:
+                    await before()
+                except Exception:
+                    # Chief goes on, so the outcome is still to be read.
+                    logger.exception("a restart due on %s failed", self.thread_key)
             return await self._admitted(
                 list,
                 "",
@@ -584,6 +655,10 @@ class Session:
             await self._gate.enter_turn()
             self._inbox.open(on_mail)
             try:
+                self._not_begun = False
+                # Again: it waits for an outcome that is being stored right now.
+                await self._try_store_outcomes()
+                self._outcome_owed = False
                 self._on_activity()
                 self._running = True
                 self._stamp(work=True)
@@ -745,7 +820,7 @@ class Session:
             on_progress=self._stamp,
             stop=stop,
             on_usage=on_usage,
-            effort=self.effort,
+            effort=self._effort_on(model),
             undelivered=unstreamed(self._origin_channel),
             reply=self._reply,
         )
@@ -767,7 +842,7 @@ class Session:
                 logger,
             )
         result = await settle_budget(self._budget, result, status)
-        return await self._settle_sampling(result)
+        return await self._settle_sampling(result, model)
 
     def _on_usage(self, spend: SpendStop, woken_by: WokenBy) -> OnUsage:
         """Count each model call as it lands: to the turn's stop, and the budget."""
@@ -847,15 +922,28 @@ class Session:
             tool=self.current_tool,
         )
 
-    async def _settle_sampling(self, result: TurnResult) -> TurnResult:
-        """Drop a thread level the provider refused; tell the owner what changed."""
-        if self.effort is not None and result.rejected_effort == self.effort:
+    def _effort_on(self, model: str) -> str | None:
+        """What a turn on ``model`` asks for: the thread's level, else the default."""
+        if self.effort is not None or self._defaults is None:
+            return self.effort
+        return self._defaults.effort_for(model)
+
+    async def _settle_sampling(self, result: TurnResult, model: str) -> TurnResult:
+        """Drop a level ``model``'s provider refused; tell the owner what changed."""
+        notes = list(result.notes)
+        rejected = result.rejected_effort
+        if self.effort is None:
+            if rejected and self._defaults and self._defaults.refused(model, rejected):
+                notes.append(
+                    f"config.yaml still has models.default_effort: {rejected}, so it "
+                    "is tried again after a restart; /effort-global changes it"
+                )
+        elif rejected == self.effort:
             # Medium answered instead; keeping the level would cost every
             # later turn a refused call.
             self.effort = None
             if self._clear_effort is not None:
                 self._clear_effort()
-        notes = list(result.notes)
         if self._settings_problem is not None and (problem := self._settings_problem()):
             notes.append(problem)
         if not notes:

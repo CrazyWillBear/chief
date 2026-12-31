@@ -1,9 +1,11 @@
 """The settings page's permission groups, in a real browser against a live daemon."""
 
 import re
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.async_api import Browser, Page, ViewportSize, expect
@@ -11,7 +13,9 @@ from playwright.async_api import Browser, Page, ViewportSize, expect
 from chief.boot.app import App
 from chief.config import load_raw
 from chief.contacts import CONTACTS_NAME
+from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
+from chief.persistence.squads import SquadStore
 from tests.boot.browser import live_config, login, open_settings, serving, wait_for
 from tests.boot.test_e2e_squads import browser
 from tests.boot.test_settings_panel import PHONE
@@ -40,9 +44,10 @@ async def _settings(
     browser: Browser,
     size: ViewportSize = DESKTOP,
     provider: FakeProvider | None = None,
+    **overrides: Any,
 ) -> AsyncIterator[tuple[App, Page]]:
     """A daemon with two chats, one of them a stranger's, and its settings page."""
-    config = live_config(tmp_path, sock_path)
+    config = live_config(tmp_path, sock_path, **overrides)
     (config.db_path.parent / CONTACTS_NAME).write_text("+15550001111: Ana Silva\n")
     async with serving(config, provider or FakeProvider([])) as (app, base):
         await app.store.ensure_session("web:Research", "web")
@@ -56,6 +61,7 @@ async def _settings(
 
 async def _open(page: Page) -> None:
     await open_settings(page)
+    await page.click("#st-tab-groups")
     await expect(page.locator("#pg-list > li").first).to_be_visible()
 
 
@@ -95,7 +101,6 @@ async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(
         await expect(full).to_contain_text(
             "Can use every tool. Can read all chats\u2019 messages."
         )
-        await expect(full.get_by_role("button", name="Change full")).to_have_count(0)
 
         await page.locator('#buflist li[data-thread="web:Research"] .open').click()
         await expect(page.locator("#settingspage")).to_be_hidden()
@@ -155,12 +160,22 @@ async def test_a_group_is_made_moved_by_keyboard_renamed_and_deleted(
         assert (await _names(page)).index("diary") == at - 1
         assert SessionFiles().naming("diary") == {"web:Research": ["diary"]}
 
+        squads = SquadStore(app.store._factory)
+        crew = await squads.insert("crew", "web:Research", made=False)
+        await squads.set_permission_groups({crew.id: ["diary"]})
+        await _open(page)
+        users = page.locator(_row(page, "diary"))
+        await expect(users).to_contain_text("new members of squad crew")
+
         await page.get_by_role("button", name="Delete diary").click()
         await expect(page.locator("#pg-delete-body")).to_contain_text("Research")
+        await expect(page.locator("#pg-delete-body")).to_contain_text("squad crew")
         await page.select_option("#pg-instead", "basic")
         await page.click("#pg-delete-ok")
         await expect(page.locator(_row(page, "diary"))).to_have_count(0)
         assert SessionFiles().naming("basic") == {"web:Research": ["basic"]}
+        [crew] = await squads.all()
+        assert crew.permission_groups == ("basic",)
 
 
 async def test_a_save_changes_what_a_running_chat_is_offered(
@@ -228,6 +243,77 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         await expect(page.locator('[data-key="tool reply"]')).to_be_checked()
 
 
+async def test_full_leaves_a_tool_out_and_goes_back_to_the_original(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        row = page.locator(_row(page, "full"))
+        back = page.get_by_role("button", name="Put full back to the original")
+        await expect(back).to_have_count(0)
+        await page.get_by_role("button", name="Change full").click()
+        await expect(page.locator("#pg-hand")).to_have_count(0)  # no box for its "*"
+        await page.locator('[data-key="tool shell"]').uncheck()
+        await page.click("#pg-save")
+        await expect(row).to_contain_text(
+            "Can use every tool, but not run commands. Can read all"
+        )
+        assert load_raw(Path("config.yaml"))["tool_profiles"]["full"] == {
+            "allow": ["*"],
+            "deny": ["shell"],
+            "permissions": {"chats": "all"},
+        }
+        await back.click()
+        await expect(page.locator("#pg-delete-body")).to_contain_text("Your changes")
+        await page.get_by_role("button", name="Put it back").click()
+        await expect(row).to_contain_text("Can use every tool. Can read")
+        await expect(back).to_have_count(0)
+        assert "tool_profiles" not in load_raw(Path("config.yaml"))
+
+
+async def test_a_groups_switches_give_its_chats_permissions_at_once(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (app, page):
+
+        def held() -> Permissions:
+            sets = app.dispatcher._manager.tool_sets
+            return sets.permissions("+15550001111", other_people=True)
+
+        await page.click("#pg-new")
+        await page.fill("#pg-name", "reach")
+        await page.get_by_role("checkbox", name="Reach any file").check()
+        says = page.locator("#pg-says")
+        await expect(says).to_have_text(
+            "Gives permissions and no tools. Can reach any file."
+        )
+        await page.click("#pg-save")  # nobody has it yet, so nothing is asked
+        await expect(page.locator(_row(page, "reach"))).to_contain_text("any file")
+        SessionFiles().set_tools_list("+15550001111", ["texting", "reach"])
+        assert (held().files, held().internet) == ("any", "ask")
+
+        await page.get_by_role("button", name="Change reach").click()
+        net = page.get_by_role("checkbox", name="Use the internet from the terminal")
+        await net.focus()
+        await page.keyboard.press("Space")
+        await expect(net).to_be_focused()
+        await expect(net).to_have_accessible_description(
+            re.compile("other programs on this computer and your home network")
+        )
+        await page.click("#pg-save")
+        body = page.locator("#ask-body")
+        await expect(body).to_contain_text("Every chat with this group could use")
+        await expect(body).to_contain_text("+15550001111 (Ana Silva): using the")
+        await page.click("#ask-ok")
+        await expect(page.locator("#pg-dialog")).to_be_hidden()
+        assert held().internet == "yes"
+
+        await page.get_by_role("button", name="Change reach").click()
+        await net.uncheck()
+        await page.click("#pg-save")
+        await expect(page.locator("#pg-dialog")).to_be_hidden()
+        assert (held().files, held().internet) == ("any", "ask")
+
+
 async def test_a_chat_left_without_a_group_is_named_with_its_key(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
@@ -290,3 +376,41 @@ async def test_on_a_phone_nothing_spills_and_save_stays_in_reach(
         await expect(page.locator("#pg-save")).to_be_in_viewport()
         await expect(page.locator(".pg-tool").last).to_be_in_viewport()
         assert await page.evaluate(SPILLING) == []
+
+
+# Tools enough that what is listed after them starts below the dialog's end.
+MANY_TOOLS = """
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("many")
+for n in range(30):
+    mcp.add_tool(lambda: "", name=f"tool_{n}")
+mcp.run()
+"""
+
+
+@pytest.mark.parametrize("by", ["mouse", "keyboard"])
+async def test_a_choice_far_down_leaves_the_dialog_where_it_is(
+    tmp_path: Path, sock_path: Path, browser: Browser, by: str
+) -> None:
+    (tmp_path / "server.py").write_text(MANY_TOOLS)
+    server = {"command": [sys.executable, str(tmp_path / "server.py")]}
+    servers = {"archive": server, "broker": {**server, "opt_in": True}}
+    async with _settings(tmp_path, sock_path, browser, mcp_servers=servers) as (
+        _,
+        page,
+    ):
+        await page.get_by_role("button", name="Change full").click()
+        some = page.locator('[data-key="pg-service broker some"]')
+        picked = page.locator("label.set-state", has=some)
+        if by == "mouse":
+            await picked.click()
+        else:
+            await page.locator('[data-key="pg-service broker none"]').focus()
+            await page.keyboard.press("ArrowRight")
+
+        await expect(some).to_be_checked()
+        await expect(some).to_be_focused()
+        assert await page.locator("#pg-dialog").evaluate("d => d.scrollTop") == 0
+        for shown in (page.locator("#pg-title"), picked, page.locator("#pg-save")):
+            await expect(shown).to_be_in_viewport()

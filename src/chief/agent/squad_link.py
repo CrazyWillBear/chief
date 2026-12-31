@@ -84,7 +84,7 @@ class SquadLink(Protocol):
         """List the keys of the squads these threads lead or are in, each once."""
         ...
 
-    async def worktree(self, thread_key: str) -> Path | None:
+    async def worktree(self, thread_key: str, *, leading: bool = False) -> Path | None:
         """Find the git worktree a squad's member works in, if it has one."""
         ...
 
@@ -119,6 +119,10 @@ class SquadLink(Protocol):
 
     async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
         """Report whether a leader's ``squad_task`` call gives a stranger new words."""
+        ...
+
+    async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
+        """Add the task text a leader's assignment to a stranger shows, if any."""
         ...
 
     async def outside_notes(
@@ -173,11 +177,17 @@ class SquadLink(Protocol):
     ) -> str | None:
         """Name the squad a model call by this thread is charged to; None for none.
 
+        A chat with others is charged to its squad's outside key, not the squad.
+
         Args:
             thread_key: The thread making the call.
             woken_by: Each sender of the mail that opened the turn, with the squad
                 key that mail carries; empty for a typed turn.
         """
+        ...
+
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Tell whether mail from a sender is one whose wakes are limited."""
         ...
 
 
@@ -232,7 +242,7 @@ class NoSquads:
         """Return no squad."""
         return []
 
-    async def worktree(self, thread_key: str) -> Path | None:
+    async def worktree(self, thread_key: str, *, leading: bool = False) -> Path | None:
         """Return no worktree."""
         return None
 
@@ -265,6 +275,10 @@ class NoSquads:
     async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
         """Return False: there are no tasks."""
         return False
+
+    async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
+        """Return the call as it is: there are no tasks."""
+        return call
 
     async def outside_notes(
         self,
@@ -314,3 +328,7 @@ class NoSquads:
     ) -> str | None:
         """Charge no squad."""
         return None
+
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Limit no wake: there are no squads."""
+        return False

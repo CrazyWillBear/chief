@@ -20,7 +20,11 @@ PAGE: dict[str, Any] = {
         {"name": "mcp_exa_search", "server": "exa", "powerful": False},
         *({"name": name, "server": "mail", "powerful": False} for name in MAIL),
     ],
-    "patterns": {"mcp_mail_*": MAIL, "gone": [], "*": ["reply", "finish", "shell"]},
+    "patterns": {
+        "mcp_mail_*": MAIL,
+        "gone": [],
+        "*": ["reply", "finish", "shell", "mcp_exa_search", *MAIL],
+    },
 }
 Group = dict[str, list[str]]
 
@@ -64,6 +68,27 @@ def tool(name: str) -> dict[str, Any]:
             False,
             group("mcp_mail_*", deny=("mcp_mail_read",)),
         ),
+        # In a group of every tool, what the service gets later goes too.
+        (
+            group("*"),
+            "mcp_mail_send",
+            False,
+            group("*", "mcp_mail_read", deny=("server:mail",)),
+        ),
+        (
+            group("*", "mcp_mail_read", deny=("server:mail",)),
+            "mcp_mail_send",
+            True,
+            group("*", *MAIL, deny=("server:mail",)),
+        ),
+        (
+            group("*", *MAIL, deny=("server:mail",)),
+            "mcp_mail_read",
+            False,
+            group("*", "mcp_mail_send", deny=("server:mail",)),
+        ),
+        (group("*"), "shell", False, group("*", deny=("shell",))),
+        (group("*", deny=("shell",)), "shell", True, group("*")),
     ],
 )
 def test_a_tick_changes_one_tool(
@@ -101,7 +126,20 @@ def test_a_tool_a_pattern_leaves_out_says_which() -> None:
             group("mcp_mail_*", deny=("server:mail",)),
             "none",
         ),
-        (group("mcp_mail_*"), "some", group("mcp_mail_*"), "some"),
+        (
+            group("mcp_mail_*"),
+            "some",
+            group("mcp_mail_*", *MAIL, deny=("server:mail",)),
+            "some",
+        ),
+        (group("*"), "none", group("*", deny=("server:mail",)), "none"),
+        (group("*", deny=("server:mail",)), "all", group("*"), "all"),
+        (
+            group("*"),
+            "some",
+            group("*", *MAIL, deny=("server:mail",)),
+            "some",
+        ),
     ],
 )
 def test_a_service_is_none_some_or_all(
@@ -109,6 +147,21 @@ def test_a_service_is_none_some_or_all(
 ) -> None:
     assert call("setService", before, "mail", choice) == after
     assert call("serviceState", after, "mail") == state
+
+
+@pytest.mark.parametrize(
+    ("given", "let_in"),
+    [
+        (group("*"), True),
+        (group("*", deny=(*MAIL,)), True),  # each by name, so not what comes later
+        (group("*", deny=("server:mail",)), False),
+        (group("*", "mcp_mail_read", deny=("server:mail",)), False),
+        (group("server:mail"), True),
+        (group("mcp_mail_read"), False),
+    ],
+)
+def test_what_a_service_gets_later_is_let_in_or_not(given: Group, let_in: bool) -> None:
+    assert call("letsInLater", given, "mail") is let_in
 
 
 def test_a_service_not_connected_now_is_still_listed() -> None:
@@ -120,7 +173,11 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
         {"name": "Crew", "leader": "web:lead", "members": ["web:b"]},
         {"name": "Idle", "leader": "web:z", "members": []},
     ]
-    used = {"chats": ["web:b", "web:main", "web:lead"], "agents": ["helper"]}
+    used = {
+        "chats": ["web:b", "web:main", "web:lead"],
+        "squads": ["Idle"],
+        "agents": ["helper"],
+    }
     main, b, lead = (
         {"name": name, "key": key}
         for name, key in (("Main", "web:main"), ("b", "web:b"), ("lead", "web:lead"))
@@ -128,12 +185,13 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
     assert call("usersOf", used, page=squads) == [
         [main],
         ["squad Crew (", b, ", ", lead, ")"],
+        ["new members of squad Idle"],
         ["subagent helper"],
     ]
 
 
 def test_what_no_box_stands_for_is_listed() -> None:
-    mixed = group("reply", "mcp_mail_*", "server:exa", deny=("gone",))
+    mixed = group("*", "reply", "mcp_mail_*", "server:exa", deny=("gone",))
     assert call("handWritten", mixed) == [
         {"entry": "mcp_mail_*", "words": "Lets in"},
         {"entry": "gone", "words": "Leaves out"},
@@ -146,6 +204,14 @@ def test_what_no_box_stands_for_is_listed() -> None:
         (group("reply", "server:exa"), "Can reply in the chat, and use all of Web"),
         (group("*"), "Can use every tool."),
         (group("*", deny=("shell",)), "Can use every tool, but not run commands."),
+        (
+            group("*", deny=("shell", "server:mail", "server:cal")),
+            "Can use every tool, but not run commands. Leaves out Mail, and Cal.",
+        ),
+        (
+            group("*", "mcp_mail_read", deny=("server:mail",)),
+            "Can use every tool. Leaves out some of Mail.",
+        ),
         (
             group("reply", "shell", "mcp_mail_read"),
             "Can run commands, reply in the chat, and use some of Mail.",
@@ -166,7 +232,7 @@ def test_a_group_reads_as_one_sentence(given: Group, sentence: str) -> None:
 @pytest.mark.parametrize(
     ("chats", "allow", "says"),
     [("all", ["reply"], True), ("own", ["reply"], False), (None, ["reply"], False)]
-    + [("all", [], False)],  # only for subagents, so no chat gets it
+    + [("all", [], True)],
 )
 def test_a_group_says_when_its_chats_read_every_chat(
     chats: str | None, allow: list[str], says: bool
@@ -176,6 +242,19 @@ def test_a_group_says_when_its_chats_read_every_chat(
     assert said.endswith(" Can read all chats\u2019 messages.") is says
 
 
+def test_a_group_with_nothing_but_permissions_is_not_one_for_subagents() -> None:
+    only = {**group(), "permissions": {"chats": None, "internet": "yes"}}
+    assert call("groupSentence", only) == (
+        "Gives permissions and no tools. "
+        "Can use the internet from the terminal without asking."
+    )
+    # With a deny it is a subagent's again, and no chat gets what it gives.
+    wide = {**group(deny=("shell",)), "permissions": {"chats": "all"}}
+    assert call("groupSentence", wide) == (
+        "Only for subagents: can use every tool, but not run commands."
+    )
+
+
 def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
     """Two chats can share a name, so one alone never says who gets access."""
     source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
@@ -183,6 +262,7 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         "Could steer:\n+1555: x, y\n+1666: x\nweb:main: x\n+1999: x",
         "Pick a group for web:x:\n+1555\n+1999\nsubagent helper",
         "Pick at least one tool.",
+        "These get it:\nChat +1555\nChat +1999\nNew members of squad crew",
     ]
     said = run_js(
         f"""{source}
@@ -195,6 +275,7 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         "web:main (Main): x\n+1999: x",
         "Pick a group for web:x:\n+1555 (Ana work)\n+1999\nsubagent helper",
         "Pick at least one tool.",
+        "These get it:\nChat +1555 (Ana work)\nChat +1999\nNew members of squad crew",
     ]
 
 
@@ -230,3 +311,90 @@ def test_a_long_group_counts_what_it_does_not_name() -> None:
         "Can run commands, read files, load a skill, finish and report back, "
         "and use 2 more tools."
     )
+
+
+OPT_IN: dict[str, Any] = {
+    **PAGE,
+    "tools": [{**t, "opt_in": t["server"] == "mail"} for t in PAGE["tools"]],
+}
+
+
+@pytest.mark.parametrize(
+    ("given", "state"),
+    [
+        (group("*"), "none"),
+        (group("mcp_*"), "none"),
+        (group("*", "server:mail"), "all"),
+        (group("mcp_mail_*"), "some"),
+        (group("*", "mcp_mail_read"), "some"),
+        (group("server:mail", deny=("mcp_*",)), "all"),
+    ],
+)
+def test_an_opt_in_service_is_on_only_where_the_group_names_it(
+    given: Group, state: str
+) -> None:
+    page = {**OPT_IN, "patterns": {**OPT_IN["patterns"], "mcp_*": MAIL}}
+    assert call("serviceState", given, "mail", page=page) == state
+
+
+@pytest.mark.parametrize(
+    ("given", "let_in"),
+    [
+        (group("*"), False),
+        (group("*", "mcp_*"), False),
+        (group("*", "mcp_mail_read"), False),
+        (group("*", "mcp_mail_*"), True),
+        (group("*", "server:mail"), True),
+        (group("*", "server:mail", deny=("server:mail",)), False),
+    ],
+)
+def test_every_tool_never_lets_in_what_an_opt_in_service_gets_later(
+    given: Group, let_in: bool
+) -> None:
+    assert call("letsInLater", given, "mail", page=OPT_IN) is let_in
+
+
+def test_an_opt_in_service_is_put_on_in_a_group_of_every_tool() -> None:
+    on = group("*", "server:mail")
+    assert call("setService", group("*"), "mail", "all", page=OPT_IN) == on
+    read = next(t for t in OPT_IN["tools"] if t["name"] == "mcp_mail_read")
+    one = group("*", "mcp_mail_read")
+    assert call("tick", group("*"), read, True, page=OPT_IN) == one
+    said = call("groupSentence", group("*"), page=OPT_IN)
+    assert said == "Can use every tool. Leaves out Mail."
+
+
+def test_a_group_says_each_permission_it_gives() -> None:
+    wide = {"chats": "all", "internet": "yes", "files": "any"}
+    said = call("groupSentence", {**group("reply"), "permissions": wide})
+    assert said == (
+        "Can reply in the chat. Can read all chats\u2019 messages. "
+        "Can use the internet from the terminal without asking. Can reach any file."
+    )
+    narrow = {"chats": "own", "internet": "no", "files": "own"}
+    said = call("groupSentence", {**group("reply"), "permissions": narrow})
+    assert said == "Can reply in the chat."
+
+
+@pytest.mark.parametrize(
+    ("was", "on", "after"),
+    [
+        (None, True, "yes"),
+        (None, False, None),
+        ("yes", False, None),
+        ("no", False, "no"),  # written by hand, and it stays as it was
+        ("no", True, "yes"),
+    ],
+)
+def test_a_switch_gives_a_permission_or_leaves_what_was_there(
+    was: str | None, on: bool, after: str | None
+) -> None:
+    source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
+    now = {"chats": "all", "internet": None if on else "yes"}
+    said = run_js(
+        f"""{source}
+        const net = GIVES.find((give) => give.name === "internet");
+        process.stdout.write(JSON.stringify(switched({json.dumps(now)},
+          {json.dumps({"internet": was})}, net, {json.dumps(on)})));"""
+    )
+    assert said == {"chats": "all", "internet": after}

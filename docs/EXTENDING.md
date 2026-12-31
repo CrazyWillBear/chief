@@ -93,10 +93,13 @@ session paying for its specs, mark it `opt_in: true`:
 mcp_servers:
   big:
     command: [big-mcp]
-    opt_in: true   # hidden from every session until that session opts in
+    opt_in: true   # hidden from every session until it is given to one
 ```
 
-The two halves live in different places on purpose:
+The owner gives it to a chat with a permission group that names the server, such as
+`allow: ["server:big"]` ([CONFIG.md](./CONFIG.md), "Permission groups"); `"*"` and `mcp_*`
+don't count as naming it. A session can also ask for it. The two halves live in different
+places on purpose:
 
 - **`config.yaml` says the server is hidden by default.** An `opt_in` server
   still connects once at boot like any other; its tools just aren't shown to,
@@ -105,13 +108,18 @@ The two halves live in different places on purpose:
 - **Each session's `Settings.yaml` says which threads see it.** A session enables tools with
   `session action=mcp mcp=["mcp_big_*"]`, globs over the *full* registered names
   (`mcp_big_search`, not `search`). `thread_key` defaults to the calling thread,
-  so a session can enable them for itself, and any session can do it for
-  another. `mcp=[]` hides them again; leaving `mcp` out reports the current list.
+  so a session can ask for itself or for another. Each change raises an owner approval
+  card, and shows nothing the thread's permission groups or Off switches leave out: the
+  answer names those tools. The card says which tools it newly offers and whether other
+  people are in the chat; so that it can, a pattern in a new
+  list starts with one server's `mcp_<server>_`, and may use `*` but not `[` or `?`.
+  `mcp=[]` hides them again; leaving `mcp` out reports the current list.
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.
   The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under
-  `mcp: {shown: [...]}`. A hand edit to that file applies after a restart, since
-  the session reads the lists when it is created. A malformed `mcp` block gives no
+  `mcp: {shown: [...]}`. The session reads the lists when it is created, on the
+  thread's first turn after a start, so a hand edit made before that turn counts at
+  once, and a later one after a restart or `/clear`. A malformed `mcp` block gives no
   globs for either list, and the owner is told once. The daemon rereads the file
   when its mtime or size changes, so a later change to that thread's settings
   keeps a hand edit rather than overwrite it.
@@ -240,8 +248,9 @@ Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a
 bare `off` sends none); the body is its system prompt. A `spawn_agent` call's own
 `model` or `effort` overrides the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
-narrow the file's tools, and a file that names no groups leaves them to the spawn. A
-spawn that gives `tools` must name `permission_groups` for them to add to.
+narrow the file's tools, and a file that names neither groups nor `tools`
+leaves the groups to the spawn, which must then name some. A spawn that gives `tools`
+must name `permission_groups` for them to add to.
 
 A tool is the agent's when one of its groups admits it (`readonly`, or any
 permission group: built in, a package's or the owner's; see CONFIG.md), or `tools`
@@ -476,6 +485,17 @@ Rules that matter:
   the chat's own. It is asked while squad changes wait, so keep it a cheap read. A
   raise or timeout counts as True, so the owner is asked; with no such hook
   installed nobody is.
+- A `chat_card` hook, `(thread_key, name, is_group, maker_thread) -> str | None`, adds a
+  line to the card that asks the owner to set up a chat with another person or group
+  (`chat_setup`): say what your `chat_ready` hook will do, or what your `session_made`
+  hook will copy. `maker_thread` is the chat that asks, whose settings the new one
+  copies; None when the chat is there already. Nothing is set up yet, and
+  the owner may say no, so change nothing. A raise or timeout shows on the card.
+- A `chat_ready` hook, `(thread_key, name, is_group) -> None`, is told once such a chat
+  is set up, a chat that was there already included, so it may run twice for one
+  chat. A raise or timeout undoes nothing: the owner is told that your package's part
+  is missing. `name` can come from other people (a group's name does), so treat
+  it as data.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
   a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
   package answers `site=<host>` for its click tool. One per package. A raise,

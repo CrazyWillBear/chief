@@ -70,6 +70,41 @@ def in_scope(predicate: dict[str, Any], payload: dict[str, Any]) -> bool:
     return str(payload.get(field, "")).lower() == value.lower()
 
 
+def chat_predicate(thread_key: str) -> dict[str, Any]:
+    """Build the predicate that matches every message in one chat, and no other.
+
+    Args:
+        thread_key: The chat's thread. Not its sender: in a group that is whoever
+            spoke, and one person can speak in several chats.
+    """
+    pattern = f"^{re.escape(thread_key)}$"
+    return {"kind": "code", "field": "thread_key", "pattern": pattern}
+
+
+def watches_only(predicate: dict[str, Any], thread_key: str) -> bool:
+    """Report whether a monitor is for one chat alone.
+
+    One on that person as the sender counts too, though it also fires on what they
+    say in a group; one that names several people does not.
+
+    Args:
+        predicate: The monitor's predicate.
+        thread_key: The chat's thread.
+    """
+    if predicate.get("kind") == "classifier":
+        scope = scope_values(predicate.get("scope"))
+        return [v.lower() for v in scope.values()] == [thread_key.lower()]
+    if predicate.get("field") not in ("sender", "thread_key"):
+        return False
+    pattern = str(predicate.get("pattern", ""))
+    # Undoes ``re.escape``; a pattern with any real regex in it stays unequal.
+    literal = re.sub(r"\\(\W)", r"\1", pattern).lower()
+    # ``a+b`` unescaped reads the same but never matches it, so it must match too.
+    return literal == f"^{thread_key.lower()}$" and bool(
+        re.search(pattern, thread_key, re.I)
+    )
+
+
 def build_predicate(
     pattern: str | None,
     instruction: str | None,

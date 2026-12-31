@@ -249,17 +249,34 @@ def aliases(raw: Any) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for name, raw_spec in mapping(raw, "provider_aliases").items():
         spec = dict(mapping(raw_spec, f"provider_aliases.{name}"))
-        effort = spec.get("effort")
-        # YAML reads a bare ``off``/``no`` as False, which is what the owner meant.
-        if effort is False or (isinstance(effort, str) and effort.lower() == OFF):
-            spec["effort"] = OFF
-        elif effort is True:
-            raise ConfigError(
-                f"provider_aliases.{name}.effort: YAML read a bare on/true, which "
-                "names no level — quote the level you meant, or write off"
-            )
+        if "effort" in spec:
+            spec["effort"] = effort(spec["effort"], f"provider_aliases.{name}.effort")
         out[name] = spec
     return out
+
+
+def effort(raw: Any, key: str) -> Any:
+    """Coerce an effort level, reading YAML's ``off`` as off and blank as unset.
+
+    Args:
+        raw: The raw value.
+        key: The yaml key it was read from.
+
+    Returns:
+        The level, :data:`OFF` or None; any other shape is left to the schema.
+
+    Raises:
+        ConfigError: If it is a bare on/true, which names no level.
+    """
+    # YAML reads a bare ``off``/``no`` as False, which is what the owner meant.
+    if raw is False or (isinstance(raw, str) and raw.lower() == OFF):
+        return OFF
+    if raw is True:
+        raise ConfigError(
+            f"{key}: YAML read a bare on/true, which names no level — quote the "
+            "level you meant, or write off"
+        )
+    return None if raw == "" else raw
 
 
 def classifier_settings(raw: Any) -> dict[str, ClassifierSettings]:
@@ -409,10 +426,10 @@ def tool_profile(name: str, spec: Any) -> ToolProfile:
         ConfigError: If the entry is not a mapping, has a key other than
             ``allow``/``deny``/``color``/``permissions``, a list that is not a
             list of names, a pattern in both lists, a deny of ``send_msg``, or is
-            named ``readonly`` or ``full``.
+            named ``readonly``, or ``texting`` or ``full`` with no ``allow``.
     """
     key = f"tool_profiles.{name}"
-    if name in (READONLY, FULL):
+    if name == READONLY:
         raise ConfigError(f"{key}: {name} is built in and can't be redefined")
     spec = mapping(spec, key)
     if unknown := set(spec) - {"allow", "deny", "color", "permissions"}:
@@ -420,10 +437,10 @@ def tool_profile(name: str, spec: Any) -> ToolProfile:
     allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
     if problem := list_problem(allow, deny):
         raise ConfigError(f"{key}: {problem}")
-    if name == TEXTING and not allow:
+    if name in (TEXTING, FULL) and not allow:
+        whose = "chats with others" if name == TEXTING else "the owner's chats"
         raise ConfigError(
-            f"{key}: texting is the permission group chats with others use, "
-            "so it needs an allow"
+            f"{key}: {name} is the permission group {whose} use, so it needs an allow"
         )
     permissions, problem = read_permissions(spec.get("permissions", {}))
     if problem:

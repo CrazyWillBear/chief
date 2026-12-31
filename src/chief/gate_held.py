@@ -34,13 +34,16 @@ def held_text(card_id: int, reason: str) -> str:
     )
 
 
-def held_notice(call: ToolCall, reason: str, network: str | None = None) -> str:
+def held_notice(
+    call: ToolCall, reason: str, network: str | None = None, *, apps: bool = False
+) -> str:
     """Describe a held call for the leader.
 
     Args:
         call: The call.
         reason: Why it was held, if the hook said.
         network: The folder it would run in, for a call that asks for network access.
+        apps: Whether it asks to make other apps act too.
 
     Returns:
         The call, its arguments cut if very long, any network request, and the reason.
@@ -49,7 +52,8 @@ def held_notice(call: ToolCall, reason: str, network: str | None = None) -> str:
     if network is not None:
         # Quoted, so a folder's name can't forge a line.
         folder = json.dumps(network)
-        lines.append(f"network: it asks for network access, to run in {folder}")
+        wants = "to control other apps, with" if apps else "for"
+        lines.append(f"network: it asks {wants} network access, to run in {folder}")
     lines.append(f"why: {reason or 'no reason given'}")
     return "\n".join(lines)
 

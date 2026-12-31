@@ -70,6 +70,7 @@ class Squads:
         sweep: Drops departed assignees and the Instructions.md folders of gone
             squads, for the boot checks.
         statuses: Each chat's status, for the sidebar.
+        keeps_cards: Whether the owner took a thread out of auto mode.
     """
 
     service: SquadService
@@ -80,6 +81,7 @@ class Squads:
     quiet: QuietNotices | None
     sweep: Callable[[], Awaitable[None]]
     statuses: SessionStatuses
+    keeps_cards: Callable[[str], Awaitable[bool]]
 
 
 def build_squads(
@@ -165,13 +167,26 @@ def build_squads(
 
     squads = SquadStore(factory, squads_moved)
     statuses = build_statuses(
-        core.manager, pool, approvals, squads, store, core.hub.broadcast
+        core.manager,
+        pool,
+        approvals,
+        squads,
+        store,
+        router.wake_limit,
+        core.hub.broadcast,
     )
 
     def seen(thread_key: str, frame: dict[str, str]) -> None:
         # Only a squad's own sessions move its page; any other would flood every client.
         if thread_key in squads.inside:
             core.hub.broadcast(frame)
+
+    def held(reader: str) -> None:
+        # A refused wake leaves its leader's mail waiting: re-check its status and page.
+        statuses.changed(reader)
+        seen(reader, {"type": "activity", "thread": reader})
+
+    router.wake_limit.set_on_held(held)
 
     def wake(channel: str, thread_key: str) -> None:
         router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
@@ -235,6 +250,7 @@ def build_squads(
         resync,
         wake,
         worktrees,
+        tool_sets=core.tool_sets,
         on_made=on_made,
     )
     core.manager.set_squads(service)
@@ -354,4 +370,14 @@ def build_squads(
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(service, command, routes, worktrees, cleanup, quiet, sweep, statuses)
+    return Squads(
+        service,
+        command,
+        routes,
+        worktrees,
+        cleanup,
+        quiet,
+        sweep,
+        statuses,
+        carded_by_choice,
+    )

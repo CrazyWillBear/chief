@@ -50,12 +50,15 @@ file-length cap):
 | `POST /settings/tool` | `{thread, tool, state}` with state `on`, `ask` (an `ask` rule under the tool's name) or `off` (the `tools` block's `off`, held by `owner`); one file write per change (`SessionFiles.set_tool`). 200; 400 for a bad state or a reporting tool (always on); 404 for an unknown chat or tool; 409 with the reason when the chat's settings are frozen (a bad file or `tools` block, a tool set, an MCP tool the chat does not offer) or the write fails. Counts as the owner typing in the chat |
 | `POST /settings/forget` | `{thread, rule, list}`: take a rule out of `list` (`allow` for "Always here" ×, `ask` for an ask rule with args); 200; 400 for any other `list`; 404 for an unknown chat. Counts as the owner typing |
 | `POST /settings/auto` | `{thread, auto}`: the chat's auto mode, true, false, or null for the default; 200/400/404/409. Counts as the owner typing |
+| `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
+| `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
+| `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
 | `GET /classifiers` | the Classifiers tab's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
 | `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
 | `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
 | `POST /classifiers/create`, `/edit`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
-| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
+| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
@@ -64,6 +67,7 @@ file-length cap):
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
+| `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list clears them. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
 | `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a symlinked folder) |
@@ -243,9 +247,11 @@ finished temporary sessions are folded below, read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
 a task opens to its result and notes, newest last, and its form adds a note);
 Group chat (posts, the owner's post form, older posts 50 at a time; no tab while members
-talk is off); Settings (the [members talk](#members-talk) switch, the squad's Instructions.md, repo,
+talk is off); Settings (the [members talk](#members-talk) switch, the starting permission groups, the squad's Instructions.md, repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
+
+**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another
@@ -388,27 +394,40 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 `include_tools` / `exclude_tools` globs (`ServerConfig.tool_enabled`); a filtered
 tool never reaches the registry, so neither its spec nor its dispatch exists.
 
+Servers can change while chief runs. `McpManager.prepare` connects a new or changed one
+beside those that run and shows none of its tools; `swap` then puts it in, takes others
+away and brings what is recorded of their tools along (the registry, the gate's server
+table, the opt-in sets and the groups' list of opt-in servers) in one step that never
+waits. Nothing changes if a server can't start. A tool name a server has stays with it, on
+a swap as on a reconnect; only at boot does the last one take it. Once that server is
+removed or stops listing the tool, the name can go to another that lists it, and a saved
+"always" for the name then covers that one. A call to a removed server's tool gets an error that says so. An `auth: oauth` server can be
+added or removed, but not prepared beside itself, as logins are kept by name.
+`McpManager.failed` has the reason for each one that did not start.
+
 An `opt_in: true` server's tools do register, and their names go into a shared
 set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 `SessionManager.mcp.registered`. Every session's dispatcher (`boot/app.py`
 `tools_factory`) is wrapped in `mcpclient.manager.McpVisibility`, which drops a
 tool from `specs()` and refuses it in `dispatch()` when the thread's hide globs
 match it (registered MCP tools only; refused as plain "not available"), or when
-it is in the opt-in set and matches none of the thread's opt-in globs. Hide
+it is in the opt-in set, matches none of the thread's opt-in globs and is named by none of
+its permission groups (`ToolSets.names_tool`, by name, server or that server's prefix). Hide
 wins. Both glob lists live in the thread's `data/sessions/<thread>/Settings.yaml`
 under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 `session action=mcp_hide`, which raises its own approval card through
 `gate_surface.approval_asker` before a change. `agent.mcp_globs.McpGlobs` loads
 them when the thread's session is created, reads them live on every model call,
 and writes the file before it changes its live copy (`persistence/session_files.py`).
+Until that session exists, `McpGlobs` answers from the file, so the web chat's Tools
+and rules panel shows what the first turn will be offered.
 `SessionFiles` caches each file until its mtime or size changes, so a write
-keeps a hand edit; the live globs pick it up after a restart. An agent file-tool write to a session's `Settings.yaml` or
+keeps a hand edit; the live globs pick it up after a restart or `/clear`. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
-clear. That card does not stop an agent switching opt-in MCP tools on: `session
-action=mcp` writes the key itself, with no card (`session` is outright), so an
-agent can show them in its own session; in another, showing needs the same owner
-approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
+clear. `session action=mcp` and `mcp_hide` write the key themselves, after an owner
+approval card of their own (`agent/mcp_hide.py`), whichever session they are for. A
+subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A session is offered what any of its permission groups allows, less what is off
@@ -418,7 +437,9 @@ reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 the web UI's Settings page: `web/permission_groups.py` has every rule (the order shown is
 in `web/group_order.py`), saves with
 `config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
-subagent spawns read too.
+subagent spawns read too. A rename or delete moves chats, agent files and squads
+(`web/group_moves.py`). Squads are in the database, so the route writes them first, with
+the squad lock held, then runs the file changes, and puts the squads back if those fail.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that
@@ -432,7 +453,7 @@ whose file cannot be read, holds a bad limit, or a limits copy that cannot be sa
 never written into). A maker with other people in its chat makes only chats with other
 people, and its permission groups, even the default, are written into the new chat's `set`.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
-block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
+block. A member a squad makes under starting permission groups gets its maker's ticked ones as its `set`, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
 (`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
@@ -626,6 +647,44 @@ context.channel`, `wake_channel=context.channel`,
 `wake_thread=context.thread_key`. All failures return `"error: ..."` strings
 rather than raising — this file is the reference pattern for new tools.
 
+## Chats with others — `src/chief/chats/`
+
+`chat_setup` (`start`/`stop`) gives a person or group a chat of its own, after one owner
+card that says what is new, kept or changed. `ChatSetup.plan` works all of it out and
+refuses what can't be done before the card; `carry_out` plans again under a lock and stops
+if anything differs from what was approved. Then, in this order:
+
+1. **Session**, by `create_made`; one there already is kept.
+2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
+   is named. Its own `on` tools and `permissions` stay either way, so the card shows them
+   and counts them in what people there could steer. The same goes for the
+   `permissions` a new chat gets: those copied from its maker (`copied_limits`), else
+   those in a `Settings.yaml` left by a chat that is gone.
+3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
+   wakes read. A group keeps its Messages name.
+4. **Monitor** on the chat's `thread_key`, waking its session. An enabled one for that chat
+   alone (`predicate.watches_only`) is reused, and re-pointed if it woke another session;
+   its description then becomes the usual one. The card quotes the old description and a
+   judge's instruction.
+   Its description never holds a group's name: people in the group choose it, and a wake
+   shows the description outside the untrusted frame.
+5. **Squad**, if named: the caller must lead it. Last, since taking a squad's only member
+   out again would delete the squad.
+
+A failed step undoes the earlier ones in reverse, and the error names any it could not. A
+stopped turn doesn't cut it short; a killed process does, and calling the tool again fills
+in the rest. Afterwards the packages' `chat_ready` hooks run, which undo nothing: the owner
+is told which failed ([EXTENDING.md](./EXTENDING.md)).
+
+`stop` deletes the monitors for that chat alone that wake its session, with no card. The
+chat, its history and its squad place stay.
+
+A channel supplies a `ChatChannel` (`channel.py`): how to find a person or group, the
+predicate that watches one, the tool that answers there, and how to save a name. iMessage's
+(`src/chief/imessage_chats.py`) is the only one, so the tool exists only where
+`imessage.enabled` is on. It finds groups in chief's own `chat.db` alone, as chief can't
+send to one it isn't in.
+
 ## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 
 An internal categorical-label operation over the model seam. **Internal only —
@@ -734,7 +793,8 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   send_msg(to=X)` on the run's first question, after which it is async.
   **Model and effort** precedence: the spawn's `model`/`effort`, then the agent
   file's `model`/`effort`, then the live default model (a run with neither
-  effort sends the alias's level, else medium). A spawn
+  effort takes the default effort on the default model, else the alias's level,
+  else medium: CONFIG.md, "Which effort a call sends"). A spawn
   `model` is checked with the `/model` rules (`validate_model_name`: a configured
   alias, the default, or a `vendor/model` name) and an unknown one returns
   `error: …` before any run starts; there is no approval card. A file's `model`
@@ -744,9 +804,10 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   downgrade wins over every override once the budget is spent.
   **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
   filter layer on the file's (below), so they only narrow what the file allows. A file
-  that names no groups leaves them to the spawn, which may name only groups its chat is
-  offered (`spawn_agent`'s description lists them). `tools` without `permission_groups`
-  is refused, as it only adds to them. An invalid file
+  that names neither groups nor `tools` leaves the groups to the spawn, which must
+  name some; a spawn may name only groups its chat is offered (`spawn_agent`'s
+  description lists them). Its `tools` without `permission_groups` is refused, as it
+  only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
@@ -755,7 +816,7 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 
 Lifecycle (`subagents/drive.py` `drive`): each turn is the standard
 `agent.loop.run_turn` on `definition.model or default_model` with its
-`definition.effort`, with a no-op
+`definition.effort` or the default effort, with a no-op
 `on_delta`, the core `post_tool` screen, the run's inbox as the loop's `drain`,
 and `stop` once `finish` was called. Cost is recorded under `subagent:<name>`
 per model call (`on_usage`), so a cancelled or failed turn's spend still counts.
@@ -931,7 +992,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves
-  it off.
+  it off. The card that sets up a chat with other people (`chat_setup`) says so when auto
+  mode will be on in it.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
   reads only `sessions`: it shows the old pin again for a chat that had one, even if the
@@ -1041,6 +1103,21 @@ with `wake` false (`_WAKES` in `persistence/mail.py`): the leader reads it at it
 a turn already running may read it, but it starts no turn and is not unread for a stop or
 quiet notice. It is saved as the owner's text enters a turn, so a restart right then can
 leave the same note twice.
+
+**A chat with others wakes its leader a limited number of times an hour.** Mail from a
+member whose chat has others in it wakes its leader at most `squads.outside_wakes_per_hour`
+times in any hour (default 6; `SquadView.limits_wake` says which mail counts, and a held
+call's notice never does). `WakeLimit` (`peers/wake_limit.py`) counts each member's wakes in
+memory. `PeerRouter._tell` asks it before a running turn is offered the mail as well as before
+a wake, since offered mail keeps that turn going. While admitted mail is unread, more from the
+same member is not counted again: one turn reads it all. Refused mail stays unread, as an
+ordinary row: a running turn reads it after its next tool batch, but does not go on for it, and nothing is stored for it: mail waits when it is unread, from a member at its limit
+now (`WakeLimit.waiting`). That names the leader's status, `mail from … is waiting` (`Board.held`),
+and the squad page's `mail_waiting` line. Once a member's oldest counted wake is an hour old,
+`WakeLimit.tick` (every minute) wakes the leader once, and its turn reads all the mail that
+waits. It does so without that hour once the member has left, or the squad has another leader
+or is deleted. A restart resets the counts. At boot, `wake_unread` wakes the leader for unread mail
+as it always did, uncounted.
 
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for
@@ -1198,21 +1275,22 @@ promoted to leader is woken by its summary.
 (`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadService.charged_to`
 names the squad: a member's calls always; a leader's only in a turn that mail from a
 member, from `chief` or from the owner opened, so its ordinary chat is not charged. A
-member whose chat has others in it (a stranger's) is charged to nothing, and its mail does
-not make a leader turn charged, so a stranger cannot spend the limit and halt the squad. A
-turn that other mail opened too is charged as if the stranger's were not there. The
+member whose chat has others in it (a stranger's) is charged to its squad's outside key
+(`Squad.outside_key`, `<key> outside`), which the limit never counts, so a stranger cannot
+spend the limit and halt the squad. A leader turn that only a stranger's mail opened is
+charged to that outside key too, its held and gated calls included. A turn that other mail
+opened as well is charged to the squad, as if the stranger's were not there. The
 instance budget still counts a stranger's calls. A stop notice and a finished member's result
 carry their squad's key (`peer_messages.squad_key`), so the turn they open is charged
-too, unless that squad is gone or the member is a stranger's and no other mail counts.
-A held call of such a member reaches its leader as `member (gated call #N)`, so it does
-not make the leader's turn charged either. A subagent of a member is charged to its squad
-(unless that member is a stranger's), but a leader's subagents are not.
+too, unless that squad is gone. A subagent of a member is charged to its squad
+(outside the limit if that member is a stranger's), but a leader's subagents are not.
 A compaction's calls are charged like the turn's it runs in; `/compact` and idle
 compaction like a typed turn's, so a member's count and a leader's do not. Spend is
 keyed by the squad's id and creation time, so a squad deleted and made again starts
 from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call
 reported no cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX`
-against its limit or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the
+against its limit or `no limit`. The squad page shows its chats with others' spend on a line
+of its own, outside the limit. `/squad limit <squad> <usd|off>` is owner-only: the
 leader agent cannot set or clear it. A limit the spend already reaches holds the squad
 at once, and a charge that brings it to the limit holds it through `SquadStops.charged`:
 the leader is told as for a stop, and the owner gets one notice on the primary channel,
@@ -1405,7 +1483,11 @@ mail its change causes.
 - **Who changes what.** The leader and the owner create, edit, assign and cancel, and
   may set any status but `waiting`, which only code sets. A member may only set the
   `status` (`in_progress` or `done`) of an open task assigned to it, or add a note to it.
-  Nobody claims a task, and the leader cannot be assigned.
+  Nobody claims a task, and the leader cannot be assigned. Assigning a member whose chat
+  has other people in it an existing task shows its name, description and notes, whole and
+  with who wrote each note, on the approval card and to the judge, and the assignment is
+  refused if any of them changed before it ran. A task not there yet shows an empty name,
+  so one made while its card waits is refused the same way.
 - **Notes.** A note has an author, a time and up to 300 characters; a task keeps its
   newest 100. A note alone wakes nobody and sends no mail, the owner's included.
 - **Finishing.** The note sent with `done` is the completion note, of up to 2,000

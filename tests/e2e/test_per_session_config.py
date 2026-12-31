@@ -275,6 +275,41 @@ SUB_READONLY = {
 }
 
 
+async def test_the_default_effort_reaches_chats_members_and_subagents_on_its_model(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([])
+    hold = asyncio.Event()  # parked until the spawn turn has answered
+    provider.route(GENERAL_MARKER, [text_turn("general: 42")], hold=hold)
+    provider.route("from subagent", [text_turn("the parent got it")])
+    provider.route("MEMBER-GO", [text_turn("member here")])
+    provider.route("HAIKU-GO", [text_turn("haiku here")])
+    spawn = tool_turn("spawn_agent", {"task": "dig"})
+    provider.route("LEADER-GO", [spawn, text_turn("spawned it")])
+    async with e2e_daemon(
+        tmp_path, sock_path, monkeypatch, provider, default_effort="high"
+    ) as d:
+
+        def asked(marker: str) -> set[str | None]:
+            """The efforts asked for by the calls that carry ``marker``."""
+            pairs = zip(provider.calls, provider.samplings, strict=True)
+            return {s.effort for call, s in pairs if marker in json.dumps(call)}
+
+        assert await say(d, "web:lead", "LEADER-GO") == "spawned it"
+        hold.set()
+        await until(lambda: "the parent got it" in web_text(d, "web:lead"))
+        await say(d, "web:lead", "/squad new site --leader lead")
+        await say(d, "web:lead", "/session new job --squad site --message MEMBER-GO")
+        await until(lambda: "member here" in web_text(d, "web:job"))
+        await say(d, "web:other", "/model vendor/haiku")
+        assert await say(d, "web:other", "HAIKU-GO") == "haiku here"
+
+        assert asked("LEADER-GO") == {"high"}
+        assert asked(GENERAL_MARKER) == {"high"}
+        assert asked("MEMBER-GO") == {"high"}
+        assert asked("HAIKU-GO") == {None}
+
+
 async def test_spawn_agent_with_no_name_applies_overrides(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

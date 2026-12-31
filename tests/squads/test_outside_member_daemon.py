@@ -39,7 +39,7 @@ from tests.squads.test_imessage_member_daemon import (
     stranger_wakes,
 )
 from tests.squads.test_lead_daemon import Squad
-from tests.squads.test_squad_cards import cards, form
+from tests.squads.test_squad_cards import cards, form, results
 from tests.squads.test_squad_daemon import on_web, wakes_done
 from tests.squads.test_squad_tool import next_card
 
@@ -281,3 +281,234 @@ async def test_it_reads_no_other_chats_messages_whatever_its_lists_or_leader_may
             ShellKey(STRANGER, schedule=1),
         ):
             assert await found(key) == {STRANGER}
+
+
+LONG = "is she free? " + "x" * 3_000 + " and is he?"
+
+
+async def refused_as_changed(app: App) -> None:
+    """Wait for the leader to hear that an approved call no longer fits its task."""
+    async with asyncio.timeout(5):
+        while not any(
+            "changed after it was shown" in r for r in await results(app, LEAD)
+        ):
+            await asyncio.sleep(0.01)
+
+
+async def go_mail(app: App) -> str:
+    """Wait for the mail that wakes the stranger's chat on a task."""
+    async with asyncio.timeout(5):
+        while not (go := await mail_between(app, LEAD, STRANGER)):
+            await asyncio.sleep(0.01)
+    return go[-1].text
+
+
+async def test_with_auto_mode_off_the_card_shows_the_task_text_it_sends(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        await use(
+            box.app,
+            LEAD,
+            "squad_task",
+            action="create",
+            name="ask her",
+            description=LONG,
+        )
+        await use(box.app, LEAD, "squad_task", action="create", name="second")
+        assert cards(box.app) == []
+        await use(
+            box.app, LEAD, "squad_task", action="update", number=2, assignees=["a"]
+        )
+        assert cards(box.app) == []
+
+        parked = await use(
+            box.app, LEAD, "squad_task", action="update", number=1, assignees=[STRANGER]
+        )
+        assert "waiting for owner approval (#1)" in parked
+        [card] = cards(box.app)
+        assert "ask her" in card.question and LONG in card.question
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+        # The card is open, so the stored text changes before the owner answers.
+        changed = {"action": "update", "number": 1, "description": "something else"}
+        await use(box.app, LEAD, "squad_task", **changed)
+        assert len(cards(box.app)) == 1
+        approve(box.app, LEAD, "yes 1")
+        await refused_as_changed(box.app)
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+        again = {"action": "update", "number": 1, "assignees": [STRANGER]}
+        assert "waiting for owner approval (#2)" in await use(
+            box.app, LEAD, "squad_task", **again
+        )
+        [card] = cards(box.app)
+        assert "something else" in card.question
+        approve(box.app, LEAD, "yes 2")
+        assert "something else" in await go_mail(box.app)
+
+
+async def test_with_auto_mode_on_the_judge_reads_the_task_text_and_nothing_is_carded(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await use(
+            box.app,
+            LEAD,
+            "squad_task",
+            action="create",
+            name="ask her",
+            description=LONG,
+        )
+        await use(box.app, LEAD, "squad_task", action="create", name="second")
+        assert len(box.read_by_judge()) == 2
+        await use(
+            box.app, LEAD, "squad_task", action="update", number=2, assignees=["a"]
+        )
+        assert len(box.read_by_judge()) == 2
+
+        await use(
+            box.app, LEAD, "squad_task", action="update", number=1, assignees=[STRANGER]
+        )
+        reads = box.read_by_judge()
+        assert len(reads) == 3
+        judged = reads[-1].rpartition("<call>")[2]
+        assert "ask her" in judged and LONG in judged
+        assert cards(box.app) == []
+        assert LONG in await go_mail(box.app)
+
+
+async def test_assignees_that_are_not_a_list_are_refused_before_any_mail(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        await use(box.app, LEAD, "squad_task", action="create", name="ask her")
+        reply = await use(
+            box.app,
+            LEAD,
+            "squad_task",
+            action="update",
+            number=1,
+            assignees={STRANGER: 1},
+        )
+        assert reply.startswith("error: ") and "assignees" in reply
+        await wakes_done(box.app)
+        assert cards(box.app) == []
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+
+async def test_a_task_made_while_its_assignment_waits_is_not_sent_unseen(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        parked = await use(
+            box.app, LEAD, "squad_task", action="update", number=1, assignees=[STRANGER]
+        )
+        assert "waiting for owner approval" in parked
+        assert len(cards(box.app)) == 1
+        made = {"action": "create", "name": "ask her", "description": LONG}
+        await use(box.app, LEAD, "squad_task", **made)
+        approve(box.app, LEAD, "yes 1")
+        await refused_as_changed(box.app)
+        await wakes_done(box.app)
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+
+ASSIGN = {"action": "update", "number": 1, "assignees": [STRANGER]}
+
+
+async def test_with_auto_mode_off_the_card_shows_the_tasks_notes(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        await use(box.app, LEAD, "squad_task", **TASK)
+        assert "(#1)" in await use(box.app, LEAD, "squad_task", **ASSIGN)
+        assert "task_notes" not in cards(box.app)[0].question
+
+        # Unassigned still, so the note is not carded; the open card did not show it.
+        note = {"action": "update", "number": 1, "note": "he owes her money"}
+        assert "note added" in await use(box.app, LEAD, "squad_task", **note)
+        approve(box.app, LEAD, "yes 1")
+        await refused_as_changed(box.app)
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+        assert "(#2)" in await use(box.app, LEAD, "squad_task", **ASSIGN)
+        [card] = cards(box.app)
+        assert "the leader lead" in card.question
+        assert "he owes her money" in card.question
+        approve(box.app, LEAD, "yes 2")
+        await go_mail(box.app)
+        shown = await box.app.dispatcher._manager.squads.open_tasks(STRANGER)
+        assert "he owes her money" in shown
+
+
+async def test_with_auto_mode_on_the_judge_reads_the_tasks_notes(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await use(box.app, LEAD, "squad_task", **TASK)
+        note = {"action": "update", "number": 1, "note": "he owes her money"}
+        await use(box.app, LEAD, "squad_task", **note)
+        assert not any("he owes her money" in read for read in box.read_by_judge())
+
+        await use(box.app, LEAD, "squad_task", **ASSIGN)
+        judged = box.read_by_judge()[-1].rpartition("<call>")[2]
+        assert "the leader lead" in judged and "he owes her money" in judged
+        assert cards(box.app) == []
+
+
+async def test_task_text_too_long_for_the_judge_is_carded_whole(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        text = "é" * 7_000  # as JSON for the judge, six characters each
+        await use(box.app, LEAD, "squad_task", **{**TASK, "description": text})
+        approve(box.app, LEAD, "yes 1")  # the create alone is too long for it too
+        async with asyncio.timeout(5):
+            while not any("created #1" in r for r in await results(box.app, LEAD)):
+                await asyncio.sleep(0.01)
+
+        parked = await use(box.app, LEAD, "squad_task", **ASSIGN)
+        assert "waiting for owner approval" in parked and "too long" in parked
+        [card] = cards(box.app)
+        assert text in card.question
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("words", [{"description": "new"}, {"note": "new"}])
+async def test_new_words_on_its_closed_task_are_carded_while_it_is_out_of_the_squad(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: dict[str, str],
+    deleted: bool,
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        await use(box.app, LEAD, "squad_task", **TASK, assignees=[STRANGER])
+        approve(box.app, LEAD, "yes 1")
+        await go_mail(box.app)
+        await wakes_done(box.app)
+        update = {"action": "update", "number": 1}
+        await use(box.app, LEAD, "squad_task", **update, status="cancelled")
+        removed = await use(box.app, LEAD, "squad", action="remove", session=STRANGER)
+        assert "removed" in removed and cards(box.app) == []
+        if deleted:  # it comes back under the same key once someone writes there
+            async with asyncio.timeout(5):  # refused until its turn is over
+                while not await box.app.dispatcher._manager.delete(STRANGER):
+                    await asyncio.sleep(0.01)
+
+        parked = await use(box.app, LEAD, "squad_task", **update, **words)
+        assert "waiting for owner approval (#2)" in parked
+
+        await box.app.store.ensure_session(STRANGER, "imessage")
+        back = {"squad": "site", "session": STRANGER}
+        assert (await box.client.post("/squads/add", json=back)).status_code == 200
+        await use(box.app, LEAD, "squad_task", **update, status="todo")
+        shown = await box.app.dispatcher._manager.squads.open_tasks(STRANGER)
+        assert "is she free?" in shown and "new" not in shown

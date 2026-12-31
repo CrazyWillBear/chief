@@ -7,8 +7,8 @@
 
 const POST_STEP = 50;  /* posts per read; "Show older posts" adds this many */
 const spForm = {post: el("sp-post-form"), talk: el("sp-talk-form"),
-  instructions: el("sp-instructions-form"), repo: el("sp-repo-form"),
-  limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
+  groups: el("sp-groups-form"), instructions: el("sp-instructions-form"),
+  repo: el("sp-repo-form"), limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
@@ -34,12 +34,13 @@ function openPage(name){
    on, or be saved to, the next one */
 function clearPage(){
   for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-direct", "sp-cards",
-    "sp-paused"])
+    "sp-paused", "sp-groups"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
-    el("sp-instructions-outside"), spForm.proxy])
+    el("sp-instructions-outside"), el("sp-groups-problem"), el("sp-outside-spend"),
+    el("sp-mail-waiting"), spForm.proxy])
     box.hidden = true;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
@@ -65,6 +66,17 @@ function setSettings(repo, landing, limit, talk, instructions){
   el("sp-limit").defaultValue = limit;
 }
 
+/* one box per usable permission group, ticked as the squad gives it. A group the squad
+   gives that no longer exists is marked, and it refuses a new member until unticked */
+function paintGroups(groups){
+  checks(el("sp-groups"), "group",
+    groups.map((g) => [g.name, g.missing ? `${g.name} (no longer exists)` : g.name]),
+    groups.filter((g) => g.chosen).map((g) => g.name));
+  const boxes = [...el("sp-groups").querySelectorAll("input")];
+  for (const box of boxes) box.defaultChecked = box.checked;
+  el("sp-groups-problem").hidden = !groups.some((g) => g.chosen && g.missing);
+}
+
 /* back to the chat in view: the page and its dialog go (switchTo redraws the chrome) */
 function closePage(){
   if (!state.page) return;
@@ -85,12 +97,30 @@ function pageHeader(){
   el("sp-stop").hidden = false;
 }
 
+/* a dollar amount as the page shows it */
+const money = (n) => `$${n.toFixed(2)}`;
+
 /* "Stopped · Spent $1.00 of $5.00 limit": the header's words about the spend */
 function spendLine(view){
-  const money = (n) => `$${n.toFixed(2)}`;
   return [view.stopped && "Stopped", `Spent ${money(view.spent)}`
     + (view.limit == null ? "" : ` of ${money(view.limit)} limit`)
     + (view.uncosted ? ", with some runs not costed" : "")].filter(Boolean).join(" \u00b7 ");
+}
+
+/* what chats with others cost, apart from the limit: its own line, shown when there is any */
+function paintOutside(view){
+  const line = el("sp-outside-spend");
+  line.textContent = `Chats with others, outside the limit: ${money(view.outside_spent)}`
+    + (view.outside_uncosted ? ", with some runs not costed" : "");
+  line.hidden = !(view.outside || view.outside_spent || view.outside_uncosted);
+}
+
+/* whose mail the leader's wake limit holds back, named: it is read once the limit lifts */
+function paintMailWaiting(view){
+  const line = el("sp-mail-waiting");
+  line.textContent = `Mail waiting from ${view.mail_waiting.join(", ")}, `
+    + "read once the hourly wake limit lifts";
+  line.hidden = !view.mail_waiting.length;
 }
 
 /* re-reads the open squad. A call while a read runs makes the read go once more, so
@@ -131,6 +161,8 @@ function paintPage(view){
   if (sectionChanged("head",
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
   paintWaiting(view);
+  paintOutside(view);
+  paintMailWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   if (sectionChanged("direct", [view.direct, view.direct_older])) paintDirect(view);
@@ -146,6 +178,8 @@ function paintPage(view){
   el("sp-instructions-outside").hidden = !view.outside;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
+  if (sectionChanged("groups", view.permission_groups))
+    paintGroups(view.permission_groups);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
 }
 
@@ -228,15 +262,10 @@ function paintPaused(pairs){
    where that one is hidden, the next shows in its place */
 function showTab(name){
   pageTab = name;
-  const shown = el("sp-tab-" + name).hidden ? "direct" : name;
-  for (const tab of el("sp-tabs").children){
-    const on = tab.dataset.tab === shown;
-    tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1;
-    el("sp-panel-" + tab.dataset.tab).hidden = !on;
-  }
+  const wanted = el("sp-tab-" + name);
+  openTab(wanted.hidden ? el("sp-tab-direct") : wanted);
 }
-
-bindTabs(el("sp-tabs"), showTab);
+wireTabs(el("sp-tabs"), (tab) => showTab(tab.dataset.tab));
 
 /* the owner's direct log, oldest first; an empty log says so */
 function paintDirect(view){
@@ -314,6 +343,15 @@ spForm.talk.onchange = async () => {
   const saved = await savePage(spForm.talk, "/squads/members-talk",
     {squad: state.page, talk});
   if (!saved && open === pageOpens) box.checked = !talk;
+};
+/* the ticked groups are saved as a whole; each box then keeps what was saved, since the
+   save's reset would otherwise untick it */
+spForm.groups.onsubmit = (e) => {
+  e.preventDefault();
+  const boxes = [...el("sp-groups").querySelectorAll("input")];
+  const groups = boxes.filter((box) => box.checked).map((box) => box.value);
+  savePage(spForm.groups, "/squads/permission-groups", {squad: state.page, groups},
+    () => { for (const box of boxes) box.defaultChecked = groups.includes(box.value); });
 };
 spForm.instructions.onsubmit = (e) => {
   e.preventDefault();

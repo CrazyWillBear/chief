@@ -29,10 +29,12 @@ from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SessionFiles
+from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
 from chief.provider.base import NOTE_PREFIX
 from chief.session_status import Board, SessionStatuses
+from chief.squads.changes import ChangeLock, HeldSquads
 from chief.subagents import AgentRegistry
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
@@ -87,6 +89,10 @@ async def _no_wake(message: Message) -> None:
     raise AssertionError("unexpected wake")
 
 
+async def no_squads_moved(squad_keys: set[str]) -> None:
+    pass
+
+
 def _palette() -> list[str]:
     return ["/help", "/model", "/monitors"]
 
@@ -121,6 +127,7 @@ def build_app(
     profiles: Mapping[str, ToolProfile] | None = None,
     root: Path = Path("no-instance"),
     chat_names: ChatNames | None = None,
+    squad_lock: ChangeLock | None = None,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it.
 
@@ -176,6 +183,7 @@ def build_app(
         _tool_servers(),
         root / "config.yaml",
     )
+    squads = HeldSquads(SquadStore(factory), squad_lock or ChangeLock(no_squads_moved))
     app = build_web_app(
         Auth("hunter2"),
         adapter,
@@ -197,7 +205,7 @@ def build_app(
             *build_settings_routes(
                 manager, tool_sets, _tool_names, _tool_servers(), audience
             ),
-            *build_permission_group_routes(groups, manager, audience),
+            *build_permission_group_routes(groups, manager, audience, squads),
             *build_classifier_routes(
                 view,
                 ClassifierPage(view, settings, audit),

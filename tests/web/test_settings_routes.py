@@ -270,7 +270,7 @@ async def test_a_steerable_list_carries_a_warning_only_for_a_chat_with_other_peo
         return {option["value"]: option for option in body["lists"]["options"]}
 
     others = await options(STRANGER)
-    assert others["files"]["warn"] == ["reading files in its own folder"]
+    assert others["files"]["warn"] == ["reading files"]
     assert "warn" not in others["texting"]
     owners = await options("web:a")
     assert "files" in owners
@@ -341,7 +341,7 @@ async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
     assert body["lists"]["current"] == "texting and file-ops"
     assert body["lists"]["several"] is True
     # The warning is for what the lists give together.
-    assert any("writing files in its own folder" in n for n in body["notices"])
+    assert any("writing files" in n for n in body["notices"])
     assert chosen.status_code == 409
     assert switched.status_code == 200
     assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
@@ -427,6 +427,30 @@ async def test_an_opt_in_mcp_tool_not_shown_here_shows_off_with_a_note(
     assert row["state"] == "off"
     assert row["note"]
     assert row["editable"] is False
+
+
+@pytest.mark.parametrize(
+    ("which", "opt_in", "state"),
+    [("shown", {MCP_TOOL}, "on"), ("hidden", set(), "off")],
+)
+async def test_after_a_restart_the_panel_shows_what_the_first_turn_will_be_offered(
+    engine: AsyncEngine, tmp_path: Path, which: str, opt_in: set[str], state: str
+) -> None:
+    await _signed_in(build_app(engine, files=SessionFiles(tmp_path))[1])
+    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text(f"mcp: {{{which}: [mcp_*]}}\n")
+
+    restarted = build_app(engine, files=SessionFiles(tmp_path))[1]
+    await login(restarted[0])
+    manager = restarted[4]
+    manager.mcp.opt_in.update(opt_in)
+    manager.mcp.registered.add(MCP_TOOL)
+
+    assert _states(await _panel(restarted))[MCP_TOOL] == state
+    assert manager.peek("web:a") is None  # asked before any turn made the session
+    await manager.get_or_create("web:a", "web")
+    assert _states(await _panel(restarted))[MCP_TOOL] == state
 
 
 async def test_a_change_counts_as_the_owner_typing_in_the_chat(
@@ -593,3 +617,37 @@ async def test_reading_all_chats_warns_in_a_chat_with_other_people(
     assert options["reader"]["warn"] == warn
     assert options["reader"]["label"] == "reader (reads all chats)"
     assert options["texting"]["label"] == "texting"
+
+
+async def test_a_tool_a_changed_full_leaves_out_is_put_on_in_one_chat(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    full = ToolProfile(("*",), ("shell",))
+    panel = build_app(engine, files=SessionFiles(tmp_path), profiles={"full": full})[1]
+    await _signed_in(panel)
+    files = panel[4].files
+    body = await _panel(panel)
+    assert _states(body)["shell"] == "off"
+    assert body["lists"]["options"][0] == {"value": "", "label": "full, without shell"}
+
+    assert await _tool(panel, "on") == 200
+    assert _states(await _panel(panel))["shell"] == "on"
+    assert files.tools("web:a") == {"on": ["shell"]}
+    assert await _tool(panel, "off") == 200
+    assert _states(await _panel(panel))["shell"] == "off"
+    # One that full has needs no word of its own, so it still follows full.
+    assert await _tool(panel, "off", tool="read_file") == 200
+    assert await _tool(panel, "on", tool="read_file") == 200
+    assert files.tools("web:a") == {"off": {"shell": "owner"}}
+
+
+async def test_an_opt_in_tool_the_chats_group_names_shows_on(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    group = ToolProfile(("server:google",))
+    panel = build_app(engine, files=SessionFiles(tmp_path), profiles={"docs": group})[1]
+    await _signed_in(panel)
+    panel[4].mcp.opt_in.add(MCP_TOOL)
+    assert _rows(await _panel(panel))[MCP_TOOL]["state"] == "off"
+    panel[4].files.set_tools_list("web:a", ["docs"])
+    assert _rows(await _panel(panel))[MCP_TOOL]["state"] == "on"

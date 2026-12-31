@@ -12,6 +12,7 @@ owner makes here is the owner typing in the chat, so it is recorded as such.
 """
 
 from collections.abc import Callable, Mapping
+from functools import partial
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
@@ -19,11 +20,10 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
+from chief.agent.steering import READS_ALL_CHATS, steer_words
 from chief.agent.tool_sets import (
-    READS_ALL_CHATS,
     ToolSets,
     always_offered,
-    steer_words,
 )
 from chief.config.schema import FULL
 from chief.permissions import ChatScope
@@ -33,7 +33,7 @@ from chief.policy import Audience
 
 STATES = ("on", "ask", "off")
 REPORTS_BACK = "Reports back, so it stays on."
-NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+NOT_OFFERED = "Not offered in this chat: its groups or its MCP settings leave it out."
 
 
 def _note(fixed: bool, offered: bool) -> str | None:
@@ -102,7 +102,7 @@ def build_settings_routes(
                 else "only the reporting tools and any switched on here are offered"
             )
         messages = [
-            f"Permission group '{name}' is not defined, or has no allow, so {effect}."
+            f"Permission group '{name}' is not defined, or gives nothing, so {effect}."
             for name in skipped
         ]
         if len(chosen) > 1:
@@ -129,7 +129,7 @@ def build_settings_routes(
         options: list[dict[str, object]] = []
         if not other_people:
             # Saved as no list, so a chat with others made from this one takes texting.
-            options.append({"value": "", "label": "Everything"})
+            options.append({"value": "", "label": _full_label(tool_sets)})
         for name in tool_sets.list_names():
             if name == FULL and not other_people:
                 continue
@@ -147,11 +147,12 @@ def build_settings_routes(
         """The chat's own entry, and what counts now, for each permission."""
         chats: dict[str, object] = {
             "set": files.permissions(thread).chats,
-            "all": tool_sets.reads_all_chats(
+            "all": tool_sets.permissions(
                 thread,
                 other_people=other_people,
                 cut_off=manager.squads.cut_off(thread),
-            ),
+            ).chats
+            == "all",
         }
         if other_people:
             chats["warn"] = [READS_ALL_CHATS]  # before it is set to all
@@ -178,6 +179,7 @@ def build_settings_routes(
                 registered=mcp.registered,
                 shown=mcp.shown(thread),
                 hidden=mcp.hidden(thread),
+                named=partial(tool_sets.names_tool, thread, other_people=other_people),
             )
             admitted = tool_sets.admits(thread, name, other_people=other_people)
             if not (offered and admitted):
@@ -268,7 +270,13 @@ def build_settings_routes(
         if not row["editable"]:
             return PlainTextResponse("this tool can't be changed here", status_code=409)
         return await saved(
-            thread, lambda: files.set_tool(thread, tool, state, extra=other_people)
+            thread,
+            lambda: files.set_tool(
+                thread,
+                tool,
+                state,
+                extra=other_people or not tool_sets.full_offers(tool),
+            ),
         )
 
     async def set_permissions(request: Request) -> Response:
@@ -281,7 +289,9 @@ def build_settings_routes(
         scopes: dict[str, ChatScope | None] = {"own": "own", "all": "all", "": None}
         if not isinstance(chats, str) or chats not in scopes:
             return PlainTextResponse("chats must be own, all or empty", status_code=400)
-        return await saved(thread, lambda: files.set_chats(thread, scopes[chats]))
+        return await saved(
+            thread, lambda: files.set_permission(thread, "chats", scopes[chats])
+        )
 
     async def forget(request: Request) -> Response:
         body = await request.json()
@@ -313,6 +323,14 @@ def build_settings_routes(
         Route("/settings/forget", forget, methods=["POST"]),
         Route("/settings/auto", set_auto_mode, methods=["POST"]),
     ]
+
+
+def _full_label(tool_sets: ToolSets) -> str:
+    """What the select calls ``full`` in an owner's chat."""
+    if tool_sets.full_is_everything:
+        return "Everything"
+    deny = [entry.removeprefix("server:") for entry in tool_sets.lists[FULL].deny]
+    return f"full, without {', '.join(deny)}" if deny else FULL
 
 
 def _is_name(rule: str) -> bool:

@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
-from chief.squads.roster import check_free, free_name
+from chief.squads.roster import check_free, find, free_name
 from chief.squads.seats import Seat
 from chief.squads.shared import make_shared_dir
 from chief.squads.text import (
@@ -95,6 +95,27 @@ class SquadCreation(SquadProxies):
         make_shared_dir(squad.key)
         return squad
 
+    async def check_joining(self, squad: str, thread_key: str, channel: str) -> Squad:
+        """Say whether a session could join a squad, which :meth:`add` then does.
+
+        Args:
+            squad: The squad's name.
+            thread_key: The session, which need not exist yet.
+            channel: Its channel.
+
+        Returns:
+            The squad it would join; nothing is written.
+
+        Raises:
+            SquadError: If there is no such squad, or the session can't join.
+        """
+        async with self.holding() as squads:
+            found = find(squads, squad)
+            await self._seats.joining(
+                squads, thread_key, talks=found.members_talk, channel=channel
+            )
+            return found
+
     async def add(
         self,
         squad: str,
@@ -139,6 +160,8 @@ class SquadCreation(SquadProxies):
             seat = await self._seats.joining(
                 squads, who, model, effort, talks=found.members_talk
             )
+            if seat.created:
+                self._seats.check_groups(found, origin)
             if temporary and not seat.created:
                 raise SquadError(
                     f"{short_name(seat.thread_key)} already exists; only a new "
@@ -154,7 +177,8 @@ class SquadCreation(SquadProxies):
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"
                 )
-            await self._seats.fill(seat, model, effort, origin)
+            groups = found.permission_groups if seat.created else ()
+            await self._seats.fill(seat, model, effort, origin, groups)
             await self._store.add_member(
                 found.id, seat.thread_key, seat.made, temporary
             )

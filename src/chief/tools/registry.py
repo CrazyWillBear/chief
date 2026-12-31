@@ -25,36 +25,42 @@ class ToolContext:
     ``subagent`` is the run id when a subagent made the call: ``thread_key`` and
     ``channel`` are then its parent's, so cards and wakes land on the parent.
     ``network_cwd`` is set by the gate alone, on a shell call it granted network:
-    the directory the call was made in.
+    the directory the call was made in. ``apps`` says that grant lets the call make
+    other apps act too.
     """
 
     thread_key: str
     channel: str
     subagent: str | None = None
     network_cwd: str | None = None
+    apps: bool = False
 
 
 class NeedsNetwork(str):
     """A shell result saying the call needs the network, for the gate to act on.
 
     A ``str`` subclass, so model output (always a plain ``str``) can't forge it.
-    ``cwd`` is the directory the call was made in.
+    ``cwd`` is the directory the call was made in; ``apps`` says that it wants to
+    make another app act, which a network alone does not let it.
     """
 
     cwd: str
+    apps: bool
 
-    def __new__(cls, text: str, cwd: str) -> "NeedsNetwork":
+    def __new__(cls, text: str, cwd: str, *, apps: bool = False) -> "NeedsNetwork":
         """Build the result.
 
         Args:
             text: What a caller outside the gate sees.
             cwd: The directory the call was made in.
+            apps: Whether it wants to make another app act.
 
         Returns:
             The marked string.
         """
         result = super().__new__(cls, text)
         result.cwd = cwd
+        result.apps = apps
         return result
 
 
@@ -123,6 +129,28 @@ def matches(
     if server is not None and f"server:{server}" in patterns:
         return True
     return any(fnmatch.fnmatchcase(tool, pattern) for pattern in patterns)
+
+
+def group_admits(
+    tool: str,
+    allow: tuple[str, ...],
+    deny: tuple[str, ...],
+    servers: Mapping[str, str] | None = None,
+) -> bool:
+    """Whether a permission group's lists let a tool in.
+
+    ``deny`` beats ``allow``, but for a tool ``allow`` names exactly: that one stays in
+    when ``deny`` leaves out the rest of its server.
+
+    Args:
+        tool: The tool's name.
+        allow: The group's ``allow``.
+        deny: The group's ``deny``.
+        servers: As for :func:`matches`.
+    """
+    if tool in allow:
+        deny = tuple(entry for entry in deny if not entry.startswith("server:"))
+    return matches(tool, allow, servers) and not matches(tool, deny, servers)
 
 
 class FilteredDispatcher:
@@ -258,6 +286,22 @@ class ToolRegistry:
             reason: What the call returns as its error.
         """
         self._off[prefix] = reason
+
+    def turn_on(self, prefix: str) -> None:
+        """Take back what :meth:`turn_off` said of a group of tools.
+
+        Args:
+            prefix: What their names start with.
+        """
+        self._off.pop(prefix, None)
+
+    def unregister(self, name: str) -> None:
+        """Remove a tool; one that is not there is no error.
+
+        Args:
+            name: The tool's name.
+        """
+        self._tools.pop(name, None)
 
     def specs(self) -> list[ToolSpec]:
         """Return every registered tool spec, for the provider call."""

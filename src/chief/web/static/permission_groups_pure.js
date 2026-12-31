@@ -4,29 +4,42 @@
    a draft of one is {allow, deny}; no helper changes the one it is given. Run under
    node with buffers_pure.js, tools_pure.js and settings_pure.js. */
 const serverEntry = (server) => "server:" + server;
+const isService = (entry) => entry.startsWith("server:");
+/* a group of every tool, but for what it leaves out */
+const hasAll = (group) => group.allow.includes("*");
 const hits = (page, entries, tool) => entries.some((entry) => entry === tool.name
   || (tool.server !== null && entry === serverEntry(tool.server))
   || !!page.patterns[entry]?.includes(tool.name));
-const admitted = (page, group, tool) =>
-  hits(page, group.allow, tool) && !hits(page, group.deny, tool);
+/* the entries that can let a tool in: one of an opt_in service needs its own name, its
+   service's entry or a pattern of that service (names_tool in chief/agent/tool_sets.py) */
+const openers = (allow, tool) => !tool.opt_in ? allow : allow.filter((entry) =>
+  entry === tool.name || entry === serverEntry(tool.server)
+  || entry.split(/[*?[]/)[0].startsWith(`mcp_${tool.server}_`));
+const letsIn = (page, allow, tool) => hits(page, openers(allow, tool), tool);
+/* as group_admits in chief/tools/registry.py: a tool named in allow stays in when deny
+   leaves out the rest of its service */
+const admitted = (page, {allow, deny}, tool) => letsIn(page, allow, tool)
+  && !hits(page, allow.includes(tool.name) ? deny.filter((e) => !isService(e)) : deny, tool);
 
 /* an entry that leaves a tool out and that a tick can't take back, or null */
-const keptOutBy = (page, group, tool) =>
-  group.deny.find((entry) => entry !== tool.name && hits(page, [entry], tool)) ?? null;
+const keptOutBy = (page, group, tool) => group.deny.find((entry) =>
+  entry !== tool.name && !isService(entry) && hits(page, [entry], tool)) ?? null;
 
-/* ticks or unticks a tool. One that something else lets in is left out by name */
+/* ticks or unticks a tool. One that something else lets in is left out by name. In a
+   group of every tool, unticking a service's tool also leaves out those it gets later */
 function tick(page, group, tool, on){
-  const allow = group.allow.filter((entry) => entry !== tool.name);
-  const deny = group.deny.filter((entry) => entry !== tool.name);
-  const still = hits(page, allow, tool);
-  if (on && !still) allow.push(tool.name);
-  if (!on && still) deny.push(tool.name);
-  return {allow, deny};
+  if (!on && tool.server !== null && hasAll(group)
+      && serviceState(page, group, tool.server) === "all")
+    group = setService(page, group, tool.server, "some");
+  const draft = {allow: group.allow.filter((entry) => entry !== tool.name),
+    deny: group.deny.filter((entry) => entry !== tool.name)};
+  if (admitted(page, draft, tool) !== on) (on ? draft.allow : draft.deny).push(tool.name);
+  return draft;
 }
 
 /* the services a group can use: the connected ones, then any it names besides */
 function servicesOf(page, group){
-  const named = [...group.allow, ...group.deny].filter((e) => e.startsWith("server:"))
+  const named = [...group.allow, ...group.deny].filter(isService)
     .map((e) => e.slice("server:".length));
   const connected = page.tools.map((t) => t.server).filter((s) => s !== null).sort();
   return [...new Set([...connected, ...named])];
@@ -36,8 +49,21 @@ const serviceName = (server) => server === "exa" ? "Web search" : capital(plainN
 
 /* "all" also covers the tools a service gets later, so it takes the service's entry */
 function serviceState(page, group, server){
-  if (group.allow.includes(serverEntry(server))) return "all";
-  return toolsOf(page, server).some((t) => admitted(page, group, t)) ? "some" : "none";
+  const entry = serverEntry(server), tools = toolsOf(page, server);
+  if (group.allow.includes(entry)) return "all";
+  const some = tools.some((t) => admitted(page, group, t));
+  if (hasAll(group) && !tools.some((t) => t.opt_in) && !group.deny.includes(entry) && (some || !tools.length)) return "all";
+  return some ? "some" : "none";
+}
+
+/* whether tools a service gets later come in: its entry lets in all of them; `*`, or
+   for an opt_in one a pattern of that service (`*` never does), may let in some */
+function letsInLater(page, group, server){
+  const entry = serverEntry(server);
+  const wide = toolsOf(page, server).some((t) => t.opt_in)
+    ? openers(group.allow, {server, opt_in: true}).some((e) => /[*?[]/.test(e))
+    : hasAll(group);
+  return !group.deny.includes(entry) && (wide || group.allow.includes(entry));
 }
 
 function setService(page, group, server, choice){
@@ -45,8 +71,10 @@ function setService(page, group, server, choice){
   const own = [entry, ...tools.map((t) => t.name)];
   const clear = {allow: group.allow.filter((e) => !own.includes(e)),
     deny: group.deny.filter((e) => !own.includes(e))};
-  if (choice === "all") clear.allow.push(entry);
-  if (choice === "none" && tools.some((t) => hits(page, clear.allow, t)))
+  const byItself = hasAll(group) && tools.length && !tools.some((t) => t.opt_in);
+  if (choice === "all" && !byItself) clear.allow.push(entry);
+  /* past what else lets it in, now or later */
+  if (choice !== "all" && (hasAll(group) || tools.some((t) => letsIn(page, clear.allow, t))))
     clear.deny.push(entry);
   if (choice !== "some") return clear;
   return tools.reduce((draft, t) => tick(page, draft, t, admitted(page, group, t)), clear);
@@ -55,11 +83,12 @@ function setService(page, group, server, choice){
 /* the entries no box here stands for: patterns, and tools that are not there now */
 const handWritten = (page, group) => [["allow", "Lets in"], ["deny", "Leaves out"]]
   .flatMap(([key, words]) => group[key]
-    .filter((e) => !e.startsWith("server:") && !page.tools.some((t) => t.name === e))
+    .filter((e) => e !== "*" && !isService(e) && !page.tools.some((t) => t.name === e))
     .map((entry) => ({entry, words})));
 
-/* who uses a group: loose chats, then each squad with its chats, then subagents. Each
-   is its pieces in a row: words, or a chat as {name, key} */
+/* who uses a group: loose chats, then each squad with its chats, then the squads that
+   start new members on it, then subagents. Each is its pieces in a row: words, or a chat
+   as {name, key} */
 function usersOf(squads, group){
   const chat = (key) => ({name: threadTitle(key), key});
   const loose = group.chats.filter((tk) => !squadOf(squads, tk)).map((tk) => [chat(tk)]);
@@ -69,16 +98,18 @@ function usersOf(squads, group){
       ? [`squad ${squad.name} (`, ...withCommas(chats.map((tk) => [chat(tk)])), ")"] : [];
   });
   return [...loose, ...teams.filter((t) => t.length),
+    ...group.squads.map((name) => [`new members of squad ${name}`]),
     ...group.agents.map((a) => [`subagent ${a}`])];
 }
 const withCommas = (users) => users.flatMap((pieces, at) => at ? [", ", ...pieces] : pieces);
 
 /* a question or refusal from the server. The lines after its first may each name a chat:
-   its key, or its key and ": words". Its name goes after the key, which stays: two chats
+   its key, "Chat " and its key, or its key and ": words". Its name goes after the key, which stays: two chats
    can share a name, and this is about who gets access */
 const withNames = (text) => text.split("\n").map((line, at) => {
   const end = line.lastIndexOf(": ");
   if (!at) return line;
+  if (end < 0 && line.startsWith("Chat ")) return "Chat " + chatNamed(line.slice(5));
   return end < 0 ? chatNamed(line) : chatNamed(line.slice(0, end)) + line.slice(end);
 }).join("\n");
 
@@ -96,20 +127,54 @@ function toolWords(tools){
 }
 const moreTools = (n) => `${n} more tool${n === 1 ? "" : "s"}`;
 
-/* what a group's chats can do; one without an allow is for subagents, which its
-   permissions don't count for */
-const groupSentence = (page, group) => toolSentence(page, group)
-  + (group.allow.length && group.permissions?.chats === "all"
-    ? " Can read all chats\u2019 messages." : "");
+/* a group without an allow is for subagents, which get every tool it doesn't leave out
+   and none of its permissions; one that holds nothing but permissions is for chats */
+const onlyPermissions = (group) => !group.allow.length && !group.deny.length
+  && Object.values(group.permissions ?? {}).some(Boolean);
+const forSubagents = (group) => !group.allow.length && !onlyPermissions(group);
+
+/* the permissions a group can give: the value that does, its switch's words, what the
+   group's sentence says of it, and a note under the switch */
+const GIVES = [
+  {name: "chats", wide: "all", label: "Read all chats\u2019 messages",
+    says: "Can read all chats\u2019 messages.", note: ""},
+  {name: "internet", wide: "yes", label: "Use the internet from the terminal without asking",
+    says: "Can use the internet from the terminal without asking.",
+    note: "Also reaches other programs on this computer and your home network. "
+      + "Scheduled commands stay offline."},
+  {name: "files", wide: "any", label: "Reach any file", says: "Can reach any file.",
+    note: "Your own chats do already, unless you changed that. With other people in the "
+      + "chat, it can read every file chief can, other chats\u2019 settings included; each "
+      + "change outside the chat\u2019s own folder still asks you."},
+];
+const gives = (permissions, {name, wide}) => permissions?.[name] === wide;
+/* the permissions with one switched. Off puts back what `was` had, unless it gave it:
+   what a group doesn't give takes nothing away */
+const switched = (permissions, was, give, on) => ({...permissions,
+  [give.name]: on ? give.wide : gives(was, give) ? null : was?.[give.name] ?? null});
+
+const groupSentence = (page, group) => [toolSentence(page, group),
+  ...forSubagents(group) ? []
+    : GIVES.filter((give) => gives(group.permissions, give)).map((give) => give.says)].join(" ");
 
 /* "Can reply in the chat, and use all of Web search." */
 function toolSentence(page, group){
-  const subagents = !group.allow.length;  /* no allow: every tool, for a subagent */
+  if (onlyPermissions(group)) return "Gives permissions and no tools.";
+  const subagents = forSubagents(group);
   if (subagents || group.allow.includes("*")){
-    const [out, more] = toolWords(page.tools.filter((t) => hits(page, group.deny, t)));
+    const all = {...group, allow: subagents ? ["*"] : group.allow};
+    const [out, more] = toolWords(
+      page.tools.filter((t) => t.server === null && hits(page, group.deny, t)));
     if (more) out.push(moreTools(more));
+    const gone = servicesOf(page, group).flatMap((server) => {
+      const tools = toolsOf(page, server);
+      if (serviceState(page, all, server) === "none") return [serviceName(server)];
+      return group.deny.includes(serverEntry(server))
+        || !tools.every((t) => admitted(page, all, t)) ? [`some of ${serviceName(server)}`] : [];
+    });
     const start = subagents ? "Only for subagents: can use every tool" : "Can use every tool";
-    return start + (out.length ? `, but not ${listed(out)}.` : ".");
+    return start + (out.length ? `, but not ${listed(out)}.` : ".")
+      + (gone.length ? ` Leaves out ${listed(gone)}.` : "");
   }
   const [does, more] = toolWords(
     page.tools.filter((t) => t.server === null && admitted(page, group, t)));

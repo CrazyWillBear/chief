@@ -71,24 +71,6 @@ function ask(title, body, action){
   });
 }
 
-/* a tab list: a click shows the tab through `show`, and arrow keys and Home/End move
-   between the visible tabs, as the ARIA tabs pattern expects */
-function bindTabs(list, show){
-  list.onclick = (e) => {
-    const tab = e.target.closest("[data-tab]");
-    if (tab) show(tab.dataset.tab);
-  };
-  list.onkeydown = (e) => {
-    const tabs = [...list.children].filter((t) => !t.hidden);
-    const at = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
-    const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    const tab = tabs[(to + tabs.length) % tabs.length];
-    show(tab.dataset.tab); tab.focus();
-  };
-}
-
 function renderHeader(){
   if (state.page) return pageHeader();
   if (state.settings) return settingsHeader();

@@ -38,6 +38,8 @@ effort for mechanical work, a stronger one for design, debugging and review. Lef
 it gets the default model. Going past 6 members asks the owner, and so does adding a
 chat with other people in it, or an existing one in which the owner turned auto mode off.
 
+The owner may give a squad starting permission groups on its page, for new members only: a chat that already exists keeps its own. A new member you add gets only the groups you have too or are offered every tool of. If you have none of them, or one no longer exists, the add is refused and makes nothing, so tell the owner.
+
 ## The squad's Instructions.md
 
 The owner can keep a standing brief for the squad in its Settings tab. Chief gives it
@@ -160,6 +162,10 @@ gone to it.
 The owner can `/squad stop` and `/squad resume` a squad, cap its spend with
 `/squad limit <squad> <usd|off>` and see the total with `/squad list`. While stopped,
 don't wait on members.
+
+A member whose chat has other people in it wakes you only a few times an hour; its
+further mail waits, and you read it at your next turn. What it costs is counted apart
+from the squad's limit.
 
 ## Winding down
 

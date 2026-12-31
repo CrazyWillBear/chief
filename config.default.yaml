@@ -17,6 +17,10 @@
 models:
   # Changed live, and written back here, by `/model-global <model>`.
   default: qwen/qwen3-coder
+  # The effort of chats on the default model that have none of their own (low,
+  # medium, high, xhigh, max, or off). Empty: the model's own, as below. Changed
+  # live, and written back here, by `/effort-global <level>`.
+  default_effort:
   # classifier: jev
   # classifier_backup: haiku   # an alias, as under provider_aliases below
   # Sampling temperature for every LLM call (agent, monitors, compaction).
@@ -285,11 +289,12 @@ subagents:
 #   max_members: 6
 #   max_concurrent: 6
 #   max_subagents: 6
+#   outside_wakes_per_hour: 6
 
 # Permission groups: lists of tools a chat may be given, or a subagent through
 # `permission_groups` in its file or a spawn_agent call. The web page's Settings makes
 # and changes them here. Globs match tool names; for a subagent an empty `allow` means
-# every tool, then `deny` subtracts. `color` is only for that page. `readonly` is built
+# every tool, then `deny` subtracts (no tool if it holds only `permissions`). `color` is only for that page. `readonly` is built
 # in (every tool flagged read-only; MCP tools are not) and can't be redefined. A pattern
 # in both lists, or a deny of send_msg (a subagent's line to its parent), fails boot.
 # tool_profiles:

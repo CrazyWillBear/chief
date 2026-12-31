@@ -41,6 +41,18 @@ def make_shared_dir(squad_key: str) -> None:
         logger.exception("could not make squad folder %s", folder)
 
 
+def own_shared_dir(seat: SquadSeat) -> Path:
+    """Locate a seat's shared folder without following a link in its place.
+
+    The shell can swap the folder for a symlink, and following that would open
+    wherever it points.
+
+    Args:
+        seat: The thread's squad.
+    """
+    return real_path(chief_home()) / _SHARED_DIR / folder_name(seat.key)
+
+
 def in_shared_folder(seat: SquadSeat | None, call: ToolCall) -> bool:
     """Tell whether a call writes a file in the caller's own squad's folder.
 
@@ -52,8 +64,5 @@ def in_shared_folder(seat: SquadSeat | None, call: ToolCall) -> bool:
     path = call.arguments.get("path")
     if seat is None or call.name not in FILE_TOOLS or not isinstance(path, str):
         return False
-    # The folder's own name is never resolved: the shell can swap the folder for
-    # a symlink, and following that here would open wherever it points.
-    folder = real_path(chief_home()) / _SHARED_DIR / folder_name(seat.key)
     target = Path(path)
-    return ".." not in target.parts and target.is_relative_to(folder)
+    return ".." not in target.parts and target.is_relative_to(own_shared_dir(seat))

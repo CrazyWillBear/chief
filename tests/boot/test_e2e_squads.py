@@ -803,7 +803,8 @@ async def test_a_card_waiting_on_the_owner_marks_its_chat_until_answered(
         "LEAD-WRITE",
         [
             tool_turn("write_file", {"path": "probe.txt", "content": "hi"}),
-            text_turn("wrote"),
+            text_turn("asked"),
+            text_turn("left it"),  # the refusal runs a turn of its own
         ],
     )
     page = await signed_in(browser, base_url)
@@ -816,6 +817,7 @@ async def test_a_card_waiting_on_the_owner_marks_its_chat_until_answered(
     await (
         page.locator(".approval").get_by_role("button", name="Don\u2019t allow").click()
     )
+    await expect(page.locator("#log")).to_contain_text("left it")
     await expect(icon).to_have_attribute("data-status", "idle")
 
 
@@ -896,6 +898,33 @@ async def test_the_members_talk_switch_saves_and_takes_the_group_chat_with_it(
     await switch.click()
     await expect(page.locator("#toast")).to_contain_text("not now")
     await expect(switch).to_be_checked()
+
+
+async def test_the_owner_ticks_a_squads_permission_groups_and_they_stay_ticked(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
+    basic = page.get_by_role("checkbox", name="basic", exact=True)
+    await expect(basic).not_to_be_checked()
+
+    await basic.check()
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await page.locator("#sp-groups-form button").click()
+    await expect(basic).to_be_checked()
+    [crew] = await _squads(app).all()
+    assert crew.permission_groups == ("basic",)
+
+    # Saving again unchanged leaves it ticked, and it is still what is stored.
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await page.locator("#sp-groups-form button").click()
+    await expect(basic).to_be_checked()
+    [crew] = await _squads(app).all()
+    assert crew.permission_groups == ("basic",)
 
 
 async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(

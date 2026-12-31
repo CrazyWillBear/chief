@@ -141,7 +141,7 @@ async def test_a_file_that_names_groups_needs_none_from_the_spawn(
     }
 
 
-@pytest.mark.parametrize("name", ["everything", "open"])
+@pytest.mark.parametrize("name", ["everything", "open", "alone"])
 async def test_a_spawn_whose_tools_have_no_group_to_add_to_is_refused(
     tmp_path: Path, name: str
 ) -> None:
@@ -182,6 +182,13 @@ async def test_a_file_whose_tools_stand_alone_gives_no_more_than_them(
         "echo",
         "finish",
     }
+
+
+async def test_a_file_whose_tools_stand_alone_needs_no_group_from_the_spawn(
+    tmp_path: Path,
+) -> None:
+    assert await offered(tmp_path, name="alone") == {"echo", "finish"}
+    assert await offered(tmp_path, name="alone", deny_tools=["echo"]) == {"finish"}
 
 
 async def test_a_file_deny_holds_against_a_spawn_allow(tmp_path: Path) -> None:

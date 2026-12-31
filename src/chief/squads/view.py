@@ -7,16 +7,17 @@ The dispatcher, the message router, the web page and the tools reach it through
 
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from chief.agent.inbox import WokenBy, one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
-from chief.agent.tool_sets import SQUAD_TASK
+from chief.agent.tool_names import SQUAD_TASK
 from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
-from chief.persistence.models import PeerMessageRow
+from chief.persistence.models import GATED_CALL, PeerMessageRow, mail_author
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
 from chief.provider.base import ToolCall
@@ -28,9 +29,10 @@ from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.seats import Seats, new_key_problem
 from chief.squads.task_notes import prompt_notes
-from chief.squads.task_rules import seen_by
+from chief.squads.task_rules import SHOWN_ARGS, seen_by, shown_text
 from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
+    WEB_PREFIX,
     finished_only,
     inside_only,
     isolated_only,
@@ -57,10 +59,6 @@ class SquadView(HeldSquads):
         """
         super().__init__(store, lock)
         self._seats = seats
-
-    async def all(self) -> list[Squad]:
-        """List every squad, oldest first."""
-        return await self._store.all()
 
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
@@ -131,6 +129,23 @@ class SquadView(HeldSquads):
         """
         return await self._seats.outside(thread_key)
 
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Tell whether mail from a sender is one whose wakes are limited.
+
+        That is mail from a squad member whose chat has others in it, to the leader
+        of its squad, except a gate's notice of a held call, which is never held.
+
+        Args:
+            sender: The sender as the mail carries it: ``member`` or ``member (…)``.
+            recipient: The receiving thread.
+        """
+        if GATED_CALL in sender:
+            return False
+        author = mail_author(sender)
+        return (await self.leaders()).get(author) == recipient and await self.outside(
+            author
+        )
+
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.
 
@@ -153,9 +168,11 @@ class SquadView(HeldSquads):
         ``""``), or carrying the squad's key, as news of a member's stop or finish
         does. So its ordinary chat with the owner is not charged.
 
-        Nothing is charged for a member whose chat has others in it, and its mail
-        charges no leader turn: a stranger could otherwise spend the squad's limit
-        and halt every member. Other mail that opened the same turn still does.
+        A member whose chat has others in it is charged to its squad's
+        ``outside_key``, not its key, and so is a leader turn that only its mail
+        opened. The squad's limit never counts that, so a stranger cannot spend it
+        and halt every member. Other mail that opened the same turn still charges
+        the leader to the squad.
 
         Args:
             thread_key: The thread making the call.
@@ -164,19 +181,24 @@ class SquadView(HeldSquads):
                 sent as ``member (reason)``, so the name is what precedes that.
 
         Returns:
-            The squad's key, or None when the call is charged to no squad.
+            The squad's key or its ``outside_key``, or None when the call is charged
+            to no squad.
         """
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None:
             return None
         if thread_key != squad.leader:
-            return None if await self.outside(thread_key) else squad.key
+            return squad.outside_key if await self.outside(thread_key) else squad.key
         senders = {CHIEF, "", *squad.members}
+        tag = None
         for sender, key in woken_by:
-            counts = sender in senders or key == squad.key
-            if counts and not await self.outside(sender.partition(" (")[0]):
+            author, ours = mail_author(sender), key == squad.key
+            if await self.outside(author):
+                if ours or author in squad.members:
+                    tag = squad.outside_key
+            elif ours or sender in senders:
                 return squad.key
-        return None
+        return tag
 
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt.
@@ -293,18 +315,18 @@ class SquadView(HeldSquads):
         found = (squad_of(squads, thread_key) for thread_key in thread_keys)
         return list(dict.fromkeys(squad.key for squad in found if squad is not None))
 
-    async def worktree(self, thread_key: str) -> Path | None:
+    async def worktree(self, thread_key: str, *, leading: bool = False) -> Path | None:
         """Find the worktree a member works in.
 
         Args:
             thread_key: The thread.
+            leading: Whether to answer for a leader too, whose shell is not moved.
 
         Returns:
-            Its folder; None for a leader, whose shell is not moved, a thread
-            with none, and a folder that is gone.
+            Its folder; None for a thread with none, and a folder that is gone.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        if squad is None or thread_key not in squad.members:
+        if squad is None or not (leading or thread_key in squad.members):
             return None
         made = squad.worktrees.get(thread_key)
         return worktree_folder(made) if made else None
@@ -419,7 +441,7 @@ class SquadView(HeldSquads):
         """Report whether a leader's ``squad_task`` call gives a stranger new words.
 
         That is a create or update that puts a name, description, note or assignee
-        on a task of a member whose chat has others in it.
+        on a task of a session whose chat has others in it, a member now or not.
 
         Args:
             caller: The session making the call.
@@ -436,13 +458,65 @@ class SquadView(HeldSquads):
         if assignees is None:
             number = args.get("number")
             on_board = (t for t in await self.tasks(squad) if t.number == number)
-            assignees = [key for task in on_board for key in task.assignees]
-        if not isinstance(assignees, list):  # the tool refuses it
+            # Members or not: who left stays on a closed task, and may be added back.
+            keys = [key for task in on_board for key in task.assignees]
+        elif isinstance(assignees, list):
+            keys = [member for member in squad.members if member in assignees]
+        else:  # the tool refuses it
             return False
-        for member in squad.members:
-            if member in assignees and await self.outside(member):
+        return await self._any_outside(keys)
+
+    async def _any_outside(self, keys: Sequence[str]) -> bool:
+        """Whether anyone but the owner is in one of these chats, or may yet be."""
+        for key in keys:
+            # A deleted chat returns under its key once someone writes there.
+            if await self._seats.outside(key, gone=not key.startswith(WEB_PREFIX)):
                 return True
         return False
+
+    async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
+        """Add a task's stored text to a leader's assignment of it to a stranger.
+
+        The approval card and the judge then read the text the stranger's chat is sent.
+        Any copy of these fields the model sent is dropped first.
+
+        Args:
+            caller: The session making the call.
+            call: The call the model made.
+
+        Returns:
+            The call with the text added (an empty name when the task is not there yet,
+            no description when the call replaces it), or without it when it assigns no
+            one outside.
+        """
+        if call.name != SQUAD_TASK:
+            return call
+        args = {k: v for k, v in call.arguments.items() if k not in SHOWN_ARGS}
+        call = replace(call, arguments=args)
+        assignees = args.get("assignees")
+        if args.get("action") != "update" or not isinstance(assignees, list):
+            return call
+        squad = squad_of(await self._store.all(), caller)
+        if squad is None or caller != squad.leader:
+            return call
+        # Members or not: one may join while the call waits on its card or the judge.
+        keys = [key for key in assignees if isinstance(key, str)]
+        for i, key in enumerate(keys):
+            # A web member's short name, unless a chat with others has it as its key.
+            if WEB_PREFIX + key in squad.members and not await self.outside(key):
+                keys[i] = WEB_PREFIX + key
+        if not await self._any_outside(keys):
+            return call
+        task = next(
+            (t for t in await self.tasks(squad) if t.number == args.get("number")), None
+        )
+        if task is None:
+            # No stored name is "", so a task made before approval fails its check.
+            return replace(call, arguments={**args, "task_name": ""})
+        shown = shown_text(squad, task)
+        if args.get("description") is not None:
+            del shown["task_description"]
+        return replace(call, arguments={**args, **shown})
 
     async def _finished_problem(self, caller: str, target: str) -> str | None:
         """Refuse a finished session at either end; None when neither is."""

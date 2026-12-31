@@ -88,6 +88,7 @@ def build_peers(
         counter,
         pauses,
         audience,
+        config.squads_outside_wakes_per_hour,
     )
     deps = RunDeps(
         provider=provider,
@@ -101,6 +102,7 @@ def build_peers(
         ),
         stopped=core.manager.stopped,
         charged_to=core.manager.charged_to,
+        default_effort=core.manager.defaults.effort_for,
     )
     pool = SubagentPool(
         deps,

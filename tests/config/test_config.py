@@ -50,7 +50,9 @@ packages_dir: .
 packages_repo: file:///pkgs
 quiet_hours: 22-7
 mcp_servers: {hound: {url: http://h}}
-models: {default: test/model, default_classifier: test/cheap, temperature: 0.7}
+models:
+  {default: test/model, default_classifier: test/cheap, temperature: 0.7,
+   default_effort: high}
 classifiers:
   wake-judge: {model: jev, threshold: 0.4, thresholds: {leak: 0.2}}
 provider_backends: {proxy: {base_url: http://b}}
@@ -96,7 +98,8 @@ compaction:
   message_budget: 11
 stream: {channel_defaults: {cli: {deltas: true}}}
 subagents: {max_concurrent: 3, idle_timeout_s: 60, restart_wait_s: 30}
-squads: {max_members: 2, max_concurrent: 3, max_subagents: 4, quiet_minutes: 7}
+squads: {max_members: 2, max_concurrent: 3, max_subagents: 4,
+  quiet_minutes: 7, outside_wakes_per_hour: 4}
 peers: {loop_warn_count: 5, loop_window_s: 30}
 update: {autonomy: full, schedule: 0 9 * * *, source: /srv/chief}
 typesafe:
@@ -121,9 +124,10 @@ EVERY_FIELD = {
     "packages_repo": "file:///pkgs",
     "quiet_hours": "22-7",
     "mcp_servers": {"hound": {"url": "http://h"}},
-    # ``temperature`` sits in the block but is no role.
+    # ``temperature`` and ``default_effort`` sit in the block but are no roles.
     "models": {"default": "test/model", "default_classifier": "test/cheap"},
     "temperature": 0.7,
+    "default_effort": "high",
     "classifiers": {
         "wake-judge": ClassifierSettings(
             model="jev", threshold=0.4, thresholds={"leak": 0.2}
@@ -180,6 +184,7 @@ EVERY_FIELD = {
     "squads_max_concurrent": 3,
     "squads_max_subagents": 4,
     "squads_quiet_minutes": 7,
+    "squads_outside_wakes_per_hour": 4,
     "peers_loop_warn_count": 5,
     "peers_loop_window_s": 30,
     "update_autonomy": "full",
@@ -351,6 +356,27 @@ def test_alias_off_reads_as_off_however_yaml_types_it(
     alias = load_config(tmp_path / "config.yaml").provider_aliases["glm"]
     assert alias.effort == "off"
     assert alias.temperature is False
+
+
+@pytest.mark.parametrize(
+    ("written", "effort"),
+    [("xhigh", "xhigh"), ("off", "off"), ("'OFF'", "off"), ("", None), ("''", None)],
+)
+def test_the_default_effort_is_a_level_off_or_unset(
+    tmp_path: Path, written: str, effort: str | None
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"models:\n  default_effort: {written}\n")
+    config = load_config(path)
+    assert config.default_effort == effort
+    assert "default_effort" not in config.models
+
+
+def test_a_default_effort_that_names_no_level_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("models:\n  default_effort: on\n")
+    with pytest.raises(ConfigError, match="models.default_effort"):
+        load_config(path)
 
 
 def test_a_keep_recent_below_keep_chat_is_raised_with_a_warning(
@@ -963,7 +989,6 @@ def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
     [
         ("{p: {allow: [shell], deny: [shell]}}", "both allow and deny"),
         ("{readonly: {allow: [read_file]}}", "built in"),
-        ("{full: {allow: [read_file]}}", "built in"),
         ("{p: {allow: shell}}", "list"),
         ("{p: {allow: [1]}}", "list"),
         ("{p: {allow: ['']}}", "list"),
@@ -972,6 +997,7 @@ def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
         ("{p: {deny: [send_msg]}}", "send_msg"),
         ("{p: {deny: ['send_*']}}", "send_msg"),
         ("{texting: {deny: [shell]}}", "needs an allow"),
+        ("{full: {deny: [shell]}}", "needs an allow"),
         ("[p]", "mapping"),
     ],
 )
@@ -1356,6 +1382,22 @@ def test_edit_classifiers_removes_what_is_none_or_empty(tmp_path: Path) -> None:
     assert load_raw(path) == {"web_port": 9}
 
 
+def test_edit_classifiers_drops_a_score_left_out_and_keeps_its_neighbors_note(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "classifiers:\n  a:\n    thresholds:\n      # mine\n      leak: 0.2\n"
+        "      spend: 0.3\n"
+    )
+
+    edit_classifiers({}, {"a": {"thresholds": {"leak": 0.4}}}, path)
+
+    assert path.read_text() == (
+        "classifiers:\n  a:\n    thresholds:\n      # mine\n      leak: 0.4\n"
+    )
+
+
 def test_edit_classifiers_a_shared_entry_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     text = "classifiers:\n  a: &s {threshold: 0.5}\n  b: *s\n"
@@ -1375,3 +1417,52 @@ def test_edit_classifiers_that_would_not_load_leaves_the_file(tmp_path: Path) ->
         edit_classifiers({}, {"a": {"threshold": 2}}, path)
 
     assert path.read_text() == CLASSIFIERS_TEXT
+
+
+def test_a_block_changed_in_place_keeps_what_stands_around_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n  p:\n    permissions:\n      # mine\n      chats: all\n"
+        "\n    # below\n    allow: [reply]\n  q:\n    allow: [reply]\n"
+        "    permissions: {internet: 'yes'}\n# end\n"
+    )
+    given = {"chats": "all", "internet": "yes", "files": None}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    assert path.read_text().startswith(
+        "tool_profiles:\n  p:\n    permissions:\n      # mine\n      chats: all\n"
+        "      internet: 'yes'\n\n    # below\n    allow: [reply]\n"
+    )
+    edit_tool_profiles({"q": {"permissions": dict.fromkeys(given)}}, path=path)
+    assert path.read_text().endswith("  q:\n    allow: [reply]\n# end\n")
+
+
+def test_a_changed_last_block_keeps_the_comments_in_and_below_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.yaml"
+    text = (
+        "tool_profiles:\n  p:\n    allow: [reply]\n"
+        "    permissions:  # mine\n      # why\n      chats: own  # note\n# below\n"
+    )
+    path.write_text(text)
+    given = {"chats": "own", "internet": None, "files": "any"}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    changed = text.replace("# note\n", "# note\n      files: any\n")
+    assert path.read_text() == changed
+    edit_tool_profiles({"p": {"permissions": {**given, "files": None}}}, path=path)
+    assert path.read_text() == text
+    edit_tool_profiles({"p": {"permissions": dict.fromkeys(given)}}, path=path)
+    assert path.read_text() == "tool_profiles:\n  p:\n    allow: [reply]\n# below\n"
+
+
+def test_a_block_with_a_comment_above_each_entry_keeps_them_all(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    text = (
+        "tool_profiles:\n  p:\n    allow: [reply]\n    permissions:\n"
+        "      # one\n      chats: all\n      # two\n      internet: ask\n"
+        "      # three\n      files: own\n"
+    )
+    path.write_text(text)
+    given = {"chats": "all", "internet": "ask", "files": "any"}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    assert path.read_text() == text.replace("files: own", "files: any")

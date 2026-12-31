@@ -121,6 +121,10 @@ class SquadStops:
         """Total what the squad's calls have cost, for ``/squad list``."""
         return await self._budget.squad_spend(squad.key)
 
+    async def outside_spend(self, squad: Squad) -> SquadSpend:
+        """Total what the squad's chats with others have cost, apart from its limit."""
+        return await self._budget.squad_spend(squad.outside_key)
+
     async def at_limit(self, squad: Squad) -> bool:
         """Whether the squad has a limit and its spend has reached it."""
         limit = squad.limit_usd

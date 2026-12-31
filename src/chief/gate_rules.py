@@ -28,6 +28,8 @@ _OUTRIGHT_TOOLS = frozenset(
         "finish",
         "schedule",
         "monitor",
+        # It raises a card of its own, which says what it sets up.
+        "chat_setup",
     }
 )
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.
@@ -84,7 +86,7 @@ class CoreRules:
         Returns:
             ``call`` with its path resolved; any other call unchanged.
         """
-        target = self._target(call)
+        target = self.target(call)
         if target is None:
             return call
         path = str(real_path(target))
@@ -100,7 +102,7 @@ class CoreRules:
             :data:`FLOOR`, :data:`ALWAYS_ASK`, or None when the call is not
             owner-only.
         """
-        target = self._target(call)
+        target = self.target(call)
         if target is not None and (
             is_within(target, self.floor_paths) or self._is_session_file(target)
         ):
@@ -123,7 +125,7 @@ class CoreRules:
             return True
         if self.mcp_servers.get(call.name) == EXA_SERVER:
             return True
-        target = self._target(call)
+        target = self.target(call)
         if target is None:
             return False
         return is_within(target, self.housekeeping) and not is_within(
@@ -159,7 +161,7 @@ class CoreRules:
             True for a file write in ``folder``, outside ``private``, while the
             shell is sandboxed.
         """
-        target = self._target(call)
+        target = self.target(call)
         if target is None or not self.shell_offline:
             return False
         # By path alone: ``is_within`` would follow a link swapped in for folder.
@@ -174,8 +176,16 @@ class CoreRules:
             and is_within(target, (self.sessions,))
         )
 
-    def _target(self, call: ToolCall) -> Path | None:
-        """Resolve a file tool's path the way ``register_file_tools`` does."""
+    def target(self, call: ToolCall) -> Path | None:
+        """Name the file a call writes, the way ``register_file_tools`` does.
+
+        Args:
+            call: The tool call.
+
+        Returns:
+            Its absolute path, resolved once :meth:`pin` has seen the call; None for
+            a call that writes no file.
+        """
         path = call.arguments.get("path")
         if self.instance is None or call.name not in FILE_TOOLS:
             return None
