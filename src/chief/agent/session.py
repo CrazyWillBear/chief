@@ -40,6 +40,7 @@ from chief.agent.inbox import (
 )
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
+from chief.agent.model_defaults import ModelDefaults
 from chief.agent.prompt import (
     INSTRUCTIONS_PATH,
     SOUL_PATH,
@@ -167,7 +168,7 @@ class Session:
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
         on_turn_end: Callable[[str], Awaitable[object]] | None = None,
-        default_model: Callable[[], str] | None = None,
+        defaults: ModelDefaults | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
         standing_reader: Callable[[], Awaitable[str]] | None = None,
@@ -190,8 +191,8 @@ class Session:
             store: Persisted transcripts.
             model: The thread's model override, None to follow the default;
                 settable later via ``model_override``.
-            effort: The thread's ``/effort`` level, None for the model's
-                default; settable later via ``effort``.
+            effort: The thread's ``/effort`` level, None for the default;
+                settable later via ``effort``.
             system_prompt: Base system prompt, injected at call time.
             history: Loaded transcript; extended in place.
             turn_semaphore: Shared cap on turns running at once.
@@ -225,8 +226,8 @@ class Session:
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key after every turn, failed ones
                 included.
-            default_model: Returns the model a thread with no override runs on,
-                read at call time so a changed default applies at once.
+            defaults: The model and effort of a thread with none of its own,
+                read on each turn so a changed default applies at once.
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
@@ -258,7 +259,7 @@ class Session:
         """
         self.thread_key = thread_key
         self.model_override = model
-        self._default_model = default_model
+        self._defaults = defaults
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
         self._read_standing = standing_reader
@@ -350,9 +351,9 @@ class Session:
         """The model calls use: the thread's override, else the live default."""
         if self.model_override is not None:
             return self.model_override
-        if self._default_model is None:
+        if self._defaults is None:
             raise RuntimeError("session has neither a model override nor a default")
-        return self._default_model()
+        return self._defaults.model
 
     @property
     def busy(self) -> bool:
@@ -819,7 +820,7 @@ class Session:
             on_progress=self._stamp,
             stop=stop,
             on_usage=on_usage,
-            effort=self.effort,
+            effort=self._effort_on(model),
             undelivered=unstreamed(self._origin_channel),
             reply=self._reply,
         )
@@ -841,7 +842,7 @@ class Session:
                 logger,
             )
         result = await settle_budget(self._budget, result, status)
-        return await self._settle_sampling(result)
+        return await self._settle_sampling(result, model)
 
     def _on_usage(self, spend: SpendStop, woken_by: WokenBy) -> OnUsage:
         """Count each model call as it lands: to the turn's stop, and the budget."""
@@ -921,15 +922,28 @@ class Session:
             tool=self.current_tool,
         )
 
-    async def _settle_sampling(self, result: TurnResult) -> TurnResult:
-        """Drop a thread level the provider refused; tell the owner what changed."""
-        if self.effort is not None and result.rejected_effort == self.effort:
+    def _effort_on(self, model: str) -> str | None:
+        """What a turn on ``model`` asks for: the thread's level, else the default."""
+        if self.effort is not None or self._defaults is None:
+            return self.effort
+        return self._defaults.effort_for(model)
+
+    async def _settle_sampling(self, result: TurnResult, model: str) -> TurnResult:
+        """Drop a level ``model``'s provider refused; tell the owner what changed."""
+        notes = list(result.notes)
+        rejected = result.rejected_effort
+        if self.effort is None:
+            if rejected and self._defaults and self._defaults.refused(model, rejected):
+                notes.append(
+                    f"config.yaml still has models.default_effort: {rejected}, so it "
+                    "is tried again after a restart; /effort-global changes it"
+                )
+        elif rejected == self.effort:
             # Medium answered instead; keeping the level would cost every
             # later turn a refused call.
             self.effort = None
             if self._clear_effort is not None:
                 self._clear_effort()
-        notes = list(result.notes)
         if self._settings_problem is not None and (problem := self._settings_problem()):
             notes.append(problem)
         if not notes:

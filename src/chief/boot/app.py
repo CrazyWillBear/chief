@@ -329,6 +329,7 @@ async def _build_agent_core(
         files=files,
         tool_sets=tool_sets,
         default_model=config.default_model,
+        default_effort=config.default_effort,
         system_prompt=await boot_prompt(
             store, shell_prompt_line() + PENDING_NOTE + desktop_note()
         ),
