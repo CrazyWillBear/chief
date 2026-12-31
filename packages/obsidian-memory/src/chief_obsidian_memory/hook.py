@@ -31,7 +31,12 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chief_obsidian_memory.config import WAKE_SENDERS, MemorySettings, index_home_for
+from chief_obsidian_memory.config import (
+    WAKE_SENDERS,
+    MemorySettings,
+    first_vault,
+    index_home_for,
+)
 from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
@@ -74,7 +79,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         if not _recall_allowed(turn, settings):
             return None
         counters[turn.thread_key] = counters.get(turn.thread_key, 0) + 1
-        vault = _vault(settings)
+        vault = first_vault(settings)
         if vault is None:
             return None
         # Bodies and pinned notes: an owner turn in a direct chat only. A group
@@ -173,12 +178,3 @@ def _fetch_candidates(
     # must not race a concurrent create/rebuild of the same SQLite file.
     with build_lock:
         return index.ambient_candidates(query, settings.top_k)
-
-
-def _vault(settings: MemorySettings) -> Path | None:
-    """The first configured vault path that exists, or None (recall no-ops)."""
-    for candidate in settings.vault_paths:
-        path = Path(candidate)
-        if path.is_dir():
-            return path
-    return None

@@ -26,12 +26,26 @@ def pinned_block(vault: Path, settings: MemorySettings) -> str | None:
         of the cap, so one long note cannot push the others out.
     """
     sections = [s for rel in settings.pinned_notes if (s := _section(vault, rel))]
+    return capped(_HEADER, sections, settings.pinned_cap_tokens)
+
+
+def capped(header: str, sections: list[str], cap_tokens: int) -> str | None:
+    """Join sections under a header, each with an equal share of the cap.
+
+    Args:
+        header: The line above them.
+        sections: The sections.
+        cap_tokens: The cap over the whole block.
+
+    Returns:
+        The block, or None without a section.
+    """
     if not sections:
         return None
-    room = settings.pinned_cap_tokens * CHARS_PER_TOKEN - len(_HEADER)
+    room = cap_tokens * CHARS_PER_TOKEN - len(header)
     share = max(0, room) // len(sections)
     body = "\n\n".join(clip_chars(section, share) for section in sections)
-    return clip_tokens(f"{_HEADER}\n\n{body}", settings.pinned_cap_tokens)
+    return clip_tokens(f"{header}\n\n{body}", cap_tokens)
 
 
 def _section(vault: Path, rel: str) -> str | None:
