@@ -41,7 +41,12 @@ async def schedules_ended(
     # Before any await: a command that was about to run must not start.
     cron.forget(rows)
     for row in rows:
-        audit.record("schedule_ended", schedule=row.id, chat=chat, made_by=row.made_by)
+        try:
+            audit.record(
+                "schedule_ended", schedule=row.id, chat=chat, made_by=row.made_by
+            )
+        except OSError:  # the chat is deleted by now, so its caller must not fail
+            logger.exception("could not audit the end of schedule %s", row.id)
     makers: dict[str, list[ScheduleRow]] = {}
     for row in rows:
         # The store has already cleared the maker of a chat it deleted.

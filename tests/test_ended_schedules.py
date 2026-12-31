@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
@@ -124,6 +125,37 @@ async def test_a_note_that_fails_does_not_stop_the_other_makers(
     )
 
     assert [note.to for note in notes.sent] == ["web:c"]
+
+
+class _FailsOnce(AuditLog):
+    """An audit log whose first write finds the disk full."""
+
+    failed = False
+
+    def record(self, kind: str, **data: object) -> None:
+        if not self.failed:
+            self.failed = True
+            raise OSError("no space left on device")
+        super().record(kind, **data)
+
+
+async def test_an_audit_line_that_fails_stops_neither_the_others_nor_the_notes(
+    engine: AsyncEngine, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    notes = Notes()
+
+    await schedules_ended(
+        "web:a",
+        [row(1, made_by="web:b"), row(2, made_by="web:b")],
+        cron=CronService(make_session_factory(engine), _wake),
+        audit=_FailsOnce(tmp_path / "audit.jsonl"),
+        channel=notes.channel,
+        leave_note=notes.leave_note,
+    )
+
+    assert [line["schedule"] for line in audit_lines(tmp_path / "audit.jsonl")] == [2]
+    assert [note.to for note in notes.sent] == ["web:b"]
+    assert "could not audit the end of schedule 1" in caplog.text
 
 
 class Told:
