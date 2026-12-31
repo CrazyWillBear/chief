@@ -74,6 +74,21 @@ def kept_by_copy(permissions: Permissions) -> dict[str, str]:
     }
 
 
+def narrower(held: Permissions, given: Permissions) -> dict[str, str]:
+    """Return the entries of ``held`` that are narrower than those of ``given``.
+
+    Args:
+        held: Every entry of what a chat has.
+        given: Every entry of what another would get.
+    """
+    wide = given.entries()
+    return {
+        name: value
+        for name, value in held.entries().items()
+        if CHOICES[name].index(value) < CHOICES[name].index(wide[name])
+    }
+
+
 def read_permissions(raw: object) -> tuple[Permissions, str | None]:
     """Read a ``permissions`` block.
 

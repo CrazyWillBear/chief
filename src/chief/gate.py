@@ -61,6 +61,7 @@ from chief.persistence.session_settings import RuleList
 from chief.provider.base import ToolCall, ToolSpec
 from chief.recipients import REPLY
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
+from chief.tools.shell.network import names_app
 
 logger = logging.getLogger(__name__)
 
@@ -296,11 +297,11 @@ class GatedTools:
         """Whether this chat's "allow" rules name ``rule``."""
         return rule is not None and rule in self._here_rules("allow")
 
-    async def _run_by_rule(self, call: ToolCall, cwd: str) -> str:
+    async def _run_by_rule(self, call: ToolCall, cwd: str, *, apps: bool) -> str:
         """Run a networked call that a saved rule grants, without a card."""
         self._record(call, "network:rule")
         await self._announce_call(call, denied=False)
-        return await self._run_granted(call, cwd)
+        return await self._run_granted(call, cwd, apps=apps)
 
     def _blocked_here(self) -> str | None:
         """Why every call in this chat asks, when its settings cannot be used."""
@@ -352,28 +353,31 @@ class GatedTools:
         """Run a cleared call; one that turns out to need network is gated for it.
 
         ``owner`` says the owner approved this very call on its card, which
-        covers the network too.
+        covers the network too, and other apps if the command names one.
         """
         result = await self._registry.dispatch(call, self._context)
         if not isinstance(result, NeedsNetwork):
             return result
-        if owner:
+        if owner and (not result.apps or names_app(call.arguments.get("command", ""))):
             self._record(call, "network:owner-card")
-            return await self._run_granted(call, result.cwd)
+            return await self._run_granted(call, result.cwd, apps=result.apps)
         return await self._gate_network(call, result)
 
-    async def _run_granted(self, call: ToolCall, cwd: str, *, apps: bool = True) -> str:
+    async def _run_granted(self, call: ToolCall, cwd: str, *, apps: bool) -> str:
         """Run a call with network, in the directory it was made in.
 
-        ``apps`` lets it make other apps act too, as every grant but the chat's own
-        permission does. A chat that lost the internet gets neither, whoever
-        approved the call before.
+        ``apps`` lets it make other apps act too; a call that turns out to want that
+        without it is decided anew. A chat that lost the internet gets neither,
+        whoever approved the call before.
         """
         if self._internet() == "no":
             self._record(call, "network:refused")
             return NO_INTERNET
         context = replace(self._context, network_cwd=cwd, apps=apps)
-        return await self._registry.dispatch(call, context)
+        result = await self._registry.dispatch(call, context)
+        if isinstance(result, NeedsNetwork) and not apps:
+            return await self._gate_network(call, result)
+        return result
 
     async def _gate_network(self, call: ToolCall, needs: NeedsNetwork) -> str:
         """Decide a network grant.
@@ -384,22 +388,17 @@ class GatedTools:
         if self._internet() == "no":
             self._record(call, "network:refused")
             return f"{needs}\n\n{NO_INTERNET}"
-        cwd = needs.cwd
+        cwd, apps = needs.cwd, needs.apps
         command = call.arguments.get("command", "")
         if reason := self._asked_shell(command):
-            carded = Carded(
-                call, network=cwd, apps=needs.apps, reason=reason, rule=ASK_HERE
-            )
+            carded = Carded(call, network=cwd, apps=apps, reason=reason, rule=ASK_HERE)
             return await self._cards.raise_card(carded)
         here = self._here_rules("allow")
-        if self._policy.shell_allowed(command, here):
-            return await self._run_by_rule(call, cwd)
-        if self._internet() == "yes" and not needs.apps:
+        if self._policy.shell_allowed(command, here, apps=apps):
+            return await self._run_by_rule(call, cwd, apps=apps)
+        if self._internet() == "yes" and not apps:
             self._record(call, "network:permission")
-            result = await self._run_granted(call, cwd, apps=False)
-            if not isinstance(result, NeedsNetwork):
-                return result
-            needs = result  # the walls stopped it from making another app act
+            return await self._run_granted(call, cwd, apps=False)
         hooked = await self._ask_hooks(call)
         package, ruling = hooked or (None, Ruling(Verdict.ASK))
         verdict = ruling.verdict
@@ -409,10 +408,8 @@ class GatedTools:
             await self._announce_call(call, denied=denied, by=package)
             if denied:
                 return hook_denied(call.name, package, ruling.reason)
-            return await self._run_granted(call, cwd)
-        carded = Carded(
-            call, via=package, network=cwd, apps=needs.apps, reason=ruling.reason
-        )
+            return await self._run_granted(call, cwd, apps=apps)
+        carded = Carded(call, via=package, network=cwd, apps=apps, reason=ruling.reason)
         return await self._cards.raise_card(carded)
 
     def _asked_shell(self, command: str) -> str | None:

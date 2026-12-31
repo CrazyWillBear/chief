@@ -308,7 +308,11 @@ path the shell can write and then opens it must do the same, resolving with
    (`network:card:<answer>`). **Tool names in `approved`, `"*"` included, never
    cover network**; ❤️ on that card saves one `shell:` rule per part. An owner who already approved
    the call on its own card has seen the command, so that approval covers it
-   (`network:owner-card`). A granted run is one-shot: a fresh shell in the
+   (`network:owner-card`). On a Mac a grant opens other apps only where the question
+   said so: a known app command says it itself, and a run that turns out to want an app
+   is asked about again, on a card that says that. "Always" on such a card saves an
+   `apps: …` rule, which covers the network too; a `shell: …` rule opens apps only for a
+   command that names one of those above. A granted run is one-shot: a fresh shell in the
    directory captured when the call was made, without the thread's exports.
    A command caught after failing runs twice, and what its offline run did
    stays done even if the network is then refused. The chat's own permission is asked
@@ -705,7 +709,8 @@ default) or `yes`. The chat's own `permissions: {internet: …}` decides, else t
 of `ask` and what its groups give, so `no` in a group takes nothing away. A member of a
 squad with members' talk off gets `yes` only from its own setting. A bad entry counts as
 `no`, and so does a settings file that can't be read. Who may change it, and what a chat an agent makes copies, is as for reading chats
-(below); a maker's own `no` or `ask` is copied.
+(below). What the maker has is written into the new chat wherever the new chat's
+groups would give more, also when the maker has it from no setting of its own.
 
 It is asked for at step 9, at each command that needs the network, and again just before
 a granted run starts. The chat's lasting shell stays offline whatever it says, so
@@ -715,11 +720,14 @@ nothing restarts when it changes; a run that has begun isn't stopped.
   and a card that was open when the owner chose `no` runs nothing when approved.
 - **`yes`** runs it at once (`network:permission`), after the chat's own `ask` rules.
   On a Mac those walls open the network and nothing else: Apple events and app launches
-  stay closed. A command that wants to make another app act is held for a card that
-  says so, and only a saved rule, a hook or that card opens both.
+  stay closed. A command that wants to make another app act is decided at step 9.
 - Under `yes` a command also reaches what listens on this computer itself, without a
   card: the web UI (which has its password), and any other service or app with a port of
   its own.
+- `no` limits this chat's terminal, not what others do for it: the owner's chats may
+  message each other without a card, so one on `no` can ask another on `yes`.
+- On a Mac a program that left its shell's process group with `setsid` under `yes`
+  runs on, and keeps its network after a change to `no`.
 - It covers the `shell` tool alone. Web search, MCP servers and packages reach the
   internet as before, and a scheduled command stays offline.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.

@@ -23,7 +23,7 @@ from chief.provider.base import ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.line import Answer
-from chief.tools.shell.network import NetworkRules, network_needed
+from chief.tools.shell.network import NetworkRules, names_app, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
 
 
@@ -250,7 +250,7 @@ async def _run_offline(
     if network.known(command):
         held = network_needed(command)
         here = await service.cwd(key)
-        return NeedsNetwork(held, cwd=here, apps=network.known_apps(command))
+        return NeedsNetwork(held, cwd=here, apps=names_app(command))
     # Read before the command runs, so its own ``cd`` can't move a rerun.
     cwd = await service.cwd(key) if service.offline else None
     result = await service.run(key, command, timeout=timeout)

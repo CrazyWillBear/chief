@@ -328,6 +328,19 @@ def _program_words(words: list[str]) -> list[str]:
     return words
 
 
+def names_app(command: str) -> bool:
+    """Whether any part of a command line starts with one that makes an app act.
+
+    Args:
+        command: The command line.
+    """
+    return _starts(command, APP_COMMANDS)
+
+
+def _starts(command: str, entries: tuple[str, ...]) -> bool:
+    return any(_matches(words, entries) for words in _segments(command) or ())
+
+
 def _matches(words: list[str], entries: tuple[str, ...]) -> bool:
     words = _program_words(words)
     if not words:
@@ -358,19 +371,7 @@ class NetworkRules:
         Returns:
             True on a match; False too for a line that can't be lexed.
         """
-        return self._starts(command, (*self.commands, *APP_COMMANDS))
-
-    def known_apps(self, command: str) -> bool:
-        """Whether any part of a command line starts with one that makes an app act.
-
-        Args:
-            command: The command line.
-        """
-        return self._starts(command, APP_COMMANDS)
-
-    @staticmethod
-    def _starts(command: str, entries: tuple[str, ...]) -> bool:
-        return any(_matches(words, entries) for words in _segments(command) or ())
+        return _starts(command, (*self.commands, *APP_COMMANDS))
 
     def failed(self, result: Mapping[str, Any]) -> bool:
         """Whether a finished command failed for want of a network.

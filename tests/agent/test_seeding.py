@@ -4,8 +4,11 @@ import pytest
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made, create_seeded
+from chief.agent.tool_sets import ToolSets
+from chief.config.schema import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_dirs import session_dir
-from chief.persistence.session_files import SETTINGS_FILE
+from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError
 from chief.tools import ToolRegistry
@@ -114,8 +117,8 @@ async def test_a_made_session_never_writes_into_an_existing_session(
             False,
             {"permissions": {"internet": "no"}},
         ),
-        ("", True, {"permissions": {"chats": "own", "internet": "ask"}}),
-        ("permissions: {chats: all}", True, {"permissions": {"internet": "ask"}}),
+        ("", True, {"permissions": {"chats": "own"}}),
+        ("permissions: {chats: all}", True, {}),
     ],
 )
 async def test_a_made_session_reads_no_more_chats_than_its_maker(
@@ -149,3 +152,48 @@ async def test_a_chat_with_other_people_never_gets_the_makers_wide_scope(
         manager, ALIASES, "+15550000001", "imessage", "web:maker", None
     )
     assert disk_settings("+15550000001") == {"tools": {"set": ["texting"]}}
+
+
+@pytest.mark.parametrize(
+    ("maker", "cut_off", "held"),
+    [
+        ("", False, {"internet": "ask"}),
+        ("", True, {"chats": "own", "internet": "ask"}),
+        ("tools: {set: basic}", False, {"chats": "own", "internet": "ask"}),
+        ("tools: {set: online}", False, {"chats": "own"}),
+        ("permissions: {internet: no}", False, {"internet": "no"}),
+        ("permissions: {internet: yes, chats: own}", False, {"chats": "own"}),
+        ("permissions: {internet: yes, chats: all}", False, {}),
+    ],
+)
+async def test_a_group_never_gives_a_made_chat_more_than_its_maker_has(
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    maker: str,
+    cut_off: bool,
+    held: dict[str, str],
+) -> None:
+    """The owner gave ``texting`` both, for the chats the owner makes there."""
+    files = SessionFiles()
+    wide = Permissions("all", "yes")
+    groups = {
+        "texting": ToolProfile(allow=("send_msg",), permissions=wide),
+        "online": ToolProfile(permissions=Permissions(internet="yes")),
+    }
+    manager = SessionManager(
+        provider=FakeProvider([]),
+        tools_factory=lambda thread, channel: ToolRegistry(),
+        store=store,
+        default_model="default-model",
+        system_prompt="s",
+        max_concurrent=4,
+        files=files,
+        tool_sets=ToolSets(files, groups),
+        audience=lambda channel, thread: channel == "web",
+    )
+    monkeypatch.setattr(manager.squads, "cut_off", lambda thread: cut_off)
+    await store.ensure_session("web:maker", "web")
+    write_maker(maker)
+    made = (manager, ALIASES, "+15550000001", "imessage", "web:maker", None)
+    assert await create_made(*made)
+    assert disk_settings("+15550000001").get("permissions", {}) == held

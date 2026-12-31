@@ -14,6 +14,7 @@ from chief.recipients import recipients_of
 from chief.tools.shell.network import (
     command_parts,
     is_quiet_builtin,
+    names_app,
     part_key,
     rule_key,
 )
@@ -22,6 +23,8 @@ from chief.tools.shell.network import (
 ASK_HERE = "here:ask"
 # The start of a shell rule: one per part of a command that wants the network.
 SHELL_PREFIX = "shell: "
+# The same of a part that may make other apps act too, which its text doesn't show.
+APPS_PREFIX = "apps: "
 # Scopes core gives its own tools; ``gate.always_scope`` for the same tool wins.
 # A send's "always" covers exactly the recipients it names, copies included.
 BUILTIN_ALWAYS_SCOPE: Mapping[str, AlwaysScope] = {
@@ -186,6 +189,10 @@ def _shell_parts(command: str) -> list[tuple[str | None, str]] | None:
     ]
 
 
+def _apps_rule(rule: str) -> str:
+    return f"{APPS_PREFIX}{rule.removeprefix(SHELL_PREFIX)}"
+
+
 def _named(words: list[str]) -> str | None:
     key = rule_key(words)
     return None if key is None else f"{SHELL_PREFIX}{key}"
@@ -297,11 +304,13 @@ class GatePolicy:
         rule = self.rule_for(call, scope)
         return rule if rule in self.approved else None
 
-    def shell_rules(self, command: str) -> list[str] | None:
+    def shell_rules(self, command: str, *, apps: bool = False) -> list[str] | None:
         """Name the rules a networked command needs, one per part.
 
         Args:
             command: The command line.
+            apps: Whether it makes another app act. Its rules say so, unless the
+                command itself does.
 
         Returns:
             The rules without repeats; [] when a part can't be named, so no
@@ -313,9 +322,17 @@ class GatePolicy:
         named = [rule for rule, _ in parts if rule is not None]
         if len(named) < len(parts):
             return []
+        if apps and not names_app(command):
+            named = [_apps_rule(rule) for rule in named]
         return list(dict.fromkeys(named))
 
-    def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
+    def shell_allowed(
+        self,
+        command: str,
+        here: frozenset[str] = frozenset(),
+        *,
+        apps: bool = False,
+    ) -> bool:
         """Say whether saved rules give a command the network.
 
         A part is covered by its rule, or by the rule it saved before runners were
@@ -324,14 +341,18 @@ class GatePolicy:
         Args:
             command: The command line.
             here: The chat's own "allow" rules, which count as saved here.
+            apps: Whether it makes another app act. Unless the command itself says
+                so, only rules saved for that then cover it.
 
         Returns:
             True when every part is covered, saved or from this chat.
         """
         parts = _shell_parts(command) or []
+        saved = self.approved | here
+        plain = not apps or names_app(command)
         return bool(parts) and all(
             any(
-                rule in self.approved or rule in here
+                (plain and rule in saved) or _apps_rule(rule) in saved
                 for rule in (named, legacy)
                 if rule
             )

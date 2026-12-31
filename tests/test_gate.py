@@ -1470,6 +1470,7 @@ class _Net:
         self.internet: Internet = "ask"
         self.on_card: Callable[[], None] = lambda: None
         self.runs: list[str | None] = []
+        self.grants: list[bool] = []
         self.questions: list[str] = []
         self.promoted: list[str] = []
         self.settled: list[Outcome] = []
@@ -1481,6 +1482,7 @@ class _Net:
             self.runs.append(context.network_cwd)
             if context.network_cwd is None:
                 return NeedsNetwork("off", cwd="/w", apps=command == "osascript x")
+            self.grants.append(context.apps)
             if wants_apps and not context.apps:
                 return NeedsNetwork("walled", cwd="/w", apps=True)
             return f"{'apps' if context.apps else 'net'}:{context.network_cwd}"
@@ -1538,7 +1540,7 @@ async def test_an_approved_shell_still_cards_for_network(tmp_path: Path) -> None
     saves = ("shell: curl x",)
     assert net.questions == [network_card_question(_SHELL, "/w", 1, saves=saves)]
     assert "network access" in net.questions[0] and "/w" in net.questions[0]
-    assert net.settled[0].text.endswith("returned:\napps:/w")
+    assert net.settled[0].text.endswith("returned:\nnet:/w")
     assert net.outcomes() == [
         "list:approved",
         "network:card:pending",
@@ -1552,7 +1554,7 @@ async def test_always_on_a_network_card_saves_the_commands_rule(
 ) -> None:
     net = _Net(tmp_path, Approval.EVERYWHERE, parks=parks)
     result = await net.gate.dispatch(_SHELL)
-    assert "apps:/w" in (net.settled[0].text if parks else result)
+    assert "net:/w" in (net.settled[0].text if parks else result)
     assert net.promoted == ["shell: curl x"]
 
 
@@ -1566,7 +1568,7 @@ async def test_a_blocking_network_card_declined_runs_nothing_more(
 
 async def test_the_judge_can_grant_network_without_a_card(tmp_path: Path) -> None:
     net = _Net(tmp_path, pre_tool=fixed_decider(Verdict.ALLOW))
-    assert await net.gate.dispatch(_SHELL) == "apps:/w"
+    assert await net.gate.dispatch(_SHELL) == "net:/w"
     assert net.questions == []
     assert net.outcomes() == ["list:approved", "network:hook:auto:allow"]
 
@@ -1607,7 +1609,7 @@ async def test_an_owner_approved_shell_card_covers_network(
 ) -> None:
     net = _Net(tmp_path, approved=frozenset(), parks=parks)
     result = await net.gate.dispatch(_SHELL)
-    assert "apps:/w" in (net.settled[0].text if parks else result)
+    assert "net:/w" in (net.settled[0].text if parks else result)
     assert len(net.questions) == 1
     assert net.outcomes()[-1] == "network:owner-card"
 
@@ -1830,19 +1832,96 @@ async def test_yes_runs_with_the_internet_alone_and_no_card(tmp_path: Path) -> N
     assert net.outcomes()[-1] == "network:permission"
 
 
-async def test_yes_still_asks_before_it_controls_an_app(tmp_path: Path) -> None:
-    known = ToolCall(id="1", name="shell", arguments={"command": "osascript x"})
-    for number, call in enumerate((known, _SHELL)):
-        net = _Net(
-            tmp_path / str(number), approved=frozenset({"shell"}), wants_apps=True
-        )
-        net.internet = "yes"
-        await net.gate.dispatch(call)
-        [question] = net.questions
-        assert "control of other apps" in question
-        assert net.settled[-1].text.endswith("apps:/w")
-        # The known one never ran with the internet alone before it was approved.
-        assert net.runs == ([None, "/w"] if call is known else [None, "/w", "/w"])
+_KNOWN = ToolCall(id="1", name="shell", arguments={"command": "osascript x"})
+_SCRIPT = ToolCall(id="1", name="shell", arguments={"command": "python3 a.py"})
+
+
+@pytest.mark.parametrize("internet", ["ask", "yes"])
+async def test_a_known_app_command_asks_once_and_gets_both(
+    tmp_path: Path, internet: Internet
+) -> None:
+    net = _Net(tmp_path, wants_apps=True)
+    net.internet = internet
+    await net.gate.dispatch(_KNOWN)
+    [question] = net.questions
+    assert "control of other apps" in question
+    assert net.settled[-1].text.endswith("apps:/w")
+    assert net.runs == [None, "/w"]
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_a_network_card_opens_no_app_without_a_card_that_says_so(
+    tmp_path: Path, parks: bool
+) -> None:
+    net = _Net(tmp_path, wants_apps=True, parks=parks)
+    result = await net.gate.dispatch(_SCRIPT)
+    network, apps = net.questions
+    assert "network access" in network and "apps" not in network
+    assert "control of other apps" in apps
+    # Without apps first; with them only once the second card was approved.
+    assert net.grants == [False, True]
+    assert "apps:/w" in (net.settled[0].text if parks else result)
+
+
+async def test_yes_still_asks_before_a_script_controls_an_app(tmp_path: Path) -> None:
+    net = _Net(tmp_path, wants_apps=True)
+    net.internet = "yes"
+    await net.gate.dispatch(_SCRIPT)
+    [question] = net.questions
+    assert "control of other apps" in question
+    assert net.grants == [False, True]
+
+
+async def test_an_approved_shell_call_opens_no_app_it_does_not_name(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, approved=frozenset(), wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    assert len(net.questions) == 2 and "control of other apps" in net.questions[1]
+    named = _Net(tmp_path, approved=frozenset(), wants_apps=True)
+    await named.gate.dispatch(_KNOWN)
+    assert len(named.questions) == 1 and named.grants == [True]
+
+
+async def test_always_on_each_card_saves_what_that_card_said(tmp_path: Path) -> None:
+    net = _Net(tmp_path, Approval.EVERYWHERE, wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    assert net.promoted == ["shell: python3 a.py", "apps: python3 a.py"]
+    net.questions.clear()
+    assert await net.gate.dispatch(_SCRIPT) == "apps:/w"
+    assert net.questions == []
+
+
+async def test_a_rule_saved_for_the_network_asks_once_more_for_apps(
+    tmp_path: Path,
+) -> None:
+    rules = frozenset({"shell", "shell: python3 a.py", "shell: osascript x"})
+    net = _Net(tmp_path, approved=rules, wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    assert len(net.questions) == 1 and "control of other apps" in net.questions[0]
+    # A rule that names an app command said so itself.
+    assert await net.gate.dispatch(_KNOWN) == "apps:/w"
+    assert len(net.questions) == 1
+
+
+def test_an_apps_rule_covers_each_part_or_none() -> None:
+    policy = GatePolicy(approved={"apps: python3 a.py", "shell: python3 b.py"})
+    assert policy.shell_allowed("python3 a.py")
+    assert policy.shell_allowed("python3 a.py", apps=True)
+    assert policy.shell_allowed("python3 a.py; python3 b.py")
+    assert not policy.shell_allowed("python3 a.py; python3 b.py", apps=True)
+    assert not policy.shell_allowed("python3 b.py", apps=True)
+    here = frozenset({"apps: python3 b.py"})
+    assert policy.shell_allowed("cd x; python3 b.py", here, apps=True)
+
+
+async def test_the_judge_rules_on_apps_apart_from_the_network(tmp_path: Path) -> None:
+    judge = sequence_decider(Verdict.ALLOW, Verdict.ASK)
+    net = _Net(tmp_path, pre_tool=judge, wants_apps=True)
+    await net.gate.dispatch(_SCRIPT)
+    [question] = net.questions
+    assert "control of other apps" in question
+    assert net.grants == [False, True]
 
 
 async def test_a_chats_ask_rule_beats_its_yes(tmp_path: Path) -> None:
@@ -2194,7 +2273,7 @@ async def test_always_on_a_network_card_saves_a_rule_per_part(
         in net.questions[0]
     )
     again = _call("shell", command="git push origin y")
-    assert await net.gate.dispatch(again) == "apps:/w"
+    assert await net.gate.dispatch(again) == "net:/w"
     assert len(net.questions) == 1
     assert net.outcomes()[-1] == "network:rule"
 

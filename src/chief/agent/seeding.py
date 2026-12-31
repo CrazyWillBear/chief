@@ -1,13 +1,11 @@
 """Create a session with its model and effort already chosen."""
 
-from dataclasses import replace
 from typing import Any
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_sets import ToolSets
 from chief.config.schema import TEXTING
 from chief.hooks.pretool import SessionMadeHook
-from chief.permissions import DEFAULTS, kept_by_copy
+from chief.permissions import narrower
 from chief.policy import INTERNAL_PREFIXES
 from chief.provider.model_names import validate_model_name
 from chief.provider.sampling import DEFAULT
@@ -79,14 +77,15 @@ async def copied_limits(
     tools = dict(block) if isinstance(block, dict) else {}
     owners = manager.owner_only(channel, thread_key)
     # An unknown maker has no channel, which counts as a chat with other people.
-    if not manager.owner_only(await manager.channel(maker) or "", maker):
+    guests = not manager.owner_only(await manager.channel(maker) or "", maker)
+    if guests:
         if owners or thread_key.startswith(INTERNAL_PREFIXES):
             raise PermissionError(
                 "this chat has other people in it, so it can't make a chat of the "
                 "owner's"
             )
         # By name, since its default is in no file.
-        lists = ToolSets(manager.files).chosen(maker, other_people=True)
+        lists = manager.tool_sets.chosen(maker, other_people=True)
         tools.setdefault("set", lists)
     elif not owners:
         # Only the owner gives other people more than this.
@@ -96,10 +95,14 @@ async def copied_limits(
         # They do nothing here, but would count once the chat names a list.
         tools.pop("on", None)
     rest = {key: value for key, value in limits.items() if key != "tools"}
-    # Its squad holds the maker to its own chat, which is in no file either.
-    if manager.squads.cut_off(maker):
-        own: dict[str, Any] = dict(manager.files.permissions(maker).entries())
-        rest["permissions"] = kept_by_copy(replace(DEFAULTS, **own)) or None
+    # What the maker has may be in no file: its squad holds it, or no group gives it.
+    held = manager.tool_sets.permissions(
+        maker, other_people=guests, cut_off=manager.squads.cut_off(maker)
+    )
+    given = manager.tool_sets.given(tools or None, other_people=not owners)
+    if less := narrower(held, given):
+        copied = rest.get("permissions")
+        rest["permissions"] = {**(copied if isinstance(copied, dict) else {}), **less}
     return {**rest, "tools": tools} if tools else rest
 
 

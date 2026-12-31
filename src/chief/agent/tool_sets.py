@@ -227,17 +227,23 @@ class ToolSets:
                 lists alone give it no more than the default.
         """
         block = LOCKED_TOOLS if cut_off else self._files.tools(thread_key)
-        given = self._given(block, other_people=other_people)
+        given = self.given(block, other_people=other_people)
         return replace(given, **self._own(thread_key))
 
     def _own(self, thread_key: str) -> dict[str, Any]:
         """The ``permissions`` entries of the session itself, which beat its lists'."""
         return dict(self._files.permissions(thread_key).entries())
 
-    def _given(
+    def given(
         self, block: _Block, *, other_people: bool, lists: _Lists | None = None
     ) -> Permissions:
-        """What a ``tools`` block's lists let a session reach."""
+        """Say what a ``tools`` block's lists let a session reach, every entry of it.
+
+        Args:
+            block: The block; None names no list.
+            other_people: Whether the session's chat reaches anyone but the owner.
+            lists: Every list by name, where a change would leave others.
+        """
         if block is LOCKED_TOOLS:
             return DEFAULTS
         profiles = self._usable(_set_names(block, other_people=other_people), lists)
@@ -268,8 +274,8 @@ class ToolSets:
             tool_names: Every registered tool's name.
             other_people: Whether ``target``'s chat reaches anyone but the owner.
         """
-        held = self._given(self._files.tools(target), other_people=other_people)
-        given = self._given(block, other_people=other_people)
+        held = self.given(self._files.tools(target), other_people=other_people)
+        given = self.given(block, other_people=other_people)
         if widest([held, given]) != held:
             return True
         taken = _off(block)
@@ -347,8 +353,8 @@ class ToolSets:
         )
         known = {*tool_names, *_off(before)}
         words += [word for p in offered for word in _open_gains(p, held, known)]
-        given = self._given(after, other_people=True, lists=lists)
-        words += permission_words(given, self._given(before, other_people=True))
+        given = self.given(after, other_people=True, lists=lists)
+        words += permission_words(given, self.given(before, other_people=True))
         return dict.fromkeys(filter(None, words))
 
     def steerable(self, names: list[str]) -> list[str]:
