@@ -25,6 +25,24 @@ def test_missing_or_bad_roster_is_empty(tmp_path: Path) -> None:
     assert Roster(bad).name_for("just") is None
 
 
+def test_names_for_reads_the_file_once_and_keys_by_the_handle_given(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "contacts.yaml"
+    path.write_text('"+15550001111": Brady\n"A@B.com": Henry\n')
+    roster = Roster(path)
+    found = roster.names_for(["+15550001111", "a@b.com", "+19999999999", ""])
+    assert found == {"+15550001111": "Brady", "a@b.com": "Henry"}
+
+
+def test_a_non_utf8_or_bad_roster_is_empty_not_an_error(tmp_path: Path) -> None:
+    path = tmp_path / "contacts.yaml"
+    path.write_bytes('"+15550001111": Br\xe1dy\n'.encode("latin-1"))
+    assert Roster(path).names_for(["+15550001111"]) == {}
+    path.write_text('"+15550001111": 2026-02-30\n')  # a date that is not one
+    assert Roster(path).name_for("+15550001111") is None
+
+
 def test_unquoted_phone_key_still_matches(tmp_path: Path) -> None:
     # YAML reads an unquoted +1555... key as an int, dropping the "+".
     path = tmp_path / "contacts.yaml"

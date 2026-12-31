@@ -247,3 +247,72 @@ def test_an_icon_letter_is_the_first_character_even_of_an_emoji_name() -> None:
     assert call('initialOf("Plan")') == "P"
     assert call('initialOf("🙂 hi")') == "🙂"
     assert call('initialOf("")') == "?"
+
+
+def test_learning_names_reports_only_a_change_and_drops_one_no_longer_given() -> None:
+    assert call(
+        """(() => {
+        const first = learnNames([{thread: "chat1", name: "Old"}]);
+        const again = learnNames([{thread: "chat1", name: "Old"}]);
+        const renamed = learnNames([{thread: "chat1", name: "New"}]);
+        learnNames([{thread: "chat2"}]);
+        const kept = threadTitle("chat1");
+        const dropped = learnNames([{thread: "chat1"}]);
+        return [first, again, renamed, kept, dropped, threadTitle("chat1")];
+    })()"""
+    ) == [True, False, True, "New", True, "chat1"]
+
+
+def test_a_server_name_titles_its_chat_but_not_main_or_a_draft() -> None:
+    assert call(
+        """(() => {
+        learnNames([{thread: "chat123456789", name: "Family (group)"},
+                    {thread: "web:main", name: "Ana"}, {thread: DRAFT, name: "Ana"}]);
+        return [threadTitle("chat123456789"), threadTitle("web:main"),
+                threadTitle(DRAFT)];
+    })()"""
+    ) == ["Family (group)", "Main", "New chat"]
+
+
+def test_a_group_without_a_name_keeps_its_group_title() -> None:
+    assert call('threadTitle("0123456789abcdef0123456789abcdef")') == "Group 0123"
+
+
+def test_a_server_text_naming_a_chat_shows_its_label_wherever_it_names_it() -> None:
+    assert call(
+        """(() => {
+        learnNames([{thread: "+15551234567", name: "Ana"}]);
+        return [shownAs("+15551234567"), shownAs("for your answer in +15551234567"),
+                shownAs("the leader +15551234567"), shownAs("member +15551234567"),
+                shownAs("proxy down"), shownAs("the owner"),
+                statusLine({status: "waiting",
+                            reason: "for your answer in +15551234567"})];
+    })()"""
+    ) == [
+        "Ana",
+        "for your answer in Ana",
+        "the leader Ana",
+        "member Ana",
+        "proxy down",
+        "the owner",
+        "Waiting: for your answer in Ana",
+    ]
+
+
+def test_the_sidebar_is_read_from_the_server_each_minute() -> None:
+    main = read("main.js")
+    assert "setInterval(loadSessions, 60000)" in main
+    assert "setInterval(renderBuffers" not in main
+
+
+def test_a_fetch_learns_names_and_repaints_an_open_squad_page() -> None:
+    buffers = read("buffers.js")
+    assert "learnNames(fetched || [])" in buffers
+    assert "pageSig = {}; refreshPage()" in buffers
+
+
+def test_the_header_tooltip_is_an_imessage_id_and_empty_on_a_squad_page() -> None:
+    assert 'el("title").title = s && s.channel !== "web" ? state.current : ""' in read(
+        "main.js"
+    )
+    assert 'el("title").title = ""' in read("squad_page.js")
