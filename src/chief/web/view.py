@@ -163,24 +163,22 @@ def find_tool_call(
         ``(name, args, result)``, where ``result`` is None while the call has
         no result yet (the turn is still running, or a crash left it unrepaired).
         None outright when the call id is absent: the turn has not reached it,
-        or compaction folded it away.
+        or compaction folded it away. A reused id gives the last call with it,
+        and the first result after that call.
     """
-    name: str | None = None
-    args: dict[str, Any] = {}
+    found: tuple[str, dict[str, Any], str | None] | None = None
     for message in messages:
-        if message.get("role") != "assistant":
-            continue
-        for call in message.get("tool_calls") or []:
-            if call.get("id") == call_id:
-                function = call.get("function", {})
-                name = function.get("name", "")
-                args = _parse_args(function.get("arguments"))
-    if name is None:
-        return None
-    for message in messages:
-        if message.get("role") == "tool" and message.get("tool_call_id") == call_id:
-            return name, args, str(message.get("content", ""))
-    return name, args, None
+        role = message.get("role")
+        if role == "assistant":
+            for call in message.get("tool_calls") or []:
+                if call.get("id") == call_id:
+                    function = call.get("function", {})
+                    args = _parse_args(function.get("arguments"))
+                    found = (function.get("name", ""), args, None)
+        elif role == "tool" and message.get("tool_call_id") == call_id:
+            if found is not None and found[2] is None:
+                found = (found[0], found[1], str(message.get("content", "")))
+    return found
 
 
 def tool_call_response(
