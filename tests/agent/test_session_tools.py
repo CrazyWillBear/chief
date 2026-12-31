@@ -711,6 +711,24 @@ async def test_delete_with_keep_commands_keeps_the_command(
     assert [row.id for row in await cron.list_enabled()] == [command]
 
 
+async def test_delete_keeps_commands_only_for_a_true_flag(
+    engine: AsyncEngine, store: MessageStore, cron: CronService
+) -> None:
+    await store.ensure_session("cli:other", "cli")
+    await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="cli",
+        wake_thread="cli:other",
+        command="ls",
+    )
+    registry, _ = make_registry(store)
+    await registry.dispatch(
+        call("delete", thread_key="cli:other", keep_commands="false"), context=CTX
+    )
+    assert await cron.list_enabled() == []
+
+
 async def test_clear_wipes_transcript_keeps_row(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

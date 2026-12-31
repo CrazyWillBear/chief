@@ -428,7 +428,7 @@ def register_session_tools(
         if action == "create":
             return await _create(context, thread_key, channel, policy, model, effort)
         if action == "delete":
-            return await _delete(context, thread_key, keep_commands)
+            return await _delete(context, thread_key, keep_commands is True)
         return await _clear(context, thread_key)
 
     registry.register(Tool(SESSION_SPEC, session, wants_context=True))
