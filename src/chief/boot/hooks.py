@@ -9,13 +9,14 @@ import logging
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from chief.audit import AuditLog
 from chief.budget import Budget
 from chief.classifier_files import instance_registry
 from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier
-from chief.config import Config, load_raw
+from chief.config import Config, ConfigError, load_raw, yaml_position
 from chief.home import chief_home, code_dir
 from chief.hooks.context import NO_SESSIONS, NO_SQUADS, SessionFacts, SquadFacts
 from chief.hooks.loader import load_hooks
@@ -181,7 +182,7 @@ def package_private_folders(config: Config, root: Path) -> tuple[Path, ...]:
     # a clone left half-moved can only add folders to hide, never remove them.
     recover_clone(CLONED_PACKAGES_DIR)
     library = PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR))
-    raw = load_raw()
+    raw = _load_raw_unquoted()
     found: list[Path] = []
     # Not the install registry: a broken one, or an uninstall that leaves the config
     # behind, must not unhide anything.
@@ -197,6 +198,23 @@ def package_private_folders(config: Config, root: Path) -> tuple[Path, ...]:
         for key, value in named:
             found += _private_folders(root, key, value)
     return tuple(found)
+
+
+def _load_raw_unquoted() -> dict[str, Any]:
+    """Read config.yaml for a tool call; a failure's detail goes to the log alone."""
+    try:
+        return load_raw()
+    # PyYAML raises nearly anything on a bad value.
+    except Exception as exc:
+        # The chat calling may have other people in it, and the error's text can
+        # quote a line of the file, a secret on it included. Only ConfigError is
+        # chief's own wording, safe for the log.
+        if isinstance(exc, ConfigError):
+            why = str(exc)
+        else:
+            why = f"{type(exc).__name__}{yaml_position(exc)}"
+        logger.warning("config.yaml can't be read: %s", why)
+        raise ConfigError("chief's config can't be read right now") from None
 
 
 def _hook_data_dir(root: Path, name: str) -> Path | None:

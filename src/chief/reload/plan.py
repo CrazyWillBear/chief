@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from chief.agent.mcp_hide import tool_list
-from chief.config import Config
+from chief.config import Config, yaml_position
 from chief.config.load import yaml_key
 from chief.config.schema import AlwaysScope
 from chief.gate_rules import EXA_SERVER
@@ -320,8 +320,7 @@ def read_twice(path: Path, load: Callable[[Path], Config]) -> tuple[bytes, Confi
         config = load(path)
         unchanged = path.read_bytes() == data
     except yaml.MarkedYAMLError as exc:  # its own text quotes the line
-        mark = exc.problem_mark
-        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        where = yaml_position(exc)
         raise ReloadRefused(f"config.yaml is invalid: a YAML error{where}") from None
     except Exception as exc:
         why = mask(f"{type(exc).__name__}: {exc}")

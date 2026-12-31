@@ -23,14 +23,16 @@ from chief.boot.walls import (
     prepare_read_only,
     private_paths,
 )
-from chief.config import Config
+from chief.config import Config, ConfigError
 from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
 from chief.handover import STATE
 from chief.home import code_dir
 from chief.persistence.session_dirs import SESSIONS_DIR, session_dir
 from chief.persistence.session_files import SETTINGS_FILE
+from chief.provider.base import ToolCall
 from chief.squads.instructions import SQUADS_DIR
+from chief.tools import ToolContext
 from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import boot, make_config, shutdown
@@ -132,6 +134,42 @@ async def test_a_chat_with_other_people_cannot_read_the_instance_history(
     assert "HISTORY-CANARY" in owners["stdout"]
     assert "HISTORY-CANARY" not in guests["stdout"]
     assert (worked["exit_code"], worked["stdout"]) == (0, "work"), worked["stderr"]
+
+
+_FAKE_TOKEN = "sk-test-FAKE-1234567890"
+
+
+async def test_a_config_that_does_not_parse_quotes_nothing_to_a_chat_with_others(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    require_sandbox(
+        build_sandbox(resolve_shell(), tmp_path / "secrets", (), enabled=True)
+    )
+    (tmp_path / "plain.txt").write_text("harmless")
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    guest = ToolContext("+15550003333", "imessage")
+    try:
+        await app.store.ensure_session(guest.thread_key, guest.channel)
+        Path("config.yaml").write_text(f"a: 1\ntoken: {_FAKE_TOKEN}: broken\n")
+        results = [
+            await app.mcp_manager._registry.dispatch(ToolCall("1", name, args), guest)
+            for name, args in (
+                ("shell", {"command": "true"}),
+                ("read_file", {"path": "plain.txt"}),
+            )
+        ]
+    finally:
+        await app.stop()
+    for result in results:
+        assert "chief's config can't be read right now" in result
+        assert _FAKE_TOKEN not in result
+        assert "mapping values" not in result
+    assert "line 2, column 31" in caplog.text
+    assert _FAKE_TOKEN not in caplog.text
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -497,6 +535,30 @@ def test_disabling_a_packages_hooks_does_not_unhide_its_folders(
     (tmp_path / "vault").mkdir()
     _set_folder("vault")
     assert tmp_path / "vault" in package_private_folders(config, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("text", "logged"),
+    [
+        (f"x: !!bool {_FAKE_TOKEN}\n", "KeyError"),
+        (f"x: !!int {_FAKE_TOKEN}\n", "ValueError"),
+        ("x: 1\nx: 2\n", "line 2"),
+    ],
+)
+def test_an_unreadable_config_raises_only_a_plain_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    text: str,
+    logged: str,
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    Path("config.yaml").write_text(text)
+    with pytest.raises(ConfigError) as raised:
+        package_private_folders(config, tmp_path)
+    assert str(raised.value) == "chief's config can't be read right now"
+    assert logged in caplog.text
+    assert _FAKE_TOKEN.lower() not in caplog.text.lower()
 
 
 @pytest.mark.parametrize("value", ["", "   ", None, ["", " "]])

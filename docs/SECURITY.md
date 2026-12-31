@@ -920,6 +920,8 @@ history may hold what was in them. A scheduled command takes the walls of the ch
 made it, and keeps them once that chat is deleted: the owner's commands still see the
 vault, a guest's do not. On Linux a hidden folder looks empty, not missing, so a command
 that mirrors or prunes what it sees (`rsync --delete`) acts on that empty folder.
+While `config.yaml` can't be read, such a chat's shell and file tools fail saying only
+that; the line and column go to chief's log, and nothing of the file is quoted.
 
 In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
 registered for such chats (`other_people=True`), which run nowhere else. So nothing a

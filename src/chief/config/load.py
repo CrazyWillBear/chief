@@ -75,6 +75,15 @@ def load_raw(path: Path = Path("config.yaml")) -> dict[str, Any]:
     return raw
 
 
+def yaml_position(exc: Exception) -> str:
+    """Say where a parse failed, as `` at line L, column C``; "" if unknown.
+
+    Unlike the error's own text, this quotes nothing of the file.
+    """
+    mark = exc.problem_mark if isinstance(exc, yaml.MarkedYAMLError) else None
+    return f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+
+
 # Yaml blocks: the field ``<block>_<key>`` is read from ``<block>.<key>``; every
 # other field is a top-level key of its own name.
 _SECTIONS = (
