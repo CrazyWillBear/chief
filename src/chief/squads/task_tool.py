@@ -83,6 +83,7 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
         result: str | None = None,
         task_name: str | None = None,
         task_description: str | None = None,
+        task_notes: str | None = None,
     ) -> str:
         if context is None:
             return "error: squad_task needs a session context"
@@ -104,6 +105,7 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
                 assignees=names(assignees),
                 task_name=task_name,
                 task_description=task_description,
+                task_notes=task_notes,
             )
             if action == "create":
                 return await tasks.create(context.thread_key, change)

@@ -446,7 +446,7 @@ class SquadView(HeldSquads):
         return False
 
     async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
-        """Add the stored name and description to a leader's assignment to a stranger.
+        """Add a task's stored text to a leader's assignment of it to a stranger.
 
         The approval card and the judge then read the text the stranger's chat is sent.
         Any copy of these fields the model sent is dropped first.
@@ -456,8 +456,9 @@ class SquadView(HeldSquads):
             call: The call the model made.
 
         Returns:
-            The call with the text added (an empty name when the task is not there yet),
-            or without it when it assigns no one outside.
+            The call with the text added (an empty name when the task is not there yet,
+            no description when the call replaces it), or without it when it assigns no
+            one outside.
         """
         if call.name != SQUAD_TASK:
             return call
@@ -474,12 +475,10 @@ class SquadView(HeldSquads):
         if task is None:
             # No stored name is "", so a task made before approval fails its check.
             return replace(call, arguments={**args, "task_name": ""})
-        added = {
-            key: text
-            for key, text in shown_text(task).items()
-            if args.get(key.removeprefix("task_")) is None
-        }
-        return replace(call, arguments={**args, **added})
+        shown = shown_text(squad, task)
+        if args.get("description") is not None:
+            del shown["task_description"]
+        return replace(call, arguments={**args, **shown})
 
     async def _finished_problem(self, caller: str, target: str) -> str | None:
         """Refuse a finished session at either end; None when neither is."""

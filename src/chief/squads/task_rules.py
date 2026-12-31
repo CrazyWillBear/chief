@@ -9,7 +9,6 @@ becomes live. Storing and waking are the service's job (``squads/tasks.py``).
 """
 
 import graphlib
-import hashlib
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -18,13 +17,12 @@ from typing import Any
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.roster import key_in
-from chief.squads.task_notes import with_note
-from chief.squads.text import POST_CHARS, SquadError, cut_text, limited, short_name
+from chief.squads.task_notes import notes_text, with_note
+from chief.squads.text import POST_CHARS, SquadError, limited, short_name
 
 _NAME_CHARS = 200
-_SHOWN_CHARS = 2_000
 # The text a leader's assignment shows its approver and judge, and so is compared.
-SHOWN_ARGS = ("task_name", "task_description")
+SHOWN_ARGS = ("task_name", "task_description", "task_notes")
 _SETTABLE = ("todo", "in_progress", "done", "cancelled")
 READY = ("todo", "in_progress")
 _MEMBER_STATUSES = ("in_progress", "done")
@@ -37,8 +35,8 @@ class TaskChange:
 
     An empty tuple clears ``depends_on`` or ``assignees``. ``note`` is a note to add,
     written ``at``; with the move to done it is the completion note.
-    ``task_name`` and ``task_description`` are the text shown for approval: they are
-    compared with the task and never applied.
+    ``task_name``, ``task_description`` and ``task_notes`` are the text shown for
+    approval: they are compared with the task and never applied.
     """
 
     name: str | None = None
@@ -49,6 +47,7 @@ class TaskChange:
     assignees: tuple[str, ...] | None = None
     task_name: str | None = None
     task_description: str | None = None
+    task_notes: str | None = None
     at: float = field(default_factory=time.time)
 
     @property
@@ -204,7 +203,7 @@ def changed(
             if current.status == "done" and change.status == "done":
                 return dict(tasks)
             _member_finishes(squad, tasks, current, change, actor)
-    _check_shown(current, change)
+    _check_shown(squad, current, change)
     note = TaskNote(actor, change.at, change.note_text)
     candidate = with_note(current, _apply(squad, tasks, current, change), note)
     after = {**tasks, number: candidate}
@@ -214,39 +213,39 @@ def changed(
     return settle(after)
 
 
-def shown_text(task: SquadTask) -> dict[str, str]:
-    """The name and description a leader's assignment shows its approver and judge.
+def shown_text(squad: Squad, task: SquadTask) -> dict[str, str]:
+    """The whole text of a task, which a leader's assignment shows its approver.
 
     Args:
+        squad: The squad whose task it is.
         task: The task as stored.
 
     Returns:
-        ``task_name``, and ``task_description`` cut to its first characters.
+        ``task_name``, ``task_description`` and, when it has any, ``task_notes``.
     """
-    return {
-        "task_name": task.name,
-        "task_description": _shown_description(task.description),
-    }
+    shown = {"task_name": task.name, "task_description": task.description}
+    if notes := notes_text(squad, None, task):
+        shown["task_notes"] = notes
+    return shown
 
 
-def _shown_description(text: str) -> str:
-    if len(text) <= _SHOWN_CHARS:
-        return text
-    # The cut hides what comes after it, so the digest of the whole text is shown too.
-    digest = hashlib.sha256(text.encode()).hexdigest()[:8]
-    return f"{cut_text(text, _SHOWN_CHARS)} (whole text sha256 {digest})"
+def _check_shown(squad: Squad, task: SquadTask, change: TaskChange) -> None:
+    """Refuse a change whose shown text is no longer the task's.
 
-
-def _check_shown(task: SquadTask, change: TaskChange) -> None:
-    """Refuse a change whose shown name or description is no longer the stored one."""
-    shown = shown_text(task)
-    stale = change.task_name not in (None, shown["task_name"]) or (
-        change.task_description not in (None, shown["task_description"])
-    )
-    if stale:
+    A call that shows any text shows the name; one whose own description replaces the
+    stored one leaves that out.
+    """
+    if change.task_name is None:
+        return
+    shown = shown_text(squad, task)
+    if (
+        change.task_name != shown["task_name"]
+        or change.task_description not in (None, shown["task_description"])
+        or change.task_notes != shown.get("task_notes")
+    ):
         raise SquadError(
-            f"#{task.number}'s name or description changed after it was shown for "
-            "approval, so nothing was changed; make the call again"
+            f"#{task.number}'s name, description or notes changed after it was shown "
+            "for approval, so nothing was changed; make the call again"
         )
 
 

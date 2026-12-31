@@ -529,38 +529,39 @@ async def test_a_refusal_does_not_show_that_a_sibling_has_finished(
 
 @pytest.fixture
 async def long_task(two: SquadService, task_store: TaskStore) -> SquadTask:
-    """Task #1 of ``site``, with a description longer than what is shown."""
+    """Task #1 of ``site``, with as long a description as one may have, and a note."""
     site = next(s for s in await two.all() if s.name == "site")
-    task = SquadTask(1, "ask her", description="is she free? " + "x" * 3_000)
+    note = TaskNote("web:lead", 1.0, "he owes her money")
+    task = SquadTask(1, "ask her", description="x" * 8_000, notes=(note,))
     await task_store.save(site.id, [task])
     return task
 
 
-async def test_assigning_a_stranger_an_existing_task_adds_its_name_and_cut_description(
+async def test_assigning_a_stranger_an_existing_task_adds_its_whole_text(
     two: SquadService, stranger_site: str, long_task: SquadTask
 ) -> None:
     arguments = {"action": "update", "number": 1, "assignees": [STRANGER]}
     shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
 
-    text = shown.arguments["task_description"]
     assert shown.arguments["task_name"] == "ask her"
-    assert text.startswith(long_task.description[:2_000] + "…")
-    assert long_task.description[:2_001] not in text
+    assert shown.arguments["task_description"] == long_task.description
+    assert shown.arguments["task_notes"].endswith("]: he owes her money")
 
 
-async def test_a_name_in_the_call_is_left_and_only_the_description_is_added(
+async def test_a_description_the_call_replaces_is_not_shown(
     two: SquadService, stranger_site: str, long_task: SquadTask
 ) -> None:
     arguments = {
         "action": "update",
         "number": 1,
         "name": "renamed",
+        "description": "is he free?",
         "assignees": [STRANGER],
     }
     shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
 
-    assert set(shown.arguments) == {*arguments, "task_description"}
-    assert shown.arguments["name"] == "renamed"
+    assert set(shown.arguments) == {*arguments, "task_name", "task_notes"}
+    assert arguments.items() <= shown.arguments.items()
 
 
 @pytest.mark.parametrize(
@@ -596,11 +597,11 @@ async def test_a_stranger_assigned_to_a_task_not_there_gets_an_empty_name_to_che
 async def test_a_task_text_the_model_sends_is_dropped(
     two: SquadService, stranger_site: str, long_task: SquadTask
 ) -> None:
-    forged = {"task_name": "forged", "task_description": "forged"}
+    forged = dict.fromkeys(("task_name", "task_description", "task_notes"), "forged")
     plain = {"action": "update", "number": 1, **forged}
     stripped = await two.with_task_text("web:lead", ToolCall("1", "squad_task", plain))
     assert stripped.arguments == {"action": "update", "number": 1}
 
     stranger = {**plain, "assignees": [STRANGER]}
     shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", stranger))
-    assert shown.arguments["task_name"] == "ask her"
+    assert not any("forged" in str(value) for value in shown.arguments.values())
