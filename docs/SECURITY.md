@@ -286,7 +286,11 @@ path the shell can write and then opens it must do the same, resolving with
    (`if`, `do`, `!`, …), with a known network command (never run offline), or
    it fails offline with a network-error signature
    (`tools/shell/network.py`; `shell.network_commands` / `network_errors` add to
-   both lists). The known commands that make another app act are `imsg send`,
+   both lists). A here-document's text is not read as commands, unless a shell on its line
+   reads it or it holds a substitution the shell runs. A command missed that way still
+   meets the walls. A card for the network alone saves no "always" when a part of the
+   command, read in full, names an app. The
+   known commands that make another app act are `imsg send`,
    `osascript`, `open`, `shortcuts run` and `automator`; `imsg chats`, `history`
    and `search` are not listed. `launchctl` is not listed either: the wall
    refuses job creation in every profile, so a grant could not help.
