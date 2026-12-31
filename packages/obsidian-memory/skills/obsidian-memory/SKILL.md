@@ -39,6 +39,9 @@ consequences:
   told you in private about the person; use a note of the owner's own, elsewhere.
 - Nothing from those folders comes up by itself in the owner's chats. Search for it.
 
+In such a chat `chief-memory` run in the shell finds nothing: the vault and its index are
+hidden from that shell. Use the notes shown to you each turn instead.
+
 To give a chat that is there already a folder: `chat_setup` with `action=start` on it, or
 what INSTALL.md, step 11, says for other cases. A sandboxed shell can't run
 `chief-memory tie`.

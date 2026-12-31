@@ -312,6 +312,7 @@ A package is a directory with `manifest.yaml`:
 | `description` | str | required by the validator |
 | `skills` | list[str] | package-relative paths |
 | `config_keys` | list[str] | top-level config keys the package owns |
+| `private_folder_keys` | list[str] | dotted config keys whose values are folders to keep private (`obsidian_memory.vault_paths`); those folders and the package's `data/hooks/<name>/` are hidden from the shell of a chat with other people, from the next boot (on Linux, only a folder that exists then) |
 | `secrets` | list[str] | filenames expected under `secrets/` |
 | `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`); checked in the package's own environment (below) |
 | `hooks` | mapping | `{module, register}` |
