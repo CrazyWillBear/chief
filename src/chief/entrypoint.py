@@ -27,7 +27,7 @@ from chief.install.update_guard import (
 from chief.instance_lock import AlreadyRunning
 from chief.jsonlog import JsonFormatter
 from chief.persistence.state_dir import adopt_old_records
-from chief.restart.controller import restart_daemon
+from chief.restart.controller import collect_leftovers, restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
 
@@ -346,6 +346,9 @@ async def amain() -> None:
 
 def main() -> None:
     """Run the daemon until it is signalled to stop."""
+    # Before anything here starts a child. Not in amain, which tests run in their own
+    # process: the children there are theirs.
+    collect_leftovers()
     asyncio.run(amain())
 
 

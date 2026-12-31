@@ -463,7 +463,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    iMessage worker after the cursor is durable — never inside `Session.run_turn`
    where the reply is still unsent. `enter_turn` holds new turns while
    `fire_if_requested` waits on idle, bounded by `DRAIN_TIMEOUT_SECONDS`, then
-   `os.execv`. An approved call and a scheduled command run outside a turn and count
+   ends the MCP servers and shells, then `os.execv`. An approved call and a scheduled command run outside a turn and count
    as one there (`outside_turn`). See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever

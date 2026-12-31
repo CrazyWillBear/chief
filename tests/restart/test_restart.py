@@ -387,6 +387,80 @@ async def test_a_turn_stops_waiting_for_a_restart_that_was_put_off(
         await asyncio.wait_for(over, 1)
 
 
+# --- ending the child processes ---------------------------------------------
+
+
+async def test_children_end_after_the_turns_and_work_begun_then_is_waited_for(
+    tmp_path: Path,
+) -> None:
+    order: list[str] = []
+    ending, ended, over = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    restart = RestartController(lambda: order.append("exec"), instance_dir=tmp_path)
+
+    async def close() -> None:
+        order.append("close")
+        ending.set()
+        await ended.wait()
+
+    async def command() -> None:
+        with restart.outside_turn():
+            await over.wait()
+            order.append("command")
+
+    restart.add_closer(close)
+    await restart.enter_turn()
+    restart.request(can_wait=True)
+    fires = [asyncio.create_task(restart.fire_if_requested()) for _ in range(2)]
+    await asyncio.sleep(0.01)
+    assert order == []
+    restart.leave_turn()
+    await asyncio.wait_for(ending.wait(), 1)
+    running = asyncio.create_task(command())  # too late to take the restart back
+    await asyncio.sleep(0)
+    ended.set()
+    await asyncio.sleep(0.01)
+    over.set()
+    await asyncio.wait_for(asyncio.gather(running, *fires), 1)
+    assert order == ["close", "command", "exec"]
+
+
+async def test_children_that_do_not_end_never_stop_a_restart(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("chief.restart.controller.CLOSE_TIMEOUT_SECONDS", 0.02)
+    order: list[str] = []
+    restart = RestartController(lambda: order.append("exec"))
+
+    async def fails() -> None:
+        raise RuntimeError("no such process")
+
+    async def hangs() -> None:
+        await asyncio.Event().wait()
+
+    async def works() -> None:
+        order.append("close")
+
+    for close in (fails, hangs, works):
+        restart.add_closer(close)
+    restart.request()
+    await asyncio.wait_for(restart.fire_if_requested(), 1)
+    assert order == ["close", "exec"]
+    assert len(logged_errors(caplog)) == 2
+
+
+async def test_a_shutdown_while_children_end_drops_the_restart() -> None:
+    fired: list[bool] = []
+    restart = RestartController(lambda: fired.append(True))
+
+    async def shutdown() -> None:
+        restart.close()
+
+    restart.add_closer(shutdown)
+    restart.request()
+    await restart.fire_if_requested()
+    assert fired == []
+
+
 # --- waiting for running subagents ------------------------------------------
 
 
