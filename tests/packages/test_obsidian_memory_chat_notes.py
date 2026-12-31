@@ -161,7 +161,7 @@ def test_the_memory_list_has_the_vault_tools_alone(make: MakeRig) -> None:
 async def test_only_the_owners_own_chats_search_without_a_card(make: MakeRig) -> None:
     [(_, judge)] = make().pre_tool()
 
-    async def said(tool: str, thread: str, channel: str) -> Verdict | None:
+    async def said(tool: str, thread: str, channel: str) -> object:
         call = ToolCall(id="1", name=tool, arguments={})
         context = ToolContext(thread_key=thread, channel=channel)
         return await judge(call, context, Turn([], 0))

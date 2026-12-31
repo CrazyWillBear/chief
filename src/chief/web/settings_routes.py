@@ -114,7 +114,8 @@ def build_settings_routes(
         # The select warns as a group is picked; one it is already on, here: a group
         # can gain tools after that, as ``full`` does when a package is installed.
         if other_people and (words := tool_sets.steerable(chosen)):
-            who = "Together they let" if len(chosen) > 1 else "Its permission group lets"
+            several = len(chosen) > 1
+            who = "Together they let" if several else "Its permission group lets"
             messages.append(f"{who} its people steer: {', '.join(words)}.")
         return messages
 

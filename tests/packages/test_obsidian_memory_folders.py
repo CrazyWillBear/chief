@@ -112,7 +112,8 @@ def test_a_folder_behind_a_link_is_not_usable(
 ) -> None:
     (vault / "other/Mia").mkdir(parents=True)
     (vault / linked).parent.mkdir(exist_ok=True)
-    (vault / linked).symlink_to(vault / ("other" if linked == "people" else "other/Mia"))
+    target = "other" if linked == "people" else "other/Mia"
+    (vault / linked).symlink_to(vault / target)
     folders = _folders(tmp_path, {MIA: "people/Mia"})
     with caplog.at_level(logging.ERROR):
         assert folders.of(MIA, vault) is None
