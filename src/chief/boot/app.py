@@ -259,6 +259,7 @@ async def _build_agent_core(
                 lambda: [spec.name for spec in registry.specs()],
             ),
             lead_rule=judged_lead,
+            reveal=lambda c, at: manager.squads.with_task_text(at.thread_key, c),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
