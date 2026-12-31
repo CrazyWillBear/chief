@@ -4,11 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from chief.agent.steering import STEERS_OTHER, steer_words
 from chief.agent.tool_sets import (
     REPORTING_TOOLS,
-    STEERS_OTHER,
     ToolSets,
-    steer_words,
 )
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions

@@ -20,11 +20,10 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
+from chief.agent.steering import READS_ALL_CHATS, steer_words
 from chief.agent.tool_sets import (
-    READS_ALL_CHATS,
     ToolSets,
     always_offered,
-    steer_words,
 )
 from chief.config.schema import FULL
 from chief.permissions import ChatScope

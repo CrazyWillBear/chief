@@ -17,7 +17,7 @@ and so does a change to the groups (``set_profiles``).
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
-from typing import Any, Final
+from typing import Any
 
 from chief.agent.group_compare import (
     has_glob,
@@ -27,76 +27,31 @@ from chief.agent.group_compare import (
     servers_of,
 )
 from chief.agent.reply_reminder import GROUP_CHAT
+from chief.agent.steering import (
+    EXA,
+    PERMISSION_WORDS,
+    STEERS,
+    STEERS_OTHER,
+    permission_words,
+    steer_words,
+)
+from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
 from chief.config.schema import FULL, TEXTING, ToolProfile
-from chief.gate_rules import EXA_SERVER
-from chief.permissions import Permissions, defaults, widest
+from chief.permissions import Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.skills import LOAD_SKILL
 from chief.tools.registry import group_admits, matches
 
-# The squad tools' names. They live here, not in squads, because agent cannot
-# import squads; squads imports them from here.
-FINISH = "finish"
-SQUAD_TASK = "squad_task"
-SEND_MSG = "send_msg"
-
 # Tools an owner's session always keeps: reporting back, and talking to the owner or
 # a peer. Taking one away would leave a session unable to report.
 REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
 
-_EXA = f"server:{EXA_SERVER}"
-# Every tool but these lets the people in a chat steer the owner's machine, chats or
-# squads, so the panel warns about it: another MCP tool or one added later too.
-_NOT_STEERABLE = (REPLY, SEND_MSG, _EXA)
-# The tools that change the machine, chief or other chats; the Permission groups page
-# sets them apart, and orders the groups by how many of them each offers.
-POWERFUL = frozenset(
-    {
-        "shell",
-        "spawn_agent",
-        "write_file",
-        "edit_file",
-        "session",
-        "squad",
-        "schedule",
-        "monitor",
-        "switch_model",
-        "restart",
-        "rollback",
-        "update",
-    }
-)
 # A chat's ``tools`` block, None when it has none.
 _Block = Mapping[str, object] | None
 _Lists = Mapping[str, ToolProfile]
-# What the panel warns with, for the tools with words of their own.
-_STEERS = {
-    "shell": "terminal commands, which reach past this chat",
-    "write_file": "writing files",
-    "edit_file": "writing files",
-    "read_file": "reading files",
-    "session": "managing your chats",
-    "squad": "running squads",
-    FINISH: "squad reports",
-    SQUAD_TASK: "squad reports",
-    GROUP_CHAT: "group chats",
-    LOAD_SKILL: "reading your skills",
-}
-STEERS_OTHER = "running actions on this machine or in your chats"
-READS_ALL_CHATS = "reading all your chats"
-#: The value of each permission that lets a chat's people steer more, in words.
-PERMISSION_WORDS: Final = {
-    "chats": ("all", READS_ALL_CHATS),
-    "internet": ("yes", "using the internet from the terminal without asking"),
-    "files": (
-        "any",
-        "reading every file chief can, other chats' settings included",
-    ),
-}
-
 _BASIC = (
-    _EXA,
+    EXA,
     LOAD_SKILL,
     "text_owner",
     "withdraw_approval",
@@ -105,7 +60,7 @@ _BASIC = (
 _FILE_OPS = ("read_file", "write_file", "edit_file")
 # The built-in lists. config's tool_profiles may redefine any (config/coerce.py).
 BUILT_IN_LISTS = {
-    TEXTING: ToolProfile(allow=(REPLY, _EXA, SEND_MSG)),
+    TEXTING: ToolProfile(allow=(REPLY, EXA, SEND_MSG)),
     "basic": ToolProfile(allow=_BASIC),
     "file-ops": ToolProfile(allow=_FILE_OPS),
     "developer": ToolProfile(allow=(*_BASIC, *_FILE_OPS, "shell", "spawn_agent")),
@@ -121,18 +76,6 @@ def always_offered(name: str, *, other_people: bool) -> bool:
         other_people: Whether the session's chat reaches anyone but the owner.
     """
     return name in REPORTING_TOOLS and not other_people
-
-
-def steer_words(tool: str, servers: Mapping[str, str] | None = None) -> str | None:
-    """Say what a tool lets a chat's people steer, None for one that is safe.
-
-    Args:
-        tool: The tool's name, or a list's ``server:<name>`` entry.
-        servers: Each MCP tool's server name.
-    """
-    if matches(tool, _NOT_STEERABLE, servers):
-        return None
-    return _STEERS.get(tool, STEERS_OTHER)
 
 
 class ToolSets:
@@ -474,7 +417,7 @@ class ToolSets:
         words: list[str | None] = []
         for profile in self._usable(names):
             globbed = has_glob(profile.allow)
-            tools = _STEERS if globbed else profile.allow
+            tools = STEERS if globbed else profile.allow
             words += [
                 steer_words(tool) for tool in tools if self._admits(profile, tool)
             ]
@@ -602,23 +545,6 @@ class ToolSets:
 def _gives(profile: ToolProfile) -> bool:
     """Whether a list gives a chat anything: tools, or permissions alone."""
     return not profile.for_subagents
-
-
-def permission_words(
-    permissions: Permissions, before: Permissions | None = None
-) -> list[str]:
-    """Say what permissions would let a chat's people steer that they can't now.
-
-    Args:
-        permissions: What the chat would have.
-        before: What it has; None for what any chat with other people has.
-    """
-    had = (before or defaults(other_people=True)).entries()
-    return [
-        words
-        for name, (wide, words) in PERMISSION_WORDS.items()
-        if permissions.entries().get(name) == wide != had.get(name)
-    ]
 
 
 def _set_names(block: _Block, *, other_people: bool) -> list[str]:

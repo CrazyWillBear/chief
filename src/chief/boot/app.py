@@ -31,7 +31,8 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
-from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
+from chief.agent.tool_names import FINISH, SQUAD_TASK
+from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command

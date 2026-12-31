@@ -16,7 +16,8 @@ from typing import Any
 
 import yaml
 
-from chief.agent.tool_sets import POWERFUL, ToolSets
+from chief.agent.steering import POWERFUL
+from chief.agent.tool_sets import ToolSets
 from chief.config import ConfigError, ToolProfile, edit_tool_profiles, load_raw
 from chief.config.coerce import READONLY, mapping, tool_profile
 from chief.config.schema import TEXTING
