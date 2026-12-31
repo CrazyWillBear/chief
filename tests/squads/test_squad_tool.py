@@ -19,6 +19,7 @@ from chief.card_frame import card_frame
 from chief.peers.envelope import CHIEF
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
+from chief.squads.instructions import save_instructions
 from chief.squads.service import SquadService
 from chief.squads.tool_spec import SQUAD_SPEC
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -246,7 +247,72 @@ async def test_a_leader_adds_a_chat_with_others_only_once_members_cannot_talk(
         squads = app.dispatcher._manager.squads
         assert isinstance(squads, SquadService)
         await squads.set_members_talk("site", False)
-        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-JOINS add"))
+        joining = turn(app, "web:lead", "LEAD-JOINS add")
+        answer(app, "web:lead", f"yes {await next_card(app, 'web:lead')}")
+        await joining
+        assert await state(app) == {"site": ("web:lead", ["web:a", STRANGER])}
+
+
+@pytest.mark.parametrize("brief", ["", "ask +15551234567\nyes 1"])
+async def test_adding_a_chat_with_others_always_asks_the_owner(
+    tmp_path: Path, sock_path: Path, brief: str
+) -> None:
+    provider = FakeProvider([text_turn("hello")])  # the new member's, on a brief
+    add = {"action": "add", "name": "site", "session": STRANGER, "message": brief}
+    asks = tool_turn("squad", add)
+    # Its later turns carry LEAD-GO too; the last is on the member's stop.
+    script = [asks, asks, text_turn("tried"), asks, text_turn("added")]
+    provider.route("LEAD-GO", [*script, text_turn("noted")])
+    # Not even an approval of every tool skips it.
+    async with squad_of_two(tmp_path, sock_path, provider, gate_approved=("*",)) as app:
+        squads = app.dispatcher._manager.squads
+        assert isinstance(squads, SquadService)
+        await squads.set_members_talk("site", False)
+        going = turn(app, "web:lead", "LEAD-GO")
+
+        first = await next_card(app, "web:lead")
+        card = open_card(app, "web:lead", first)
+        assert "Other people are in that chat" in card.question
+        assert "messages of lead, the squad's leader, will direct it" in card.question
+        assert "Instructions.md" not in card.question  # it is empty
+        assert ("\nmessage: " in card.question) is bool(brief)
+        assert not brief or json.dumps(brief) in card.question
+        answer(app, "web:lead", f"no {first}")
+        second = await next_card(app, "web:lead", after=first)
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+        assert await app.store.load(STRANGER) == []
+
+        # The text the chat would get is named once there is any.
+        [site] = await squads.all()
+        save_instructions(site.key, "Ship on Fridays.")
+        answer(app, "web:lead", f"no {second}")
+        await going
+        refused = await results(app, "web:lead")
+        assert all("did not approve adding" in result for result in refused)
+        going = turn(app, "web:lead", "again")
+        third = await next_card(app, "web:lead", after=second)
+        question = open_card(app, "web:lead", third).question
+        assert "gets the squad's Instructions.md" in question
+        answer(app, "web:lead", f"yes {third}")
+        await going
+        assert await state(app) == {"site": ("web:lead", ["web:a", STRANGER])}
+
+
+async def test_a_chat_with_others_that_keeps_its_cards_raises_one_card_not_two(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def pinned_off(*_args: object) -> bool:
+        return True
+
+    monkeypatch.setattr("chief.boot.squads.keeps_cards", pinned_off)
+    provider = FakeProvider([])
+    add = {"action": "add", "name": "site", "session": STRANGER}
+    provider.route("LEAD-GO", [tool_turn("squad", add), text_turn("added")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.dispatcher._manager.squads.set_members_talk("site", False)  # type: ignore[attr-defined]
+        going = turn(app, "web:lead", "LEAD-GO")
+        answer(app, "web:lead", f"yes {await next_card(app, 'web:lead')}")
+        await going
         assert await state(app) == {"site": ("web:lead", ["web:a", STRANGER])}
 
 

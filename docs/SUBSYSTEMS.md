@@ -1100,10 +1100,10 @@ leader may call `members`. `create` needs a caller in no squad: with `lead_self`
 caller leads the new squad; otherwise a new session leads it, gets the brief and runs
 its first turn, and the caller stays out of the squad. `add`, `remove`, `delete` and
 `repo` need the caller to lead the squad, and the tool checks that, not the gate.
-`squad` is housekeeping and allowed outright, but seven steps raise an owner card
+`squad` is housekeeping and allowed outright, but eight steps raise an owner card
 through the same `ask` path, and neither `approved` nor `"*"` skips them: passing
-`squads.max_members`, adding an existing chat the owner pinned off auto mode (the
-`keeps_cards` hook), removing the last member, removing a member while the squad is at
+`squads.max_members`, adding a chat with someone other than the owner in it, adding an
+existing chat the owner pinned off auto mode (the `keeps_cards` hook), removing the last member, removing a member while the squad is at
 its spend limit, deleting the squad, deleting the sessions made for it, and changing a
 proxy. Denying a card stops only that step, and a squad that changed while the owner
 decided is left as it is, as is one that changed while a removal with no card was being
@@ -1233,7 +1233,7 @@ too long to post. Each squad session's `<squad>` section names it. It is named b
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
 
-**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why; one is refused when the file changed since the box was loaded). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through.
+**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why; one is refused when the file changed since the box was loaded). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through. A member chat with other people in it gets the text too, so the Settings tab warns while there is one, as does the card or reply that adds one while the file has text.
 
 ### Members talk
 

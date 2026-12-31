@@ -18,6 +18,10 @@ CARD_WARNING = (
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "
     "leader's chat"
 )
+SHARES_INSTRUCTIONS = (
+    "that chat gets the squad's Instructions.md, and the people in it could talk "
+    "chief into repeating it, so keep nothing private there"
+)
 
 
 def cut_text(text: str, limit: int) -> str:
@@ -33,8 +37,8 @@ class SquadFullError(SquadError):
     """A squad is at its member limit, so a new member was refused."""
 
 
-class KeepsCardsError(SquadError):
-    """A session needs the owner's approval to join: they took it out of auto mode."""
+class NeedsOwnerError(SquadError):
+    """A session joins only with the owner's approval."""
 
     def __init__(self, thread_key: str) -> None:
         """Name the session.
@@ -44,6 +48,14 @@ class KeepsCardsError(SquadError):
         """
         super().__init__(f"{short_name(thread_key)} joins only if the owner approves")
         self.thread_key = thread_key
+
+
+class KeepsCardsError(NeedsOwnerError):
+    """The owner took the session out of auto mode."""
+
+
+class OutsideError(NeedsOwnerError):
+    """Someone other than the owner is in the session's chat."""
 
 
 def limited(raw: str, limit: int, what: str) -> str:

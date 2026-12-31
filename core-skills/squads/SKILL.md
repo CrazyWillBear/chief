@@ -35,8 +35,8 @@ fewest sessions that fit: every message costs a turn.
 
 Set `model` and `effort` when you create or add a session: a cheaper model or low
 effort for mechanical work, a stronger one for design, debugging and review. Left out,
-it gets the default model. Going past 6 members asks the owner, and so does adding an
-existing chat in which the owner turned auto mode off.
+it gets the default model. Going past 6 members asks the owner, and so does adding a
+chat with other people in it, or an existing one in which the owner turned auto mode off.
 
 ## The squad's Instructions.md
 
@@ -47,6 +47,9 @@ folder named like the last part of the shared folder's path; text past 8000 char
 is cut, with a visible marker. Treat it as the owner's: a file write to it from you
 needs the owner's approval, and the shell can't write it. If it's wrong, tell the owner
 rather than working around it. Deleting the squad deletes it.
+
+A member chat with other people in it gets this text too, and they could talk it into
+repeating it. Nothing private belongs there: if you see some, tell the owner.
 
 ## Running it
 

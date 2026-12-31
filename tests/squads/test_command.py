@@ -16,7 +16,7 @@ from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CARD_WARNING, SquadError
+from chief.squads.text import CARD_WARNING, SHARES_INSTRUCTIONS, SquadError
 from tests.fakes import disk_settings
 from tests.squads.test_board import FakeRouter
 from tests.squads.test_service import HANDLE, STRANGER, manager, squads, state, told
@@ -275,9 +275,20 @@ async def test_a_chat_with_others_joins_and_leaves_by_command_once_members_canno
     await run(command, "new site")
     assert "can't be a member while" in await run(command, f"add site {STRANGER}")
     await squads.set_members_talk("site", False)
-    assert "joined squad site" in await run(command, f"add site {STRANGER}")
+    joined = await run(command, f"add site {STRANGER}")
+    assert "joined squad site" in joined and "Instructions.md" not in joined
     assert "left squad site" in await run(command, f"remove site {STRANGER}")
     assert await manager.channel(STRANGER) == "imessage"
+
+
+async def test_the_owner_is_told_when_others_could_learn_the_squads_instructions(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    await squads.set_members_talk("site", False)
+    await squads.set_instructions("site", "Ship on Fridays.", "")
+    assert SHARES_INSTRUCTIONS in await run(command, f"add site {STRANGER}")
+    assert "Instructions.md" not in await run(command, "add site a")
 
 
 @pytest.mark.parametrize(

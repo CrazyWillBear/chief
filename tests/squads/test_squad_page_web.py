@@ -18,6 +18,7 @@ from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import TaskNote
 from chief.recipients import Recipients
+from chief.squads.text import SHARES_INSTRUCTIONS
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER
@@ -490,7 +491,12 @@ async def test_a_chat_with_others_joins_from_the_page_only_with_members_talk_off
         await client.post(
             "/squads/members-talk", json={"squad": "squad-1", "talk": False}
         )
-        assert (await client.post("/squads/add", json=add)).status_code == 200
+        assert (await page_of(client))["outside"] is False
+        text = {"squad": "squad-1", "text": "Ship on Fridays.", "before": ""}
+        await client.post("/squads/instructions", json=text)
+        added = await client.post("/squads/add", json=add)
+        assert added.status_code == 200 and added.text == SHARES_INSTRUCTIONS
+        assert (await page_of(client))["outside"] is True
 
         on = {"squad": "squad-1", "talk": True}
         blocked = await client.post("/squads/members-talk", json=on)

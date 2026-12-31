@@ -103,6 +103,13 @@ A leader's post in the group chat is `lead` only for the members it mentions
   chat with someone else is a member only while it is off, and turning it on is refused
   while one is. Such a member's messages, stop notices and held calls reach the leader as
   untrusted text, and it keeps its own tool lists and its own auto mode setting (below).
+  **An agent that adds one always raises the owner's card,** with or without a message:
+  it says that others are in that chat and that the leader's messages will direct it, and
+  shows the first message. Neither auto mode, `approved` nor `"*"` skips it. The owner's
+  own `/squad add` or page needs none. **Such a member gets the squad's `Instructions.md`
+  on every turn, like any other, and the people in its chat could talk it into repeating
+  it, so nothing private belongs there.** The squad page says so while the squad has such
+  a member; the card, `/squad add` and the page say it when one joins and the file has text.
   **It does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
@@ -393,7 +400,8 @@ Any other member follows the squad's setting, not its own. So when an agent adds
 that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,
 which neither `approved` nor `"*"` skips. The package says which chats those are through
 the `keeps_cards` hook; one that fails counts as yes. No other add raises this card: a
-new session, a chat with no pin or pinned on, or the owner's own `/squad add`.
+new session, a chat with no pin or pinned on, or the owner's own `/squad add`. A chat with
+other people in it raises its own card instead ("Members talk off", above).
 
 Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people

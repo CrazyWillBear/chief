@@ -38,7 +38,7 @@ function clearPage(){
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
-    spForm.proxy])
+    el("sp-instructions-outside"), spForm.proxy])
     box.hidden = true;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
@@ -142,6 +142,7 @@ function paintPage(view){
   const problem = el("sp-instructions-problem");  /* why the file is not read, if it is not */
   problem.textContent = view.instructions_problem || "";
   problem.hidden = !view.instructions_problem;
+  el("sp-instructions-outside").hidden = !view.outside;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */

@@ -121,6 +121,14 @@ class SquadView(HeldSquads):
         """
         return thread_key in self._store.cut_off
 
+    async def outside(self, thread_key: str) -> bool:
+        """Tell whether someone other than the owner is in a thread's chat.
+
+        Args:
+            thread_key: The thread, in a squad or not.
+        """
+        return await self._seats.outside(thread_key)
+
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.
 
@@ -160,11 +168,11 @@ class SquadView(HeldSquads):
         if squad is None:
             return None
         if thread_key != squad.leader:
-            return None if await self._seats.outside(thread_key) else squad.key
+            return None if await self.outside(thread_key) else squad.key
         senders = {CHIEF, "", *squad.members}
         for sender, key in woken_by:
             counts = sender in senders or key == squad.key
-            if counts and not await self._seats.outside(sender.partition(" (")[0]):
+            if counts and not await self.outside(sender.partition(" (")[0]):
                 return squad.key
         return None
 
@@ -267,7 +275,7 @@ class SquadView(HeldSquads):
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None:
             return None
-        outside = await self._seats.outside(thread_key)
+        outside = await self.outside(thread_key)
         return SquadSeat(squad.key, squad.name, squad.leader, squad.origin, outside)
 
     async def squad_keys_of(self, *thread_keys: str) -> list[str]:
