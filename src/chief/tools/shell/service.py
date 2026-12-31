@@ -23,7 +23,7 @@ from chief.provider.base import ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.line import Answer
-from chief.tools.shell.network import NetworkRules, network_needed
+from chief.tools.shell.network import NetworkRules, names_app, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
 
 
@@ -60,10 +60,13 @@ class ShellService:
     argv: tuple[str, ...] | None = None
     #: The same with a network, for a granted call; None = ``argv`` cuts nothing off.
     network_argv: tuple[str, ...] | None = None
-    #: Both again for a chat that may not read every chat, with what holds the others'
+    #: With a network and nothing else, for a chat whose permissions give it.
+    internet_argv: tuple[str, ...] | None = None
+    #: All again for a chat that may not read every chat, with what holds the others'
     #: messages hidden too; None hides nothing more.
     own_argv: tuple[str, ...] | None = None
     own_network_argv: tuple[str, ...] | None = None
+    own_internet_argv: tuple[str, ...] | None = None
     #: Whether a thread may read every chat, asked on every call; None = none may.
     reads_all: ReadsAll | None = None
     #: Where a thread's shell starts, asked on every call; None = the workspace.
@@ -90,10 +93,14 @@ class ShellService:
         assert self.answer is not None
         return await self.answer(key.thread, ask)
 
-    async def _argv(self, key: ShellKey, *, network: bool) -> tuple[str, ...] | None:
+    async def _argv(
+        self, key: ShellKey, *, network: bool, apps: bool = False
+    ) -> tuple[str, ...] | None:
         """Pick the walls a shell runs in now."""
-        wide = self.network_argv or self.argv if network else self.argv
-        own = self.own_network_argv or self.own_argv if network else self.own_argv
+        wide, own = self.argv, self.own_argv
+        if network:
+            wide = (self.network_argv if apps else self.internet_argv) or wide
+            own = (self.own_network_argv if apps else self.own_internet_argv) or own
         if own is None:
             return wide
         if key.thread is None or self.reads_all is None:
@@ -146,6 +153,8 @@ class ShellService:
         command: str,
         timeout: float | None = None,
         network_cwd: str | None = None,
+        *,
+        apps: bool = False,
     ) -> dict[str, Any]:
         """Run one command on a persistent shell.
 
@@ -155,6 +164,7 @@ class ShellService:
             timeout: Overrides :attr:`timeout_seconds` for this call; None uses
                 the configured default.
             network_cwd: Run instead with a network, one-shot, in this directory.
+            apps: With ``network_cwd``, let it make other apps act too.
 
         Returns:
             The result as a dict (``stdout``, ``stderr``, ``exit_code``,
@@ -167,7 +177,7 @@ class ShellService:
             timeout=timeout,
             network_cwd=network_cwd,
             start=await self._start(key),
-            argv=await self._argv(key, network=network_cwd is not None),
+            argv=await self._argv(key, network=network_cwd is not None, apps=apps),
         )
         return result.as_dict()
 
@@ -204,8 +214,9 @@ _SHELL_SPEC = ToolSpec(
         "directory starts at the instance dir (`{home}`), or in your git worktree if "
         f"you have one as a squad's member. {HOST_SHELL_CONTRACT} "
         "There is no network by default. A command that needs it is held for "
-        "approval and then runs in a fresh shell in the same directory, so set any "
-        "variables it needs in the same command."
+        "approval, unless the owner gave this chat the internet or took it away. It "
+        "then runs in a fresh shell in the same directory, so set any variables it "
+        "needs in the same command. Making another app act is always held."
     ),
     parameters={
         "type": "object",
@@ -238,13 +249,14 @@ async def _run_offline(
     """Run a call that was granted no network, or hold it for one."""
     if network.known(command):
         held = network_needed(command)
-        return NeedsNetwork(held, cwd=await service.cwd(key))
+        here = await service.cwd(key)
+        return NeedsNetwork(held, cwd=here, apps=names_app(command))
     # Read before the command runs, so its own ``cd`` can't move a rerun.
     cwd = await service.cwd(key) if service.offline else None
     result = await service.run(key, command, timeout=timeout)
     formatted = _format_shell_result(result)
     if cwd is not None and network.failed(result):
-        return NeedsNetwork(formatted, cwd=cwd)
+        return NeedsNetwork(formatted, cwd=cwd, apps=network.wants_apps(result))
     return formatted
 
 
@@ -275,12 +287,16 @@ def register_shell_tool(
         try:
             if network is not None and granted is None:
                 return await _run_offline(service, network, key, command, timeout)
+            apps = context is not None and context.apps
             result = await service.run(
-                key, command, timeout=timeout, network_cwd=granted
+                key, command, timeout=timeout, network_cwd=granted, apps=apps
             )
         except Exception as exc:  # shell spawn failed — surface, don't crash the loop
             return f"error: shell unavailable: {exc}"
-        return _format_shell_result(result)
+        formatted = _format_shell_result(result)
+        if granted is not None and not apps and network and network.wants_apps(result):
+            return NeedsNetwork(formatted, cwd=granted, apps=True)
+        return formatted
 
     home = str(chief_home())
     spec = replace(

@@ -7,6 +7,7 @@ the subagent make its next call. The groups are changed as the Settings page doe
 
 import asyncio
 import json
+import shutil
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,11 @@ import pytest
 
 from chief.boot.app import App
 from chief.config import ToolProfile, load_config
-from chief.permissions import ChatScope, Permissions
+from chief.gate_text import NO_INTERNET
+from chief.permissions import ChatScope, Internet, Permissions
 from chief.persistence.session_files import SessionFiles
+from chief.tools.shell.sandbox import Sandbox
+from tests.boot.test_internet_permission_boot import serve
 from tests.boot.test_owner_audience import wake
 from tests.fakes import FakeProvider, Turn, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, owner
@@ -30,6 +34,7 @@ from tests.subagents.test_subagents_async import (
     tool_results,
     until,
 )
+from tests.tools.test_shell_sandbox import require_sandbox
 from tests.web.test_web import login
 
 PARENT = "cli:a"
@@ -189,12 +194,50 @@ async def test_a_subagent_reads_the_chats_its_own_chat_may_whatever_its_group_sa
     async with daemon(
         tmp_path, sock_path, provider, tool_profiles=group, **SPAWN_PASSES
     ) as (app, _, _):
-        SessionFiles().set_chats(PARENT, chats)
+        SessionFiles().set_permission(PARENT, "chats", chats)
         await app.dispatcher.handle(owner("cli", PARENT, SPAWN))
         await until(lambda: len(sub_calls(provider)) == 2)
     [result] = tool_results(sub_calls(provider)[1])
     assert ("said elsewhere" in result) == (chats == "all")
     assert ("you may not read it" in result) == (chats == "own")
+
+
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
+@pytest.mark.parametrize("internet", ["no", "yes"])
+async def test_a_subagents_terminal_follows_its_chats_internet_whatever_its_group_says(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    internet: Internet,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    # The group says the opposite of the chat.
+    says = Permissions(internet="yes" if internet == "no" else "no")
+    group = {"runner": ToolProfile(allow=("shell",), permissions=says)}
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    provider = FakeProvider([])
+    command = {"command": f"curl -sS http://127.0.0.1:{port}"}
+    script = [tool_turn("shell", command), text_turn("done")]
+    routes(provider, script, None, permission_groups=["runner"])
+    async with (
+        server,
+        daemon(
+            tmp_path,
+            sock_path,
+            provider,
+            tool_profiles=group,
+            typesafe_screen_tools=(),
+        ) as (app, _, _),
+    ):
+        problem = None if app.shell_service.offline else "the shell has no walls"
+        require_sandbox(Sandbox((), problem))
+        SessionFiles().set_permission(PARENT, "internet", internet)
+        await app.dispatcher.handle(owner("cli", PARENT, SPAWN))
+        await until(lambda: len(sub_calls(provider)) == 2)
+    [result] = tool_results(sub_calls(provider)[1])
+    assert ("reached" in result) == (internet == "yes")
+    assert (NO_INTERNET in result) == (internet == "no")
 
 
 @pytest.mark.parametrize(

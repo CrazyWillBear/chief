@@ -42,10 +42,12 @@ from chief.gate_policy import (
     Decision,
     GatePolicy,
     recipient_rules,
+    says_apps,
     shell_rule_matches,
     shell_words_unreadable,
 )
 from chief.gate_text import (
+    NO_INTERNET,
     announce_text,
     hook_denied,
     never_denied,
@@ -54,6 +56,7 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
+from chief.permissions import Internet
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.session_settings import RuleList
 from chief.provider.base import ToolCall, ToolSpec
@@ -87,8 +90,12 @@ class WipeCard:
 
 # The card a call needs, or None; the card is never skipped.
 WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
+# Whether this chat's commands get the internet, asked at each one that needs it.
+InternetNow = Callable[[], Internet]
 # Names why a call's card, if a pre_tool hook asks for one, is once-only; None for none.
 LeadRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
+# Adds to a call what it would send but does not name, so the card and judge show it.
+Reveal = Callable[[ToolCall, ToolContext], Awaitable[ToolCall]]
 
 __all__ = [
     "Announce",
@@ -121,8 +128,10 @@ class GatedTools:
         refusal: Refusal | None = None,
         wipe_rule: WipeRule | None = None,
         lead_rule: LeadRule | None = None,
+        reveal: Reveal | None = None,
         here: SessionFiles | None = None,
         others: bool = False,
+        internet: InternetNow = lambda: "ask",
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -149,10 +158,13 @@ class GatedTools:
                 owner-only call does; None names none.
             lead_rule: Names a call whose hook-asked card counts "always" as
                 once and saves nothing; None names none.
+            reveal: Adds to a call the text it would send, shown on its card and
+                to its judge; None adds none.
             here: The session store whose ``allow`` and ``ask`` rules apply to
                 this chat; None means the chat has none.
             others: Whether the chat reaches other people: a send there skips no
                 card on a broad rule, and "always" saves to this chat alone.
+            internet: Whether the chat's shell commands get the internet now.
         """
         self._registry = registry
         self._policy = policy
@@ -165,8 +177,10 @@ class GatedTools:
         self._refusal = refusal
         self._wipe_rule = wipe_rule
         self._lead_rule = lead_rule
+        self._reveal = reveal
         self._here = here
         self._others = others
+        self._internet = internet
         self._cards = CardFlow(
             here_only=others,
             policy=policy,
@@ -177,7 +191,7 @@ class GatedTools:
             post_tool=post_tool,
             record=self._record,
             run=partial(self._run, owner=True),
-            run_networked=self._run_networked,
+            run_networked=self._run_granted,
             scope_value=self._scope_value,
             here=here,
         )
@@ -219,6 +233,8 @@ class GatedTools:
             return f"error: {problem}"
         rules = self._policy.rules
         call = rules.pin(call)  # judged, carded and recorded as what gets written
+        if self._reveal is not None:
+            call = await self._reveal(call, self._context)
         if rule := rules.owner_only(call):
             return await self._cards.raise_card(Carded(call, rule=rule))
         if self._wipe_rule is not None and (
@@ -289,11 +305,11 @@ class GatedTools:
         """Whether this chat's "allow" rules name ``rule``."""
         return rule is not None and rule in self._here_rules("allow")
 
-    async def _run_by_rule(self, call: ToolCall, cwd: str) -> str:
+    async def _run_by_rule(self, call: ToolCall, cwd: str, *, apps: bool) -> str:
         """Run a networked call that a saved rule grants, without a card."""
         self._record(call, "network:rule")
         await self._announce_call(call, denied=False)
-        return await self._run_networked(call, cwd)
+        return await self._run_granted(call, cwd, apps=apps)
 
     def _blocked_here(self) -> str | None:
         """Why every call in this chat asks, when its settings cannot be used."""
@@ -345,31 +361,55 @@ class GatedTools:
         """Run a cleared call; one that turns out to need network is gated for it.
 
         ``owner`` says the owner approved this very call on its card, which
-        covers the network too.
+        covers the network too, and other apps if the command shows it (``says_apps``).
         """
         result = await self._registry.dispatch(call, self._context)
         if not isinstance(result, NeedsNetwork):
             return result
-        if owner:
+        if owner and (not result.apps or says_apps(call.arguments.get("command", ""))):
             self._record(call, "network:owner-card")
-            return await self._run_networked(call, result.cwd)
-        return await self._gate_network(call, result.cwd)
+            return await self._run_granted(call, result.cwd, apps=result.apps)
+        return await self._gate_network(call, result)
 
-    async def _run_networked(self, call: ToolCall, cwd: str) -> str:
-        """Run a call with network, in the directory it was made in."""
-        context = replace(self._context, network_cwd=cwd)
-        return await self._registry.dispatch(call, context)
+    async def _run_granted(self, call: ToolCall, cwd: str, *, apps: bool) -> str:
+        """Run a call with network, in the directory it was made in.
 
-    async def _gate_network(self, call: ToolCall, cwd: str) -> str:
-        """Decide a network grant: this chat's ask, saved rules, the hooks, a card."""
+        ``apps`` lets it make other apps act too; a call that turns out to want that
+        without it is decided anew. A chat that lost the internet gets neither,
+        whoever approved the call before.
+        """
+        if self._internet() == "no":
+            self._record(call, "network:refused")
+            return NO_INTERNET
+        context = replace(self._context, network_cwd=cwd, apps=apps)
+        result = await self._registry.dispatch(call, context)
+        if isinstance(result, NeedsNetwork) and not apps:
+            return await self._gate_network(call, result)
+        return result
+
+    async def _gate_network(self, call: ToolCall, needs: NeedsNetwork) -> str:
+        """Decide a network grant.
+
+        In this order: the chat's permission to take it away, its "ask" rules, saved
+        rules, its permission to give it, the hooks, a card.
+        """
+        if self._internet() == "no":
+            self._record(call, "network:refused")
+            return f"{needs}\n\n{NO_INTERNET}"
+        cwd, apps = needs.cwd, needs.apps
         command = call.arguments.get("command", "")
         if reason := self._asked_shell(command):
-            carded = Carded(call, network=cwd, reason=reason, rule=ASK_HERE)
+            carded = Carded(call, network=cwd, apps=apps, reason=reason, rule=ASK_HERE)
             return await self._cards.raise_card(carded)
         here = self._here_rules("allow")
-        if self._policy.shell_allowed(command, here):
-            return await self._run_by_rule(call, cwd)
-        hooked = await self._ask_hooks(call)
+        if self._policy.shell_allowed(command, here, apps=apps):
+            return await self._run_by_rule(call, cwd, apps=apps)
+        if self._internet() == "yes" and not apps:
+            self._record(call, "network:permission")
+            return await self._run_granted(call, cwd, apps=False)
+        # The hooks see the call alone, so not that it is about apps.
+        unseen = apps and not says_apps(command)
+        hooked = None if unseen else await self._ask_hooks(call)
         package, ruling = hooked or (None, Ruling(Verdict.ASK))
         verdict = ruling.verdict
         if package is not None and verdict is not Verdict.ASK:
@@ -378,8 +418,8 @@ class GatedTools:
             await self._announce_call(call, denied=denied, by=package)
             if denied:
                 return hook_denied(call.name, package, ruling.reason)
-            return await self._run_networked(call, cwd)
-        carded = Carded(call, via=package, network=cwd, reason=ruling.reason)
+            return await self._run_granted(call, cwd, apps=apps)
+        carded = Carded(call, via=package, network=cwd, apps=apps, reason=ruling.reason)
         return await self._cards.raise_card(carded)
 
     def _asked_shell(self, command: str) -> str | None:

@@ -94,6 +94,7 @@ from chief.peers.trust import (
     send_refusal,
     stores_as_lead,
 )
+from chief.permissions import Internet, Permissions
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_dirs import sweep_orphans
@@ -215,6 +216,19 @@ async def _build_agent_core(
         folder = await manager.squads.worktree(context.thread_key)
         return folder is not None and rules.writes_into(call, folder)
 
+    def permissions(channel: str, thread_key: str) -> Permissions:
+        return tool_sets.permissions(
+            thread_key,
+            other_people=not audience(channel, thread_key),
+            cut_off=manager.squads.cut_off(thread_key),
+        )
+
+    def internet(channel: str, thread_key: str) -> Internet:
+        # Without the walls a command reaches the network whatever is set.
+        if not shell_service.offline:
+            return "ask"
+        return permissions(channel, thread_key).internet or "ask"
+
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
@@ -275,6 +289,8 @@ async def _build_agent_core(
                 lambda: [spec.name for spec in registry.specs()],
             ),
             lead_rule=judged_lead,
+            internet=partial(internet, channel, thread_key),
+            reveal=lambda c, at: manager.squads.with_task_text(at.thread_key, c),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
@@ -293,6 +309,7 @@ async def _build_agent_core(
         tools_factory=tools_factory,
         store=store,
         files=files,
+        tool_sets=tool_sets,
         default_model=config.default_model,
         system_prompt=await boot_prompt(
             store, shell_prompt_line() + PENDING_NOTE + desktop_note()
@@ -315,11 +332,7 @@ async def _build_agent_core(
         channel = await manager.channel(thread_key)
         if channel is None:
             return None
-        return tool_sets.reads_all_chats(
-            thread_key,
-            other_people=not audience(channel, thread_key),
-            cut_off=manager.squads.cut_off(thread_key),
-        )
+        return permissions(channel, thread_key).chats == "all"
 
     shell_service.reads_all = reads_all_chats
     shell_service.answer = ChatHistory(factory, reads_all_chats).answer
