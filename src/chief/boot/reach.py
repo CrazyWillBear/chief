@@ -34,8 +34,8 @@ def file_reach(
         squads: The sessions' squads, attached after the tools are.
         closed: Folders a chat with other people never writes in, ``secrets/`` and
             the blocked paths among them.
-        private: Lists the folders a chat with other people neither reads nor
-            writes, asked at each of its calls.
+        private: Lists what a chat with other people neither reads nor writes,
+            asked at each of its calls.
     """
     shut = (*closed, PROC)
 
@@ -50,12 +50,13 @@ def file_reach(
         own = [real_path(root) / session_dir(thread)]
         if worktree := await squads().worktree(thread, leading=not guests):
             own.append(worktree)
+        seat = await squads().seat(thread)
+        shared = () if seat is None else (own_shared_dir(seat),)
         # The owner's sessions write their squad's folder; other people's never do.
         if not guests and not squads().cut_off(thread):
-            if seat := await squads().seat(thread):
-                own.append(own_shared_dir(seat))
+            own.extend(shared)
         folders = tuple(await asyncio.to_thread(private)) if guests else ()
-        return Reach(tuple(own), anywhere, guests, shut, folders)
+        return Reach(tuple(own), anywhere, guests, shut, folders, shared)
 
     return reach
 

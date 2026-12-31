@@ -36,17 +36,24 @@ from chief.mcpclient.config import arguments, names_path, start_dir
 from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
+from chief.pkg.env import PACKAGE_ENVS_DIR
 from chief.pkg.sync import lock_of
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.squads.instructions import SQUADS_DIR
-from chief.tools.files import is_within
+from chief.squads.shared import SHARED_DIR
+from chief.squads.worktrees import WORKTREES_DIR
+from chief.tools.files import Reach, is_within
 from chief.tools.nofollow import real_path
+from chief.tools.shell.sandbox import PACKAGES_DIR_ENV
+from chief.tools.shell.walls import Walls
 
 logger = logging.getLogger(__name__)
 
 #: auto-tool-approval's data dir: its modes file turns auto mode on.
 _AUTO_MODE_STATE = Path("data/hooks/auto-tool-approval")
+#: Where the watchers package's scripts remember what they have seen.
+_WATCHER_STATE = Path("data/watcher-state")
 
 
 def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
@@ -178,21 +185,121 @@ def private_paths(config: Config, root: Path) -> tuple[Path, ...]:
     return tuple(p for p in paths if p.exists() or sys.platform == "darwin")
 
 
-def guest_hidden(config: Config, root: Path) -> tuple[Path, ...]:
-    """List what the shell of a chat with other people must not reach, as of now.
+def guest_private(config: Config, root: Path) -> tuple[Path, ...]:
+    """List what no chat with other people opens, whatever its permissions, as of now.
+
+    Its file tools refuse these and its shell hides them.
 
     Args:
-        config: Supplies the packages dir.
+        config: Supplies the data and packages dirs.
         root: The instance dir.
 
     Returns:
-        The instance's git repo, whose history holds what a private folder inside
-        the instance held, and the packages' private folders.
+        config.yaml, the copies of it, and the packages' private folders.
     """
+    home = real_path(root)
+    copies = (home / name for name in os.listdir(home) if _copies_config(name))
+    history = home / config.db_path.parent / HISTORY_DIR
+    return tuple(
+        dict.fromkeys(
+            (
+                home / "config.yaml",
+                *copies,
+                history,
+                *package_private_folders(config, root),
+            )
+        )
+    )
+
+
+def _copies_config(name: str) -> bool:
+    # config.yaml itself, and what an editor or a write leaves beside it.
+    return "config.yaml" in name
+
+
+def guest_walls(config: Config, root: Path, reach: Reach) -> Walls:
+    """Say what the shell of a chat with other people is walled off from, as of now.
+
+    Of the instance, one that reaches only its own folders sees those, its squad's
+    shared folder and what commands run from; one that reaches any file sees all but
+    what is private. What turns up in the instance's top folder later is not seen.
+
+    Args:
+        config: Supplies the data, package, skill, agent and classifier dirs.
+        root: The instance dir.
+        reach: What the chat's file tools reach, its private folders included.
+
+    Returns:
+        The walls, beyond those of every chat's shell.
+    """
+    home = real_path(root)
     git = root / ".git"
-    # Linux can't hide what isn't there: bwrap would make it.
+    # Its history holds what a private folder held. Linux can't hide what isn't
+    # there: bwrap would make it.
     history = (git,) if git.exists() or sys.platform == "darwin" else ()
-    return (*history, *package_private_folders(config, root))
+    hidden = (*history, *reach.private)
+    # Told here, as config.yaml is hidden from it.
+    env = (f"{PACKAGES_DIR_ENV}={config.packages_dir}",)
+    if reach.anywhere:
+        entries = (home / n for n in os.listdir(home) if not _copies_config(n))
+        return Walls(hidden, home, tuple(entries), env=env)
+    data = home / config.db_path.parent
+    private = _others_places(config, home)
+    # A link in their place can lead outside the instance, as can db_path.
+    outside = (real_path(path) for path in private)
+    hidden += tuple(p for p in outside if not p.is_relative_to(home) and p.exists())
+    # A folder of its own is never one reached through a link.
+    own = (p for p in (*reach.own, *reach.shared) if real_path(p) == p)
+    return Walls(
+        hidden,
+        home,
+        (*own, *_command_paths(config, home, private)),
+        # Hidden again from a chat that may not read the others (private_paths).
+        (data / AUDIT_NAME, home / "data/chief.log"),
+        env,
+    )
+
+
+def _others_places(config: Config, home: Path) -> tuple[Path, ...]:
+    """Where the owner's and other chats' files are kept."""
+    data = home / config.db_path.parent
+    names = (
+        SESSIONS_DIR,
+        SHARED_DIR,
+        SQUADS_DIR,
+        WORKTREES_DIR,
+        INSTRUCTIONS_PATH.parent,
+        _AUTO_MODE_STATE.parent,
+    )
+    kept = (CONTACTS_NAME, PHOTOS_DIR, HISTORY_DIR)
+    return (*(home / name for name in names), *(data / name for name in kept))
+
+
+def _command_paths(config: Config, home: Path, private: Sequence[Path]) -> list[Path]:
+    """The instance paths a command in a chat's shell runs from."""
+    installed = load_installed(home / INSTALLED_REGISTRY)
+    if "watchers" in installed:  # its scripts keep their place here
+        with contextlib.suppress(OSError):
+            (home / _WATCHER_STATE).mkdir(parents=True, exist_ok=True)
+    names = (
+        config.skills_dir,
+        config.agents_dir,
+        config.classifiers_dir,
+        config.packages_dir,
+        PACKAGE_ENVS_DIR,
+        CLONED_PACKAGES_DIR,
+        INSTALLED_REGISTRY,
+        _WATCHER_STATE,
+    )
+    found = [*(home / name for name in names), *_package_data(home)]
+    # One that is, or holds, a place of another's is left out: a package may be
+    # named "memory", say.
+    return [
+        path
+        for path in found
+        if not is_within(path, private)
+        and not any(is_within(other, (path,)) for other in private)
+    ]
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

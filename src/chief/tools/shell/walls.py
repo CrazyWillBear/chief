@@ -4,8 +4,9 @@ All paths come in already resolved, except the sockets ``bwrap`` masks by name.
 """
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 #: Host daemons that resolve names for whoever can reach their socket, so a
 #: shell with no network of its own could still send data out in DNS lookups.
@@ -14,6 +15,26 @@ SYSTEM_RESOLVERS = (
     Path("/run/dbus/system_bus_socket"),
     Path("/run/nscd/socket"),
 )
+
+
+class Walls(NamedTuple):
+    """What one chat's shell is walled off from, beyond what every shell is.
+
+    Attributes:
+        hidden: More to hide.
+        closed: A folder of which the shell sees ``shown`` alone, whatever else is
+            in it or turns up there later; None closes none.
+        shown: The entries of ``closed`` it sees, by their paths through no link
+            above them. One that is a link leads only where the shell sees.
+        shown_to_all: Shown too in a chat that may read every chat.
+        env: ``NAME=value`` settings the shell starts with.
+    """
+
+    hidden: tuple[Path, ...] = ()
+    closed: Path | None = None
+    shown: tuple[Path, ...] = ()
+    shown_to_all: tuple[Path, ...] = ()
+    env: tuple[str, ...] = ()
 
 
 def renamable_ancestors(walled: Sequence[Path]) -> list[Path]:
@@ -46,6 +67,8 @@ def macos_args(
     network: bool = False,
     apps: bool = False,
     writable: Sequence[Path] = (),
+    closed: Path | None = None,
+    shown: Sequence[Path] = (),
 ) -> list[str]:
     """sandbox-exec params and profile.
 
@@ -56,6 +79,9 @@ def macos_args(
         network: Leave the network open; the sockets stay denied.
         apps: Let it make other apps act.
         writable: Paths inside ``read_only`` to make writable again.
+        closed: A folder to make unreadable and unwritable but for ``shown``; its
+            names stay listable.
+        shown: The entries of ``closed`` to leave as they are.
 
     Returns:
         The arguments following ``sandbox-exec``.
@@ -67,6 +93,8 @@ def macos_args(
         ("R", read_only),
         ("A", ancestors),
         ("W", writable),
+        ("C", () if closed is None else (closed,)),
+        ("O", shown),
     )
     params = [
         arg
@@ -77,8 +105,17 @@ def macos_args(
     subpaths = " ".join(f'(subpath (param "P{i}"))' for i in range(len(hidden)))
     # By path, so moving, hardlinking, or cloning a key out (giving it a path
     # outside the rule) must be denied too, not just reading it.
+    view = ""
+    if closed is not None:
+        opened = "file-read-data file-write* file-link file-clone"
+        # Before the other rules: the last one that matches wins, so what is hidden
+        # or read-only inside a shown entry stays so.
+        view = f'(deny {opened} (subpath (param "C0")))'
+        for i in range(len(shown)):
+            view += f'(allow {opened} (subpath (param "O{i}")))'
+        view += '(allow file-read-data (literal (param "C0")))'
     profile = (
-        "(version 1)(allow default)"
+        f"(version 1)(allow default){view}"
         f"(deny file-read-data file-write* file-link file-clone {subpaths})"
         "(deny signal (target others))"
         # A debugger reads and changes the process it attaches to. The shell's own
@@ -122,6 +159,10 @@ def macos_args(
     return [*params, "-p", profile]
 
 
+def _self_binds(folders: Iterable[Path]) -> list[str]:
+    return [arg for folder in folders for arg in ("--bind", str(folder), str(folder))]
+
+
 def linux_args(
     hidden: Sequence[Path],
     sockets: Sequence[Path],
@@ -129,6 +170,8 @@ def linux_args(
     *,
     network: bool = False,
     writable: Sequence[Path] = (),
+    closed: Path | None = None,
+    shown: Sequence[Path] = (),
 ) -> list[str]:
     """Bwrap args: own pid and net space, read-only binds, hidden dirs masked.
 
@@ -139,6 +182,9 @@ def linux_args(
         read_only: Existing paths to bind read-only.
         network: Share the host's network and name resolvers.
         writable: Existing paths inside ``read_only`` to make writable again.
+        closed: A folder to replace with a read-only one holding ``shown`` alone.
+        shown: The existing entries of ``closed`` to put back, none inside another;
+            a link is made again, so it leads only where the shell sees.
 
     Returns:
         The arguments following ``bwrap``.
@@ -151,8 +197,34 @@ def linux_args(
     # A directory bound onto itself is a mount point, so renaming it fails
     # (EBUSY) and the walled path under it can't be swapped out. These come
     # first: a later recursive bind would cover the read-only mounts.
-    for ancestor in renamable_ancestors([*read_only, *hidden]):
-        args += ["--bind", str(ancestor), str(ancestor)]
+    ancestors = renamable_ancestors([*read_only, *hidden])
+    if closed is not None:
+
+        def seen(path: Path) -> bool:
+            return not path.is_relative_to(closed) or any(
+                path.is_relative_to(entry) for entry in shown
+            )
+
+        # The folders above it first, as their bind would cover the closed one.
+        args += _self_binds(a for a in ancestors if not a.is_relative_to(closed))
+        args += ["--tmpfs", str(closed)]
+        for entry in shown:
+            if entry.is_symlink():
+                args += ["--symlink", os.readlink(entry), str(entry)]
+            else:
+                # -try: one that goes before the shell starts is just not there.
+                args += ["--bind-try", str(entry), str(entry)]
+        # A mount over what is not shown would put it back, so only what is seen
+        # gets one; a shown entry of a read-only folder is made read-only itself.
+        kept = [e for e in shown if any(e.is_relative_to(r) for r in read_only)]
+        read_only = list(dict.fromkeys([*filter(seen, read_only), *kept]))
+        ancestors = [a for a in ancestors if a.is_relative_to(closed) and seen(a)]
+        hidden = [
+            path
+            for path in hidden
+            if seen(path) or any(entry.is_relative_to(path) for entry in shown)
+        ]
+    args += _self_binds(ancestors)
     for path in read_only:
         args += ["--ro-bind", str(path), str(path)]
     for path in writable:
@@ -176,4 +248,7 @@ def linux_args(
         args += ["--tmpfs", str(d), "--remount-ro", str(d)]
     for f in files:
         args += ["--ro-bind", "/dev/null", str(f)]
+    # Last: the mounts above may have had to make their places in it.
+    if closed is not None:
+        args += ["--remount-ro", str(closed)]
     return args
