@@ -1189,6 +1189,22 @@ async def test_a_row_whose_step_hangs_does_not_hold_a_stop_past_its_limit(
     assert "cut off a text" in caplog.text
 
 
+async def test_a_stop_waits_for_the_loop_and_the_row_together(
+    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stopping, "STOP_LIMIT", 0.5)
+    monkeypatch.setattr(stopping, "in_database", lambda task: True)  # both hang there
+    dispatcher, _ = make_dispatcher(FakeProvider([]), store, InflightLog(tmp_path))
+    adapter = _wired(FakeStore(tmp_path / "chat.db"), tmp_path, dispatcher)
+    hung = [asyncio.create_task(asyncio.sleep(60)) for _ in range(2)]
+    adapter._tasks, adapter._in_hand = hung[:1], hung[1:]
+    started = time.monotonic()
+    await adapter.stop()
+    assert time.monotonic() - started < 1.4  # one after the other takes 1.5
+    for task in hung:
+        task.cancel()
+
+
 async def test_non_answer_still_runs_a_turn(tmp_path: Path) -> None:
     """When no card is pending the resolver returns False, so the message
     routes to its worker and runs a turn as normal."""

@@ -189,11 +189,17 @@ class IMessageAdapter(Adapter):
     async def stop(self) -> None:
         """Stop the poll loop and every thread worker.
 
-        The row in hand is queued first, unless that outlasts ``STOP_LIMIT``.
+        The row in hand is queued first, unless that outlasts ``STOP_LIMIT``
+        (twice that in a database call).
         """
+        # Together: with a hanging database each takes its whole limit.
+        in_hand = self._in_hand
+        finishing = asyncio.create_task(finish_tasks(in_hand))
         await end_tasks(self._tasks)
+        await finishing
         self._tasks = []
-        await finish_tasks(self._in_hand)
+        if self._in_hand is not in_hand:  # the loop took one more before it ended
+            await finish_tasks(self._in_hand)
         if any(row.cancelled() for row in self._in_hand):
             logger.error("imessage: the stop cut off a text before it was queued")
         await self._fifo.stop()

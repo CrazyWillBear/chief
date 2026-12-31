@@ -55,8 +55,10 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
 4. Per row, **the cursor is saved BEFORE the turn runs**. This is the
    at-most-once invariant: a hard crash mid-turn drops that row rather than
    answering it twice. Graceful restarts drain instead (§6). A `stop()` lets the
-   row in hand reach its queue first, for at most `STOP_LIMIT` seconds, and takes
-   no further row; what is queued by then is replayed at the next boot.
+   row in hand reach its queue first, for at most `STOP_LIMIT` seconds (twice that
+   if a database call hangs), and takes no further row. The owner's texts queued by
+   then are replayed at the next boot; other people's are not recorded, so they are
+   lost.
 5. The row becomes a `Message`; one with no text is skipped. The `Message`'s
    `at` is the row's `date`, when it was *sent*, so a backlog polled after
    downtime keeps its real times (the stamp's source, `sent_at` in
