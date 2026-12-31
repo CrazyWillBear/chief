@@ -73,8 +73,9 @@ class ShellService:
     #: The walls of a chat with other people, which also hide what packages name as
     #: private; None = every chat gets the walls above.
     guest_walls: Sandbox | None = None
-    #: Whether a thread has other people in it, asked on every call; None = each has.
-    has_guests: Callable[[str], Awaitable[bool]] | None = None
+    #: Whether a shell has other people behind it, asked with its key on every call;
+    #: None = every shell gets the guest walls.
+    has_guests: Callable[[ShellKey], Awaitable[bool]] | None = None
     #: Where a thread's shell starts, asked on every call; None = the workspace.
     start_dir: Callable[[str], Awaitable[Path | None]] | None = None
     #: Answers what a thread's own shell asks over its line; set before the first run.
@@ -119,12 +120,10 @@ class ShellService:
     ) -> tuple[str, ...] | None:
         """Pick the walls a shell runs in now."""
         walls: ShellService | Sandbox = self
-        # A shell with no chat, or one we cannot place, gets the guest walls: a wrong
-        # guess then hides a folder rather than shows one.
+        # A shell we cannot place gets the guest walls: a wrong guess then hides a
+        # folder rather than shows one.
         if self.guest_walls is not None and (
-            key.thread is None
-            or self.has_guests is None
-            or await self.has_guests(key.thread)
+            self.has_guests is None or await self.has_guests(key)
         ):
             walls = self.guest_walls
         wide, own = walls.argv, walls.own_argv

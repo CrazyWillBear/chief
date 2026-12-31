@@ -376,9 +376,16 @@ async def _build_agent_core(
             return None
         return permissions(channel, thread_key).chats == "all"
 
-    async def has_guests(thread_key: str) -> bool:
-        channel = await manager.channel(thread_key)
-        return channel is None or not audience(channel, thread_key)
+    async def has_guests(key: ShellKey) -> bool:
+        # A command's shell is its maker's, though that chat may be gone: its row
+        # still names the channel and thread.
+        if key.schedule is not None:
+            row = await cron.find(key.schedule)
+            return row is None or not audience(row.wake_channel, row.wake_thread)
+        if key.thread is None:
+            return True
+        channel = await manager.channel(key.thread)
+        return channel is None or not audience(channel, key.thread)
 
     shell_service.reads_all = reads_all_chats
     shell_service.has_guests = has_guests

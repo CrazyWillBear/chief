@@ -497,7 +497,7 @@ async def test_a_chat_with_guests_runs_in_the_guest_walls(
     async def reads_all(thread: str) -> bool:
         return not own
 
-    async def has_guests(thread: str) -> bool:
+    async def has_guests(key: ShellKey) -> bool:
         return guests
 
     service = _guest_service(tmp_path, walls, reads_all, has_guests)
@@ -510,11 +510,10 @@ async def test_a_chat_with_guests_runs_in_the_guest_walls(
     await service.aclose()
 
 
-async def test_a_shell_of_no_chat_gets_the_guest_own_walls(tmp_path: Path) -> None:
-    async def no_guests(thread: str) -> bool:
-        return False
-
-    service = _guest_service(tmp_path, _walls, None, no_guests)
+async def test_a_shell_nobody_can_place_gets_the_guest_own_walls(
+    tmp_path: Path,
+) -> None:
+    service = _guest_service(tmp_path, _walls, None, None)
     stdout = (await service.run(ShellKey(None), "echo $WALLS"))["stdout"]
     assert stdout == "guest own offline"
     await service.aclose()
@@ -528,7 +527,7 @@ def _guest_service(
     tmp_path: Path,
     walls: Callable[[str], tuple[str, ...]],
     reads_all: ReadsAll | None,
-    has_guests: Callable[[str], Awaitable[bool]],
+    has_guests: Callable[[ShellKey], Awaitable[bool]] | None,
 ) -> ShellService:
     """A service whose owner and guest walls each name themselves in ``$WALLS``."""
     guest = Sandbox(

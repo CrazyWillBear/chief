@@ -14,7 +14,7 @@ import yaml
 from chief.boot.app import build_app
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
-from chief.tools.shell.service import ShellKey
+from chief.tools.shell.service import ShellKey, ShellService
 from tests.boot.test_app import make_config, web_cockpit
 from tests.boot.test_chat_setup_boot import MAIN, MIA, offered
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -149,6 +149,37 @@ async def test_setting_up_a_chat_that_is_there_already_ties_it(
         assert (vault / "people/Mia").is_dir()
 
 
+SECRETS = ["SECRET-PLAN", "ALLERGIC", "INDEX-CANARY"]
+NAMES = ["private.md", "about.md", "canary.db"]
+
+
+def _plant_notes(tmp_path: Path, vault: Path) -> list[Path]:
+    """Write the owner's notes and the package's index, as a boot leaves them."""
+    index = tmp_path / "data/hooks/obsidian-memory/index"
+    index.mkdir(parents=True, exist_ok=True)
+    (index / "canary.db").write_text("INDEX-CANARY")
+    (vault / "private.md").write_text("SECRET-PLAN")
+    (vault / "people/Mia").mkdir(parents=True, exist_ok=True)
+    (vault / "people/Mia/about.md").write_text("ALLERGIC to nuts")
+    return [vault / "private.md", vault / "people/Mia/about.md", index / "canary.db"]
+
+
+async def _shown(
+    service: ShellService,
+    key: str | ShellKey,
+    notes: list[Path],
+    network_cwd: str | None = None,
+) -> list[str]:
+    """The notes, by content or name, that a shell at this key prints."""
+    reading = shlex.join(["cat", *map(str, notes)])
+    listing = shlex.join(["ls", "-AR", *sorted({str(note.parent) for note in notes})])
+    said = ""
+    for command in (reading, listing):
+        ran = await service.run(key, command, network_cwd=network_cwd)
+        said += ran["stdout"]
+    return [text for text in (*SECRETS, *NAMES) if text in said]
+
+
 async def test_a_chat_with_other_people_cannot_read_the_vault_in_its_shell(
     tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -156,43 +187,60 @@ async def test_a_chat_with_other_people_cannot_read_the_vault_in_its_shell(
     _install(tmp_path, vault, monkeypatch)
     app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
     # Made after boot: the walls must hide what the package writes later too.
-    index = tmp_path / "data/hooks/obsidian-memory/index"
-    index.mkdir(parents=True)
-    (index / "canary.db").write_text("INDEX-CANARY")
-    (vault / "private.md").write_text("SECRET-PLAN")
-    (vault / "people/Mia").mkdir(parents=True, exist_ok=True)
-    (vault / "people/Mia/about.md").write_text("ALLERGIC to nuts")
-    notes = [vault / "private.md", vault / "people/Mia/about.md", index / "canary.db"]
-    secrets = ["SECRET-PLAN", "ALLERGIC", "INDEX-CANARY"]
-    names = ["private.md", "about.md", "canary.db"]
-
-    async def shown(key: str | ShellKey, network_cwd: str | None = None) -> list[str]:
-        """The notes, by content or name, that a shell at this key prints."""
-        reading = shlex.join(["cat", *map(str, notes)])
-        listing = shlex.join(["ls", "-AR", str(vault), str(index)])
-        said = ""
-        for command in (reading, listing):
-            ran = await app.shell_service.run(key, command, network_cwd=network_cwd)
-            said += ran["stdout"]
-        return [text for text in (*secrets, *names) if text in said]
-
+    notes = _plant_notes(tmp_path, vault)
+    service = app.shell_service
     try:
         await app.store.ensure_session(MAIN, "web")
         await app.store.ensure_session(MIA, "imessage")
-        assert await shown(MAIN) == [*secrets, *names]
+        assert await _shown(service, MAIN, notes) == [*SECRETS, *NAMES]
         for key in (MIA, ShellKey(MIA, subagents=True), ShellKey(MIA, schedule=1)):
-            assert await shown(key) == [], key
-        assert await shown(MIA, network_cwd=str(tmp_path)) == []
+            assert await _shown(service, key, notes) == [], key
+        assert await _shown(service, MIA, notes, network_cwd=str(tmp_path)) == []
         # A permission that lets a chat read the others does not unhide the notes.
         path = session_dir(MIA) / SETTINGS_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("permissions: {chats: all}\n")
-        assert await shown(MIA) == []
+        assert await _shown(service, MIA, notes) == []
         # The owner's own chat, with the other chats cut off, still reads them.
         path = session_dir(MAIN) / SETTINGS_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("permissions: {chats: own}\n")
-        assert await shown(MAIN) == [*secrets, *names]
+        assert await _shown(service, MAIN, notes) == [*SECRETS, *NAMES]
+    finally:
+        await app.stop()
+
+
+async def test_a_kept_command_keeps_the_walls_of_the_chat_that_made_it(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    notes = _plant_notes(tmp_path, vault)
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        owners = await app.cron_service.create(
+            description="owner",
+            spec="@every 60",
+            command="ls",
+            wake_channel="web",
+            wake_thread=MAIN,
+        )
+        guests = await app.cron_service.create(
+            description="guest",
+            spec="@every 60",
+            command="ls",
+            wake_channel="imessage",
+            wake_thread=MIA,
+        )
+        # Both chats are deleted; their commands are kept and run on with no chat.
+        await app.store.delete_session(MAIN, keep_commands=True)
+        await app.store.delete_session(MIA, keep_commands=True)
+        owner_shell = ShellKey(None, schedule=owners)
+        guest_shell = ShellKey(None, schedule=guests)
+        assert await _shown(app.shell_service, owner_shell, notes) == [*SECRETS, *NAMES]
+        assert await _shown(app.shell_service, guest_shell, notes) == []
     finally:
         await app.stop()
 
