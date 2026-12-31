@@ -308,3 +308,14 @@ async def test_a_body_that_is_not_json_is_a_400(web: WebParts) -> None:
     headers = {"content-type": "application/json"}
     sent = await web[0].post("/permission-groups/save", content=b"{", headers=headers)
     assert sent.status_code == 400
+
+
+async def test_a_groups_permissions_are_saved_through_the_page(
+    web: WebParts, squads: SquadStore
+) -> None:
+    given = {"chats": None, "internet": None, "files": "any"}
+    body = {**RENAME, "name": "mine", "permissions": given}
+    assert (await _post(web, "save", body)).text == ""
+    assert (await _groups(web))["mine"]["permissions"] == given
+    refused = await _post(web, "save", {**body, "permissions": "all"})
+    assert refused.status_code == 400

@@ -257,9 +257,17 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
 
 
 def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
-    """Set an entry's keys, dropping an empty one and editing a list in place."""
+    """Set an entry's keys, dropping an empty one, a list or mapping in place."""
     for key, value in spec.items():
         current = entry.get(key)
+        if isinstance(current, CommentedMap) and isinstance(value, Mapping):
+            if any(value.values()):
+                # What rides on its last item stays above the key after it.
+                below = _cut_below(current, [*current][-1]) if current else ""
+                _set_keys(current, value)
+                _put_above(entry, _next_key(entry, key), below)
+                continue
+            value = None
         # The lines above the key after it ride on its last item, which may go.
         below = _cut_below(entry, key) if key in entry else ""
         following = _next_key(entry, key) if key in entry else None
@@ -269,7 +277,9 @@ def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
                     _drop(current, index)
             added = [item for item in value if item not in current]
             current.extend(_pinned(added))
-        elif value:
+        elif isinstance(value, Mapping) and any(value.values()):
+            entry[key] = _pinned({name: v for name, v in value.items() if v})
+        elif value and not isinstance(value, Mapping):
             entry[key] = _pinned(value)
         elif key in entry:
             del entry[key]

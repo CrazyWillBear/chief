@@ -126,9 +126,29 @@ const onlyPermissions = (group) => !group.allow.length && !group.deny.length
   && Object.values(group.permissions ?? {}).some(Boolean);
 const forSubagents = (group) => !group.allow.length && !onlyPermissions(group);
 
-const groupSentence = (page, group) => toolSentence(page, group)
-  + (!forSubagents(group) && group.permissions?.chats === "all"
-    ? " Can read all chats\u2019 messages." : "");
+/* the permissions a group can give: the value that does, its switch's words, what the
+   group's sentence says of it, and a note under the switch */
+const GIVES = [
+  {name: "chats", wide: "all", label: "Read all chats\u2019 messages",
+    says: "Can read all chats\u2019 messages.", note: ""},
+  {name: "internet", wide: "yes", label: "Use the internet from the terminal without asking",
+    says: "Can use the internet from the terminal without asking.",
+    note: "Also reaches other programs on this computer and your home network. "
+      + "Scheduled commands stay offline."},
+  {name: "files", wide: "any", label: "Reach any file", says: "Can reach any file.",
+    note: "Your own chats do already, unless you changed that. With other people in the "
+      + "chat, it can read every file chief can, other chats\u2019 settings included; each "
+      + "change outside the chat\u2019s own folder still asks you."},
+];
+const gives = (permissions, {name, wide}) => permissions?.[name] === wide;
+/* the permissions with one switched. Off puts back what `was` had, unless it gave it:
+   what a group doesn't give takes nothing away */
+const switched = (permissions, was, give, on) => ({...permissions,
+  [give.name]: on ? give.wide : gives(was, give) ? null : was?.[give.name] ?? null});
+
+const groupSentence = (page, group) => [toolSentence(page, group),
+  ...forSubagents(group) ? []
+    : GIVES.filter((give) => gives(group.permissions, give)).map((give) => give.says)].join(" ");
 
 /* "Can reply in the chat, and use all of Web search." */
 function toolSentence(page, group){

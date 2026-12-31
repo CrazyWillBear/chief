@@ -244,7 +244,10 @@ def test_a_group_says_when_its_chats_read_every_chat(
 
 def test_a_group_with_nothing_but_permissions_is_not_one_for_subagents() -> None:
     only = {**group(), "permissions": {"chats": None, "internet": "yes"}}
-    assert call("groupSentence", only) == "Gives permissions and no tools."
+    assert call("groupSentence", only) == (
+        "Gives permissions and no tools. "
+        "Can use the internet from the terminal without asking."
+    )
     # With a deny it is a subagent's again, and no chat gets what it gives.
     wide = {**group(deny=("shell",)), "permissions": {"chats": "all"}}
     assert call("groupSentence", wide) == (
@@ -340,3 +343,39 @@ def test_an_opt_in_service_is_put_on_in_a_group_of_every_tool() -> None:
     assert call("tick", group("*"), read, True, page=OPT_IN) == one
     said = call("groupSentence", group("*"), page=OPT_IN)
     assert said == "Can use every tool. Leaves out Mail."
+
+
+def test_a_group_says_each_permission_it_gives() -> None:
+    wide = {"chats": "all", "internet": "yes", "files": "any"}
+    said = call("groupSentence", {**group("reply"), "permissions": wide})
+    assert said == (
+        "Can reply in the chat. Can read all chats\u2019 messages. "
+        "Can use the internet from the terminal without asking. Can reach any file."
+    )
+    narrow = {"chats": "own", "internet": "no", "files": "own"}
+    said = call("groupSentence", {**group("reply"), "permissions": narrow})
+    assert said == "Can reply in the chat."
+
+
+@pytest.mark.parametrize(
+    ("was", "on", "after"),
+    [
+        (None, True, "yes"),
+        (None, False, None),
+        ("yes", False, None),
+        ("no", False, "no"),  # written by hand, and it stays as it was
+        ("no", True, "yes"),
+    ],
+)
+def test_a_switch_gives_a_permission_or_leaves_what_was_there(
+    was: str | None, on: bool, after: str | None
+) -> None:
+    source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
+    now = {"chats": "all", "internet": None if on else "yes"}
+    said = run_js(
+        f"""{source}
+        const net = GIVES.find((give) => give.name === "internet");
+        process.stdout.write(JSON.stringify(switched({json.dumps(now)},
+          {json.dumps({"internet": was})}, net, {json.dumps(on)})));"""
+    )
+    assert said == {"chats": "all", "internet": after}

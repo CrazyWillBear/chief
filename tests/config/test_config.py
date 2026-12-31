@@ -1258,3 +1258,20 @@ def test_a_lists_permissions_are_narrow_when_bad(
     path.write_text(f"tool_profiles: {{p: {{allow: [shell], permissions: {block}}}}}\n")
     assert load_config(path).tool_profiles["p"].permissions.chats == chats
     assert ("tool_profiles.p" in caplog.text) is warned
+
+
+def test_a_block_changed_in_place_keeps_what_stands_around_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n  p:\n    permissions:\n      # mine\n      chats: all\n"
+        "\n    # below\n    allow: [reply]\n  q:\n    allow: [reply]\n"
+        "    permissions: {internet: 'yes'}\n# end\n"
+    )
+    given = {"chats": "all", "internet": "yes", "files": None}
+    edit_tool_profiles({"p": {"permissions": given}}, path=path)
+    assert path.read_text().startswith(
+        "tool_profiles:\n  p:\n    permissions:\n      # mine\n      chats: all\n"
+        "      internet: 'yes'\n\n    # below\n    allow: [reply]\n"
+    )
+    edit_tool_profiles({"q": {"permissions": dict.fromkeys(given)}}, path=path)
+    assert path.read_text().endswith("  q:\n    allow: [reply]\n# end\n")

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from chief.agent.steering import PERMISSION_WORDS
 from chief.agent.tool_sets import ToolSets
 from chief.config import load_config, load_raw
 from chief.config.schema import ToolProfile
@@ -895,3 +896,89 @@ def test_naming_an_opt_in_server_asks_where_other_people_would_get_it(
     named = ["*", "server:mail"]
     asked = page.save("wide", was="wide", allow=named, others=["+1555"])
     assert asked is not None and "+1555" in asked
+
+
+NOTHING = {"chats": None, "internet": None, "files": None}
+
+
+def test_a_group_is_given_permissions_and_loses_them_again(page: Page) -> None:
+    given = {**NOTHING, "chats": "all", "files": "any"}
+    page.save("notes", was="notes", permissions=given)
+    assert page.sets.lists["notes"].permissions == Permissions("all", None, "any")
+    assert load_config(page.config).tool_profiles["notes"] == page.sets.lists["notes"]
+    assert "# the port\nweb_port: 9000\n" in page.config.read_text()
+
+    page.save("notes", was="notes", permissions=NOTHING)
+    assert page.sets.lists["notes"].permissions == Permissions()
+    assert "permissions" not in page.profiles()["notes"]
+
+
+def test_one_permission_changed_keeps_the_rest_of_its_block(tmp_path: Path) -> None:
+    page = Page(tmp_path, READER)
+    now = page.group("reader")["permissions"]
+    page.save("reader", was="reader", permissions={**now, "files": "any"})
+    text = page.config.read_text()
+    assert READER_BLOCK in text and "      files: any\n" in text
+    page.save("reader", was="reader", permissions={**now, "files": None})
+    assert page.config.read_text() == text.replace("      files: any\n", "")
+
+
+def test_a_group_with_permissions_and_no_tool_is_one_for_chats(page: Page) -> None:
+    with pytest.raises(GroupError, match="at least one tool or permission"):
+        page.save("reach", permissions=NOTHING)
+    given = {**NOTHING, "files": "any"}
+    page.save("reach", permissions=given, deny=["shell"])
+    # A deny would make it a group that gives a subagent every other tool.
+    made = page.sets.lists["reach"]
+    assert made == ToolProfile(permissions=Permissions(files="any"))
+    assert not made.for_subagents and "reach" in page.sets.list_names()
+
+
+def test_a_group_for_subagents_gets_no_permission(tmp_path: Path) -> None:
+    page = Page(tmp_path, "tool_profiles: {most: {deny: [shell]}}\n")
+    given = {**NOTHING, "chats": "all"}
+    with pytest.raises(GroupError, match="only for subagents"):
+        page.save("most", was="most", permissions=given)
+    page.save("most", was="most", color="teal", permissions=NOTHING)
+    page.save("most", was="most", allow=["reply"], permissions=given)
+    assert page.sets.lists["most"].permissions == Permissions("all")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"internet": "always"}, {"chats": True}, {"files": ["any"]}, {"disk": "any"}],
+)
+def test_a_permission_that_is_no_choice_is_refused(
+    page: Page, bad: dict[str, object]
+) -> None:
+    before = page.config.read_text()
+    with pytest.raises(GroupError):
+        page.save("notes", was="notes", permissions=bad)
+    assert page.config.read_text() == before
+
+
+def test_giving_the_internet_always_asks_and_taking_it_never_does(page: Page) -> None:
+    given = {**NOTHING, "internet": "yes"}
+    asked = page.save("notes", was="notes", permissions=given)
+    assert asked is not None and "programs on this computer" in asked
+    assert "Other people" not in asked and "permissions" not in page.profiles()["notes"]
+    assert page.save("notes", was="notes", permissions=given, agreed=asked) is None
+    assert load_config(page.config).tool_profiles["notes"].permissions.internet == "yes"
+    assert page.save("notes", was="notes", color="gold", permissions=given) is None
+    assert page.save("notes", was="notes", permissions=NOTHING) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "wide"), [("chats", "all"), ("internet", "yes"), ("files", "any")]
+)
+def test_a_permission_other_people_would_get_is_asked_about(
+    page: Page, name: str, wide: str
+) -> None:
+    page.files.set_tools_list("+1555", ["notes"])
+    change: dict[str, Any] = {"permissions": {**NOTHING, name: wide}}
+    asked = page.save("notes", was="notes", others=["+1555"], **change)
+    assert asked is not None
+    assert "\n+1555: " in "\n" + asked and "Other people" in asked
+    assert PERMISSION_WORDS[name][1] in asked
+    done = page.save("notes", was="notes", others=["+1555"], agreed=asked, **change)
+    assert done is None

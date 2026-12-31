@@ -778,7 +778,8 @@ nothing restarts when it changes; a run that has begun isn't stopped.
   internet as before, and a scheduled command stays offline.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
-The panel and the Permission groups page ask before other people's chats get `yes`
+The Permission groups page asks before any group gives `yes`, the owner's own chats
+included. The panel and that page ask before other people's chats get `yes`
 through a group, as they do for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
@@ -801,7 +802,8 @@ other people in it. A bad `permissions` block counts as `own`. The panel warns b
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question
 as for tools, when a save, rename or delete there would newly give such a chat `all`,
-unless the chat's own setting decides. It never gives a group `all` itself.
+unless the chat's own setting decides. Only the owner's login reaches the switch there that
+gives a group `all`.
 
 The messages are asked for over a private line (`tools/shell/line.py`): each chat's
 shell starts with one end of a socket pair, so chief knows who asks by the end it
