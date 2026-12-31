@@ -62,8 +62,8 @@ secret values in files under `secrets/`, never in `config.yaml`.
 There is no add-server tool. An MCP server is config: `edit_file` the
 `mcp_servers` config key in `config.yaml` to add an entry (a `url` for HTTP, or
 a `command` argv list for stdio), then `reload`. Its tools show up as
-`mcp_<name>_<tool>` once it has applied. A server whose script or folder you wrote
-inside the instance needs `restart`, which first makes it read-only to your shell.
+`mcp_<name>_<tool>` once it has applied. A server that starts in the instance folder,
+or runs files you can write there, needs `restart`.
 
 A `url` entry can send static `headers`; never write a secret into one — put the
 value in `secrets/<name>` and write `${secret:<name>}` (env `NAME` also works). A

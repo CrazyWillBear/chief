@@ -94,6 +94,7 @@ from chief.install.update_guard import switching
 from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
+from chief.mcpclient.start_notice import StartNotices
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
@@ -122,6 +123,7 @@ from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
+from chief.tools.nofollow import real_path
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
 from chief.tools.shell.service import ShellKey, ShellService
@@ -610,6 +612,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     mcp_manager, mcp_configs, broker = build_mcp(
         config, core, commands, gate.audit, mcp_servers, opt_in_servers
     )
+
+    async def tell_owner(text: str) -> None:
+        channel, thread = primary
+        await core.dispatcher.adapter(channel).send(thread, text)
+
+    start_notices = StartNotices(
+        tell_owner, config.db_path.parent / "mcp-start-notified.json", real_path(root)
+    )
     build_reload(
         config,
         core,
@@ -619,6 +629,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_manager,
         mcp_configs,
         screened=screened,
+        warn=start_notices.warn,
         aliases=alias_settings,
         root=root,
         read_only=read_only,
@@ -640,10 +651,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         peers.pool,
         sandbox.problem,
     )
-
-    async def tell_owner(text: str) -> None:
-        channel, thread = primary
-        await core.dispatcher.adapter(channel).send(thread, text)
 
     sandbox_notice = SandboxNotice(config.db_path.parent / SANDBOX_STATUS, tell_owner)
 
@@ -691,6 +698,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
+            lambda: start_notices.warn(mcp_configs),
             squads.sweep,
         ),
     )

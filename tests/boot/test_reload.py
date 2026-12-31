@@ -23,6 +23,7 @@ from chief.mcpclient.manager import McpManager
 from chief.provider.base import ToolCall
 from chief.reload import reloader
 from chief.reload.reloader import Reloader, reload_command
+from chief.web.adapter import WebAdapter
 from tests.boot.test_app import boot, send_frame, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
 from tests.mcpclient.test_swap import SCRIPT
@@ -420,15 +421,21 @@ async def test_a_script_written_after_boot_is_not_run_by_a_retry(box: Box) -> No
     assert box.tools() == set()
 
 
-async def test_a_file_written_while_the_card_is_open_is_not_run(box: Box) -> None:
+async def test_a_server_that_moved_into_the_instance_while_asked_is_not_run(
+    box: Box,
+) -> None:
+    link = box.instance / "link"
+    link.symlink_to(box.outside)
     box.write({})
     await box.start()
-    box.write({"late": {"command": [sys.executable, "late"], "cwd": "."}})
+    box.write({"late": {"command": [sys.executable, "link/tool.py"]}})
     box.send("/reload")
     _, number = await box.card()
-    (box.instance / "late").write_text(SCRIPT.format(tools=("ping",), says="pong"))
+    link.unlink()
+    link.mkdir()
+    (link / "tool.py").write_text(SCRIPT.format(tools=("ping",), says="pong"))
     box.send(f"yes {number}")
-    assert "needs a restart" in await box.read("nothing changed")
+    assert "only starts with a restart" in await box.read("nothing changed")
     assert box.tools() == set()
 
 
@@ -476,3 +483,28 @@ async def test_a_bare_module_name_is_not_loaded_from_the_instance(box: Box) -> N
     box.write({"a": {"command": [sys.executable, "-m", "helper"]}})
     await box.start()
     assert "a" in box.app.mcp_manager.failed and box.tools() == set()
+
+
+async def test_the_owner_is_warned_of_a_name_no_longer_read_from_the_instance(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: list[str] = []
+    send = WebAdapter.send
+
+    async def capture(self: WebAdapter, thread_key: str, text: str) -> None:
+        said.append(text)
+        await send(self, thread_key, text)
+
+    monkeypatch.setattr(WebAdapter, "send", capture)
+    (box.instance / "notes.db").touch()
+    mail = box.server("mail", "read")
+    cal = box.server("cal", "list")
+    mail["command"].append("notes.db")
+    cal["env"] = {"DB": "notes.db"}
+    box.write({"mail": mail})
+    await box.start()
+    assert [t for t in said if 'MCP server "mail"' in t]
+    box.write({"mail": mail, "cal": cal})
+    await box.reload()
+    assert [t for t in said if 'MCP server "cal"' in t]
+    assert len([t for t in said if "MCP server" in t]) == 2

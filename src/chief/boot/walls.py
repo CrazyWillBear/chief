@@ -202,8 +202,9 @@ def needs_walls(
 ) -> bool:
     """Say whether a server's entry runs code of the instance the shell can change.
 
-    A start would make it read-only to the shell first. One that is not there yet
-    counts, as the shell could be the one to write it.
+    It does if it starts in a folder of the instance the shell can write, or names a
+    file there that a start would make read-only to the shell. One that is not there
+    yet counts, as the shell could be the one to write it.
 
     Args:
         entry: The server's raw config mapping.
@@ -218,8 +219,12 @@ def needs_walls(
     shared = _shared_dirs(config, home)
     command, cwd = entry.get("command"), entry.get("cwd")
     words = command if isinstance(command, list) else []
-    base = start_dir(words, cwd, home)
-    named = [base] if isinstance(cwd, str) else []
+    base = real_path(start_dir(words, cwd, home))
+    # Started in a folder the shell can write, a server can load code by a bare name,
+    # so only a start of chief, which walls off what it names, may run it.
+    if words and base.is_relative_to(home) and not is_within(base, read_only):
+        return True
+    named = []
     for word in arguments(words):
         path = base / word
         if os.path.exists(path) or names_path(word):

@@ -347,9 +347,9 @@ needing a restart, and left as it is.
   asked meanwhile goes first.
 - **Waiting cards** for a changed or removed server's tools, or for a tool now in
   `gate.never`, are withdrawn, and their chats are told.
-- **These still need a restart:** a server whose command, script or folder is inside the
-  instance and not yet read-only to the shell (a restart walls it off first; a failed one
-  too), and a
+- **These still need a restart:** a server that starts in the instance folder or in a
+  folder of it the shell can write, or names a file there not yet read-only to the shell
+  (a failed one too), and a
   change to an entry that signs in (`auth: oauth`); adding or removing one is fine.
 
 ## The service

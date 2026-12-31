@@ -9,7 +9,7 @@ step changes nothing.
 import asyncio
 import logging
 import traceback
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -81,6 +81,7 @@ class Reloader:
             the new one.
         needs_walls: Says whether a server's entry needs a restart to be walled off.
         audit: Records each card's answer and each change.
+        warn: Tells the owner of names a new server no longer reads from the instance.
     """
 
     path: Path
@@ -97,6 +98,7 @@ class Reloader:
     live: Callable[[Config, Config], Config]
     needs_walls: Callable[[Mapping[str, Any]], bool]
     audit: AuditLog
+    warn: Callable[[Iterable[ServerConfig]], Awaitable[None]]
 
     def __post_init__(self) -> None:
         """Start with no reload under way."""
@@ -236,10 +238,13 @@ class Reloader:
                     raise NotQuietError("chief is restarting, updating or stopping")
                 # Again: a file it runs may have been written since the card.
                 if self.needs_walls(plan.new.mcp_servers[name]):
-                    why = f"mcp_servers.{name} runs files the shell can change"
+                    why = (
+                        f"mcp_servers.{name} only starts with a restart: the shell "
+                        "can change what it would run"
+                    )
                     if name in plan.servers:
-                        raise ReloadRefused(f"{why}; it needs a restart")
-                    failed.append(f"{why}; it needs a restart")
+                        raise ReloadRefused(why)
+                    failed.append(why)
                     continue
                 try:
                     prepared.append(await self.manager.prepare(config))
@@ -251,11 +256,13 @@ class Reloader:
             if not (prepared or plan.changes or plan.closed):
                 nothing = "nothing left to apply: config.yaml matches what runs."
                 return "\n".join([*failed, *_restart_note(plan)]) or nothing
-            return await between_turns(
+            said = await between_turns(
                 self.restart,
                 partial(self._swap, plan, prepared, failed),
                 self.cards.approvals.handing_over,
             )
+            await self.warn([server.config for server in prepared if server.shown])
+            return said
         finally:
             for server in prepared:
                 if not server.shown:

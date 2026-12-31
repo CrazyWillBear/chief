@@ -20,6 +20,7 @@ from chief.gate_rules import EXA_SERVER
 from chief.mcpclient.config import (
     ServerConfig,
     mask,
+    mask_url,
     server_config_from_entry,
     tool_prefix,
 )
@@ -155,8 +156,8 @@ def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
         elif running.needs_walls(entry):  # a failed one too: its file may be new
             plan.held.append(name)
             plan.restart.append(
-                f"mcp_servers.{name} (it runs files of chief's own folder that the "
-                "shell can change until a restart)"
+                f"mcp_servers.{name} (it only starts with a restart: the shell can "
+                "change what it would run)"
             )
         elif server == old:
             plan.retry[name] = server
@@ -233,7 +234,13 @@ def _approved_lines(name: str, plan: Plan) -> list[str]:
 
 
 def _value(entry: Mapping[str, Any], key: str) -> str:
+    if key == "url" and key in entry:
+        return _address(entry[key])
     return json.dumps(entry[key], default=str) if key in entry else "unset"
+
+
+def _address(url: object) -> str:
+    return json.dumps(mask_url(str(url)), ensure_ascii=False)
 
 
 def _target(entry: Mapping[str, Any]) -> str:
@@ -241,7 +248,7 @@ def _target(entry: Mapping[str, Any]) -> str:
     if command := entry.get("command"):
         text = f"runs {json.dumps(command)}"
     else:
-        text = f"at {json.dumps(entry.get('url'))}"
+        text = f"at {_address(entry.get('url'))}"
     if cwd := entry.get("cwd"):
         text += f" in {json.dumps(cwd)}"
     for key, label in (("env", "env"), ("headers", "headers")):

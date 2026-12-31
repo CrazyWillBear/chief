@@ -10,6 +10,7 @@ An ``auth: oauth`` server that hits a real auth failure is parked as
 
 import asyncio
 import logging
+import re
 import traceback
 from collections.abc import Callable
 from contextlib import AsyncExitStack
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from mcp import ClientSession
 from mcp.types import TextContent
 
-from chief.mcpclient.config import ServerConfig, mask
+from chief.mcpclient.config import ServerConfig, mask, mask_url
 from chief.mcpclient.oauth_types import (
     LoginAttempt,
     NeedsAuth,
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
     from chief.mcpclient.oauth import OAuthBroker
 
 logger = logging.getLogger(__name__)
+
+_ADDRESS = re.compile(r"\w+://[^\s'\"]+")
 
 RECONNECT_DELAY_SECONDS = 5.0
 # Shorter values of a header or env entry are words, not secrets.
@@ -237,13 +240,19 @@ class Supervisor:
 def _reason(config: ServerConfig, exc: BaseException) -> str:
     """Why a server did not start, without what its config may keep secret."""
     error = leaf(exc)
-    text = mask(f"{type(error).__name__}: {error}", _secrets(config))
+    text = _masked(config, f"{type(error).__name__}: {error}")
     return " ".join(text.split())[:300]
 
 
 def _trace(config: ServerConfig, exc: BaseException) -> str:
     """The whole traceback for the log, masked as :func:`_reason` is."""
-    return mask("".join(traceback.format_exception(exc)), _secrets(config))
+    return _masked(config, "".join(traceback.format_exception(exc)))
+
+
+def _masked(config: ServerConfig, text: str) -> str:
+    """An error's text masked: its addresses whole, and the config's secrets."""
+    text = _ADDRESS.sub(lambda found: mask_url(found[0]), text)
+    return mask(text, _secrets(config))
 
 
 def _secrets(config: ServerConfig) -> set[str]:

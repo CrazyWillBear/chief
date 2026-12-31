@@ -559,9 +559,9 @@ and no auto mode answers it, and subagents never get the tool.
 
 What was on the card is what is applied: a file changed since is asked about again, the
 servers were parsed (secrets expanded) before the card, and only the gate rules the card
-added or removed change. A server never starts while it would run code of the instance
-which the shell can still change, a failed one tried again included; only a restart walls
-that off, and it is checked again right before the start. Waiting cards for a changed or
+added or removed change. A server never starts while it starts in a folder of the instance
+the shell can write, or runs files there it can still change, a failed one tried again
+included; only a start of chief may run it, and this is checked again right before. Waiting cards for a changed or
 removed server's tools are withdrawn in the same step, so a yes given for one server never
 runs on another. It is refused while boot is still connecting servers. What is shown,
 logged or audited carries no header or `env` value of a server that failed, no password

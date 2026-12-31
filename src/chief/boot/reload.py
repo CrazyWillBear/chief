@@ -1,6 +1,6 @@
 """Boot phase for ``reload``: what it compares against and how it answers."""
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -31,6 +31,7 @@ def build_reload(
     servers: tuple[ServerConfig, ...],
     *,
     screened: list[str],
+    warn: Callable[[Iterable[ServerConfig]], Awaitable[None]],
     aliases: Mapping[str, Any],
     root: Path,
     read_only: tuple[Path, ...],
@@ -46,6 +47,7 @@ def build_reload(
         manager: Runs the MCP servers.
         servers: The server configs chief booted with.
         screened: The tool globs the injection screen reads live.
+        warn: Tells the owner of names a server no longer reads from the instance.
         aliases: The live alias table.
         root: The instance dir.
         read_only: What the shell can't change.
@@ -85,6 +87,7 @@ def build_reload(
         policy=gate.policy,
         approved_file=config.db_path.parent / APPROVED_NAME,
         screened=screened,
+        warn=warn,
         cards=core.cards,
         restart=core.restart,
         tell=tell,

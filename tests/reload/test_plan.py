@@ -1,6 +1,7 @@
 """What a reload's card says, and what it leaves to a restart."""
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +15,12 @@ from chief.home import code_dir
 from chief.mcpclient.config import (
     ServerConfig,
     mask,
+    mask_url,
     server_config_from_entry,
     start_dir,
 )
+from chief.mcpclient.start_notice import StartNotices, from_instance
+from chief.mcpclient.supervisor import _reason
 from chief.reload.plan import Plan, ReloadRefused, Running, compare, read_twice
 from chief.reload.reloader import Reloader
 
@@ -97,7 +101,10 @@ def test_what_a_restart_is_needed_for_is_named_and_left_as_it_runs() -> None:
         walls=("here",),
     )
     assert new.held == ["a", "b"] and not new.servers and not new.changes
-    assert "it signs in" in new.restart[0] and "until a restart" in new.restart[1]
+    assert (
+        "it signs in" in new.restart[0]
+        and "only starts with a restart" in new.restart[1]
+    )
 
 
 def test_an_unchanged_bad_entry_is_passed_over_and_a_changed_one_refused() -> None:
@@ -120,7 +127,9 @@ def test_what_needs_walls_is_code_in_the_instance_the_shell_can_change(
     script = {"command": [sys.executable, "srv/main.py"]}
     assert walled(tmp_path, script)
     assert walled(tmp_path, script, "srv/main.py")  # it imports from its folder
-    assert not walled(tmp_path, script, "srv")
+    assert walled(tmp_path, script, "srv")  # it starts in the instance itself
+    in_srv = {"command": [sys.executable, "main.py"], "cwd": "srv"}
+    assert not walled(tmp_path, in_srv, "srv")
     assert walled(tmp_path, {"command": ["node", "not-yet.js"]})
     assert walled(tmp_path, {"command": ["x"], "cwd": "later"})
     for command in (
@@ -140,7 +149,7 @@ def test_a_failed_server_that_needs_walls_is_not_tried_again() -> None:
     entry = {"command": ["here"]}
     again = plan({"a": entry}, {"a": entry}, failed=("a",), walls=("here",))
     assert not again.retry and again.held == ["a"]
-    assert "until a restart" in again.restart[0]
+    assert "only starts with a restart" in again.restart[0]
 
 
 @pytest.mark.parametrize(
@@ -225,6 +234,7 @@ def test_an_always_saved_after_the_card_outlasts_the_change() -> None:
         live=nothing,
         needs_walls=nothing,
         audit=nothing,
+        warn=nothing,
     )
     new = plan({}, {}, approved={"old"}, gate_approved=("new",))
     policy.allow_always("tapped since")
@@ -292,3 +302,61 @@ def test_a_set_cwd_is_where_it_starts_and_is_walled(tmp_path: Path) -> None:
 )
 def test_masking_hides_no_host_and_no_command(written: str, shown: str | None) -> None:
     assert mask(written) == (shown or written)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"command": ["x"], "cwd": "."},
+        {"command": ["x"], "cwd": "data"},
+        {"command": ["python", "-m", "server", "--db", "data/x"]},
+    ],
+    ids=["the instance", "a shared folder", "a path beside a bare module"],
+)
+def test_a_server_starting_in_the_instance_only_starts_with_a_restart(
+    entry: dict[str, Any], tmp_path: Path
+) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/x").touch()
+    assert walled(tmp_path, entry, "data/x")
+
+
+def test_an_address_in_a_url_field_is_masked_whole() -> None:
+    url = "https://us:p&s;w(x)@h/p?k=a|b;c&t=d#frag"
+    assert mask_url(url) == "https://…@h/p?k=…&t=…#frag"
+    assert mask_url("https://a@b@h/") == "https://…@h/"
+    other = "https://evil.example?@good.example/mcp"
+    assert mask_url(other) == other
+    said = "\n".join(plan({"a": {"url": "https://h"}}, {"a": {"url": url}}).changes)
+    assert "p&s" not in said and "a|b" not in said
+    config = ServerConfig(name="a", url=url)
+    why = _reason(config, ValueError(f"cannot reach {url}"))
+    assert "p&s" not in why and "a|b" not in why
+
+
+def test_what_a_server_now_reads_from_the_code_folder_is_named(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    (home / "notes.db").touch()
+    env = {"DB": "notes.db", "ABS": str(home / "notes.db"), "GONE": "no.db"}
+    server = ServerConfig(name="a", command=("x", "notes.db", "serve"), env=env)
+    assert from_instance(server, home) == ['argument "notes.db"', "env DB"]
+    assert not from_instance(replace(server, cwd="."), home)
+    there = replace(server, command=("x", "./notes.db"))
+    assert not from_instance(there, home)  # it starts in the instance
+
+
+async def test_the_owner_is_warned_once_per_server(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    (home / "notes.db").touch()
+    server = ServerConfig(name="a", command=("x", "notes.db"))
+    said: list[str] = []
+
+    async def tell(text: str) -> None:
+        said.append(text)
+
+    for _ in range(2):  # the second run of chief reads who was told
+        await StartNotices(tell, tmp_path / "told.json", home).warn([server, server])
+    assert len(said) == 1
+    assert 'MCP server "a"' in said[0] and "absolute path" in said[0]

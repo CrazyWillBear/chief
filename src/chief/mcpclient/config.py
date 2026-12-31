@@ -22,6 +22,9 @@ DEFAULT_CONNECT_TIMEOUT_SECONDS = 30.0
 _USERINFO = re.compile(r"(?<=://)[^/\s?#\\|<>;&()`]*@")
 _QUERY = re.compile(r"\?[^\s'\"#|<>;()`]*")
 _VALUE = re.compile(r"(?<==)[^&]+")
+# The same in a plain address: up to the last @ of its host part, and the whole query.
+_URL_USER = re.compile(r"(?<=://)[^/?#\\]*@")
+_URL_QUERY = re.compile(r"\?[^#]*")
 # What an argument that names no folder ends with when it is a script.
 _SCRIPTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".rb")
 
@@ -113,6 +116,15 @@ def mask(text: str, secrets: Iterable[str] = ()) -> str:
         text = text.replace(secret, "…")
     text = _USERINFO.sub("…@", text)
     return _QUERY.sub(lambda query: _VALUE.sub("…", query[0]), text)
+
+
+def mask_url(url: str) -> str:
+    """A ``url`` without its user part and query values.
+
+    There is no shell in one, so each goes whole, whatever characters it holds.
+    """
+    url = _URL_USER.sub("…@", url, count=1)
+    return _URL_QUERY.sub(lambda q: _VALUE.sub("…", q[0]), url, count=1)
 
 
 def arguments(command: Iterable[object]) -> Iterator[str]:
