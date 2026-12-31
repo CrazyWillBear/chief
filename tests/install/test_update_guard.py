@@ -2,6 +2,7 @@
 
 import json
 import stat
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -292,6 +293,43 @@ def test_a_boot_still_running_at_its_revert_keeps_its_read_position(
     switched.sync = sync  # type: ignore[assignment]
     switched.boot()
 
+    assert (data / private_files.IMESSAGE_CURSOR).read_text() == "41"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_the_older_release_has_its_files_before_the_checkout_moves_back(
+    switched: Switched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data, _ = _taken_in(switched)
+    real, held = checkout.reset_to, []
+
+    def reset_to(repo: Path, commit: str) -> str | None:
+        held.append((data / private_files.IMESSAGE_CURSOR).read_text())
+        return real(repo, commit)
+
+    monkeypatch.setattr(checkout, "reset_to", reset_to)
+    switched.boot()
+
+    assert held == ["41"]
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+@pytest.mark.parametrize("broken", ["the-config", "the-hand-back"])
+def test_a_hand_back_that_fails_does_not_stop_the_revert(
+    switched: Switched, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    data, state = _taken_in(switched)
+    if broken == "the-config":
+        monkeypatch.setitem(sys.modules, "chief.config", None)  # as without pydantic
+    else:
+        (state / "taken-over").unlink()
+        (state / "taken-over").mkdir()
+
+    switched.boot()
+
+    assert _head(switched.box) == switched.previous
+    assert switched.sync.calls == [switched.box]
+    assert switched.restarts == [True]
     assert (data / private_files.IMESSAGE_CURSOR).read_text() == "41"
     update_guard.mark_healthy(switched.instance, switched.box)
 

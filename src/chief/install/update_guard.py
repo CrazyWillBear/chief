@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import TextIO
 
 from chief.install import checkout
+from chief.persistence.private_files import hand_back
+from chief.persistence.state_dir import state_dir
 from chief.private_file import write_private
 from chief.restart.notice import take_restart_notice, write_restart_notice
 
@@ -392,27 +394,24 @@ def _predates(repo_dir: Path, commit: str, module: str) -> bool:
         return False
 
 
-def _give_files(
-    instance_dir: Path, repo_dir: Path, commit: str, *, keep: bool = False
-) -> Path:
-    """Put chief's files where ``commit`` reads them; return its notice's folder.
-
-    ``keep`` leaves this release its own copy too.
-    """
-    # Imported here: little loads before a boot can be reverted.
-    from chief.config import Config, load_config
-    from chief.persistence.private_files import hand_back
-    from chief.persistence.state_dir import state_dir
-
+def _configured_db(instance_dir: Path) -> Path:
+    """Return ``config.db_path``, or its default when the config can't be read."""
     try:
-        db_path = load_config(instance_dir / "config.yaml").db_path
+        # Imported here: little loads before a boot can be reverted.
+        from chief.config import load_config
+
+        return load_config(instance_dir / "config.yaml").db_path
     except Exception:  # this release is failing, and a revert must go on
         logger.exception("cannot read db_path; taking the usual one")
-        db_path = Config.db_path
-    if not _predates(repo_dir, commit, PRIVATE_FILES_MODULE):
-        return state_dir(instance_dir / db_path)
-    hand_back(db_path, instance_dir, keep=keep)
-    return instance_dir / "data"
+        return Path("data/chief.db")
+
+
+def _give_files(instance_dir: Path, db_path: Path, *, keep: bool) -> None:
+    """Hand chief's files back to an older release; never stops a revert."""
+    try:
+        hand_back(db_path, instance_dir, keep=keep)
+    except Exception:
+        logger.exception("could not hand chief's files back in %s", instance_dir)
 
 
 def _find_marker(repo_dir: Path) -> Path | None:
@@ -449,6 +448,12 @@ def _revert(
 ) -> bool:
     """Return to the previous commit; False leaves this release running."""
     path = marker_path(repo_dir)
+    # All of this before the reset, while this release's code is still in place.
+    db_path = _configured_db(instance_dir)
+    older = _predates(repo_dir, pending.previous, PRIVATE_FILES_MODULE)
+    if older:
+        # A copy: a boot that is only slow goes on reading its own while this syncs.
+        _give_files(instance_dir, db_path, keep=True)
     stuck = checkout.reset_to(repo_dir, pending.previous)
     if stuck is not None:
         logger.error(
@@ -462,8 +467,6 @@ def _revert(
     _note_old_layout(repo_dir, pending.previous)
     why = pending.reason or "it did not come up"
     _note_reverted(repo_dir, pending.target_commit, why)
-    # A copy: a boot that is only slow goes on reading its own while this syncs.
-    _give_files(instance_dir, repo_dir, pending.previous, keep=True)
     failure = sync(repo_dir)
     outcome = (
         f"{pending.target} failed its health check ({why}); reverted to "
@@ -475,8 +478,11 @@ def _revert(
             f"run `uv sync --frozen` in {repo_dir}, then restart"
         )
     logger.error(outcome)
-    # Now for good, with what a hung boot saved while this synced.
-    folder = _give_files(instance_dir, repo_dir, pending.previous)
+    if older:
+        # Now for good, with what a hung boot saved while this synced.
+        _give_files(instance_dir, db_path, keep=False)
+    # Where the previous release looks for the notice.
+    folder = instance_dir / "data" if older else state_dir(instance_dir / db_path)
     notice = take_restart_notice(folder)
     if notice is not None:
         reason = f"{notice.reason} — {outcome}" if notice.reason else outcome
