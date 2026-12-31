@@ -194,9 +194,8 @@ class ChatSetup:
             squad=squad,
             stays_in=stays_in,
             on=self._own_tools(key) if exists else (),
-            permissions=(
-                self._manager.files.permissions(key) if exists else Permissions()
-            ),
+            # A chat that is gone can leave its file, which a new one then goes by.
+            permissions=self._manager.files.permissions(key),
             namesakes=(
                 tuple(await self._channel.named(target.name)) if new_name else ()
             ),

@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from chief.chats.card import chat_question
 from chief.chats.channel import ChatError
 from chief.chats.setup import ChatRequest
 from chief.contacts import Roster
@@ -223,6 +224,16 @@ async def test_what_a_chat_has_of_its_own_is_planned_and_may_not_grow_meanwhile(
     rig.manager.files.set_limits(MIA, gained)
     with pytest.raises(ChatError, match="changed while"):
         await rig.setup.carry_out(NEW_MIA, plan)
+
+
+async def test_permissions_left_by_a_chat_that_is_gone_are_on_the_card(
+    rig: ChatRig,
+) -> None:
+    rig.manager.files.set_limits(MIA, {"permissions": {"chats": "all"}})
+    plan = await rig.go(NEW_MIA)
+    assert not plan.exists
+    assert "permissions: its own, as now: chats all" in chat_question(plan, [], [], 7)
+    assert disk_settings(MIA)["permissions"] == {"chats": "all"}
 
 
 def breaks(
