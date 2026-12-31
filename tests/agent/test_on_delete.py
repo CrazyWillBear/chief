@@ -28,6 +28,21 @@ async def test_a_delete_calls_the_delete_listeners_and_a_clear_does_not(
     assert deleted == ["web:a"]
 
 
+async def test_each_new_chat_is_announced_once_also_when_made_again(
+    store: MessageStore,
+) -> None:
+    _, manager = make_registry(store)
+    made: list[str] = []
+    manager.set_on_new(made.append)
+    await manager.get_or_create("web:a", "web")
+    await manager.create("web:a", "web")
+    await manager.create("web:b", "web")
+    assert made == ["web:a", "web:b"]
+    assert await manager.delete("web:a")
+    await manager.get_or_create("web:a", "web")
+    assert made == ["web:a", "web:b", "web:a"]
+
+
 async def test_a_delete_hands_the_schedules_it_ended_to_the_listeners(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
