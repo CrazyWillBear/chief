@@ -45,22 +45,25 @@ async def tell_dropped(
         channel: Says which channel a thread is on.
         deliver: Runs a session's outcomes in it.
     """
-    owed: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_thread: dict[str, list[OpenCard]] = {}
     for card in cards_left:
+        by_thread.setdefault(card.thread_key, []).append(card)
+    for thread_key, left in by_thread.items():
         try:
-            if card.held:
-                await cards.dropped(card.thread_key, card.id, card.call)
-            thread_channel = await channel(card.thread_key)
+            # Not before an earlier chat's turn: a stop there would have the next
+            # boot tell this leader again.
+            for card in left:
+                if card.held:
+                    await cards.dropped(thread_key, card.id, card.call)
+            thread_channel = await channel(thread_key)
             if thread_channel is None:
-                await ledger.close(card.id)
-            else:
+                for card in left:
+                    await ledger.close(card.id)
+                continue
+            pairs: list[dict[str, Any]] = []
+            for card in left:
                 outcome = restarted(card.id, card.call, card.answer)
-                pairs = owed.setdefault((thread_channel, card.thread_key), [])
                 pairs.extend(outcome_pair(card.id, outcome))
-        except Exception:
-            logger.exception("failed to tell the session of dropped card #%d", card.id)
-    for (thread_channel, thread_key), pairs in owed.items():
-        try:
             await deliver(thread_channel, thread_key, pairs)
         except Exception:
             logger.exception("failed to tell %s of its dropped cards", thread_key)

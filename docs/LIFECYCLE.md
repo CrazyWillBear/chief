@@ -173,13 +173,16 @@ outcome is stored or given up on and no answer is still being sent. Whichever tu
 an outcome behind a queued message is answered with it. A turn that a restart holds
 back has not begun, so an outcome is stored ahead of it: the restart waits for that,
 from the card's closing on. After a restart, all cards of one thread that it cut off
-are told in one turn (`restart/dropped_cards.py`). A death after the pair is stored
+are told in one turn (`restart/dropped_cards.py`), and a held card's leader just
+before it. An outcome whose write fails stays queued for the thread's next turn; a
+message being answered goes on without it. A death after the pair is stored
 but before the turn runs leaves the record behind: the next boot's `replay` sees a
 system message with no text and runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
 unless the transcript still ends on a message no turn has answered). Two
 rare limits remain, as the queue is in memory: an outcome is lost if chief crashes or
 stops before it is stored, or if a turn in its thread runs past the restart's
-30-second drain limit (`DRAIN_TIMEOUT_SECONDS`). The record is then dropped, and the
+30-second drain limit (`DRAIN_TIMEOUT_SECONDS`); a forced `/compact` longer than that
+counts the same. The record is then dropped, and the
 card's row tells the thread that the call's result is unknown.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the

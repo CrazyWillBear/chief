@@ -1,5 +1,8 @@
 """Cards a restart left open: their session and any leader are told they did not run."""
 
+import asyncio
+
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.approvals import ApprovalBroker
@@ -112,6 +115,32 @@ async def test_a_held_dropped_card_tells_its_leader_too(
     assert "did not run" in told[0] and CALL in told[0]
     assert "Reply" not in told[0]
     assert [c.id for c in await ledger.left_open()] == [1]
+
+
+async def test_a_leader_hears_of_a_held_card_only_as_its_own_chat_does(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    for thread in ("web:a", "web:b", "web:a"):
+        dropped = await leftover(ledger, thread, held=True)
+    told: list[str] = []
+
+    async def channel(thread_key: str) -> str | None:
+        return "web"
+
+    async def stopped(channel: str, thread_key: str, pairs: object) -> None:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await tell_dropped(
+            dropped,
+            ledger=ledger,
+            cards=surface(store, LEADER, told),
+            channel=channel,
+            deliver=stopped,
+        )
+    # web:b's card is left whole for the next boot, which then tells of it once.
+    assert ["#1" in told[0], "#3" in told[1], len(told)] == [True, True, 2]
 
 
 async def test_an_unheld_dropped_card_tells_no_leader(

@@ -637,8 +637,8 @@ finished), "denied #N", or that the call did not run — and forgets it. A row w
 even when the process stopped before that turn ended. An approved call is never run
 again at boot. The owner's answer is saved before the call runs. If it cannot be
 saved, the call does not run, the card closes as unsaved, and the session is told it
-did not run and can be asked again; if that outcome cannot be stored either, the row
-stays and the next boot says the call did not run.
+did not run and can be asked again; if that outcome is not stored either before chief
+stops, the row stays and the next boot says the call did not run.
 
 Fail-closed: an unparseable answer denies, a timeout or expiry never runs the
 call, and a card that cannot be sent is dropped and the call fails.
