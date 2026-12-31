@@ -32,7 +32,9 @@ def photo_stash(config: Config) -> ImageStash:
     Returns:
         The image stash.
     """
-    return ImageStash(config.db_path.parent / PHOTOS_DIR)
+    return ImageStash(
+        config.db_path.parent / PHOTOS_DIR, scratch=state_dir(config.db_path)
+    )
 
 
 def contacts_roster(config: Config) -> Roster:

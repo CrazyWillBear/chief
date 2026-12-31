@@ -146,6 +146,15 @@ def test_the_service_logs_to_the_file_it_names(box: Path) -> None:
     assert "chief.entrypoint" in log.read_text()
 
 
+def test_the_service_does_not_write_its_log_through_a_link(box: Path) -> None:
+    other, log = box / "other", box / "chief.log"
+    other.write_text("kept")
+    log.symlink_to(other)
+    assert _chief(box, "run", user="chiefbot", CHIEF_LOG=str(log)) == []
+    assert other.read_text() == "kept"
+    assert not log.is_symlink() and "chief.entrypoint" in log.read_text()
+
+
 def test_the_launcher_never_rewrites_the_lockfile() -> None:
     """A rewritten uv.lock dirties the tree and blocks `chief update` (#157)."""
     runs = re.findall(

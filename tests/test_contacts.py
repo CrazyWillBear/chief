@@ -150,3 +150,19 @@ def test_a_line_the_owner_changed_meanwhile_is_not_removed(tmp_path: Path) -> No
     with pytest.raises(OSError, match="changed"):
         roster.remove("+15550001111", "Mia")
     assert roster.name_for("+15550001111") == "Mia Lee"
+
+
+def test_a_linked_roster_is_neither_read_nor_written(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.write_text('"+15550001111": "Mia"\n')
+    path = tmp_path / "contacts.yaml"
+    path.symlink_to(other)
+    roster = Roster(path)
+
+    assert roster.name_for("+15550001111") is None
+    assert roster.handles_named("Mia") == []
+    with pytest.raises(OSError):
+        roster.add("+15550002222", "Bo")
+    with pytest.raises(OSError):
+        roster.remove("+15550001111", "Mia")
+    assert other.read_text() == '"+15550001111": "Mia"\n' and path.is_symlink()

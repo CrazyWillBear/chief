@@ -342,3 +342,17 @@ async def test_a_missing_ssh_folder_is_made_so_that_it_is_hidden(
     await shells.aclose()
     assert user / ".ssh" in blocked
     assert stat.S_IMODE((user / ".ssh").stat().st_mode) == 0o700
+
+
+async def test_the_socket_placeholder_is_made_through_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    (tmp_path / "chief.sock").symlink_to(tmp_path / "elsewhere")
+    config = Config(socket_path=Path("chief.sock"), shell_sandbox=False)
+
+    _, _, shells = await build_shell(config, tmp_path, (), ())
+    await shells.aclose()
+
+    assert not (tmp_path / "elsewhere").exists()
+    assert not (tmp_path / "chief.sock").is_symlink()

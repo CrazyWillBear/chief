@@ -638,3 +638,21 @@ def test_a_copy_the_owner_kept_is_not_reported_for_the_same_version(
 
     assert kept == []
     assert load_records(home / "classifiers")["judge.md"].added == ()
+
+
+def test_seeding_reads_and_writes_through_no_link(tmp_path: Path) -> None:
+    code, home, away = tmp_path / "code", tmp_path / "home", tmp_path / "away"
+    _write(code / "core-skills/self-edit/SKILL.md", "shipped\n")
+    _write(code / "core-skills/other/SKILL.md", "shipped\n")
+    _write(code / "core-agents/general.md", "shipped\n")
+    _write(away / "kept", "kept\n")
+    (home / "skills/self-edit").mkdir(parents=True)
+    (home / "skills/self-edit/SKILL.md").symlink_to(away / "kept")
+    (home / "skills/other").mkdir()
+    (home / "skills/other/SKILL.md").symlink_to(away / "not-there")
+    (home / "agents").symlink_to(away)
+
+    assert seed_instance(code, home) == []
+
+    assert [p.name for p in away.iterdir()] == ["kept"]
+    assert (away / "kept").read_text() == "kept\n"
