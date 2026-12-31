@@ -525,3 +525,119 @@ async def test_a_refusal_does_not_show_that_a_sibling_has_finished(
     # Nor when it had written to the caller before talk went off.
     answered = await two.message_problem("web:a", "web:b", answering=True)
     assert answered == await two.message_problem("web:a", "web:none")
+
+
+@pytest.fixture
+async def long_task(two: SquadService, task_store: TaskStore) -> SquadTask:
+    """Task #1 of ``site``, with as long a description as one may have, and a note."""
+    site = next(s for s in await two.all() if s.name == "site")
+    note = TaskNote("web:lead", 1.0, "he owes her money")
+    task = SquadTask(1, "ask her", description="x" * 8_000, notes=(note,))
+    await task_store.save(site.id, [task])
+    return task
+
+
+async def test_assigning_a_stranger_an_existing_task_adds_its_whole_text(
+    two: SquadService, stranger_site: str, long_task: SquadTask
+) -> None:
+    arguments = {"action": "update", "number": 1, "assignees": [STRANGER]}
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
+
+    assert shown.arguments["task_name"] == "ask her"
+    assert shown.arguments["task_description"] == long_task.description
+    assert shown.arguments["task_notes"].endswith("]: he owes her money")
+
+
+async def test_a_description_the_call_replaces_is_not_shown(
+    two: SquadService, stranger_site: str, long_task: SquadTask
+) -> None:
+    arguments = {
+        "action": "update",
+        "number": 1,
+        "name": "renamed",
+        "description": "is he free?",
+        "assignees": [STRANGER],
+    }
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
+
+    assert set(shown.arguments) == {*arguments, "task_name", "task_notes"}
+    assert arguments.items() <= shown.arguments.items()
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_task_shows_its_text_for_a_stranger_who_may_join_while_the_call_waits(
+    two: SquadService, stranger_site: str, long_task: SquadTask, deleted: bool
+) -> None:
+    await two.remove("site", STRANGER)
+    if deleted:
+        await two._manager.delete(STRANGER)
+    arguments = {"action": "update", "number": 1, "assignees": [STRANGER]}
+    call = ToolCall("1", "squad_task", arguments)
+
+    shown = await two.with_task_text("web:lead", call)
+    assert shown.arguments["task_description"] == long_task.description
+    # The tool refuses it at once otherwise, so it asks nobody.
+    assert not await two.briefs_outside("web:lead", call)
+
+
+async def test_a_web_member_of_the_same_name_does_not_hide_a_stranger(
+    two: SquadService, stranger_site: str, long_task: SquadTask, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    closed = replace(long_task, status="cancelled", assignees=(STRANGER,))
+    await task_store.save(site.id, [closed])
+    await two.remove("site", STRANGER)
+    await two._manager.create(f"web:{STRANGER}", "web")
+    await two.add("site", f"web:{STRANGER}")
+
+    # The stranger's chat may still join while the call waits.
+    arguments = {"action": "update", "number": 1, "assignees": [STRANGER]}
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
+    assert shown.arguments["task_description"] == long_task.description
+
+    await two._manager.delete(STRANGER)
+    note = {"action": "update", "number": 1, "note": "new"}
+    assert await two.briefs_outside("web:lead", ToolCall("1", "squad_task", note))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        ToolCall(
+            "1", "squad_task", {"action": "update", "number": 1, "assignees": ["a"]}
+        ),
+        ToolCall(
+            "1",
+            "squad_task",
+            {"action": "create", "name": "x", "assignees": [STRANGER]},
+        ),
+        ToolCall("1", "send_msg", {"to": STRANGER, "text": "hi"}),
+    ],
+)
+async def test_an_assignment_to_another_member_or_a_create_adds_nothing(
+    two: SquadService, stranger_site: str, long_task: SquadTask, call: ToolCall
+) -> None:
+    assert await two.with_task_text("web:lead", call) == call
+
+
+@pytest.mark.parametrize("extra", [{}, {"name": "renamed"}])
+async def test_a_stranger_assigned_to_a_task_not_there_gets_an_empty_name_to_check(
+    two: SquadService, stranger_site: str, extra: dict[str, str]
+) -> None:
+    arguments = {"action": "update", "number": 9, "assignees": [STRANGER], **extra}
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
+    assert shown.arguments["task_name"] == ""
+    assert "task_description" not in shown.arguments
+
+
+async def test_a_task_text_the_model_sends_is_dropped(
+    two: SquadService, stranger_site: str, long_task: SquadTask
+) -> None:
+    forged = dict.fromkeys(("task_name", "task_description", "task_notes"), "forged")
+    plain = {"action": "update", "number": 1, **forged}
+    stripped = await two.with_task_text("web:lead", ToolCall("1", "squad_task", plain))
+    assert stripped.arguments == {"action": "update", "number": 1}
+
+    stranger = {**plain, "assignees": [STRANGER]}
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", stranger))
+    assert not any("forged" in str(value) for value in shown.arguments.values())

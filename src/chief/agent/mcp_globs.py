@@ -43,7 +43,8 @@ class McpGlobs:
     ``opt_in`` and ``registered`` are shared, live sets ``McpManager`` fills:
     the names of ``opt_in`` servers' tools, and of every MCP tool. A thread's
     *shown* globs list which ``opt_in`` tools it sees (none by default); its
-    *hidden* globs drop MCP tools from it, and win over the shown ones.
+    *hidden* globs drop MCP tools from it, and win over the shown ones. A thread
+    not loaded yet has the globs in its file, which its session will start with.
     """
 
     def __init__(self, files: SessionFiles) -> None:
@@ -67,6 +68,15 @@ class McpGlobs:
         self._shown[thread_key] = self._files.mcp(thread_key, "shown")
         self._hidden[thread_key] = self._files.mcp(thread_key, "hidden")
 
+    def forget(self, thread_key: str) -> None:
+        """Drop the live globs a deleted thread left under this key.
+
+        Args:
+            thread_key: The thread being made anew.
+        """
+        self._shown.pop(thread_key, None)
+        self._hidden.pop(thread_key, None)
+
     def shown(self, thread_key: str) -> tuple[str, ...]:
         """The globs over ``opt_in`` MCP tools a thread sees (none by default).
 
@@ -76,7 +86,9 @@ class McpGlobs:
         Returns:
             Its opt-in globs.
         """
-        return self._shown.get(thread_key, ())
+        if thread_key not in self._shown:
+            return self._files.mcp(thread_key, "shown")
+        return self._shown[thread_key]
 
     def hidden(self, thread_key: str) -> tuple[str, ...]:
         """The globs over MCP tools a thread never sees (none by default).
@@ -87,7 +99,9 @@ class McpGlobs:
         Returns:
             Its hide globs.
         """
-        return self._hidden.get(thread_key, ())
+        if thread_key not in self._hidden:
+            return self._files.mcp(thread_key, "hidden")
+        return self._hidden[thread_key]
 
     def set_shown(self, thread_key: str, globs: tuple[str, ...]) -> None:
         """Set a thread's opt-in globs, live and persisted; () clears them.

@@ -5,7 +5,8 @@ One <name>.md per agent (frontmatter: name, description, `permission_groups` (a 
 list of groups the run may use, added up; the older `tool_profile: x` means `[x]`
 and can't stand beside `tools`),
 optional `tools` and `deny_tools` globs, optional `model`; body: its system prompt).
-A file with no groups leaves the groups to the spawn that runs it. Core's `PREAMBLE`
+A file with neither groups nor `tools` leaves the groups to the spawn that runs it;
+one with `tools` alone gets those. Core's `PREAMBLE`
 is prepended to every prompt, so leave it out. The owner's global `<instructions>`
 (`data/memory/Instructions.md`) follows it, then the body. A subagent never gets
 Soul or a session's own instructions, so do not copy either into a body.

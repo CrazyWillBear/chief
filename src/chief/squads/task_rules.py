@@ -17,10 +17,12 @@ from typing import Any
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.roster import key_in
-from chief.squads.task_notes import with_note
+from chief.squads.task_notes import notes_text, with_note
 from chief.squads.text import POST_CHARS, SquadError, limited, short_name
 
 _NAME_CHARS = 200
+# The text a leader's assignment shows its approver and judge, and so is compared.
+SHOWN_ARGS = ("task_name", "task_description", "task_notes")
 _SETTABLE = ("todo", "in_progress", "done", "cancelled")
 READY = ("todo", "in_progress")
 _MEMBER_STATUSES = ("in_progress", "done")
@@ -33,6 +35,8 @@ class TaskChange:
 
     An empty tuple clears ``depends_on`` or ``assignees``. ``note`` is a note to add,
     written ``at``; with the move to done it is the completion note.
+    ``task_name``, ``task_description`` and ``task_notes`` are the text shown for
+    approval: they are compared with the task and never applied.
     """
 
     name: str | None = None
@@ -41,6 +45,9 @@ class TaskChange:
     note: str | None = None
     depends_on: tuple[int, ...] | None = None
     assignees: tuple[str, ...] | None = None
+    task_name: str | None = None
+    task_description: str | None = None
+    task_notes: str | None = None
     at: float = field(default_factory=time.time)
 
     @property
@@ -196,6 +203,7 @@ def changed(
             if current.status == "done" and change.status == "done":
                 return dict(tasks)
             _member_finishes(squad, tasks, current, change, actor)
+    _check_shown(squad, current, change)
     note = TaskNote(actor, change.at, change.note_text)
     candidate = with_note(current, _apply(squad, tasks, current, change), note)
     after = {**tasks, number: candidate}
@@ -203,6 +211,42 @@ def changed(
     if change.status in READY and (waiting := unfinished(tasks, candidate.depends_on)):
         raise SquadError(f"#{number} can't start until {listed(waiting)} are done")
     return settle(after)
+
+
+def shown_text(squad: Squad, task: SquadTask) -> dict[str, str]:
+    """The whole text of a task, which a leader's assignment shows its approver.
+
+    Args:
+        squad: The squad whose task it is.
+        task: The task as stored.
+
+    Returns:
+        ``task_name``, ``task_description`` and, when it has any, ``task_notes``.
+    """
+    shown = {"task_name": task.name, "task_description": task.description}
+    if notes := notes_text(squad, None, task):
+        shown["task_notes"] = notes
+    return shown
+
+
+def _check_shown(squad: Squad, task: SquadTask, change: TaskChange) -> None:
+    """Refuse a change whose shown text is no longer the task's.
+
+    A call that shows any text shows the name; one whose own description replaces the
+    stored one leaves that out.
+    """
+    if change.task_name is None:
+        return
+    shown = shown_text(squad, task)
+    if (
+        change.task_name != shown["task_name"]
+        or change.task_description not in (None, shown["task_description"])
+        or change.task_notes != shown.get("task_notes")
+    ):
+        raise SquadError(
+            f"#{task.number}'s name, description or notes changed after it was shown "
+            "for approval, so nothing was changed; make the call again"
+        )
 
 
 def _is_member(squad: Squad, actor: str | None) -> bool:

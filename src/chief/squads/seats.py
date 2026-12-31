@@ -186,14 +186,14 @@ class Seats:
 
         Raises:
             SquadError: If a group the squad starts members with is not defined, or
-                has no allow.
+                gives nothing.
         """
         missing = self._tool_sets.unusable(squad.permission_groups)
         if not missing:
             return
         message = (
             f"no new member of squad {squad.name} can be made: its permission groups "
-            f"{', '.join(missing)} are not defined, or have no allow; change the "
+            f"{', '.join(missing)} are not defined, or give nothing; change the "
             "squad's permission groups on its page's Settings tab"
         )
         if maker is not None:
@@ -291,16 +291,17 @@ class Seats:
             seat.channel, seat.thread_key
         )
 
-    async def outside(self, thread_key: str) -> bool:
+    async def outside(self, thread_key: str, *, gone: bool = False) -> bool:
         """Tell whether someone other than the owner is in a session's chat.
 
-        Chief, the owner and a deleted session have no channel, so it is not so.
+        Chief, the owner and a deleted session have no channel.
 
         Args:
             thread_key: The session.
+            gone: What to answer for one with no channel.
         """
         channel = await self._manager.channel(thread_key)
-        return channel is not None and not self._audience(channel, thread_key)
+        return gone if channel is None else not self._audience(channel, thread_key)
 
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.

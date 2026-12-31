@@ -270,7 +270,7 @@ async def test_a_steerable_list_carries_a_warning_only_for_a_chat_with_other_peo
         return {option["value"]: option for option in body["lists"]["options"]}
 
     others = await options(STRANGER)
-    assert others["files"]["warn"] == ["reading files in its own folder"]
+    assert others["files"]["warn"] == ["reading files"]
     assert "warn" not in others["texting"]
     owners = await options("web:a")
     assert "files" in owners
@@ -341,7 +341,7 @@ async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
     assert body["lists"]["current"] == "texting and file-ops"
     assert body["lists"]["several"] is True
     # The warning is for what the lists give together.
-    assert any("writing files in its own folder" in n for n in body["notices"])
+    assert any("writing files" in n for n in body["notices"])
     assert chosen.status_code == 409
     assert switched.status_code == 200
     assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
@@ -427,6 +427,30 @@ async def test_an_opt_in_mcp_tool_not_shown_here_shows_off_with_a_note(
     assert row["state"] == "off"
     assert row["note"]
     assert row["editable"] is False
+
+
+@pytest.mark.parametrize(
+    ("which", "opt_in", "state"),
+    [("shown", {MCP_TOOL}, "on"), ("hidden", set(), "off")],
+)
+async def test_after_a_restart_the_panel_shows_what_the_first_turn_will_be_offered(
+    engine: AsyncEngine, tmp_path: Path, which: str, opt_in: set[str], state: str
+) -> None:
+    await _signed_in(build_app(engine, files=SessionFiles(tmp_path))[1])
+    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text(f"mcp: {{{which}: [mcp_*]}}\n")
+
+    restarted = build_app(engine, files=SessionFiles(tmp_path))[1]
+    await login(restarted[0])
+    manager = restarted[4]
+    manager.mcp.opt_in.update(opt_in)
+    manager.mcp.registered.add(MCP_TOOL)
+
+    assert _states(await _panel(restarted))[MCP_TOOL] == state
+    assert manager.peek("web:a") is None  # asked before any turn made the session
+    await manager.get_or_create("web:a", "web")
+    assert _states(await _panel(restarted))[MCP_TOOL] == state
 
 
 async def test_a_change_counts_as_the_owner_typing_in_the_chat(

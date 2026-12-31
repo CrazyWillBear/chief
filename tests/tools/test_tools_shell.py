@@ -9,6 +9,7 @@ timeout-with-kill, output cap, syntax pre-check, and shell-death reporting.
 import asyncio
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -424,6 +425,7 @@ async def test_an_app_command_is_held_unrun(tmp_path: Path) -> None:
         ToolContext("t", "cli"),
     )
     assert isinstance(held, NeedsNetwork) and held.cwd == str(tmp_path)
+    assert held.apps
     assert not (tmp_path / "ran").exists()
     await service.aclose()
 
@@ -437,8 +439,47 @@ async def test_an_apple_event_the_wall_stops_is_held_for_the_network(
         "running. (-600)' >&2; exit 1)"
     )
     registry, service = _networked(tmp_path, network_argv=resolve_shell())
+    here = str(tmp_path)
     held = await registry.dispatch(_call(denied), ToolContext("t", "cli"))
-    assert isinstance(held, NeedsNetwork) and held.cwd == str(tmp_path)
+    assert isinstance(held, NeedsNetwork) and held.cwd == here and held.apps
+    # With a network alone the wall is still there, so it is held again.
+    online = ToolContext("t", "cli", network_cwd=here)
+    held = await registry.dispatch(_call(denied), online)
+    assert isinstance(held, NeedsNetwork) and held.cwd == here and held.apps
+    # With both, macOS itself said so.
+    full = ToolContext("t", "cli", network_cwd=here, apps=True)
+    assert not isinstance(await registry.dispatch(_call(denied), full), NeedsNetwork)
+    await service.aclose()
+
+
+@pytest.mark.parametrize("own", [False, True])
+async def test_each_grant_runs_in_its_own_walls(tmp_path: Path, own: bool) -> None:
+    def walls(name: str) -> tuple[str, ...]:
+        return ("env", f"WALLS={name}", *resolve_shell())
+
+    async def reads_all(thread: str) -> bool:
+        return not own
+
+    service = ShellService(
+        workspace_dir=str(tmp_path),
+        timeout_seconds=5.0,
+        output_limit=10_000,
+        argv=walls("offline"),
+        network_argv=walls("apps"),
+        internet_argv=walls("internet"),
+        own_argv=walls("own offline"),
+        own_network_argv=walls("own apps"),
+        own_internet_argv=walls("own internet"),
+        reads_all=reads_all,
+    )
+
+    async def ran(**grant: Any) -> str:
+        return str((await service.run("t", "echo $WALLS", **grant))["stdout"])
+
+    here, prefix = str(tmp_path), "own " if own else ""
+    assert await ran() == f"{prefix}offline"
+    assert await ran(network_cwd=here) == f"{prefix}internet"
+    assert await ran(network_cwd=here, apps=True) == f"{prefix}apps"
     await service.aclose()
 
 

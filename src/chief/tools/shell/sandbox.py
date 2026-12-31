@@ -102,6 +102,7 @@ def sandbox_prefix(
     *,
     read_only: Sequence[Path] = (),
     network: bool = False,
+    apps: bool = False,
     writable: Sequence[Path] = (),
 ) -> tuple[str, ...]:
     """The argv prefix that runs a command inside the sandbox's walls.
@@ -117,6 +118,7 @@ def sandbox_prefix(
             could have planted, since the wrapper itself runs unsandboxed.
         read_only: Existing paths the shell may read but not change.
         network: Drop the network walls, keeping every other one.
+        apps: On a Mac, also let it make other apps act.
         writable: Existing paths inside ``read_only`` to leave writable.
 
     Returns:
@@ -136,7 +138,9 @@ def sandbox_prefix(
     reopened = [real_path(p) for p in writable]
     if platform == "darwin" and (tool := which("sandbox-exec")):
         owned = [real_path(p) for p in sockets]
-        args = macos_args(real, owned, walls, network=network, writable=reopened)
+        args = macos_args(
+            real, owned, walls, network=network, apps=apps, writable=reopened
+        )
         return (*mark, tool, *args)
     if platform.startswith("linux") and (tool := which("bwrap")):
         args = linux_args(real, sockets, walls, network=network, writable=reopened)
@@ -193,11 +197,12 @@ def git_box(
 class Sandbox:
     """The shell argv to spawn, and why it is unsandboxed (None = sandboxed).
 
-    ``network_argv`` is the same sandbox with a network, for a call the gate
-    granted one; None when unsandboxed. ``git`` is bare then too. ``wrapper`` is
-    the offline prefix alone, for the daemon's own git in an owner's repo; ``()``
-    when unsandboxed. ``own_argv`` and ``own_network_argv`` are for a chat that may
-    not read the others; None when unsandboxed.
+    ``network_argv`` is the same sandbox with a network, and other apps in reach, for
+    a call the gate granted them; ``internet_argv`` has the network alone, for a chat
+    whose permissions give it. Both are None when unsandboxed. ``git`` is bare then
+    too. ``wrapper`` is the offline prefix alone, for the daemon's own git in an
+    owner's repo; ``()`` when unsandboxed. Those named ``own_`` are for a chat that
+    may not read the others; None when unsandboxed.
     """
 
     argv: tuple[str, ...]
@@ -207,6 +212,8 @@ class Sandbox:
     wrapper: tuple[str, ...] = ()
     own_argv: tuple[str, ...] | None = None
     own_network_argv: tuple[str, ...] | None = None
+    internet_argv: tuple[str, ...] | None = None
+    own_internet_argv: tuple[str, ...] | None = None
 
 
 def build_sandbox(
@@ -291,9 +298,11 @@ async def probe_sandbox(
         The shell argv to spawn and why it is unsandboxed, if it is.
     """
 
-    def prefix(hidden: tuple[Path, ...], network: bool = False) -> tuple[str, ...]:
+    def prefix(
+        hidden: tuple[Path, ...], network: bool = False, apps: bool = False
+    ) -> tuple[str, ...]:
         return sandbox_prefix(
-            hidden, sockets, strip_env, read_only=read_only, network=network
+            hidden, sockets, strip_env, read_only=read_only, network=network, apps=apps
         )
 
     sandbox = await asyncio.to_thread(
@@ -303,7 +312,7 @@ async def probe_sandbox(
         blocked,
         enabled=enabled,
         prefix=prefix,
-        network_prefix=partial(prefix, network=True),
+        network_prefix=partial(prefix, network=True, apps=True),
     )
     if sandbox.problem is not None:
         return sandbox
@@ -312,7 +321,9 @@ async def probe_sandbox(
     sandbox = replace(
         sandbox,
         own_argv=(*prefix(more), *shell),
-        own_network_argv=(*prefix(more, network=True), *shell),
+        own_network_argv=(*prefix(more, network=True, apps=True), *shell),
+        internet_argv=(*prefix(hidden, network=True), *shell),
+        own_internet_argv=(*prefix(more, network=True), *shell),
     )
     if instance is None:
         return sandbox

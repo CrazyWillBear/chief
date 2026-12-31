@@ -167,7 +167,7 @@ function drawEditor(){
   setItems(pgTools, shown); body.scrollTop = scroll;
   el("pg-nothing").hidden = !!shown.length;
   const chosen = pgDraft.allow.length > 0;
-  el("pg-subagents").hidden = chosen || !pgWas || !!pgWas.allow.length;
+  el("pg-subagents").hidden = chosen || !pgWas || !forSubagents(pgWas);
   el("pg-says").textContent = chosen
     ? groupSentence(pgPage, {...pgDraft, permissions: pgWas?.permissions}) : "";
   sayPlace();

@@ -62,10 +62,15 @@ A leader's post in the group chat is `lead` only for the members it mentions
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
-  `update` that puts a name, description, note or assignee on a task of a member whose chat
-  has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode off
-  cards the owner each time, as a `send_msg` there does. A tripped call of a leader or verified session cards the
-  owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
+  `update` that puts a name, description, note or assignee on a task of a member whose
+  chat has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode
+  off cards the owner each time, as a `send_msg` there does. So are new words on a closed
+  task of such a chat that has left the squad, which reads them if it is added back.
+  Assigning such a member an existing task also puts its name, description and notes on
+  the card and in the judge's input, whole; text too long for the judge cards the owner,
+  and the call is refused if any of it changed before it ran. A tripped call of a leader or
+  verified session cards the owner; a member's goes to its leader. That card is once-only
+  (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
   stays silent on (auto mode off) is cleared only if core would allow it outright; a judge that breaks raises a card and stores nothing.
@@ -194,7 +199,9 @@ path the shell can write and then opens it must do the same, resolving with
    continues and the model sees the denial. It beats everything below, packages
    included. A `send_msg` that members talk off forbids (`peers.trust.send_refusal`) is
    refused here too (`core:refused`), with no card, hook or judge: a card would show which
-   names exist and ask about a send the router refuses whatever the owner says.
+   names exist and ask about a send the router refuses whatever the owner says. A file
+   write the chat may not make (`boot/reach.py`, "Files a chat can reach" below) is
+   refused here for the same reasons.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
    runs that one call and saves no rule; the card says so. Two sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
@@ -213,6 +220,10 @@ path the shell can write and then opens it must do the same, resolving with
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
      settings file cannot be used: a matching call cards before the lists and hooks,
      once only, and no hook clears it.
+
+   Then, where other people write in the chat, a file write **outside its own folders**
+   is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
+   (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
@@ -308,10 +319,16 @@ path the shell can write and then opens it must do the same, resolving with
    (`network:card:<answer>`). **Tool names in `approved`, `"*"` included, never
    cover network**; ❤️ on that card saves one `shell:` rule per part. An owner who already approved
    the call on its own card has seen the command, so that approval covers it
-   (`network:owner-card`). A granted run is one-shot: a fresh shell in the
+   (`network:owner-card`). On a Mac a grant opens other apps only where the question
+   said so: a command says it itself if every part of it is a known app command. Any other
+   run that turns out to want an app is asked about again, on a card that says that and
+   without asking the hooks, which would see the same command as before. "Always" on such a card saves an
+   `apps: …` rule, which covers the network too; a `shell: …` rule opens apps only for a
+   part that is itself one of those above. A granted run is one-shot: a fresh shell in the
    directory captured when the call was made, without the thread's exports.
    A command caught after failing runs twice, and what its offline run did
-   stays done even if the network is then refused.
+   stays done even if the network is then refused. The chat's own permission is asked
+   first, and can refuse or give the network without a card (below).
 
 Calls that run without a card are announced (except on
 iMessage and web, where the live steps show them). A card is
@@ -682,8 +699,9 @@ own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad
 `load_skill`); the rest share one general warning, as does any group with a pattern
 (`mcp_*`) in it. A chat with several groups shows what they let people steer together.
 
-The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
-`Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
+The file tools, a subagent's included, are held to the chat's own folder unless its
+permissions say `files: any` ("Files a chat can reach" below), and refuse a symlinked
+folder or `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
 which is why its row warns. Someone else's message is logged and published, never
 dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
 
@@ -696,6 +714,72 @@ permission groups by name, the default `texting` included, along with its other 
 that chat's `off`, `ask` rules and hidden MCP globs, never its groups or its `on`. No tool
 adds a group to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
+
+### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
+
+`permissions: {files: own|any}`, on a permission group or in a chat's own Settings.yaml,
+says what `read_file`, `write_file` and `edit_file` reach, for the chat's subagents too:
+
+- `own`: the chat's folder (`data/sessions/<chat>/`) and, in a squad, its worktree, a
+  leader's too. A chat of the owner's also keeps the squad's shared folder. Anything
+  else is refused without a card, the main checkout of the squad's repo included.
+- `any`: every file chief's account can, less `secrets/`, the blocked paths, `/proc` and
+  what holds other chats' messages (`chats` decides that). Other chats' settings are readable.
+
+The default is `any` in the owner's own chats and `own` where other people write. The
+chat's own entry beats its groups, and groups only give. A bad entry, or a settings file
+that can't be read, counts as `own`. It is read at every call.
+
+Where other people write, `any` still puts each `write_file` and `edit_file` outside the
+chat's own folder on a card (`_gate_outside`), after the floor and the chat's `ask` rules
+and before everything that could clear it: `gate.approved`, `"*"`, housekeeping, auto mode.
+The card says whether the file is created or changed. "Always" saves
+`change files in "<folder>"` to that chat alone. It covers files right in that folder, not
+in its subfolders, and the folder is the real one after links are resolved. While the
+folder isn't there yet, the card can only be allowed once. A card approved later writes
+what it showed: a link swapped in since then is refused, and so is the write if the chat
+has lost `any` meanwhile. Such a chat never writes its own `Settings.yaml` or
+`Instructions.md`; another chat's are on the floor. Nor does it write in `secrets/`, the
+blocked paths, auto mode's records or `/proc`: that is refused without a card, as the
+card would tell which names exist there. The owner's chats may store a new secret.
+
+It covers those three file tools alone. A chat that has the `shell` reads and writes what
+the sandbox lets it, whatever is set here. MCP servers and the tools of packages open files
+as they are built to, and `rollback` restores the instance's files; which of these a chat
+has is up to its permission groups.
+
+### Internet from the terminal — `permissions.py`, `gate.py`
+
+Whether a chat's `shell` commands get the network is a permission: `no`, `ask` (the
+default) or `yes`. The chat's own `permissions: {internet: …}` decides, else the widest
+of `ask` and what its groups give, so `no` in a group takes nothing away. A member of a
+squad with members' talk off gets `yes` only from its own setting. A bad entry counts as
+`no`, and so does a settings file that can't be read. Who may change it, and what a chat an agent makes copies, is as for reading chats
+(below). What the maker has is written into the new chat wherever the new chat's
+groups would give more, also when the maker has it from no setting of its own.
+
+It is asked for at step 9, at each command that needs the network, and again just before
+a granted run starts. The chat's lasting shell stays offline whatever it says, so
+nothing restarts when it changes; a run that has begun isn't stopped.
+
+- **`no`** refuses the command (`network:refused`): no saved rule, hook or card is asked,
+  and a card that was open when the owner chose `no` runs nothing when approved.
+- **`yes`** runs it at once (`network:permission`), after the chat's own `ask` rules.
+  On a Mac those walls open the network and nothing else: Apple events and app launches
+  stay closed. A command that wants to make another app act is decided at step 9.
+- Under `yes` a command also reaches what listens on this computer itself, without a
+  card: the web UI (which has its password), and any other service or app with a port of
+  its own.
+- `no` limits this chat's terminal, not what others do for it: the owner's chats may
+  message each other without a card, so one on `no` can ask another on `yes`.
+- On a Mac a program that left its shell's process group with `setsid` under `yes`
+  runs on, and keeps its network after a change to `no`.
+- It covers the `shell` tool alone. Web search, MCP servers and packages reach the
+  internet as before, and a scheduled command stays offline.
+- With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
+
+The panel and the Permission groups page ask before other people's chats get `yes`
+through a group, as they do for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
 
@@ -986,7 +1070,7 @@ run. `send_msg` is always allowed to a subagent whatever its tool filters (no li
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
 is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
 so a parent can narrow a subagent's tools but never widen them past its agent file, and
-a file that names no groups leaves the choice to the parent, capped at what the parent's
+a file that names neither groups nor `tools` leaves the choice to the parent, capped at what the parent's
 own chat is offered. An agent whose file names only `readonly`, and no `tools`, never gets
 a shell. An older file with `tool_profile` and `tools` runs nothing: its `tools` narrowed
 the profile and would now add to it. A spawn's `tools` with no groups named is refused
@@ -1186,9 +1270,10 @@ does not keep the model out, so two mechanisms do:
   sandboxed; they read keys directly.
 - The same sandbox has **no network**: `bwrap --unshare-net`, with the sockets
   of the host's resolvers (systemd-resolved, the system D-Bus, nscd) masked;
-  on macOS `network-outbound` and the DNS lookup service are denied. A granted
-  network run (step 9) drops only these walls, so it also reaches what listens
-  on the host itself (the password-gated web UI included).
+  on macOS `network-outbound`, the DNS lookup service, Apple events and app launches
+  are denied. A granted network run (step 9) drops only these walls, so it also reaches
+  what listens on the host itself (the password-gated web UI included). A run a chat's
+  `internet: yes` allows keeps the last two.
 - It keeps the **code and safety files read-only** (`boot/walls.py`,
   `prepare_read_only`): the code checkout (its `.git/config` included), both
   instance package dirs (`packages/`, `data/packages/`), the configured

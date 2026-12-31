@@ -102,13 +102,26 @@ FULL = "full"
 class ToolProfile:
     """A permission group (``tool_profiles``): allow and deny globs.
 
-    For a subagent an empty ``allow`` admits every tool; ``deny`` then subtracts.
     ``permissions`` counts only for a chat that names the group.
     """
 
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
     permissions: Permissions = Permissions()
+
+    @property
+    def for_subagents(self) -> bool:
+        """Whether it gives a chat nothing, and a subagent all it doesn't deny.
+
+        A group without an ``allow`` does, unless it holds nothing but permissions:
+        that one is for chats, and gives a subagent no tool.
+        """
+        return not self.allow and (bool(self.deny) or not self.permissions.entries())
+
+    @property
+    def subagent_allow(self) -> tuple[str, ...]:
+        """What a subagent is let into, before ``deny`` subtracts."""
+        return ("*",) if self.for_subagents else self.allow
 
 
 @dataclass(frozen=True)
