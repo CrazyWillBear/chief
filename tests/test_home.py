@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from chief.classifier_defs import ClassifierRegistry
+from chief.classifier_files import load_records
 from chief.home import chief_home, code_dir, enter_home
 from chief.instance_seed import seed_instance
 from chief.pkg import cli as pkg_cli
@@ -174,9 +175,9 @@ def test_seeding_updates_only_an_unedited_copy(
 
     assert seeded == ([copy] if ends_as else [])
     assert (home / copy).read_text() == (ends_as or held)
-    # Only a held package judge is reported: it decides on approvals.
-    judge = source.startswith("packages/")
-    assert kept == ([(copy, code / source)] if reported and judge else [])
+    # An edited classifier is reported, since it decides; an agent is not.
+    classifier = copy.startswith("classifiers/")
+    assert kept == ([(copy, code / source)] if reported and classifier else [])
 
 
 def test_a_pinned_copy_of_a_file_shipped_without_a_model_is_no_edit(
@@ -482,3 +483,77 @@ def test_chief_pkg_clones_into_the_instance(
     monkeypatch.chdir(tmp_path)
     pkg_cli.main(["update"])
     assert cloned == [chief_home().resolve() / "data/packages"]
+
+
+_JUDGE_V1 = (
+    "---\nname: judge\ndescription: d\nlabels: [YES, NO]\n"
+    "checks:\n  - name: a\n    question: Is a?\n---\nBody.\n"
+)
+_JUDGE_V2 = _JUDGE_V1.replace(
+    "    question: Is a?\n", "    question: Is a?\n  - name: b\n    question: Is b?\n"
+)
+
+
+def _judge_home(tmp_path: Path) -> tuple[Path, Path]:
+    """A checkout shipping judge v1, seeded into a fresh instance."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    _write(code / "core-classifiers/judge.md", _JUDGE_V1)
+    seed_instance(code, home)
+    return code, home
+
+
+def test_an_edited_classifier_keeps_its_wording_and_gains_the_new_checks(
+    tmp_path: Path,
+) -> None:
+    code, home = _judge_home(tmp_path)
+    _write(home / "classifiers/judge.md", _JUDGE_V1.replace("Is a?", "Is a, mine?"))
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    kept: list[tuple[str, Path | None]] = []
+
+    seeded = seed_instance(code, home, kept=kept)
+
+    text = (home / "classifiers/judge.md").read_text()
+    assert "Is a, mine?" in text and "Is b?" in text
+    assert seeded == ["classifiers/judge.md"]
+    assert kept == [("classifiers/judge.md", code / "core-classifiers/judge.md")]
+
+
+def test_a_new_check_the_owner_deleted_is_not_added_back(tmp_path: Path) -> None:
+    code, home = _judge_home(tmp_path)
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    seed_instance(code, home)
+    _write(home / "classifiers/judge.md", _JUDGE_V1.replace("Body", "Mine"))
+
+    seed_instance(code, home, kept=[])
+
+    assert "Is b?" not in (home / "classifiers/judge.md").read_text()
+
+
+def test_an_edited_classifier_that_cannot_take_the_checks_still_boots(
+    tmp_path: Path,
+) -> None:
+    code, home = _judge_home(tmp_path)
+    broken = "---\nname: [unclosed\n---\nBody.\n"
+    _write(home / "classifiers/judge.md", broken)
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, kept=kept) == []
+
+    assert (home / "classifiers/judge.md").read_text() == broken
+    assert kept == [("classifiers/judge.md", code / "core-classifiers/judge.md")]
+
+
+def test_an_unedited_classifier_is_replaced_and_its_record_moves_on(
+    tmp_path: Path,
+) -> None:
+    code, home = _judge_home(tmp_path)
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, kept=kept) == ["classifiers/judge.md"]
+
+    assert (home / "classifiers/judge.md").read_text() == _JUDGE_V2
+    assert kept == []
+    record = load_records(home)["judge.md"]
+    assert record.checks == ("a", "b")

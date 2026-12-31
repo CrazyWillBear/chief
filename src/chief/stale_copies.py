@@ -7,6 +7,7 @@ are not what they look like. A notice goes into the primary thread's
 history, which outlives a closed browser, and is sent live best effort.
 """
 
+import difflib
 import hashlib
 import json
 import logging
@@ -33,10 +34,17 @@ _TEXTING_TOLD = "chats-on-texting"
 _JEV_KEYLESS_TOLD = "jev-without-a-key"
 _FILES_DECIDE_TOLD = "classifier-files-that-decide"
 _NO_FILE_TOLD = "classifiers-without-a-file"
+#: Diff lines a notice shows, which is about a screen.
+# ponytail: a long diff is cut short; the owner opens both files for the rest. Page it
+# in the web page if a real edit keeps running past this.
+_DIFF_LINES = 30
 
 
 async def report_stale_copies(
-    app: "App", data_dir: Path, kept: Sequence[tuple[str, Path | None]]
+    app: "App",
+    data_dir: Path,
+    kept: Sequence[tuple[str, Path | None]],
+    home: Path,
 ) -> None:
     """Tell the owner each edited copy this release did not update.
 
@@ -51,9 +59,10 @@ async def report_stale_copies(
     Args:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
-        kept: ``(instance-relative path, shipped copy)`` for each edited copy, or
-            ``(instance-relative path, None)`` for each edited copy of a core file
-            no longer shipped.
+        kept: ``(instance-relative path, shipped copy)`` for each classifier kept
+            with the owner's wording, or ``(instance-relative path, None)`` for each
+            edited copy of a core file no longer shipped.
+        home: The instance directory, where the owner's copies are.
     """
     if not kept:
         return
@@ -70,11 +79,7 @@ async def report_stale_copies(
             )
         else:
             digest = hashlib.sha256(shipped.read_bytes()).hexdigest()
-            text = (
-                f"`{instance_path}` differs from the shipped copy, so this release "
-                "did not update it. Compare it with the shipped copy in the package "
-                "and merge by hand."
-            )
+            text = _edited_text(instance_path, shipped, home)
         if told.get(instance_path) == digest:
             continue
         if await _tell(app, text):
@@ -82,6 +87,39 @@ async def report_stale_copies(
             changed = True
     if changed:
         _write_marker(marker, told)
+
+
+def _edited_text(instance_path: str, shipped: Path, home: Path) -> str:
+    """The notice for a classifier kept with the owner's wording, and its choices."""
+    return (
+        f"`{instance_path}` has your edits, so this release kept your wording. Core's "
+        "wording differs: `-` lines are yours, `+` lines are core's.\n"
+        f"{_diff_block(home / instance_path, shipped)}"
+        "To settle it, open Classifiers on the web page. **Use chief's version** puts "
+        "core's wording back and keeps yours under `classifiers/kept`. **Keep mine** "
+        "keeps yours and stops this notice."
+    )
+
+
+def _diff_block(yours: Path, shipped: Path) -> str:
+    """The owner's copy against core's, as a fenced diff; empty when there is none."""
+    if not yours.is_file():
+        return ""
+    # unified_diff opens with its two file headers, which the notice does not need.
+    body = list(
+        difflib.unified_diff(
+            yours.read_text(encoding="utf-8", errors="replace").splitlines(),
+            shipped.read_text(encoding="utf-8", errors="replace").splitlines(),
+            "yours",
+            "core",
+            lineterm="",
+        )
+    )[2:]
+    if not body:
+        return ""
+    if len(body) > _DIFF_LINES:
+        body = [*body[:_DIFF_LINES], "..."]
+    return "```diff\n" + "\n".join(body) + "\n```\n"
 
 
 async def report_texting_chats(app: "App", data_dir: Path) -> None:

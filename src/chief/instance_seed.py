@@ -5,21 +5,34 @@ its own. Where the two directories are is :mod:`chief.home`'s.
 """
 
 import contextlib
+import logging
 import shutil
 import subprocess
 from collections.abc import Collection
 from pathlib import Path
 
-from chief.classifier_files import differs_only_in_model, split_model, with_model_of
+from chief.classifier_files import (
+    Record,
+    add_new_checks,
+    differs_only_in_model,
+    digest,
+    edited,
+    load_records,
+    record_of,
+    save_records,
+    with_model_of,
+)
 from chief.gitrun import run_git
+
+logger = logging.getLogger(__name__)
 
 #: Bound on the local git reads seeding makes.
 _GIT_TIMEOUT_SECONDS = 60.0
 
-#: Tracked source dir in the checkout -> the instance dir it is copied into.
+#: Tracked source dir in the checkout -> the instance dir it is copied into. The
+#: classifiers are seeded by :func:`_seed_classifiers`, which keeps their records.
 _SEEDS = (
     ("core-skills", "skills"),
-    ("core-classifiers", "classifiers"),
     ("core-agents", "agents"),
 )
 
@@ -37,13 +50,14 @@ def seed_instance(
     packages: Collection[str] = (),
     kept: list[tuple[str, Path | None]] | None = None,
 ) -> list[str]:
-    """Lay out the instance and copy in core's and the packages' classifiers.
+    """Lay out the instance and copy in core's and the packages' files.
 
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
     goes on describing what core no longer does. A core file listed in
-    ``_RETIRED`` is removed the same way; any other one core drops stays. In a
-    classifier a ``model:`` line of its own is no edit, and outlives the update.
+    ``_RETIRED`` is removed the same way; any other one core drops stays. A
+    classifier is judged by its record of what core last laid down, and an
+    edited one keeps its wording (see :func:`_seed_classifier`).
 
     Args:
         code: The checkout holding the source copies.
@@ -51,23 +65,27 @@ def seed_instance(
         packages: Bundled packages installed here; their ``classifiers/`` are
             seeded like core's.
         kept: Collects ``(instance-relative path, shipped copy)`` for each
-            package classifier left alone because it was edited, and
+            classifier left with the owner's wording because it was edited, and
             ``(instance-relative path, None)`` for each retired core file left
             alone for the same reason: "no longer shipped". None skips the
             report.
 
     Returns:
-        The instance-relative paths of the files copied.
+        The instance-relative paths of the files copied or changed.
     """
     for name, mode in (("data", 0o777), ("agents", 0o777), ("secrets", 0o700)):
         (home / name).mkdir(parents=True, exist_ok=True, mode=mode)
     seeded: list[str] = []
     for source_name, target_name in _SEEDS:
-        _seed_tree(code, home, source_name, target_name, seeded, None)
-    for name in packages:
-        _seed_tree(
-            code, home, f"packages/{name}/classifiers", "classifiers", seeded, kept
-        )
+        _seed_tree(code, home, source_name, target_name, seeded)
+    records = load_records(home)
+    loaded = dict(records)
+    folders = [code / "core-classifiers"]
+    folders += [code / "packages" / name / "classifiers" for name in packages]
+    for folder in folders:
+        _seed_classifiers(code, home, folder, seeded, kept, records)
+    if records != loaded:
+        save_records(home, records)
     for source_name, target_name, relative in _RETIRED:
         _retire(code, home, source_name, target_name, relative, kept)
     return seeded
@@ -97,12 +115,7 @@ def _retire(
 
 
 def _seed_tree(
-    code: Path,
-    home: Path,
-    source_name: str,
-    target_name: str,
-    seeded: list[str],
-    kept: list[tuple[str, Path | None]] | None,
+    code: Path, home: Path, source_name: str, target_name: str, seeded: list[str]
 ) -> None:
     """Copy a checkout dir's files into the instance where missing or stale.
 
@@ -121,34 +134,92 @@ def _seed_tree(
             continue
         # The second path is where these were tracked before the move.
         tracked = (f"{source_name}/{relative.as_posix()}", shipped_as)
-        classifier = target_name == "classifiers"
-        own_model = False
         if target.exists() and not _shipped_before(code, target, *tracked):
-            # A ``model:`` of its own alone is not an edit: the prompt is current.
-            if classifier and differs_only_in_model(
-                target, original.read_text(encoding="utf-8")
-            ):
-                continue
-            own_model = classifier and _shipped_before(
-                code, target, *tracked, any_model=True
-            )
-            if not own_model:
-                if kept is not None:
-                    kept.append((shipped_as, original))
-                continue
-        if target.exists() and classifier:
-            held = target.read_text(encoding="utf-8")
-            text = original.read_text(encoding="utf-8")
-            # Where core shipped the copy as it is, a model core names now wins.
-            if own_model or not split_model(text)[1]:
-                text = with_model_of(held, text)
-            if text != held:
-                target.write_text(text, encoding="utf-8")
-                seeded.append(shipped_as)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
+
+
+def _seed_classifiers(
+    code: Path,
+    home: Path,
+    folder: Path,
+    seeded: list[str],
+    kept: list[tuple[str, Path | None]] | None,
+    records: dict[str, Record],
+) -> None:
+    """Seed the classifier files in one folder; see :func:`_seed_classifier`.
+
+    A folder that is not there seeds nothing.
+    """
+    for original in sorted(folder.glob("*.md")):
+        if original.name != "README.md":
+            _seed_classifier(code, home, original, seeded, kept, records)
+
+
+def _seed_classifier(
+    code: Path,
+    home: Path,
+    original: Path,
+    seeded: list[str],
+    kept: list[tuple[str, Path | None]] | None,
+    records: dict[str, Record],
+) -> None:
+    """Lay one of core's or a package's classifier files into the instance.
+
+    A copy that still holds the wording chief last laid down is replaced, keeping
+    its own ``model:`` line. An edited copy keeps its wording: it gains the checks
+    core has added since, and is reported in ``kept``. With no record of the copy,
+    git says whether it is an old shipped version.
+    """
+    name = original.name
+    instance_path = f"classifiers/{name}"
+    target = home / instance_path
+    shipped = original.read_text(encoding="utf-8")
+    record = records.get(name)
+    if not target.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(original, target)
+        seeded.append(instance_path)
+        records[name] = record_of(shipped)
+        return
+    held = target.read_text(encoding="utf-8")
+    # A model of the owner's alone is no edit: the wording is current.
+    if digest(held) == digest(shipped):
+        records[name] = record_of(shipped)
+        return
+    tracked = (original.relative_to(code).as_posix(), instance_path)
+    unedited = (
+        not edited(held, record)
+        if record is not None
+        else _shipped_before(code, target, *tracked, any_model=True)
+    )
+    if unedited:
+        target.write_text(with_model_of(held, shipped), encoding="utf-8")
+        seeded.append(instance_path)
+        records[name] = record_of(shipped)
+        return
+    if kept is not None:
+        kept.append((instance_path, original))
+    seen = record.checks if record is not None else ()
+    try:
+        new = add_new_checks(held, shipped, seen=seen)
+    except ValueError as exc:
+        # Left for the next boot, once the owner has fixed the file. The text, not the
+        # exception: a log that keeps the exception keeps its frames, and with them
+        # the boot's instance lock.
+        logger.warning(
+            "%s: core's new checks were not added: %s", instance_path, str(exc)
+        )
+        return
+    if new != held:
+        target.write_text(new, encoding="utf-8")
+        seeded.append(instance_path)
+    records[name] = Record(
+        digest=record.digest if record is not None else "",
+        checks=tuple(dict.fromkeys((*seen, *record_of(shipped).checks))),
+    )
 
 
 def _shipped_before(

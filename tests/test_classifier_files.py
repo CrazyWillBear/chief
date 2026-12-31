@@ -87,25 +87,9 @@ def test_records_start_empty_and_round_trip_privately(tmp_path: Path) -> None:
     assert cf.load_records(home) == {"wake-judge.md": Record(digest=cf.digest(WAKE))}
     path = home / "classifiers" / ".chief-shipped.json"
     assert json.loads(path.read_text()) == {
-        "wake-judge.md": {"digest": cf.digest(WAKE)}
+        "wake-judge.md": {"digest": cf.digest(WAKE), "checks": []}
     }
     assert path.stat().st_mode & 0o777 == 0o600
-
-
-def test_shipped_sources_read_core_and_the_listed_packages(tmp_path: Path) -> None:
-    code = tmp_path / "code"
-    (code / "core-classifiers").mkdir(parents=True)
-    (code / "core-classifiers" / "wake-judge.md").write_text(WAKE)
-    (code / "core-classifiers" / "README.md").write_text("docs")
-    (code / "packages" / "p" / "classifiers").mkdir(parents=True)
-    (code / "packages" / "p" / "classifiers" / "memo.md").write_text(RETITLED)
-    (code / "packages" / "q" / "classifiers").mkdir(parents=True)
-    (code / "packages" / "q" / "classifiers" / "other.md").write_text(WAKE)
-
-    assert cf.shipped_sources(code, ("p",)) == {
-        "wake-judge.md": WAKE,
-        "memo.md": RETITLED,
-    }
 
 
 def test_an_edit_is_judged_against_the_record() -> None:
@@ -151,6 +135,29 @@ def test_add_new_checks_appends_only_the_checks_the_file_lacks() -> None:
     assert [check["name"] for check in meta["checks"]] == ["outsider", "fresh"]
     assert "# the owner's own note" in out
     assert cf.add_new_checks(CHECKED, CHECKED) == CHECKED
+
+
+def test_a_check_the_owner_has_seen_is_not_added_again() -> None:
+    shipped = CHECKED.replace(
+        "    question: Is it outside?\n",
+        "    question: Is it outside?\n  - name: gone\n    question: Is it gone?\n",
+    )
+
+    out = cf.add_new_checks(CHECKED, shipped, seen=("gone",))
+
+    assert [c["name"] for c in parse(out, LabelSafeLoader)[0]["checks"]] == ["outsider"]
+
+
+def test_keep_mine_takes_the_shipped_version_as_the_record_and_keeps_the_file(
+    tmp_path: Path,
+) -> None:
+    home = _home(tmp_path)
+    (home / "classifiers" / "wake-judge.md").write_text(RETITLED)
+
+    cf.keep_mine(home, "wake-judge.md", WAKE)
+
+    assert (home / "classifiers" / "wake-judge.md").read_text() == RETITLED
+    assert cf.load_records(home)["wake-judge.md"] == Record(digest=cf.digest(WAKE))
 
 
 def test_add_new_checks_adds_a_checks_list_the_file_lacks() -> None:

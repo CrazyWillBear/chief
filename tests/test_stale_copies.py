@@ -19,9 +19,11 @@ from tests.fakes import CapturingAdapter, FakeProvider
 from tests.test_dispatch import make_manager
 
 NOTICE = (
-    "`classifiers/tool-approval.md` differs from the shipped copy, so this release "
-    "did not update it. Compare it with the shipped copy in the package and merge "
-    "by hand."
+    "`classifiers/tool-approval.md` has your edits, so this release kept your "
+    "wording. Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
+    "To settle it, open Classifiers on the web page. **Use chief's version** puts "
+    "core's wording back and keeps yours under `classifiers/kept`. **Keep mine** "
+    "keeps yours and stops this notice."
 )
 RETIRED = (
     "This release no longer ships `skills/swarm/SKILL.md`. Yours had been edited, "
@@ -55,7 +57,7 @@ async def test_an_edited_classifier_is_reported_once_and_recorded(
     app = _app(store, web)
     kept = _kept(tmp_path, "shipped v1\n")
 
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     assert web.sent == [("web:main", NOTICE)]
     history = await store.load("web:main")
@@ -68,9 +70,9 @@ async def test_the_same_shipped_file_is_not_reported_again(
     web = CapturingAdapter("web")
     app = _app(store, web)
     kept = _kept(tmp_path, "shipped v1\n")
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     assert len(web.sent) == 1
     assert len(await store.load("web:main")) == 1
@@ -82,10 +84,10 @@ async def test_a_changed_shipped_file_is_reported_again(
     web = CapturingAdapter("web")
     app = _app(store, web)
     kept = _kept(tmp_path, "shipped v1\n")
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     kept[0][1].write_text("shipped v2\n")
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     assert [text for _, text in web.sent] == [NOTICE, NOTICE]
 
@@ -102,11 +104,11 @@ async def test_a_notice_that_cannot_be_recorded_is_retried_next_time(
         raise OSError("disk full")
 
     monkeypatch.setattr(store, "append", disk_full)
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
     assert web.sent == []
 
     monkeypatch.setattr(store, "append", real_append)
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
     assert len(web.sent) == 1
 
 
@@ -130,7 +132,7 @@ async def test_a_notice_waits_while_a_cached_thread_has_an_unanswered_call(
     app = _app(store, web, manager)
     kept = _kept(tmp_path, "shipped v1\n")
 
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     assert web.sent == []
     assert not (tmp_path / "stale-copies.json").exists()
@@ -140,11 +142,11 @@ async def test_a_notice_waits_while_a_cached_thread_has_an_unanswered_call(
         "web:main",
         [{"role": "tool", "tool_call_id": "c1", "content": "error: interrupted"}],
     )
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
     assert web.sent == []  # the turn still owes its reply
 
     await store.append("web:main", [{"role": "assistant", "content": "stopped"}])
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     history = await store.load("web:main")
     assert [m["role"] for m in history] == [
@@ -167,7 +169,9 @@ async def test_a_notice_waits_for_a_running_turn(
     kept = _kept(tmp_path, "shipped v1\n")
 
     async with session.lock:
-        telling = asyncio.create_task(report_stale_copies(app, tmp_path, kept))
+        telling = asyncio.create_task(
+            report_stale_copies(app, tmp_path, kept, tmp_path)
+        )
         await asyncio.sleep(0.05)
         assert await store.load("web:main") == []
 
@@ -188,7 +192,9 @@ async def test_the_notice_follows_the_resumed_turns(
         await store.append("web:main", [{"role": "assistant", "content": "the reply"}])
 
     resuming = [asyncio.create_task(resumed_turn())]
-    telling = asyncio.create_task(tell_after_resumes(app, tmp_path, kept, resuming))
+    telling = asyncio.create_task(
+        tell_after_resumes(app, tmp_path, kept, resuming, tmp_path)
+    )
     await asyncio.sleep(0.05)
     assert web.sent == []
     assert await store.load("web:main") == []
@@ -212,7 +218,9 @@ async def test_a_notice_still_waiting_at_shutdown_is_never_written(
         await store.append("web:main", [{"role": "assistant", "content": "the reply"}])
 
     resuming = [asyncio.create_task(resumed_turn())]
-    telling = asyncio.create_task(tell_after_resumes(app, tmp_path, kept, resuming))
+    telling = asyncio.create_task(
+        tell_after_resumes(app, tmp_path, kept, resuming, tmp_path)
+    )
     await asyncio.sleep(0.05)
 
     # Shutdown order: the notice first, so a cancelled resume never lets it in.
@@ -231,8 +239,8 @@ async def test_a_retired_copy_is_reported_once_as_no_longer_shipped(
     app = _app(store, web)
     kept: list[tuple[str, Path | None]] = [("skills/swarm/SKILL.md", None)]
 
-    await report_stale_copies(app, tmp_path, kept)
-    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     assert web.sent == [("web:main", RETIRED)]
     history = await store.load("web:main")
@@ -244,14 +252,14 @@ async def test_nothing_kept_touches_nothing(
 ) -> None:
     web = CapturingAdapter("web")
 
-    await report_stale_copies(_app(store, web), tmp_path, [])
+    await report_stale_copies(_app(store, web), tmp_path, [], tmp_path)
 
     assert web.sent == []
     assert not (tmp_path / "stale-copies.json").exists()
 
 
 async def _boot(app: App, data_dir: Path) -> None:
-    await tell_after_resumes(app, data_dir, [], [])
+    await tell_after_resumes(app, data_dir, [], [], data_dir)
 
 
 async def test_a_named_imessage_chat_now_on_texting_is_told_of_once(
@@ -296,7 +304,7 @@ async def test_the_texting_notice_is_kept_beside_the_edited_copies(
     kept = _kept(tmp_path, "shipped v1\n")
     await store.ensure_session("research", "imessage")
     for _ in range(2):
-        await tell_after_resumes(app, tmp_path, kept, [])
+        await tell_after_resumes(app, tmp_path, kept, [], tmp_path)
     assert len(web.sent) == 2
 
 
@@ -440,3 +448,21 @@ async def test_no_classifier_notice_where_the_same_model_answers_as_before(
     models = {"default": "m", "approval": "sonnet"}
     await _boot(_models_app(store, web, tmp_path, models=models), tmp_path)
     assert web.sent == []
+
+
+async def test_an_edited_classifier_notice_shows_the_diff_and_both_choices(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\nnew line\n")
+    home = tmp_path / "home"
+    (home / "classifiers").mkdir(parents=True)
+    (home / "classifiers" / "tool-approval.md").write_text("mine\nnew line\n")
+
+    await report_stale_copies(app, tmp_path, kept, home)
+
+    [(_, text)] = web.sent
+    assert "-mine" in text and "+shipped v1" in text
+    assert "Use chief's version" in text and "Keep mine" in text
+    assert "merge by hand" not in text

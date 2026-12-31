@@ -39,9 +39,22 @@ class StaleVersion(ValueError):
 
 @dataclass(frozen=True)
 class Record:
-    """What chief last laid down or accepted in one classifier file."""
+    """What chief last laid down or accepted in one classifier file.
+
+    Args:
+        digest: The shipped wording's digest; "" for a copy with no shipped version
+            on record, which then always counts as edited.
+        checks: The names of the checks core has shipped into the copy, so one the
+            owner deleted is not added back.
+    """
 
     digest: str
+    checks: tuple[str, ...] = ()
+
+
+def record_of(shipped: str) -> Record:
+    """The record for a copy that now holds core's ``shipped`` text."""
+    return Record(digest=digest(shipped), checks=check_names(shipped))
 
 
 def digest(text: str) -> str:
@@ -69,7 +82,10 @@ def load_records(home: Path) -> dict[str, Record]:
         return {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return {name: Record(digest=entry["digest"]) for name, entry in raw.items()}
+        return {
+            name: Record(digest=entry["digest"], checks=tuple(entry.get("checks", ())))
+            for name, entry in raw.items()
+        }
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         logger.warning(
             "%s is unreadable, so every copy counts as edited: %s", path, exc
@@ -79,23 +95,11 @@ def load_records(home: Path) -> dict[str, Record]:
 
 def save_records(home: Path, records: Mapping[str, Record]) -> None:
     """Write the record of what core shipped, by file name."""
-    body = {name: {"digest": record.digest} for name, record in records.items()}
+    body = {
+        name: {"digest": record.digest, "checks": list(record.checks)}
+        for name, record in records.items()
+    }
     _write(_dir(home) / RECORDS, json.dumps(body, indent=2, sort_keys=True) + "\n")
-
-
-def shipped_sources(code: Path, packages: Collection[str] = ()) -> dict[str, str]:
-    """Read core's classifier texts and those of the listed packages, by file name.
-
-    A package's file replaces core's of the same name, as the seeding copy does.
-    """
-    folders = [code / "core-classifiers"]
-    folders += [code / "packages" / name / "classifiers" for name in packages]
-    sources: dict[str, str] = {}
-    for folder in folders:
-        for path in sorted(folder.glob("*.md")):
-            if path.name != "README.md":
-                sources[path.name] = path.read_text(encoding="utf-8")
-    return sources
 
 
 def edited(text: str, record: Record | None) -> bool:
@@ -168,12 +172,19 @@ def rewrite(text: str, change: Callable[[CommentedMap], None]) -> str:
     return out
 
 
-def add_new_checks(text: str, shipped: str) -> str:
+def check_names(text: str) -> tuple[str, ...]:
+    """The names of a classifier file's checks, in order."""
+    return tuple(check["name"] for check in _checks_of(text))
+
+
+def add_new_checks(text: str, shipped: str, seen: Collection[str] = ()) -> str:
     """Add the checks core ships that the copy lacks, at the end of its checks.
 
-    Checks the copy already has, under the same name, keep the owner's wording.
+    A check the copy already has, under the same name, keeps the owner's wording.
+    A check named in ``seen`` was shipped before and is not added again, though the
+    owner may have deleted it.
     """
-    have = {check["name"] for check in _checks_of(text)}
+    have = set(check_names(text)) | set(seen)
     new = [check for check in _checks_of(shipped) if check["name"] not in have]
     if not new:
         return text
@@ -220,10 +231,24 @@ def restore(
     if held is not None and digest(held) != digest(shipped):
         kept = keep_copy(home, name, held, now=now)
     _write(path, shipped if held is None else with_model_of(held, shipped))
-    records = load_records(home)
-    records[name] = Record(digest=digest(shipped))
-    save_records(home, records)
+    keep_record(home, name, record_of(shipped))
     return kept
+
+
+def keep_mine(home: Path, name: str, shipped: str) -> None:
+    """Keep the owner's copy as it is, and take ``shipped`` as the one it differs from.
+
+    The copy stops counting as shipped-on-record for this version, so no notice for
+    it is due again until core ships another.
+    """
+    keep_record(home, name, record_of(shipped))
+
+
+def keep_record(home: Path, name: str, record: Record) -> None:
+    """Set one classifier's record, leaving the others as they are."""
+    records = load_records(home)
+    records[name] = record
+    save_records(home, records)
 
 
 def custom_text(meta: Mapping[str, Any], body: str) -> str:
@@ -265,8 +290,15 @@ def save_text(home: Path, name: str, text: str, *, version: str) -> None:
 
 
 def _checks_of(text: str) -> list[dict[str, Any]]:
-    """The named checks in a classifier file's frontmatter; others are ignored."""
-    checks = frontmatter.parse(text, LabelSafeLoader)[0].get("checks")
+    """The named checks in a classifier file's frontmatter; others are ignored.
+
+    A file with no readable frontmatter has none here; :func:`rewrite` is what
+    refuses to edit such a file.
+    """
+    try:
+        checks = frontmatter.parse(text, LabelSafeLoader)[0].get("checks")
+    except frontmatter.FrontmatterError:
+        return []
     if not isinstance(checks, list):
         return []
     return [check for check in checks if isinstance(check, dict) and check.get("name")]
