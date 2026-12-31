@@ -692,8 +692,8 @@ async def test_an_update_that_starts_while_turns_end_holds_the_exec_again(
     )
     await restart.enter_turn()
     restart.request()
-    fire = asyncio.create_task(restart.fire_if_requested())
-    await asyncio.sleep(0.6)  # the first drain gives up on the turn; the update holds
+    fire = asyncio.create_task(restart.fire_if_requested(drain=0))
+    await asyncio.sleep(0.1)  # the update holds the exec
     updating[0] = False
     await asyncio.sleep(0.1)  # the update is over; the drain after it waits on the turn
     updating[0] = True  # another update starts while that turn ends

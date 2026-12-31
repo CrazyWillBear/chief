@@ -365,8 +365,8 @@ minute once that wait should have ended.
   seconds by default), and no new one starts during that wait. A wait that ends while
   a call or command runs is dropped and starts over, so the move can take 10 minutes
   plus twice `restart_wait_s` (30 minutes by default). An update still running, or a
-  config chief could not start from, holds the move for as long as it lasts; the
-  owner is told of the config once.
+  config chief could not start from, holds the move for as long as it lasts; the 10
+  minutes start again after an update, and the owner is told of the config once.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
