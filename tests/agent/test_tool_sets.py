@@ -295,7 +295,7 @@ def test_a_choice_of_lists_is_described_by_what_its_people_could_steer(
     assert sets.steerable(["texting"]) == []
     assert sets.steerable(["research"]) == [STEERS_OTHER]
     words = sets.steerable(["all-but-shell"])
-    assert "writing files in its own folder" in words
+    assert "writing files" in words
     assert STEERS_OTHER in words
     assert not any("terminal" in word for word in words)
     assert len(words) == len(set(words))
@@ -315,7 +315,7 @@ def test_every_tool_but_reply_and_send_msg_warns(tmp_path: Path, tool: str) -> N
 def test_the_warning_covers_what_all_the_lists_give_together(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     assert sets.steerable(["files", "terminal", "nosuch"]) == [
-        "reading files in its own folder",
+        "reading files",
         "terminal commands, which reach past this chat",
     ]
 
@@ -618,4 +618,4 @@ def test_a_group_that_only_leaves_tools_out_gives_a_chat_no_permission(
     files.set_tools_list("web:a", ["basic", "most"])
     assert sets.skipped("web:a", other_people=False) == ["most"]
     held = sets.permissions("web:a", other_people=False, cut_off=False)
-    assert held == Permissions("own", "ask")
+    assert held == Permissions("own", "ask", "any")

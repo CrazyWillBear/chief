@@ -23,9 +23,11 @@ Everything behavioral lives in prompts — this file only enforces.
 """
 
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from pathlib import Path
 
 from chief.audit import AuditLog
 from chief.gate_cards import (
@@ -41,6 +43,7 @@ from chief.gate_policy import (
     SHELL_PREFIX,
     Decision,
     GatePolicy,
+    folder_rule,
     recipient_rules,
     says_apps,
     shell_rule_matches,
@@ -51,6 +54,7 @@ from chief.gate_text import (
     announce_text,
     hook_denied,
     never_denied,
+    outside_text,
     unusable_text,
 )
 from chief.hooks.posttool import PostTool
@@ -94,6 +98,11 @@ WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
 InternetNow = Callable[[], Internet]
 # Names why a call's card, if a pre_tool hook asks for one, is once-only; None for none.
 LeadRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
+# Names the file a call writes outside its chat's own folders, if other people write
+# in the chat.
+Outside = Callable[[ToolCall, ToolContext], Awaitable[Path | None]]
+# Why a card is once-only: the folder "always" would name isn't there yet.
+OUTSIDE = "outside"
 # Adds to a call what it would send but does not name, so the card and judge show it.
 Reveal = Callable[[ToolCall, ToolContext], Awaitable[ToolCall]]
 
@@ -132,6 +141,7 @@ class GatedTools:
         here: SessionFiles | None = None,
         others: bool = False,
         internet: InternetNow = lambda: "ask",
+        outside: Outside | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -165,6 +175,8 @@ class GatedTools:
             others: Whether the chat reaches other people: a send there skips no
                 card on a broad rule, and "always" saves to this chat alone.
             internet: Whether the chat's shell commands get the internet now.
+            outside: Names the file a call writes outside the chat's own folders,
+                where other people write; None names none.
         """
         self._registry = registry
         self._policy = policy
@@ -181,6 +193,7 @@ class GatedTools:
         self._here = here
         self._others = others
         self._internet = internet
+        self._outside = outside
         self._cards = CardFlow(
             here_only=others,
             policy=policy,
@@ -253,6 +266,10 @@ class GatedTools:
         if reason := self._asked_here(call, rule):
             carded = Carded(call, scope=scope, reason=reason, rule=ASK_HERE)
             return await self._cards.raise_card(carded)
+        if self._outside is not None and (
+            target := await self._outside(call, self._context)
+        ):
+            return await self._gate_outside(call, target)
         # A lead message is judged by the hooks first; outright only clears it
         # once they stay silent. Any other call is cleared before them.
         lead = await self._lead_rule(call, self._context) if self._lead_rule else None
@@ -300,6 +317,20 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call)
+
+    async def _gate_outside(self, call: ToolCall, target: Path) -> str:
+        """Card a write outside the chat's own folders, where other people write.
+
+        Only this chat's own rule for that very folder clears it.
+        """
+        rule = folder_rule(target.parent)
+        if self._here_allows(rule):
+            return await self._clear(call, f"here:{rule}")
+        # "Always" needs a folder that is there: one made later may be a link.
+        once = None if os.path.isdir(target.parent) else OUTSIDE
+        return await self._cards.raise_card(
+            Carded(call, folder=target.parent, rule=once, reason=outside_text(target))
+        )
 
     def _here_allows(self, rule: str | None) -> bool:
         """Whether this chat's "allow" rules name ``rule``."""

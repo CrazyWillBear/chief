@@ -8,6 +8,7 @@ rules first, and a hook-scoped call whose value moved carded again instead.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from pathlib import Path
 from typing import NamedTuple, Protocol
 
 from chief.approvals import Approval, Resolution, Settled
@@ -20,11 +21,12 @@ from chief.gate_outcomes import (
     pending_withdrawn,
     scope_changed,
 )
-from chief.gate_policy import GatePolicy, send_words
+from chief.gate_policy import GatePolicy, folder_rule, send_words
 from chief.gate_text import (
     RULE_UNSAVED,
     card_denied,
     card_question,
+    folder_words,
     leader_call_text,
     network_card_question,
     pending_text,
@@ -73,6 +75,8 @@ class Carded:
             then saves nothing.
         network: The directory of a call carded for a network grant.
         apps: Whether that call wants to make another app act.
+        folder: The folder a write outside the chat's own is in; "always" covers
+            files right in it.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.
     """
@@ -82,6 +86,7 @@ class Carded:
     rule: str | None = None
     network: str | None = None
     apps: bool = False
+    folder: Path | None = None
     scope: str | None = None
     reason: str = ""
 
@@ -202,12 +207,17 @@ class CardFlow:
                 subagent=subagent,
                 to=to,
             )
-        saved = self.policy.rule_for(call, carded.scope)
+        if carded.folder is not None:
+            saved: str | None = folder_rule(carded.folder)
+            covers: str | None = folder_words(carded.folder)
+        else:
+            saved = self.policy.rule_for(call, carded.scope)
+            covers = send_words(call) if saved is not None else None
         return partial(
             card_question,
             call,
             saves=saved,
-            covers=send_words(call) if saved is not None else None,
+            covers=covers,
             no_scope=saved is None,
             unnamed_copy=saved is None and self.policy.copy_unnamed(call),
             reason=carded.reason,
@@ -218,7 +228,7 @@ class CardFlow:
 
     async def _moved(self, carded: Carded) -> Carded | None:
         """The card to raise instead, if an approved call's scope changed."""
-        if carded.rule is not None or carded.network is not None:
+        if carded.rule or carded.folder or carded.network is not None:
             return None
         now = await self.scope_value(carded.call)
         if now == carded.scope:
@@ -286,6 +296,8 @@ class CardFlow:
         if carded.network is not None:
             command = call.arguments.get("command", "")
             return self.policy.shell_rules(command, apps=carded.apps) or []
+        if carded.folder is not None:
+            return [folder_rule(carded.folder)]
         saved = self.policy.rule_for(call, carded.scope)
         return [] if saved is None else [saved]
 
