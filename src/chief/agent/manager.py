@@ -166,8 +166,7 @@ class SessionManager:
         async with self._create_lock:
             if session := self._sessions.get(thread_key):
                 return session
-            if await self._store.ensure_session(thread_key, channel):
-                self._seed_session(thread_key, channel)
+            await self._register(thread_key, channel)
             history = await self._repair_interrupted(
                 thread_key, await self._store.load(thread_key)
             )
@@ -275,6 +274,21 @@ class SessionManager:
         await self._store.append(thread_key, repairs)
         return [*history, *repairs]
 
+    async def _register(
+        self,
+        thread_key: str,
+        channel: str,
+        stream_policy: dict[str, Any] | None = None,
+    ) -> bool:
+        """Make a thread's row if it has none, and seed it; True when new."""
+        if await self._store.channel(thread_key) is None:
+            # Before the row: a failed write makes no chat, and the next try retries.
+            self._files.drop_grants(thread_key)
+        created = await self._store.ensure_session(thread_key, channel, stream_policy)
+        if created:
+            self._seed_session(thread_key, channel)
+        return created
+
     def _seed_session(self, thread_key: str, channel: str) -> None:
         """Announce a new thread and create its Instructions.md.
 
@@ -320,9 +334,7 @@ class SessionManager:
         Returns:
             True only when a new row was made.
         """
-        created = await self._store.ensure_session(thread_key, channel, stream_policy)
-        if created:
-            self._seed_session(thread_key, channel)
+        created = await self._register(thread_key, channel, stream_policy)
         if not created and stream_policy is not None:
             await self._store.set_stream_policy(thread_key, stream_policy)
         return created

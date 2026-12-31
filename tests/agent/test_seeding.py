@@ -65,9 +65,73 @@ async def test_new_tells_open_pages_after_the_model_is_set(
     assert seen == [{"model": "opus", "effort": "high"}]
 
 
+def write_settings(thread_key: str, text: str) -> None:
+    session_dir(thread_key).mkdir(parents=True, exist_ok=True)
+    (session_dir(thread_key) / SETTINGS_FILE).write_text(text)
+
+
 def write_maker(text: str) -> None:
-    session_dir("web:maker").mkdir(parents=True, exist_ok=True)
-    (session_dir("web:maker") / SETTINGS_FILE).write_text(text)
+    write_settings("web:maker", text)
+
+
+LEFTOVER = (
+    "allow: [read_file]\n"
+    "mcp: {shown: ['mcp_mail_*'], hidden: ['fs_*']}\n"
+    "model: opus\n"
+    "ask: [shell]\n"
+)
+
+
+@pytest.mark.parametrize("how", ["maker", "no_maker", "get_or_create"])
+async def test_a_new_chat_over_a_leftover_file_drops_its_allow_and_shown_mcp(
+    manager: SessionManager, how: str
+) -> None:
+    write_settings("web:a", LEFTOVER)
+    if how == "get_or_create":
+        await manager.get_or_create("web:a", "web")
+    elif how == "maker":
+        assert await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    else:
+        assert await create_made(manager, ALIASES, "web:a", "web", None, None)
+    assert disk_settings("web:a") == {
+        "ask": ["shell"],
+        "mcp": {"hidden": ["fs_*"]},
+        "model": "opus",
+    }
+    assert manager.mcp.shown("web:a") == ()
+
+
+async def test_an_existing_chat_keeps_its_leftover_file_as_it_is(
+    manager: SessionManager,
+) -> None:
+    assert await manager.create("web:a", "web")
+    write_settings("web:a", LEFTOVER)
+    assert not await manager.create("web:a", "web")
+    await manager.get_or_create("web:a", "web")
+    assert (session_dir("web:a") / SETTINGS_FILE).read_text() == LEFTOVER
+
+
+async def test_a_bad_mcp_block_is_left_as_it_is_and_still_hides_every_tool(
+    manager: SessionManager,
+) -> None:
+    write_settings("web:a", "allow: [read_file]\nmcp: {shown: x}\n")
+    assert await manager.create("web:a", "web")
+    assert disk_settings("web:a") == {"mcp": {"shown": "x"}}
+    assert manager.mcp.hidden("web:a") == ("*",)
+
+
+async def test_a_chat_whose_leftover_cannot_be_cleaned_is_not_made(
+    manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_settings("web:a", LEFTOVER)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("chief.persistence.session_files.write_private", refuse)
+    with pytest.raises(OSError):
+        await manager.create("web:a", "web")
+    assert await manager.channel("web:a") is None
 
 
 async def test_a_made_session_whose_limits_cannot_be_saved_is_not_made(

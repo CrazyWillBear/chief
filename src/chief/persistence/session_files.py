@@ -26,8 +26,9 @@ cannot be used (YAML that does not parse, over the cap, not a mapping, unreadabl
 a symlinked folder, which is never followed) makes every call in its chat ask the owner,
 turns auto mode off, and refuses writes until it is fixed. A bad single key is kept as
 written and reported; ``_EFFECT`` says what it does. A write of any key keeps the rest
-of the file as it is. The owner is told once (``take_problem``). Removal unlinks a
-symlinked folder rather than delete through it.
+of the file as it is. A new chat's file loses its ``allow`` rules and ``mcp``
+``shown`` globs when the chat is made (``drop_grants``). The owner is told once
+(``take_problem``). Removal unlinks a symlinked folder rather than delete through it.
 """
 
 import logging
@@ -436,6 +437,17 @@ class SessionFiles:
             OSError: If the file cannot be saved.
         """
         self._store_many(thread_key, limits)
+
+    def drop_grants(self, thread_key: str) -> None:
+        """Take a left file's allow rules and shown MCP globs from a new chat.
+
+        Raises:
+            OSError: If the file cannot be saved.
+        """
+        if "allow" in self._settings(thread_key):
+            self._store(thread_key, "allow", None)
+        if self.mcp(thread_key, "shown"):
+            self.set_mcp(thread_key, "shown", ())
 
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
