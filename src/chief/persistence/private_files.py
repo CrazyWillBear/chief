@@ -47,8 +47,9 @@ _TAKEN = "taken-over"
 def take_over(db_path: Path, root: Path = Path(".")) -> None:
     """Bring in an older release's files, once, and remove them where they were.
 
-    Only a regular file is taken, and one already in the private folder stays.
-    Run it before anything reads the files and before the first shell.
+    Only a regular file is taken. Until this has run through, such a file is the
+    live one and replaces whatever the private folder holds under its name. Run it
+    before anything reads the files and before the first shell.
 
     Args:
         db_path: ``config.db_path``.
@@ -70,8 +71,7 @@ def take_over(db_path: Path, root: Path = Path(".")) -> None:
         if not stat.S_ISREG(mode):
             logger.warning("%s is not a file, so it is not taken in", old)
             continue
-        if not new.exists():
-            copy_whole(old, new)
+        copy_whole(old, new)
         try:
             old.unlink()
         except OSError:

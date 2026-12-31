@@ -60,9 +60,10 @@ def test_what_turns_up_later_is_not_taken(tmp_path: Path) -> None:
     assert old.read_text() == "41"
 
 
-def test_a_file_already_kept_is_not_replaced(tmp_path: Path) -> None:
-    new = _write(tmp_path / "store/state" / CURSOR, "50")
-    old = _write(_old(tmp_path, CURSOR), "41")
+def test_an_old_file_wins_over_a_leftover(tmp_path: Path) -> None:
+    # Until the take-over is marked done, the older release's file is the live one.
+    new = _write(tmp_path / "store/state" / CURSOR, "41")
+    old = _write(_old(tmp_path, CURSOR), "50")
 
     take_over(DB, tmp_path)
 
