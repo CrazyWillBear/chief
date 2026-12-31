@@ -45,6 +45,7 @@ def chats(store: FakeStore, roster: Roster, owner_db: bool = False) -> IMessageC
         ("mia", ChatTarget(MIA, "Mia", False)),
         ("Bo@Example.com", ChatTarget(BO, "Bo", False)),
         ("+15550007777", ChatTarget("+15550007777", "", False)),
+        ("O'Brien@example.com", ChatTarget("o'brien@example.com", "", False)),
         ("family", ChatTarget(FAMILY, "Family", True, FAMILYS)),
         (FAMILY.upper(), ChatTarget(FAMILY, "Family", True, FAMILYS)),
         (

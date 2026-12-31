@@ -10,6 +10,7 @@ from chief.chats.channel import ChatError
 from chief.chats.setup import ChatRequest
 from chief.contacts import Roster
 from chief.monitors.predicate import chat_predicate
+from chief.monitors.transcript import quote
 from chief.permissions import Permissions
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.squads.text import SquadError
@@ -50,6 +51,16 @@ async def test_a_name_a_contact_has_already_is_in_the_plan(rig: ChatRig) -> None
     assert plan.namesakes == ("+15550002222",)
     assert (await rig.setup.plan(NEW_MIA)).namesakes == ()
     assert (await rig.setup.plan(ChatRequest(MAIN, "Bo"))).namesakes == ()
+
+
+async def test_an_address_with_a_quote_in_it_is_set_up_and_quoted(rig: ChatRig) -> None:
+    address = "o'brien\"x@example.com"
+    plan = await rig.go(ChatRequest(MAIN, address, name="Ann"))
+    assert quote(address) in chat_question(plan, [], [], 7).splitlines()[0]
+    assert Roster(rig.contacts).name_for(address) == "Ann"
+    assert await rig.monitors.hears("hi", address, address) == [address]
+    [row] = await rig.monitors.service.list_monitors()
+    assert quote(address) in row.description
 
 
 async def test_a_group_is_watched_whoever_speaks_and_its_name_stays_out_of_wakes(

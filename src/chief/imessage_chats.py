@@ -18,8 +18,9 @@ from chief.web.chat_names import ChatNames
 
 # As Messages writes a phone number: the thread key must equal it exactly.
 _FULL_NUMBER = re.compile(r"\+\d{7,15}")
-# Text around an address, such as ``Bob <bob@x.com>``: no message comes from that.
-_NOT_IN_HANDLE = frozenset(" <>()[]{}\"'“”‘’")
+# What wraps an address, as in ``Bob <bob@x.com>``: no message comes from that. Only
+# at its ends, as ``o'brien@x.com`` is an address.
+_WRAPPERS = "<>()[]{}\"'“”‘’"
 _OWNERS_TEXTS = (
     "chief also reads the Messages of your own account, so what this person texts "
     "you there reaches the chat too"
@@ -106,7 +107,8 @@ class IMessageChats:
 
     def _person(self, who: str) -> ChatTarget:
         handle = bare_handle(who).lower()
-        if not handle.isprintable() or _NOT_IN_HANDLE & set(handle):
+        wrapped = " " in handle or handle != handle.strip(_WRAPPERS)
+        if wrapped or not handle.isprintable():
             raise ChatError(f"{who!r} has more in it than an address; give that alone")
         if "@" not in handle and not _FULL_NUMBER.fullmatch(handle):
             raise ChatError(

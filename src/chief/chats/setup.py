@@ -14,6 +14,7 @@ from chief.config.schema import TEXTING
 from chief.hooks.pretool import SessionMadeHook
 from chief.monitors.predicate import watches_only
 from chief.monitors.service import MonitorService
+from chief.monitors.transcript import quote
 from chief.permissions import Permissions
 from chief.persistence.models import MonitorRow
 from chief.persistence.session_files import LOCKED_TOOLS
@@ -405,7 +406,7 @@ class ChatSetup:
         # Never a group's name: its people choose it, and a wake shows this text
         # outside the frame that marks their words as untrusted.
         words = (
-            f"a new message in this chat ({key}); "
+            f"a new message in this chat ({quote(key)}); "
             f"answer it with {self._channel.answer_with}"
         )
         if watch is None:
