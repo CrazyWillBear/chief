@@ -46,6 +46,7 @@ def build_hooks(
     default_model: Callable[[], str],
     squads: SquadFacts = NO_SQUADS,
     sessions: SessionFacts = NO_SESSIONS,
+    screened: list[str] | None = None,
 ) -> tuple[HookRegistry, Classifier, Screen]:
     """Build the hook registry, the classifier, and the tool screen.
 
@@ -63,6 +64,7 @@ def build_hooks(
         squads: What package hooks may read about squads.
         sessions: What package hooks may read and write about each chat's own
             settings.
+        screened: The tool globs the injection screen reads live; config's if None.
 
     Returns:
         The registry with every installed package's hooks, the shared
@@ -124,7 +126,12 @@ def build_hooks(
     )
     hooks.register_session_start("core", notice)
     hooks.register_post_tool(
-        "core", tool_screen_hook(screen, base_s, config.typesafe_screen_tools)
+        "core",
+        tool_screen_hook(
+            screen,
+            base_s,
+            config.typesafe_screen_tools if screened is None else screened,
+        ),
     )
     hooks.set_post_tool_fail_closed(
         FailClosed(

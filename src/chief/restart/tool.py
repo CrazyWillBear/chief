@@ -13,8 +13,8 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 _RESTART_SPEC = ToolSpec(
     name="restart",
     description=(
-        "Restart the daemon so config, MCP server and package hook changes load. "
-        "Skills go live without one. "
+        "Restart the daemon so config and package hook changes load. Skills go live "
+        "without one, and MCP servers and gate lists with `reload`. "
         "Fires after your turn ends. It waits a limited time for running "
         "subagents, and none starts meanwhile. `now` only when the owner asks to "
         "restart right away; it also ends a wait under way. Commits nothing and "

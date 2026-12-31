@@ -34,6 +34,7 @@ from chief.provider.base import ToolSpec
 from chief.provider.images import CARD_ID_KEY
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
+from chief.restart.quiet import between_turns
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
 from tests.restart.test_inflight import boot
@@ -445,3 +446,38 @@ async def test_an_outcome_is_stored_though_its_chat_is_still_resuming(
     assert daemon.steps == IN_ORDER
     await asyncio.wait_for(asyncio.gather(*resuming), SOON)
     assert await _told_after_the_exec(tmp_path) == ({"ran:a"}, 1)
+
+
+@pytest.mark.parametrize("ahead", ["held already", "behind a compaction"])
+async def test_a_change_between_turns_does_not_hang_behind_an_approved_call(
+    ahead: str, start: Start
+) -> None:
+    """A reload holds new turns, and a held message is ahead of an approved call's
+    outcome: the change must still come (#612's case)."""
+    daemon = start([tool_turn("gray", {"text": "a"}), text_turn("asked"), *SPARE])
+    await daemon.dispatcher.handle(_message("go"))
+    session = daemon.manager.peek(THREAD)
+    assert session is not None
+    with daemon.restart.outside_turn():  # something the change has to wait for
+        change = asyncio.create_task(
+            between_turns(
+                daemon.restart, lambda: "applied", daemon.approvals.handing_over
+            )
+        )
+        async with asyncio.timeout(SOON):
+            while daemon.restart.door.is_set():
+                await asyncio.sleep(0.005)
+        if ahead == "held already":
+            held = asyncio.create_task(daemon.dispatcher.handle(_message("next")))
+            async with asyncio.timeout(SOON):
+                while not session.busy:
+                    await asyncio.sleep(0.005)
+            await daemon.approve(1)
+        else:
+            async with session.lock:
+                held = asyncio.create_task(daemon.dispatcher.handle(_message("next")))
+                await _waiting(session, 1)
+                await daemon.approve(1)
+                await _waiting(session, 2)
+    assert await asyncio.wait_for(change, SOON) == "applied"
+    await asyncio.wait_for(held, SOON)

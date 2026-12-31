@@ -10,6 +10,7 @@ An ``auth: oauth`` server that hits a real auth failure is parked as
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -19,7 +20,12 @@ from mcp import ClientSession
 from mcp.types import TextContent
 
 from chief.mcpclient.config import ServerConfig
-from chief.mcpclient.oauth_types import LoginAttempt, NeedsAuth, find_needs_auth
+from chief.mcpclient.oauth_types import (
+    LoginAttempt,
+    NeedsAuth,
+    find_needs_auth,
+    leaf,
+)
 from chief.mcpclient.transport import open_session
 
 if TYPE_CHECKING:
@@ -28,6 +34,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 RECONNECT_DELAY_SECONDS = 5.0
+# Shorter values of a header or env entry are words, not secrets.
+_SECRET_LENGTH = 6
 
 #: ``(server config, tool listing) -> tool count`` — how a connection hands its
 #: discovered tools to whoever owns the registry.
@@ -115,7 +123,9 @@ class Supervisor:
         self._drop()
         if not ready.done():
             logger.error("mcp server %s failed to start", name, exc_info=exc)
-            ready.set_exception(RuntimeError(f"mcp server {name} failed to start"))
+            why = _reason(self.config, exc)
+            failed = f"mcp server {name} failed to start: {why}"
+            ready.set_exception(RuntimeError(failed))
             if broker is not None:
                 broker.disabled(name)
             return None, True
@@ -179,6 +189,11 @@ class Supervisor:
                 raise NeedsAuth(config.name)
             await asyncio.Event().wait()  # hold the transport open until cancel
 
+    @property
+    def connected(self) -> bool:
+        """Whether a session with the server is open."""
+        return self._live is not None
+
     def _drop(self) -> None:
         live, self._live = self._live, None
         if live is not None:
@@ -215,6 +230,20 @@ class Supervisor:
         if self._needs_login():
             return f"error: {name} needs login; call server_login"
         return f"error: mcp server '{name}' is not connected"
+
+
+def _reason(config: ServerConfig, exc: BaseException) -> str:
+    """Why a server did not start, without what its config may keep secret."""
+    error = leaf(exc)
+    text = f"{type(error).__name__}: {error}"
+    values = [*(config.headers or {}).values(), *(config.env or {}).values()]
+    parts = {part for value in values for part in (str(value), *str(value).split())}
+    for part in sorted(parts, key=len, reverse=True):
+        if len(part) >= _SECRET_LENGTH:
+            text = text.replace(part, "…")
+    text = re.sub(r"(?<=://)[^/\s]*@", "…@", text)  # a password in an address
+    text = re.sub(r"(?<=\?)[^\s'\"]+", "…", text)  # and a key in its query
+    return " ".join(text.split())[:300]
 
 
 async def _call_tool(

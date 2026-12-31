@@ -148,6 +148,12 @@ class Connection:
         self.tools: list[Tool] = []
         self.shown = False
 
+    @property
+    def up(self) -> bool:
+        """Whether it still serves, or waits for a sign-in."""
+        waiting = self.link.connected or self.config.auth == "oauth"
+        return waiting and not self.task.done()
+
     def take(self, config: ServerConfig, listing: Any) -> int:
         """Keep what the server lists on a connect, and show it if it is in use.
 
@@ -189,8 +195,8 @@ class McpManager:
                 the gate reads it, as a tool name doesn't say which server.
             opt_in_servers: The ``opt_in`` servers' names, kept up to date in place;
                 the permission groups read it live.
-            on_oauth: Called as an ``auth: oauth`` server comes into use, for what the
-                owner signs in with.
+            on_oauth: Called before an ``auth: oauth`` server connects, so that what
+                the owner signs in with is there when it asks for a login.
         """
         self._registry = registry
         self._broker = broker
@@ -202,6 +208,7 @@ class McpManager:
         # Every supervising task, those of prepared and of ending servers too.
         self._tasks: set[asyncio.Task[None]] = set()
         self._on_oauth = on_oauth
+        self._stopped = False
         # The names each server was last warned it can't have.
         self._told: dict[str, list[str]] = {}
         #: Why each server that could not start did not, by its name.
@@ -244,6 +251,8 @@ class McpManager:
                 name with a login runs: logins are kept by name.
             TimeoutError: If it is not ready within ``config.timeout``.
         """
+        if self._stopped:
+            raise RuntimeError("chief is stopping")
         if config.auth == "oauth":
             if self._broker is None:
                 raise ValueError(f"mcp server '{config.name}' needs an OAuth broker")
@@ -251,6 +260,7 @@ class McpManager:
             if running is not None and running.config.auth == "oauth":
                 raise ValueError(f"mcp server '{config.name}' is still connected")
             self._broker.register(config)
+            self._on_oauth()
         ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
         server = Connection(config, self._build_tools, self._register_tools)
         server.link = Supervisor(config, server.take, self._broker)
@@ -258,19 +268,28 @@ class McpManager:
         self._tasks.add(server.task)
         server.task.add_done_callback(self._tasks.discard)
         try:
-            await asyncio.wait_for(ready, config.timeout)
-        except BaseException as exc:
+            # The task too: a stop ends it, and then nothing resolves ``ready``.
+            first: set[asyncio.Future[Any]] = {ready, server.task}
+            await asyncio.wait(
+                first,
+                timeout=config.timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not ready.done():
+                named = f"mcp server {config.name}"
+                if server.task.done():
+                    raise RuntimeError(f"{named} was stopped as it started")
+                timeout = f"{config.timeout:g}s"
+                raise TimeoutError(f"{named} did not connect within {timeout}")
+            ready.result()
+        except BaseException:
             # Cancel and await the task, or it keeps retrying forever, leaked,
             # with nothing left holding a reference to stop it.
             server.task.cancel()
             if config.auth == "oauth" and self._broker is not None:
                 self._broker.disabled(config.name)  # nothing is running it now
             await asyncio.gather(server.task, return_exceptions=True)
-            if not isinstance(exc, TimeoutError):
-                raise
-            raise TimeoutError(
-                f"mcp server {config.name} did not connect within {config.timeout:g}s"
-            ) from None
+            raise
         return server
 
     async def discard(self, server: "Connection") -> None:
@@ -322,12 +341,23 @@ class McpManager:
         return ending
 
     async def stop(self) -> None:
-        """Cancel every supervising task and forget all connections."""
+        """Cancel every supervising task and forget all connections, for good."""
+        self._stopped = True
         tasks = [*self._tasks]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._servers.clear()
+
+    def tools(self, server: str) -> list[str]:
+        """The names of a server's registered tools."""
+        return [t for t, owner in self._server_of.items() if owner == server]
+
+    def skipped(self, server: str) -> list[str]:
+        """The names a server lists but another server has."""
+        running = self._servers.get(server)
+        names = [tool.spec.name for tool in running.tools] if running else []
+        return [name for name in names if self._server_of.get(name) != server]
 
     def _adopt(self, server: "Connection", *, last_wins: bool = False) -> int:
         """Show a prepared server's tools; its later reconnects do so themselves."""
@@ -337,8 +367,6 @@ class McpManager:
         self._registry.turn_on(_prefix(name))
         if server.config.opt_in and name not in self._opt_in_servers:
             self._opt_in_servers.append(name)
-        if server.config.auth == "oauth":
-            self._on_oauth()
         server.shown = True
         return self._register_tools(server.config, server.tools, last_wins=last_wins)
 

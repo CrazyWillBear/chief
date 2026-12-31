@@ -72,6 +72,8 @@ class Plan:
     #: Failed servers with an unchanged entry, to try again.
     retry: dict[str, ServerConfig] = field(default_factory=dict)
     removed: list[str] = field(default_factory=list)
+    #: Server entries a restart is needed for; what runs of them stays.
+    held: list[str] = field(default_factory=list)
     #: New servers needing the desktop, which is closed.
     closed: list[str] = field(default_factory=list)
     #: One line of the card for each change the owner is asked about.
@@ -126,7 +128,8 @@ def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
             )
         if desktop_closed and server.needs_desktop:
             if old is None:
-                plan.closed.append(name)
+                if old_entries.get(name) != entry:
+                    plan.closed.append(name)
             else:
                 plan.removed.append(name)
                 plan.changes.append(
@@ -137,11 +140,13 @@ def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
             if name in running.failed:
                 plan.retry[name] = server
         elif running.needs_walls(entry):
+            plan.held.append(name)
             plan.restart.append(
                 f"mcp_servers.{name} (it runs files of chief's own folder that the "
                 "shell can change until a restart)"
             )
         elif old is not None and old.auth == server.auth == "oauth":
+            plan.held.append(name)
             plan.restart.append(f"mcp_servers.{name} (it signs in)")
         else:
             plan.servers[name] = server
@@ -151,7 +156,7 @@ def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
             continue
         plan.removed.append(name)
         tools = running.tools(name)
-        offered = f"; its tools go: {tool_list(name, tools)}" if tools else ""
+        offered = f"; its tools go: {tool_list(_quoted(name), tools)}" if tools else ""
         plan.changes.append(f"remove MCP server {_quoted(name)}{offered}")
 
 
@@ -174,7 +179,7 @@ def _server_lines(
         ]
         lines = [f"change {title} ({', '.join(changed)}), {_target(entry)}"]
         if tools := running.tools(name):
-            lines.append(f"  it offers now: {tool_list(name, tools)}")
+            lines.append(f"  it offers now: {tool_list(_quoted(name), tools)}")
         if (old.command, old.url) != (server.command, server.url):
             saved = sorted(
                 rule

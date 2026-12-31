@@ -19,6 +19,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
 from chief.mcpclient.config import ServerConfig
 from chief.mcpclient.manager import McpManager
+from chief.mcpclient.supervisor import _reason
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
 from chief.tools import ToolRegistry
@@ -262,3 +263,30 @@ async def test_the_groups_follow_which_servers_are_opt_in(
     rig.manager.swap([], ["mail"])
     assert rig.opt_in == [] and rig.opt_in_tools == set()
     assert sets.all_of(["full"], "mail")
+
+
+async def test_a_stop_ends_a_server_still_starting_and_nothing_starts_after(
+    rig: Rig,
+) -> None:
+    hangs = ServerConfig(
+        name="slowpoke", command=(sys.executable, "-c", "import time; time.sleep(60)")
+    )
+    preparing = asyncio.create_task(rig.manager.prepare(hangs))
+    await asyncio.sleep(0.2)
+    await rig.manager.stop()
+    with pytest.raises(RuntimeError, match="stopped"):
+        await asyncio.wait_for(preparing, 5)
+    with pytest.raises(RuntimeError, match="stopping"):
+        await rig.manager.prepare(rig.config("bank", "pay"))
+
+
+def test_why_a_server_did_not_start_carries_no_secret() -> None:
+    config = ServerConfig(
+        name="a", url="https://x", headers={"Authorization": "Bearer tok-123456"}
+    )
+    error = ValueError(
+        "refused Bearer tok-123456 at https://me:pw@host/mcp?key=abc123 tok-123456"
+    )
+    why = _reason(config, ExceptionGroup("g", [error]))
+    assert why.startswith("ValueError: refused … at https://…@host/mcp?…")
+    assert "123456" not in why and "abc123" not in why

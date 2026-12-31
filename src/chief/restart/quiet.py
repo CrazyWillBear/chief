@@ -36,15 +36,18 @@ async def between_turns[T](
     Raises:
         NotQuietError: If the moment did not come; nothing was applied.
     """
-    for_subagents, for_turns = restart.limits()
+    _, for_subagents, for_turns = restart.waits_on()
+
+    def subagents() -> str:
+        return restart.waits_on()[0]
 
     def quiet() -> bool:
-        return not (restart.calls_running() or unsettled() or restart.subagents())
+        return not (restart.busy() or unsettled() or subagents())
 
     restart.changing = True
     try:
-        if not await _until(restart, lambda: not restart.subagents(), for_subagents):
-            raise NotQuietError(f"these subagents still run:\n{restart.subagents()}")
+        if not await _until(restart, lambda: not subagents(), for_subagents):
+            raise NotQuietError(f"these subagents still run:\n{subagents()}")
         restart.door.clear()
         # Nothing waits between the last look and the change.
         if not await _until(restart, quiet, for_turns):

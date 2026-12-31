@@ -77,9 +77,6 @@ class RestartController:
         self._wanted: Callable[[], bool] | None = None
         self._active = 0
         self._outside = 0
-        # Of those outside, the calls that are over and wait for their outcome to be
-        # stored, which a held message of the same chat can put off.
-        self._storing = 0
         #: For ``between_turns``: a change is due, and the door no turn passes shut.
         self.changing = False
         self.door = asyncio.Event()
@@ -356,24 +353,18 @@ class RestartController:
 
     def holds_spawns(self) -> bool:
         """Say whether a restart or update is pending, so no new subagent may start."""
-        return self.leaving() or self.changing
+        return self._pending() or self.changing
 
     def leaving(self) -> bool:
         """Say whether a restart, an update or a shutdown is pending."""
-        pending = self._waiting or self._requested or self._installing > 0
-        return pending or self._closed
+        return self._pending() or self._closed
 
-    def calls_running(self) -> bool:
-        """Say whether a turn or a call runs; not one whose outcome is being stored."""
-        return self._active > self._storing
+    def _pending(self) -> bool:
+        return self._waiting or self._requested or self._installing > 0
 
-    def subagents(self) -> str:
-        """Describe the running subagents; empty when none runs."""
-        return self._listing()
-
-    def limits(self) -> tuple[float, float]:
-        """The seconds to wait at most for subagents, and then for turns."""
-        return self._limit, self._drain_timeout
+    def waits_on(self) -> tuple[str, float, float]:
+        """The running subagents, and the seconds to wait for them and then turns."""
+        return self._listing(), self._limit, self._drain_timeout
 
     async def startable(self) -> bool:
         """Say whether chief can still start from its config, before a handover."""
@@ -426,30 +417,16 @@ class RestartController:
             self.leave_turn()
 
     @contextmanager
-    def closing_card(self) -> Iterator[Callable[[], None]]:
+    def closing_card(self) -> Iterator[None]:
         """Count a closed card's call as work outside a turn, then fire its restart.
 
         If the call asked for one, no turn is sure to fire it: a message the restart
         holds can be ahead of the outcome's turn, or the chat gone. One that was due
         before is fired by whoever asked, once that turn has ended.
-
-        Yields:
-            To be called once the call is over and only its outcome is left to store:
-            a change between turns (``between_turns``) doesn't wait for that.
         """
-        over = False
-
-        def ran() -> None:
-            nonlocal over
-            self._storing += not over
-            over = True
-
         with self.outside_turn():
             due_already = self._requested  # after it took back one that can wait
-            try:
-                yield ran
-            finally:
-                self._storing -= over
+            yield
         if self._requested and not due_already:
             task = asyncio.create_task(self._fire_unattended())
             self._unattended.add(task)

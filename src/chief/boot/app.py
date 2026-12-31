@@ -43,6 +43,7 @@ from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.reach import file_reach, write_rules
+from chief.boot.reload import build_reload
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
@@ -138,11 +139,13 @@ async def _build_agent_core(
     history: InstanceHistory,
     closed: Sequence[Path],
     opt_in_servers: list[str],
+    screened: list[str],
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
 
     ``closed`` is where a chat with other people never writes, and ``opt_in_servers``
-    the MCP servers whose tools only a group that names them gives (live).
+    the MCP servers whose tools only a group that names them gives (live). ``screened``
+    holds the tool globs the injection screen reads live.
     """
     # The trio stays in one scope so ``tools_factory``'s late binding of
     # ``dispatcher`` (created below it) resolves at call time; splitting them
@@ -178,6 +181,7 @@ async def _build_agent_core(
             with_auto=files.with_auto,
             unusable=files.unusable,
         ),
+        screened=screened,
     )
     tool_sets = ToolSets(
         files,
@@ -484,6 +488,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         chief_home(), read_only, box=sandbox.git, hidden=(*blocked, *sealed)
     )
     await history.ensure()
+    screened = list(config.typesafe_screen_tools)  # a reload changes it in place
     core = await _build_agent_core(
         config,
         provider,
@@ -495,6 +500,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         history,
         (root / "secrets", *blocked, *sealed),
         opt_in_servers,
+        screened,
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -588,6 +594,19 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     core.dispatcher.set_commands(commands)
     mcp_manager, mcp_configs, broker = build_mcp(
         config, core, commands, gate.audit, mcp_servers, opt_in_servers
+    )
+    build_reload(
+        config,
+        core,
+        gate,
+        peers,
+        commands,
+        mcp_manager,
+        mcp_configs,
+        screened=screened,
+        aliases=alias_settings,
+        root=root,
+        read_only=read_only,
     )
     # The shells last: a turn cut short sees its command die, and must not get far.
     core.restart.add_closer(mcp_manager.stop)

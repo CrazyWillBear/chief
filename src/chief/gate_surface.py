@@ -97,7 +97,7 @@ def approval_parker(
     cards: CardSurface,
     outcomes: CardOutcomes,
     deliver: DeliverOutcome,
-    outside_turn: Callable[[], AbstractContextManager[Callable[[], None] | None]],
+    outside_turn: Callable[[], AbstractContextManager[None]],
 ) -> ParkApproval:
     """Build the non-blocking card path the gate takes on web and iMessage threads.
 
@@ -112,7 +112,7 @@ def approval_parker(
         outcomes: Where each closed card's outcome is kept for ``approval_result``.
         deliver: Stores the outcome pair in the thread and runs the turn it owes.
         outside_turn: Keeps a restart waiting from a card's closing until its
-            outcome is stored; gives what to call once the call itself is over.
+            outcome is stored.
 
     Returns:
         An async callable that parks a card; see ``gate_cards.ParkApproval``.
@@ -132,7 +132,7 @@ def approval_parker(
         counted = ExitStack()
         try:
             resolution = await card.future
-            ran = counted.enter_context(outside_turn())
+            counted.enter_context(outside_turn())
             cards.approvals.taken(card.id)
             if isinstance(resolution, Answer):
                 # The answer is saved before the card shows closed or the call runs.
@@ -153,8 +153,6 @@ def approval_parker(
             elif resolution is Settled.EXPIRED:
                 await cards.lapsed(card)
             outcome = await settle(card.id, resolution)
-            if ran is not None:
-                ran()
             if resolution is Settled.WITHDRAWN:
                 # Chief's own doing: nothing to tell its thread, so forget the card.
                 outcomes.record(ctx.thread_key, card.id, outcome.text)

@@ -163,7 +163,7 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
     for field in dataclasses.fields(Config):
         if field.name in _SECRET_ENV:
             continue
-        value = _lookup(raw, _yaml_key(field.name))
+        value = _lookup(raw, yaml_key(field.name))
         if field.name in _JUDGED and value is not _MISSING:
             values[field.name] = _JUDGED[field.name](value)
         elif value not in (None, "", _MISSING):
@@ -230,12 +230,12 @@ def _warn_missing_paths(config: Config) -> None:
             logger.warning(
                 "%s points at %s, which does not exist — delete the key from "
                 "config.yaml to use the shipped default",
-                _yaml_key(field),
+                yaml_key(field),
                 path.resolve(),
             )
 
 
-def _yaml_key(field: str) -> str:
+def yaml_key(field: str) -> str:
     """Return the dotted config.yaml key a Config field is read from."""
     if field == "temperature":
         return "models.temperature"
@@ -257,7 +257,7 @@ def _lookup(raw: dict[str, Any], dotted: str) -> Any:
 def _describe(exc: ValidationError) -> str:
     """Name each rejected value by its yaml key path."""
     return "; ".join(
-        f"{'.'.join([_yaml_key(str(err['loc'][0])), *map(str, err['loc'][1:])])}: "
+        f"{'.'.join([yaml_key(str(err['loc'][0])), *map(str, err['loc'][1:])])}: "
         f"{err['msg']}" + _got(err)
         for err in exc.errors()
     )

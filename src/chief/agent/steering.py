@@ -32,6 +32,7 @@ POWERFUL = frozenset(
         "monitor",
         "switch_model",
         "restart",
+        "reload",
         "rollback",
         "update",
     }

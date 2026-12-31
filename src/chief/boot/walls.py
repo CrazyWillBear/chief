@@ -15,6 +15,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
@@ -40,6 +41,9 @@ from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
 logger = logging.getLogger(__name__)
+
+# What an argument that names no folder ends with when it is a script.
+_SCRIPTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".rb")
 
 #: auto-tool-approval's data dir: its modes file turns auto mode on.
 _AUTO_MODE_STATE = Path("data/hooks/auto-tool-approval")
@@ -195,16 +199,57 @@ def _package_data(root: Path) -> list[Path]:
     return found
 
 
-def _server_paths(config: Config, root: Path) -> list[Path]:
-    """What inside the instance an MCP server's ``command`` or ``cwd`` names."""
+def needs_walls(
+    entry: Mapping[str, Any], config: Config, root: Path, read_only: tuple[Path, ...]
+) -> bool:
+    """Say whether a server's entry runs code of the instance the shell can change.
+
+    A start would make it read-only to the shell first. One that is not there yet
+    counts, as the shell could be the one to write it.
+
+    Args:
+        entry: The server's raw config mapping.
+        config: Supplies the dirs that are never walled whole.
+        root: The instance dir.
+        read_only: What the shell already can't change.
+
+    Returns:
+        True if it does.
+    """
     home = real_path(root)
-    # Walling one of these whole would take housekeeping or the data dir along.
-    shared = {
+    shared = _shared_dirs(config, home)
+    command, cwd = entry.get("command"), entry.get("cwd")
+    base = home / cwd if isinstance(cwd, str) else home
+    named = [base] if isinstance(cwd, str) else []
+    for argument in command if isinstance(command, list) else []:
+        word = str(argument)
+        if word.startswith(("-", "@")) or "://" in word:
+            continue  # an option, a package's name or an address
+        path = base / word
+        if os.path.exists(path) or os.sep in word or word.endswith(_SCRIPTS):
+            named.append(path)
+    for path in map(real_path, named):
+        for part in (path, path.parent) if path.is_file() else (path,):
+            if part not in shared and part.is_relative_to(home):
+                if not is_within(part, read_only):
+                    return True
+    return False
+
+
+def _shared_dirs(config: Config, home: Path) -> set[Path]:
+    """The dirs that, walled whole, would take housekeeping or the data dir along."""
+    return {
         home,
         home / "data",
         real_path(home / config.skills_dir),
         real_path(home / config.agents_dir),
     }
+
+
+def _server_paths(config: Config, root: Path) -> list[Path]:
+    """What inside the instance an MCP server's ``command`` or ``cwd`` names."""
+    home = real_path(root)
+    shared = _shared_dirs(config, home)
     found: list[Path] = []
     for entry in config.mcp_servers.values():
         command, cwd = entry.get("command"), entry.get("cwd")
