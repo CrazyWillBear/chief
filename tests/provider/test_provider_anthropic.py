@@ -104,6 +104,17 @@ async def test_streams_text_and_prices_known_model() -> None:
     assert final.usage.cost == pytest.approx(12.0)  # $2 in + $10 out
 
 
+@pytest.mark.parametrize(
+    ("prompt", "cost"), [(100_000, 0.01 + 0.0005), (100_001, 0.05 + 0.0025)]
+)
+async def test_a_long_prompt_costs_what_the_model_charges_for_one(
+    prompt: int, cost: float
+) -> None:
+    provider = make_provider(text_events("x", input_tokens=prompt, output_tokens=1_000))
+    final = (await collect(provider, model="claude-haiku-5-5"))[-1]
+    assert final.usage.cost == pytest.approx(cost, rel=1e-4)
+
+
 async def test_unknown_model_is_budgeted_at_the_top_rate() -> None:
     provider = make_provider(text_events("x", input_tokens=1_000_000, output_tokens=0))
     final = (await collect(provider, model="claude-future-9"))[-1]
