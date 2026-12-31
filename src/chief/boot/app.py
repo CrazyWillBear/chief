@@ -42,7 +42,12 @@ from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
-from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
+from chief.boot.walls import (
+    core_rules,
+    prepare_hidden,
+    prepare_read_only,
+    private_paths,
+)
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -54,6 +59,7 @@ from chief.boot.wiring import (
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface, card_pointer
+from chief.chat_history import ChatHistory
 from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
@@ -84,8 +90,8 @@ from chief.mcpclient.manager import McpVisibility
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
-    SUBAGENT_PREFIX,
     between_owner_threads,
+    send_refusal,
     stores_as_lead,
 )
 from chief.persistence.db import SessionFactory
@@ -95,7 +101,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
-from chief.recipients import REPLY, recipients_of
+from chief.recipients import REPLY
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
@@ -108,7 +114,7 @@ from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.service import ShellService
+from chief.tools.shell.service import ShellKey, ShellService
 
 logger = logging.getLogger(__name__)
 
@@ -173,27 +179,23 @@ async def _build_agent_core(
 
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         # A card for a lead's message the judge stopped saves no rule: "always" is once.
-        if await stores_as_lead(store, audience, manager.squads, call, context):
+        squads = manager.squads
+        if await stores_as_lead(store, audience, squads, call, context) or (
+            await squads.briefs_outside(context.thread_key, call)
+        ):
             return "lead message"
         return None
+
+    async def refusal(call: ToolCall, context: ToolContext) -> str | None:
+        return await send_refusal(store, manager.squads, call, context)
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         cut_off = manager.squads.cut_off(context.thread_key)
         if not cut_off and in_shared_folder(await seat(context.thread_key), call):
             return True
-        # The router refuses it anyway, and a card would show which names exist.
-        if cut_off and call.name == "send_msg":
-            to = recipients_of(call.arguments)
-            threads = to.threads if to else ()
-            # A subagent's is not checked there: it extends the brief, so is judged.
-            if any(thread.startswith(SUBAGENT_PREFIX) for thread in threads):
-                threads = ()
-            for thread in threads:
-                answering = await store.messaged(thread, context.thread_key)
-                if await manager.squads.message_problem(
-                    context.thread_key, thread, answering=answering
-                ):
-                    return True
+        # A send_msg with the same words would need a card.
+        if await manager.squads.briefs_outside(context.thread_key, call):
+            return False
         rules = gate.policy.rules
         if rules.messages_owner(call) or call.name in LEAD_CAPABLE_TOOLS:
             return True
@@ -249,6 +251,7 @@ async def _build_agent_core(
             post_tool=post_tool,
             scope=scope,
             outright=outright,
+            refusal=refusal,
             wipe_rule=session_wipe_rule(
                 manager,
                 fresh_schedule,
@@ -291,6 +294,19 @@ async def _build_agent_core(
         audience=audience,
         phone=primary[1] if primary[0] == IMESSAGE_CHANNEL else None,
     )
+
+    async def reads_all_chats(thread_key: str) -> bool | None:
+        channel = await manager.channel(thread_key)
+        if channel is None:
+            return None
+        return tool_sets.reads_all_chats(
+            thread_key,
+            other_people=not audience(channel, thread_key),
+            cut_off=manager.squads.cut_off(thread_key),
+        )
+
+    shell_service.reads_all = reads_all_chats
+    shell_service.answer = ChatHistory(factory, reads_all_chats).answer
     dispatcher = Dispatcher(
         manager,
         bus=bus,
@@ -322,13 +338,19 @@ async def _build_agent_core(
     )
     manager.set_on_wipe(monitors.forget_wake)
     manager.set_on_delete(gate.approvals.drop)
+    manager.set_on_delete(shell_service.forget_chat)
+    # Again for a chat made anew: a command that was about to run when the old one
+    # went may have started a shell since.
+    manager.set_on_new(shell_service.forget_chat)
 
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
-    async def run_scheduled(thread: str, command: str) -> dict[str, Any]:
+    async def run_scheduled(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
         with restart.outside_turn():
-            return await shell_service.run(thread, command)
+            return await shell_service.run(ShellKey(thread, schedule=schedule), command)
 
     cron = CronService(
         factory,
@@ -337,6 +359,7 @@ async def _build_agent_core(
         run_command=run_scheduled,
         clear_session=manager.refresh,
         notify=record_owner_notice,
+        on_delete=shell_service.forget_schedule,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     skills_poller = SkillsPoller(skills)
@@ -383,8 +406,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Built before the core: cron runs command schedules on these shells.
     root = Path.cwd()
     read_only = prepare_read_only(config, root)
-    sealed = prepare_hidden(root)
-    blocked, sandbox, shell_service = await build_shell(config, root, read_only, sealed)
+    sealed = prepare_hidden(config, root)
+    private = private_paths(config, root)
+    blocked, sandbox, shell_service = await build_shell(
+        config, root, read_only, sealed, private
+    )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's
     rules = core_rules(
@@ -398,7 +424,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     open_cards = OpenCardStore(factory)
     gate = build_gate(config, rules, ledger=open_cards)
     # chief_home, not the cwd: history must never land in a code checkout.
-    history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
+    history = InstanceHistory(
+        chief_home(), read_only, box=sandbox.git, hidden=(*blocked, *sealed)
+    )
     await history.ensure()
     core = await _build_agent_core(
         config,
@@ -441,6 +469,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
         sealed=sealed,
+        private=private,
         model_aliases=model_aliases,
         ask=core.ask,
         approvals=gate.approvals,
@@ -451,7 +480,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         primary=primary,
         network=network_rules(config),
     )
-    register_rollback_tool(core.registry, history)
+    assert shell_service.reads_all is not None  # set with the core
+    register_rollback_tool(core.registry, history, shell_service.reads_all)
     await ensure_update_schedule(core.cron, config)
     commands = CommandSet(
         core.manager,
@@ -464,7 +494,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         alias_settings=alias_settings,
         idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
     )
-    commands.register("rollback", rollback_command(history))
+    commands.register("rollback", rollback_command(history, shell_service.reads_all))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))
     commands.register("autocompact", AutocompactCommand(core.manager).handle)
     squads = build_squads(

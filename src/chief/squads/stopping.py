@@ -10,6 +10,7 @@ from dataclasses import replace
 from chief.agent.manager import SessionManager
 from chief.budget import Budget, SquadSpend
 from chief.card_surface import Tell
+from chief.peers.envelope import CHIEF
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import find, squad_of
 from chief.squads.text import SquadError, as_argument
@@ -174,4 +175,4 @@ class SquadStops:
     async def _notice(self, squad: Squad, text: str) -> None:
         channel = await self._manager.channel(squad.leader)
         if channel is not None:
-            await self._tell(channel, squad.leader, text)
+            await self._tell(channel, squad.leader, text, CHIEF)

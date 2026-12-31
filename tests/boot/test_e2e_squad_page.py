@@ -31,7 +31,11 @@ from tests.fakes import FakeProvider, text_turn, tool_turn
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 # Elements on the page drawn past the right edge of the window. Tabs scroll
 # along their own row by design, so their contents are left out.
@@ -527,6 +531,25 @@ async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text
         str(SESSION_INSTRUCTIONS_MAX_CHARS)
     )
     await expect(box).to_have_value(too_long)
+
+
+async def test_settings_say_when_others_could_learn_the_instructions(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    warning = page.locator("#sp-instructions-outside")
+    await expect(page.locator("#sp-instructions")).to_be_visible()
+    await expect(warning).to_be_hidden()
+
+    [crew] = await _squads(app).all()
+    await app.store.ensure_session("+15559990000", "imessage")
+    await _squads(app).set_members_talk(crew.id, False)
+    await _squads(app).add_member(crew.id, "+15559990000", False)
+    await expect(warning).to_contain_text("could be talked into repeating")
 
 
 async def test_a_save_is_refused_when_the_file_changed_while_the_owner_typed(

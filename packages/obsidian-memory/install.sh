@@ -9,10 +9,10 @@
 #   VAULT_PATH      absolute path to the Obsidian vault directory (required)
 #   WRITABLE_PATHS  comma-separated, vault-relative dirs the agent may write to
 #                   (optional; empty = read-only recall, capability follows this)
-#   GATE_MODEL      model id for the relevance gate classifier, chosen at the
-#                   install interview (optional; default openai/gpt-4.1-nano, a
-#                   fast/cheap OpenRouter model). Only applied on first install,
-#                   when the classifier def is seeded — never overwrites edits.
+#   GATE_MODEL      model that answers the relevance gate classifier, chosen at
+#                   the install interview (optional; unset = the same model as
+#                   the other classifiers). Saved in config.yaml, so the
+#                   classifier's file keeps getting updates.
 #
 # config.yaml is outside git and nothing rolls a write back: `restart` refusing
 # a config that fails to load is the only protection.
@@ -72,13 +72,6 @@ mkdir -p classifiers
 if [ ! -f classifiers/memory-relevance.md ]; then
   cp "$here/classifiers/memory-relevance.md" \
     classifiers/memory-relevance.md
-  # Pin the interview-chosen gate model into the freshly seeded def. The source
-  # already carries the default; rewrite the one frontmatter line so a custom
-  # choice sticks. sed -i.bak keeps this portable across GNU and BSD/macOS sed.
-  gate_model="${GATE_MODEL:-openai/gpt-4.1-nano}"
-  sed -i.bak -E "s|^model:.*|model: ${gate_model}|" \
-    classifiers/memory-relevance.md
-  rm -f classifiers/memory-relevance.md.bak
 fi
 
 : "${VAULT_PATH:?set VAULT_PATH to the Obsidian vault directory}"
@@ -95,6 +88,11 @@ if [ -n "${WRITABLE_PATHS:-}" ]; then
   done
 fi
 writable_yaml+="]"
+
+if [ -n "${GATE_MODEL:-}" ]; then
+  uv run python -m chief.config_apply \
+    "classifiers.memory-relevance.model=$GATE_MODEL"
+fi
 
 uv run python -m chief.config_apply \
   "obsidian_memory.vault_paths=[\"$VAULT_PATH\"]" \

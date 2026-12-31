@@ -30,6 +30,7 @@ from chief.gate_cards import Parked
 from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_text import pending_text
+from chief.permissions import Permissions
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
@@ -538,3 +539,35 @@ async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
     await settles[1](1, Answer(Approval.ONCE))
     [row] = await cron.list_enabled()
     assert (row.wake_thread, row.fresh) == ("web:owner", True)
+
+
+@pytest.mark.parametrize(
+    ("mine", "agent", "carded"),
+    [
+        ("permissions: {chats: own}", "", True),
+        ("permissions: {chats: own}", "permissions: {chats: own}", False),
+        ("", "", False),
+        ("permissions: {chats: all}", "", False),
+        ("tools: {set: some}", "tools: {set: same-tools-all-chats}", True),
+        ("tools: {set: same-tools-all-chats}", "tools: {set: some}", False),
+    ],
+)
+async def test_deleting_a_session_that_reads_fewer_chats_is_carded(
+    store: MessageStore, mine: str, agent: str, carded: bool
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:mine")
+    write_settings("web:mine", mine)
+    write_settings("web:agent", agent)
+    lists = {
+        "some": ToolProfile(allow=("shell",)),
+        "same-tools-all-chats": ToolProfile(("shell",), (), Permissions("all")),
+    }
+    rule = session_wipe_rule(
+        manager,
+        no_fresh_schedules,
+        ToolSets(manager.files, lists),
+        lambda: list(TOOLS),
+    )
+    expected = WipeCard(WIPE_RULE, LIMITS_REASON) if carded else None
+    assert await rule(session_call("delete", "web:mine"), AGENT) == expected

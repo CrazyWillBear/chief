@@ -2,17 +2,19 @@
 # The full done-check: ruff format and check, mypy, and pytest split into groups
 # that run at the same time, plus the browser tests when a browser is installed.
 #
-# Usage: scripts/check.sh [-j N]
-#   -j N  run at most N groups at once (default: the number of cores)
+# Usage: scripts/check.sh [-j N] [GROUP...]
+#   -j N   run at most N groups at once (default: the number of cores)
+#   GROUP  run only these groups (default: all); CI gives each of its jobs a few
 #
 # Each group gets its own TMPDIR, removed when the group ends or the script is
 # stopped. Logs and the summary stay in a run folder under $TMPDIR (default /tmp).
+# A run killed outright (SIGKILL) can't do that, so the next run clears its folders.
 # Exit status: 0 if every group passed, 1 if one failed or did not start, 2 on bad
 # usage. Stopping the script (Ctrl-C, TERM, HUP) stops every process it started.
 # Written for bash 3.2 and BSD tools as well as GNU: no mapfile, no wait -n.
 cd "$(dirname "$0")/.." || exit 1
 
-usage() { echo "usage: scripts/check.sh [-j N]" >&2; }
+usage() { echo "usage: scripts/check.sh [-j N] [GROUP...]" >&2; }
 
 slots=$(getconf _NPROCESSORS_ONLN)
 while getopts j: opt; do
@@ -22,22 +24,78 @@ while getopts j: opt; do
   esac
 done
 shift $((OPTIND - 1))
-[ $# -eq 0 ] || { usage; exit 2; }
 case $slots in
   ''|*[!0-9]*) usage; exit 2 ;;
 esac
 [ "$slots" -gt 0 ] || { usage; exit 2; }
 
+# A "group file" line for each test file, so each lands in exactly one group. A new
+# folder falls into rest or top. deal hands a slow set out over that many groups in
+# turn, so that each takes under two minutes on CI.
+plan=$(find tests -name 'test_*.py' -o -name '*_test.py' | sort | awk '
+  function deal(set, groups) {print set (dealt[set]++ % groups + 1), $0}
+  /^tests\/squads\/.*daemon/ {deal("daemon", 4); next}
+  /^tests\/squads\// {deal("squads", 3); next}
+  /^tests\/boot\// {deal("boot", 2); next}
+  /^tests\/(web|agent)\// {print "web", $0; next}
+  /^tests\/.*\// {deal("rest", 3); next}
+  {print "top", $0}') || exit 1
+groups=$(printf '%s\n' ruff format mypy; cut -d' ' -f1 <<< "$plan" | sort -u; echo browser)
+for name in "$@"; do
+  grep -qxF -e "$name" <<< "$groups" || {
+    usage
+    echo "no group \"$name\"; there are: ${groups//$'\n'/ }" >&2
+    exit 2
+  }
+done
+# shellcheck disable=SC2086 # group names have no spaces
+[ $# -gt 0 ] || set -- $groups
+
+base=${TMPDIR:-/tmp}
+base=${base%/}
+
+drop_groups() {  # the group folders in a run folder; its logs stay
+  local dir
+  for dir in "${1:?}"/*/; do
+    dir=${dir%/}
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    chmod -R u+rwX "$dir" 2>/dev/null
+    rm -rf "$dir"
+  done
+}
+
+# Where a pid means something: the machine, and on Linux the pid namespace.
+here="$(uname -n) $(readlink /proc/self/ns/pid 2>/dev/null)"
+
+# A run folder names its script in "running" from its start until its cleanup, so
+# one that still does and whose script is gone was killed. It is left alone when it
+# is another user's, was marked in another pid namespace, or a pytest it started
+# lives on (--basetemp names the folder). A folder with no marker is never touched.
+clear_killed_runs() {
+  local dir pid where commands
+  for dir in "$base"/chief-check.*; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] || continue
+    { read -r pid && IFS= read -r where; } 2>/dev/null < "$dir/running" || continue
+    case $pid in ''|*[!0-9]*) continue ;; esac
+    [ "$where" = "$here" ] || continue
+    ! kill -0 "$pid" 2>/dev/null || continue
+    commands=$(ps -A -ww -o args=) || return
+    case $commands in *"/${dir##*/}/"*) continue ;; esac
+    drop_groups "$dir"
+    rm -f "$dir/running"
+  done
+}
+clear_killed_runs
+
 # Each pytest run and the probe write a lot of small files; refuse to start when
 # the filesystem is nearly out of inodes. Filesystems that report no inode counts
 # (btrfs) are skipped.
-base=${TMPDIR:-/tmp}
-base=${base%/}
 df -i "$base" | awk 'NR==1 {for (i = 1; i <= NF; i++) {h = tolower($i); if (h == "iused") u = i; if (h == "ifree") f = i}}
   NR > 1 && u && f && $u + $f > 0 && $f < 150000 {print "too few free files under " $NF ": " $f; bad = 1}
   END {exit bad}' >&2 || exit 1
 
 out=$(mktemp -d "$base/chief-check.XXXXXX") || exit 1
+printf '%s\n' "$$" "$here" > "$out/running"
 
 descendants() {  # every process below this script, including ones in new sessions
   ps -A -o pid= -o ppid= | awk -v root="$$" '
@@ -69,8 +127,8 @@ stop_tests() {  # freeze the whole tree first, so nothing forks or is reparented
 cleanup() {  # must not exit: the script's own status has to survive
   trap '' INT TERM HUP
   stop_tests
-  chmod -R u+rwX "${out:?}"/*/ 2>/dev/null
-  rm -rf "${out:?}"/*/
+  drop_groups "$out"
+  rm -f "$out/running"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -83,7 +141,7 @@ start() {  # name, command...
   shift
   # Background jobs of a non-interactive shell ignore SIGINT, so Ctrl-C reaches
   # only this script, whose trap stops the tree.
-  while [ "$(jobs -rp | wc -l)" -ge "$slots" ]; do sleep 1; done
+  while [ "$(jobs -rp | wc -l)" -ge "$slots" ]; do sleep 0.2; done
   names+=("$name")
   : > "$out/$name.log"
   (
@@ -96,26 +154,6 @@ start() {  # name, command...
     rm -rf "$TMPDIR"
   ) &
 }
-
-t=(uv run pytest -q -o tmp_path_retention_policy=failed)
-pytests() {  # name, test files...; no files must not mean "the whole suite"
-  local name=$1
-  shift
-  [ $# -eq 0 ] || start "$name" "${t[@]}" --basetemp="$out/$name/p" "$@"
-}
-
-# Each file lands in exactly one group. A new folder falls into rest or top.
-daemon=() squads=() boot=() web=() rest=() top=()
-while IFS= read -r file; do
-  case $file in
-    tests/squads/*daemon*) daemon+=("$file") ;;
-    tests/squads/*) squads+=("$file") ;;
-    tests/boot/*) boot+=("$file") ;;
-    tests/web/*|tests/agent/*) web+=("$file") ;;
-    tests/*/*) rest+=("$file") ;;
-    *) top+=("$file") ;;
-  esac
-done < <(find tests -name 'test_*.py' -o -name '*_test.py' | sort)
 
 export CHIEF_REQUIRE_SANDBOX=1
 export TMPDIR="$out/probe"
@@ -135,23 +173,29 @@ except Error as error:
 ' > "$out/probe.log" 2>&1
 probe=$?
 
-start ruff uv run ruff check .
-start format uv run ruff format --check .
-start mypy uv run mypy .
-pytests daemon "${daemon[@]}"
-pytests squads "${squads[@]}"
-pytests boot "${boot[@]}"
-pytests web "${web[@]}"
-pytests rest "${rest[@]}"
-pytests top "${top[@]}"
 note=
-if [ "$probe" -eq 3 ]; then
-  echo "browser: skipped, no browser installed (uv run playwright install chromium)"
-  note="; browser tests skipped: no browser installed"
-else
-  # A probe failure other than "no browser" lands here too, so it fails the check.
-  start browser "${t[@]}" --basetemp="$out/browser/p" -m browser
-fi
+for name in "$@"; do
+  pytest=(uv run pytest -q --basetemp="$out/$name/p")
+  case $name in
+    ruff) start ruff uv run ruff check . ;;
+    format) start format uv run ruff format --check . ;;
+    mypy) start mypy uv run mypy . ;;
+    browser)
+      if [ "$probe" -eq 3 ]; then
+        echo "browser: skipped, no browser installed (uv run playwright install chromium)"
+        note="; browser tests skipped: no browser installed"
+      else
+        # A probe failure other than "no browser" lands here too, so it fails the check.
+        start browser "${pytest[@]}" -m browser
+      fi ;;
+    *)
+      files=()
+      while read -r group file; do
+        [ "$group" != "$name" ] || files+=("$file")
+      done <<< "$plan"
+      start "$name" "${pytest[@]}" "${files[@]}" ;;
+  esac
+done
 
 wait
 failed=

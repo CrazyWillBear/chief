@@ -29,6 +29,23 @@ def test_the_leader_gets_the_id_the_whole_call_the_reason_and_both_ways_on() -> 
     assert "only the owner can approve" in text
 
 
+def test_a_stranger_members_held_call_is_framed_for_its_leader() -> None:
+    text = leader_notice("web:a", 4, held_notice(CALL, "leak"), outside=True)
+    opened = text.index("[untrusted content")
+    closed = text.index("[end untrusted content")
+    assert opened < text.index("y" * 500) < closed
+    assert text.index("send_msg") > closed and "action=escalate id=4" in text
+    assert "[untrusted" not in leader_notice("web:a", 4, held_notice(CALL, "leak"))
+
+
+def test_a_stranger_members_dropped_call_is_framed_for_its_leader() -> None:
+    call = 'shell {"command": "rm x"}'
+    text = leader_dropped("web:a", 4, call, outside=True)
+    assert text.index("[untrusted content") < text.index("rm x")
+    assert text.index("rm x") < text.index("[end untrusted content")
+    assert "[untrusted" not in leader_dropped("web:a", 4, call)
+
+
 def test_a_call_held_for_the_network_says_so_and_names_its_folder() -> None:
     call = ToolCall("1", "shell", {"command": "curl x"})
     text = leader_notice("web:a", 4, held_notice(call, "leak", network="/w\nwhy: ok"))

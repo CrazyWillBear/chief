@@ -57,6 +57,35 @@ async def between_owner_threads(
     return True
 
 
+async def send_refusal(
+    store: MessageStore, squads: SquadLink, call: ToolCall, context: ToolContext
+) -> str | None:
+    """Say why a cut-off member's ``send_msg`` can never go; None when it may.
+
+    The gate asks before any card: one would show which names exist, and ask the
+    owner about a send the router refuses whatever they answer.
+
+    Args:
+        store: Says which sessions have messaged the caller.
+        squads: The squad rules.
+        call: The tool call.
+        context: Where it was made.
+    """
+    if call.name != "send_msg" or not squads.cut_off(context.thread_key):
+        return None
+    to = recipients_of(call.arguments)
+    # A subagent's is not checked: it extends the brief, so is judged.
+    if to is None or any(t.startswith(SUBAGENT_PREFIX) for t in to.threads):
+        return None
+    for thread in to.threads:
+        answering = await store.messaged(thread, context.thread_key)
+        if problem := await squads.message_problem(
+            context.thread_key, thread, answering=answering
+        ):
+            return problem
+    return None
+
+
 async def label_for(
     store: MessageStore, audience: Audience, squads: SquadLink, sender: str, to: str
 ) -> str:

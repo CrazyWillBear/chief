@@ -28,5 +28,6 @@ function offerNames(box){
 /* empty until the squad is read: nobody is known yet */
 function showWakes(){
   el("sp-wakes").textContent = pageView
-    ? wakeHint(el("sp-post").value, pageView.members) : "";
+    ? wakeHint(el("sp-post").value, pageView.members, (m) => chatNames.get(m.thread) ?? m.name)
+    : "";
 }

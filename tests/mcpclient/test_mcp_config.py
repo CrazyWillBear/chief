@@ -178,3 +178,13 @@ def test_opt_in_parses_only_from_a_real_true() -> None:
     assert server_config_from_entry("s", {"url": "https://x"}) == ServerConfig(
         name="s", url="https://x"
     )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [{"command": 5}, {"command": "x", "env": 5}, {"command": "x", "env": "abc"}],
+)
+def test_a_malformed_command_or_env_skips_the_server(
+    entry: dict[str, object],
+) -> None:
+    assert server_config_from_entry("local", entry) is None

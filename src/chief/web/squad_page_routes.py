@@ -85,6 +85,7 @@ def build_squad_page_routes(
             "leader": squad.leader,
             "stopped": squad.stopped,
             "members_talk": squad.members_talk,
+            "outside": any([await squads.outside(key) for key in squad.members]),
             "repo": squad.repo,
             "landing": squad.landing,
             "instructions": instructions,

@@ -3,7 +3,6 @@ name: memory-relevance
 description: How strongly one vault note bears on the assistant's next reply (a 0-1 relevance score).
 labels: [RELEVANT, IRRELEVANT]
 scores: {RELEVANT: 0.7, IRRELEVANT: 0.0}
-model: openai/gpt-4.1-nano
 ---
 Score how relevant one note from the owner's Obsidian vault is to the
 assistant's next reply: 0 means useless, 1 means the reply would be wrong or

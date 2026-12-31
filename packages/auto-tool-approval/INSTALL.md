@@ -18,9 +18,10 @@ approved and `read_only` tools. Off by default, except in squads.
    prompt replaces it. An edited copy is kept, and the owner is told once in the
    primary thread that it is out of date; the owner merges the new prompt in by
    hand (`classifiers/` is a floor path).
-2. Optional: set a `models.approval` entry in `config.yaml` for the fallback
-   model the judge uses when TypeSafe is unavailable. Without it the judge
-   uses `models.default_classifier`.
+2. Optional: the judge uses the same models as the other classifiers
+   (`models.classifier`, then `models.classifier_backup`). To give it its own, set
+   `classifiers.tool-approval.model` in `config.yaml`, not in its file. An older
+   `models.approval` still counts as its backup while `classifier_backup` is unset.
 3. `restart`.
 4. Tell the owner the commands:
    - `/auto-mode [on|off] [override]` — the global default. `override` also
@@ -28,6 +29,7 @@ approved and `read_only` tools. Off by default, except in squads.
    - `/auto-mode-this-session [on|off|clear]` — this thread only; beats global.
      In a squad it is one setting for the leader and every member, on by default,
      and is changed in the leader's chat. A member that leaves returns to its own.
+     A member chat with someone other than you in it keeps its own setting.
      An agent that adds a chat you set to `off` to its squad asks you first.
      Plain `/auto-mode off` leaves squads on; `/auto-mode off override` does not.
 
@@ -45,14 +47,14 @@ own `threshold` (0 to 1). Raise it to be asked less about that
 risk, lower it to be asked more; the next call uses it, with no restart. An edited
 copy, thresholds included, is kept across updates; boot tells the owner once when
 the shipped prompt has moved on. The file is a floor path, so chief's edits to it always raise a card. A malformed `checks`
-list cards every call until it is fixed. Thresholds only apply with a TypeSafe
-key; without one a model names the risks outright.
+list cards every call until it is fixed. Thresholds only apply when
+`jev` (TypeSafe) judges; any other model names the risks outright.
 
 **What is kept.** For each call the judge scores, one file in
 `data/hooks/auto-tool-approval/records/`: the time, session, tool and its
 arguments, the judge's input as it read it (the recent conversation, private text
 included), each check's score and threshold, what tripped, and whether TypeSafe
-or the fallback model answered. Calls the judge never sees, those too long for it
+or another model answered. Calls the judge never sees, those too long for it
 included, leave nothing. A file is deleted within an hour of turning 7 days old,
 and at the next start if chief was down; this goes on with auto mode off and
 after an uninstall. Only chief's user can read the folder, and chief's shell and

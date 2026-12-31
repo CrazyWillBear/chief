@@ -60,7 +60,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
   which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
-  brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
+  brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
+  `update` that puts a name, description, note or assignee on a task of a member whose chat
+  has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode off
+  cards the owner each time, as a `send_msg` there does. A tripped call of a leader or verified session cards the
   owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
@@ -99,8 +102,22 @@ A leader's post in the group chat is `lead` only for the members it mentions
   none of `session`, `schedule` or `monitor`, the squad has no group chat, the task board
   shows a member only its own tasks and nothing another assignee wrote, and a member's
   copy names no other recipient. A member also loses its card-free writes into the shared
-  folder. Turning it off drops what is unread in the group chat and between members.
-  **It does not stop a schedule or monitor that a member aimed at another, or set on web
+  folder. Turning it off drops what is unread in the group chat and between members. An iMessage
+  chat with someone else is a member only while it is off, and turning it on is refused
+  while one is. Such a member's messages, stop notices and held calls reach the leader as
+  untrusted text, and it keeps its own tool lists and its own auto mode setting (below).
+  **An agent that adds one always raises the owner's card,** with or without a message:
+  it says that others are in that chat and that the leader's messages will direct it, and
+  shows the first message. Neither auto mode, `approved` nor `"*"` skips it. The owner's
+  own `/squad add` or page needs none. **Such a member gets the squad's `Instructions.md`
+  on every turn, like any other, and the people in its chat could talk it into repeating
+  it, so nothing private belongs there.** The squad page says so while the squad has such
+  a member; the card, `/squad add` and the page say it when one joins and the file has text.
+  Its `<squad>` section leaves out the squad's name, repo and worktree, and tells it never to
+  speak of the squad there; the leader's says that what it sends such a member may be
+  repeated. **Both are rules in a prompt, not locks,** and the leader's key is still in its
+  prompt and in the header of each message from the leader, since `send_msg` needs it.
+  **The switch does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
   branch, as before; only a text chat, which has neither, is closed. **That the leader
@@ -174,7 +191,9 @@ path the shell can write and then opens it must do the same, resolving with
    never be able to persist an "always" for a tool that doesn't exist.
 2. **`never`** → an error *string* to the model, not an exception; the turn
    continues and the model sees the denial. It beats everything below, packages
-   included.
+   included. A `send_msg` that members talk off forbids (`peers.trust.send_refusal`) is
+   refused here too (`core:refused`), with no card, hook or judge: a card would show which
+   names exist and ask about a send the router refuses whatever the owner says.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
    runs that one call and saves no rule; the card says so. Two sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
@@ -196,7 +215,8 @@ path the shell can write and then opens it must do the same, resolving with
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
-   is one of the judged calls above while auto mode is on for its thread.
+   is one of the judged calls above while auto mode is on for its thread, or a task call
+   for a member whose chat has other people in it.
    `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
    and its results `peer` (SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader
@@ -349,9 +369,9 @@ The judge never refuses a call itself. What keeps it honest:
   subagent's brief is pinned
   atop its judge input and stands in for the owner's ask, since its
   `spawn_agent` call was itself judged.
-- A classifier failure is ASK (a card), never an allow. So is a classifier file
-  with no usable checks, such as an older ALLOW/DENY copy, and a call too long
-  to show the judge whole.
+- When neither the judge's model nor its backup answers, it is ASK (a card), never an
+  allow. So is a classifier file with no usable checks, such as an older ALLOW/DENY
+  copy, and a call too long to show the judge whole.
 - A reason is fixed text from the classifier file, which is on the floor, so
   nothing under judgment can word its own card.
 - Not caught: if an outsider's request gets past one session and that session
@@ -381,11 +401,17 @@ When a new squad's setting is off or the package is missing, `/squad new` and th
 warn the owner, and `squad create` tells the agent to. `/auto-mode off` leaves squads
 alone and says so; `/auto-mode off override` turns them off too.
 
-A member follows the squad's setting, not its own. So when an agent adds an existing chat
+**A member whose chat has someone other than the owner in it keeps its own setting**, also
+for its subagents: its own pin, else the global switch, as in no squad (`SquadSeat.outside`).
+The squad's setting, on by default, would send its `reply` to that person with no card
+while the owner has auto mode off.
+
+Any other member follows the squad's setting, not its own. So when an agent adds an existing chat
 that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,
 which neither `approved` nor `"*"` skips. The package says which chats those are through
 the `keeps_cards` hook; one that fails counts as yes. No other add raises this card: a
-new session, a chat with no pin or pinned on, or the owner's own `/squad add`.
+new session, a chat with no pin or pinned on, or the owner's own `/squad add`. A chat with
+other people in it raises its own card instead ("Members talk off", above).
 
 Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
@@ -398,9 +424,9 @@ path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
 not by path. Put
 anything that must never run unasked in `gate.never`, or in `gate.always_ask`
-to be asked every time. TypeSafe, when configured, receives the owner's recent
-messages, the call's arguments, and the session name (an iMessage one can be a
-contact's handle).
+to be asked every time. The model that judges (TypeSafe, when that is `jev`)
+receives the owner's recent messages, the call's arguments, and the session name (an
+iMessage one can be a contact's handle).
 
 **Decision records** (`decision_records.py`). For a week chief keeps one file
 per judged call in `data/hooks/auto-tool-approval/records/`: time, session,
@@ -664,8 +690,53 @@ that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`
 adds a list to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
 
-No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
-(the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
+### Reading chats — `permissions.py`, `chat_history.py`
+
+Whose messages a chat may read is a permission of its own: `own` or `all`. The chat's
+own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
+tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
+takes nothing away that another gives. A member of a squad with members' talk off gets
+`all` only from its own setting. That includes every member whose chat has other people
+in it, as it can only be in such a squad. Its leader may still read everything: that it
+sends none of it there is a rule in a prompt and the card or judge on its message, not a lock. A
+chat with other people starts on `texting`, so on `own`. Only the owner changes it, by
+the chat's groups or in the files: no tool does, and an agent's write to them is always
+the owner's card. A chat an agent makes never gets more than its maker, and an explicit
+`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+it gives a chat with other people a group with `all`: they could then have chief read
+them the owner's other chats.
+
+The messages are asked for over a private line (`tools/shell/line.py`): each chat's
+shell starts with one end of a socket pair, so chief knows who asks by the end it
+holds, never by what the question says. No other shell can open that end. The questions
+are three fixed ones (list, search, read), never SQL, and the permission is read again
+for each. A chat's subagents share one shell, and a scheduled command has its own; both
+ask as that chat, and may read what it may when they ask. Once that chat is deleted its
+scheduled commands count as no chat's, also when a new one gets the same name. Its
+shells are closed when it is deleted, with the programs still running in them (a
+schedule's shell also with the schedule), so none can ask as the next chat by that
+name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
+its shell's process group with `setsid` run on; it gets no answers. Which chat a shell
+belongs to is never read from a name (`ShellKey`): an agent can name a chat anything. A
+granted network run gets no answers. The line is no wall between a chat and what it
+runs: any program in its shell may ask what the chat itself may. With `shell.sandbox:
+false` the shell can read the database file directly, so the permission then holds
+nothing back.
+
+Some files hold what was said in several chats (`boot/walls.py`, `private_paths`): the
+instance's git history, whose older commits quote messages, `data/audit.jsonl`,
+`data/chief.log` (on Linux the journal), the owner's photos and, on a Mac, Messages'
+own folder. The shell and the file tools show them only to a chat with `all`. A chat
+that loses `all` gets a new shell with its next command; until then, a program left
+running in the old one can still read them. Not covered: the notes in `data/memory/`,
+squads' shared files, other chats' settings and instructions, and what an agent saved
+elsewhere itself. Nor is this: every chat can write skills and scripts in the instance,
+so one held to `own` can change a script that a chat with `all`, or its scheduled
+command, runs later with its own rights.
+
+No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
+package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
+is False unless set.
 
 ## Strangers — `strangers.py`
 
@@ -766,21 +837,30 @@ the owner's sender stays the raw handle — the screen is skipped only when ever
 line a judge or wake carries is the owner's or chief's own; any other member's
 line in the window sends the window to the screen.
 
-Order of resort, one `Screen` for both entry points:
+One `Screen` serves both entry points. The `injection-screen` classifier's first
+model looks, and its backup when that one errors, stalls or gives no usable answer
+(which models: [CONFIG.md](./CONFIG.md), "Who answers a classifier"). With nothing
+set, that is `jev` with a TypeSafe key, then the default model.
 
-1. **TypeSafe** (`typesafe_api_key`) — a Noul question; the answer is a 0-1
-   number, so the content under judgment cannot talk the screen into a chosen
-   reply (it can still try to push the score down). Text is chunked at ~60k
-   chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.85)
-   flags. Monitor judges ride in the **same request** (`judge_<id>` Choices),
-   so one event costs one call.
-2. **Fallback** — no key, or any TypeSafe error: the `injection-screen`
-   classifier on the `models.screen_fallback` role (point it at Haiku on the
-   `anthropic` backend). Never via TypeSafe. Weaker — a model that reads the
-   attacker's words and answers in words — so a fallback only.
-3. **Unavailable** — both failed. For a tool result this also covers a screen
-   that errored or ran out of its budget, and the hook runner's own timeout on
-   it.
+- **`jev`** (TypeSafe, needs `typesafe_api_key`) — a Noul question; the answer is a 0-1
+  number, so the content under judgment cannot talk the screen into a chosen
+  reply (it can still try to push the score down). Text is chunked at ~60k
+  chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.85)
+  flags. A flagged chunk counts even when `jev` fails on another; with none flagged, a
+  failed chunk sends the whole text to the backup. Monitor judges that are on `jev` too ride in the
+  **same request** (`judge_<id>` Choices), so one event costs one call.
+- **Any other model** — picks a label per chunk; one `INJECTION` flags. Weaker: it
+  reads the attacker's words and answers in words, so it can be talked round, and
+  it gives no score, so no threshold applies. The same holds for auto mode's checks
+  and monitor judges. Naming such a model is the owner's choice: `config.yaml` and
+  the classifier files are on the safety floor, and chief says at start when a
+  file's `model:` takes over from `jev` or `models.classifier`.
+- **Unavailable** — neither could look, `jev` without a key included. For a tool
+  result this also covers a screen that errored or ran out of its budget, and the
+  hook runner's own timeout on it.
+
+A first model that isn't `jev` gets half the base budget per turn, so a stalled one
+leaves the backup time to look.
 
 Chunks are screened in parallel (8 at a time). A tool screen's budget is 80% of
 `hooks.timeout_seconds` per wave of 8 chunks, capped at 4× that base, so a big
@@ -797,9 +877,11 @@ surface and on the web. Each withhold is a `screen_withheld` audit row.
 
 What leaves the box: monitor chat logs (the judge's window, up to 9 lines, and
 any wake lines it did not cover, up to 50 — the owner's own lines included, for
-context) and screened tool output go to TypeSafe (owner-accepted). The audit log gets a `screen` row per check — where, verdict,
-score, source — **never content**. The screen sits in front of, not instead of,
-the scope rule and the untrusted frame above; all three stay.
+context) and screened tool output go to the models above, TypeSafe for `jev`
+(owner-accepted). The audit log gets a `screen` row per check — where, verdict, score,
+source — and every classifier run a `classifier` row — which one, the model that
+answered, whether it was the backup — **never content**. The screen sits in front of,
+not instead of, the scope rule and the untrusted frame above; all three stay.
 
 ## Peer messages and subagents — `peers/`, `subagents/`
 
@@ -1054,9 +1136,8 @@ does not keep the model out, so two mechanisms do:
 - Every agent shell runs in an OS sandbox that cannot read those folders
   (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
   command schedules. macOS: `sandbox-exec`, no reading, writing, moving,
-  hardlinking or cloning under them, no signals to other processes and no debugger
-  on them. Linux:
-  `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
+  hardlinking or cloning under them, no signals to other processes, no debugger
+  on them and no reading of their environment. Linux: `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
   D-Bus and systemd sockets hidden (so `systemd-run --user` can't run a command
   outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
   `TYPESAFE_API_KEY`, `CHIEF_WEB_PASSWORD`) and block chief's owner socket. At
@@ -1079,7 +1160,10 @@ does not keep the model out, so two mechanisms do:
   (each thread's `Settings.yaml` and `Instructions.md`), `squads/` (each squad's `Instructions.md`; a symlink in its place is unlinked at boot, its target kept) and `data/state/` (the
   database and the in-flight message record, so a shell can't plant a message
   labelled as the owner's; the whole folder, since sqlite replays a journal
-  planted beside its file). The shell can still read them. An older release
+  planted beside its file). The shell can still read them, except `data/state/`,
+  which is hidden: a chat may read only the messages its permissions allow ("Reading
+  chats", above), and a query left open there would hold up the daemon's saves. An
+  older release
   kept both in `data/` itself: boot moves them while `data/state/` has no
   database, and never reads the old paths after that, since the shell can
   write there. The one exception is the in-flight record after a failed update
@@ -1089,7 +1173,7 @@ does not keep the model out, so two mechanisms do:
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
   directory included. The list is built at boot, so a new package or server is
-  covered from the restart that loads it. Hard links to any of them are denied (macOS) or fail across the mounts
+  covered from the next restart. Hard links to any of them are denied (macOS) or fail across the mounts
   (Linux). The directories above them can't be renamed, so they can't be
   swapped for a copy. The rest of the instance (memory, skills, prompts, new
   files) stays writable. The daemon rewrites `config.yaml` in place, because a
@@ -1101,7 +1185,7 @@ does not keep the model out, so two mechanisms do:
   that git run code or rewrite its history. The instance's **whole `.git` is
   read-only to the shell** (`prepare_read_only` makes it before the first
   shell): config, hooks, info, objects, refs, `HEAD`, the index and
-  `commondir`. The shell can read it (`git log`, `git diff`, `git show`) but
+  `commondir`. The shell of a chat with `all` can read it (`git log`, `git diff`) but
   can't commit there; only the daemon writes it. The daemon's git also ignores
   any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
@@ -1130,7 +1214,7 @@ does not keep the model out, so two mechanisms do:
   makes the daemon the only writer), and so does the timeout itself.
   `rollback` never restores a path behind the walls, even from a forged
   commit; a wall is matched both as written and resolved, so a symlinked one
-  still counts. The seeding check in `home.py` (`_shipped_before`) runs git in
+  still counts. The seeding check in `instance_seed.py` (`_shipped_before`) runs git in
   the code checkout with the same isolation, and so does every git `update`
   and the update check run (`ls-remote`, `fetch`, the fast-forward), since a
   `~/.gitconfig` the shell wrote could otherwise allow an `ext::` source or
@@ -1236,8 +1320,8 @@ Limits:
   (`data/shell-sandbox-status`). On a web-only install that message is dropped
   if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and the blocked folders, and secret env vars
-  other than the three above (a backend's `api_key_env`), are readable. That
-  includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
+  other than the three above (a backend's `api_key_env`), are readable. So is a
+  key in an MCP server's `env`: the shell may read `config.yaml`. That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
   open because agents work through `gh` and `claude`. Log chief into GitHub with
   a fine-grained token for only the repos it works on.
 - A login folder created after boot is readable until the next restart. If one is

@@ -29,6 +29,10 @@ PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-4-5": (1.0, 5.0),
 }
+#: What a whole call costs once its prompt is over so many tokens, where that differs.
+LONG_PRICES: dict[str, tuple[int, tuple[float, float]]] = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50)),
+}
 
 
 _warned: set[str] = set()
@@ -55,6 +59,8 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
                 model,
                 *price,
             )
+    if (long := LONG_PRICES.get(model)) and input_tokens > long[0]:
+        price = long[1]
     price_in, price_out = price
     return (input_tokens * price_in + output_tokens * price_out) / 1_000_000
 

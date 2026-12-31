@@ -130,7 +130,8 @@ async def tell_after_resumes(
 ) -> None:
     """Tell the owner what this release left to settle once the resumes are done.
 
-    That is the edited copies of shipped files, and the chats now on ``texting``.
+    That is the edited copies of shipped files, the chats now on ``texting``, and
+    classifier models that are not what they look like.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a
@@ -144,7 +145,11 @@ async def tell_after_resumes(
             shipped.
         resuming: The resume tasks from ``resume_messages``.
     """
-    from chief.stale_copies import report_stale_copies, report_texting_chats
+    from chief.stale_copies import (
+        report_classifier_models,
+        report_stale_copies,
+        report_texting_chats,
+    )
 
     if resuming:
         await asyncio.wait(resuming)
@@ -156,6 +161,10 @@ async def tell_after_resumes(
         await report_texting_chats(app, data_dir)
     except Exception:
         logger.exception("could not report the chats now on the texting list")
+    try:
+        await report_classifier_models(app, data_dir)
+    except Exception:
+        logger.exception("could not report the classifiers' models")
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:

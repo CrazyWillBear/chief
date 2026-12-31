@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -44,6 +45,7 @@ class CronService:
         run_command: RunCommand | None = None,
         clear_session: ClearSession | None = None,
         notify: NotifyOwner | None = None,
+        on_delete: Callable[[int], None] = lambda schedule_id: None,
     ) -> None:
         """Set up the service; nothing runs until :meth:`start`.
 
@@ -55,11 +57,13 @@ class CronService:
             run_command: Runs a command schedule; without it none can fire.
             clear_session: Wipes a fresh schedule's target transcript.
             notify: Tells the owner of a wipe that a guard prevented.
+            on_delete: Told the id of each schedule that is deleted.
         """
         self._factory = factory
         self.store = MessageStore(factory)  # the tool resolves wake targets here
         self._firing = Firing(factory, wake, run_command, clear_session, notify)
         self._quiet = quiet
+        self._on_delete = on_delete
         self._poll = poll_seconds
         self._task: asyncio.Task[None] | None = None
         self._clocks: dict[int, _Clock] = {}
@@ -197,7 +201,10 @@ class CronService:
         Returns:
             True if it existed.
         """
-        return await delete_row(self._factory, ScheduleRow, schedule_id)
+        deleted = await delete_row(self._factory, ScheduleRow, schedule_id)
+        if deleted:
+            self._on_delete(schedule_id)
+        return deleted
 
     async def delete_waking(self, thread_key: str) -> None:
         """Delete every schedule that wakes a session.
