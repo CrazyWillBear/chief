@@ -306,6 +306,24 @@ async def test_trouble_after_a_stored_join_undoes_nothing(
     assert await rig.watches() == [(1, MIA)]
 
 
+async def test_a_refused_join_undoes_all_though_the_chat_is_in_another_squad(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await with_squad(rig)
+    await rig.squads.create("other", MAIN, member="web:b")
+    await rig.squads.set_members_talk("other", False)
+    join = rig.squads.add
+
+    async def beaten_to_it(*args: Any, **kwargs: Any) -> None:
+        await join("other", MIA)
+        await join(*args, **kwargs)
+
+    monkeypatch.setattr(rig.squads, "add", beaten_to_it)
+    with pytest.raises(ChatError, match="in squad other.*all undone"):
+        await rig.go(ChatRequest("web:lead", MIA, "Mia", squad="site"))
+    assert await rig.watches() == []
+
+
 async def test_stop_ends_the_watching_and_keeps_the_chat(rig: ChatRig) -> None:
     await with_squad(rig)
     await rig.go(ChatRequest("web:lead", MIA, "Mia", squad="site"))

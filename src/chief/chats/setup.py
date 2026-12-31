@@ -450,7 +450,7 @@ class ChatSetup:
         except Exception:
             # What follows a stored change can fail too, and must not undo it.
             joined = squad_of(await self._squads.all(), key)
-            if joined is None:
+            if joined is None or joined.key != plan.squad.key:
                 raise
             logger.exception("%s joined %s, but not cleanly", key, joined.name)
 
