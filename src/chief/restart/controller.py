@@ -45,6 +45,9 @@ class RestartController:
     wait, and ``close`` (a shutdown) cancels it for good. A wait only a handover
     asked for (``wanted``) ends once the desktop has closed, unless a restart has
     joined it.
+
+    An update waits the same way (``wait_to_update``), and is installed at the end of
+    the wait: the restart into it follows at once.
     """
 
     def __init__(
@@ -80,6 +83,10 @@ class RestartController:
         self._updating: Callable[[], bool] = lambda: False
         self._ready: Callable[[bool], Awaitable[bool]] = _always_ready
         self._waiting = False
+        self._install: Callable[[], Awaitable[bool]] | None = None
+        self._restart_asked = False
+        self._cut_short = False
+        self._installing = 0
         self._closed = False
         self._task: asyncio.Task[None] | None = None
 
@@ -133,7 +140,8 @@ class RestartController:
 
         While subagents run, the restart waits for them (up to the limit) and
         turns are still admitted; it is not due until then. A request that joins
-        a wait keeps its deadline and the first report.
+        a wait keeps its deadline and the first report. An update that waits is
+        installed first, even with ``now``.
 
         Args:
             notice: The thread to report back to once the daemon is back up.
@@ -158,18 +166,70 @@ class RestartController:
         self._notice = (
             (self._notice or notice) if self._waiting else (notice or self._notice)
         )
-        listing = "" if now or self._requested or not self._limit else self._listing()
-        if listing:
-            if not self._waiting:
-                self._waiting = True
-                self._task = asyncio.create_task(self._after_subagents())
-            return (
-                f"once these subagents finish, or {self._limit / 60:g} minutes after "
-                f"the first request at most:\n{listing}"
-            )
+        self._restart_asked = True
+        if self._install is not None:
+            self._cut_short = self._cut_short or now
+            return f"{self._waits_for()}\nThe update that waits is installed first."
+        if self._must_wait(now):
+            self._start_wait()
+            return self._waits_for()
         self._end_wait()
         self._mark_due()
         return ""
+
+    def wait_to_update(
+        self, install: Callable[[], Awaitable[bool]], *, now: bool = False
+    ) -> str:
+        """Have an update wait for running subagents, then install it.
+
+        It joins a wait under way, whose restart then comes after it. Of several
+        updates only the first is installed.
+
+        Args:
+            install: Installs the update and reports it, and asks for the restart into
+                it; returns whether it moved the code.
+            now: End any wait.
+
+        Returns:
+            What the update waits for; empty when it need not wait and ``install`` was
+            not taken: the caller then installs it at once (see ``installing``).
+        """
+        if self._closed:
+            return "only if asked again once chief is back up: it is stopping."
+        if not self._waiting and not self._must_wait(now):
+            return ""
+        # A restart asked for goes ahead even if the update is refused. A handover
+        # doesn't: it asks again by itself.
+        self._restart_asked = (
+            self._waiting and self._restart_asked and self._wanted is None
+        )
+        self._can_wait = False
+        self._wanted = None
+        self._install = self._install or install
+        self._start_wait()
+        self._cut_short = self._cut_short or now
+        return self._waits_for()
+
+    def _must_wait(self, now: bool) -> bool:
+        """Say whether subagents run that a request made now has to wait for."""
+        return not (now or self._requested or not self._limit or not self._listing())
+
+    def _start_wait(self) -> None:
+        """Start a subagent wait, unless one is under way."""
+        if not self._waiting:
+            self._waiting = True
+            self._cut_short = False
+            self._task = asyncio.create_task(self._after_subagents())
+
+    def _waits_for(self) -> str:
+        """Phrase what the wait under way is for."""
+        listing = "" if self._cut_short else self._listing()
+        if not listing:
+            return "right away: the wait for subagents is over."
+        return (
+            f"once these subagents finish, or {self._limit / 60:g} minutes after "
+            f"the first request at most:\n{listing}"
+        )
 
     def _end_wait(self) -> None:
         """Stop a subagent wait, if one is under way."""
@@ -191,35 +251,47 @@ class RestartController:
         self._admitting.clear()
 
     async def _after_subagents(self) -> None:
-        """Make a waiting restart due once its subagents are gone, then fire it."""
+        """Run what waits once the subagents are gone: an update, then the restart."""
         try:
             try:
                 async with asyncio.timeout(self._limit):
-                    while self._listing():
+                    while self._listing() and not self._cut_short:
                         await asyncio.sleep(0.1)
             except TimeoutError:
                 logger.warning("restart goes ahead with subagents still running")
             await self._wait_out_update()
-            if not await self._ready(not self._can_wait):
-                self._waiting = False
-                self._notice = None
-                return
-            # The desktop may have closed during the wait. A restart that joined the
-            # wait since has cleared `_wanted`, and then the wait stays.
-            wanted = self._wanted
-            if wanted is not None and not await asyncio.to_thread(wanted):
-                if self._wanted is not None:
-                    self._waiting = False
-                    return
-            if self._can_wait and self.works_outside():
-                self._waiting = False  # the desktop handover asks again
-                return
+            due = await self._settle()
+            while self._install is not None:  # it joined during the checks
+                due = await self._settle()
             self._waiting = False
-            self._mark_due()
-            await self.fire_once_answered(self._answering)
+            if due:
+                self._mark_due()
+                await self.fire_once_answered(self._answering)
         except Exception:
             self._waiting = False
             logger.exception("restart wait failed")
+
+    async def _settle(self) -> bool:
+        """Install a waiting update; say whether a restart is due after the wait."""
+        if self._install is not None:
+            try:
+                if await self._install():  # kept meanwhile, so that others join it
+                    return True
+            finally:
+                self._install = None
+        if not self._restart_asked:
+            return False  # only the update waited, and it moved nothing
+        if not await self._ready(not self._can_wait):
+            self._notice = None
+            return False
+        # The desktop may have closed during the wait. A restart that joined the
+        # wait since has cleared `_wanted`, and then the wait stays.
+        wanted = self._wanted
+        if wanted is not None and not await asyncio.to_thread(wanted):
+            if self._wanted is not None:
+                return False
+        # Work outside a turn puts the desktop handover off, and it asks again.
+        return not (self._can_wait and self.works_outside())
 
     async def _wait_out_update(self) -> bool:
         """Hold while an update moves the code; say whether it had to.
@@ -253,12 +325,12 @@ class RestartController:
         await self.fire_if_requested(drain=0)
 
     def waiting(self) -> bool:
-        """Say whether a restart is waiting for running subagents."""
+        """Say whether a restart or an update is waiting for running subagents."""
         return self._waiting
 
     def holds_spawns(self) -> bool:
-        """Say whether a restart is pending, so no new subagent may start."""
-        return self._waiting or self._requested
+        """Say whether a restart or update is pending, so no new subagent may start."""
+        return self._waiting or self._requested or self._installing > 0
 
     async def startable(self) -> bool:
         """Say whether chief can still start from its config, before a handover."""
@@ -307,6 +379,16 @@ class RestartController:
         finally:
             self._outside -= 1
             self.leave_turn()
+
+    @contextmanager
+    def installing(self) -> Iterator[None]:
+        """Count an update as work outside a turn, and hold new subagents back."""
+        self._installing += 1
+        try:
+            with self.outside_turn():
+                yield
+        finally:
+            self._installing -= 1
 
     def requested(self) -> bool:
         """Say whether a restart is due."""

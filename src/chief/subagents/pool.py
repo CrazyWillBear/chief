@@ -141,9 +141,10 @@ class SubagentPool:
         """
         if self._restarting():
             return (
-                "error: a restart is waiting, so no new subagent starts until it "
-                "is over. Do the task yourself or leave it until after the restart. "
-                "If the owner wants the restart right away, call restart with now=true."
+                "error: a restart is waiting or an update is going in, so no new "
+                "subagent starts until it is over. Do the task yourself or leave it "
+                "until then. If the owner wants the restart right away, call restart "
+                "with now=true."
             )
         run = SubagentRun(
             id=new_run_id(parent_key),

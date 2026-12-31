@@ -647,6 +647,85 @@ async def test_a_restart_that_joins_a_handover_wait_is_not_dropped_by_its_check(
     await until(lambda: fired == [True])
 
 
+async def test_an_update_that_joins_a_handover_wait_outlives_its_desktop(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    installed: list[bool] = []
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+    )
+
+    async def install() -> bool:
+        installed.append(True)
+        return False  # refused: nothing moved
+
+    controller.request(can_wait=True, wanted=lambda: False)
+    assert "sub:cli:t1" in controller.wait_to_update(install)
+    controller.withdraw()  # the desktop closed
+    assert controller.waiting()
+    running.text = ""
+    await until(lambda: not controller.waiting())
+    # The handover asks again by itself if the desktop is still open.
+    assert installed == [True] and fired == []
+
+
+@pytest.mark.parametrize("restart_first", [False, True])
+async def test_a_restart_that_waits_with_a_refused_update_still_happens(
+    tmp_path: Path, restart_first: bool
+) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+    )
+
+    async def refused() -> bool:
+        return False
+
+    asks: list[Callable[[], str]] = [
+        lambda: controller.request(RestartNotice("cli", "cli:t", "reload")),
+        lambda: controller.wait_to_update(refused),
+    ]
+    for ask in asks if restart_first else reversed(asks):
+        assert "sub:cli:t1" in ask()
+    running.text = ""
+    await until(lambda: fired == [True])
+    notice = take_restart_notice(tmp_path)
+    assert notice is not None and notice.reason == "reload"
+
+
+async def test_an_update_that_joins_during_the_last_checks_is_installed(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    installed: list[bool] = []
+    checking, release = asyncio.Event(), asyncio.Event()
+
+    async def ready(asked: bool) -> bool:
+        checking.set()
+        await release.wait()
+        return True
+
+    async def install() -> bool:
+        installed.append(True)
+        return True
+
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        Running("sub:cli:t1: busy"),
+        limit=0.05,
+        ready=ready,
+    )
+    controller.request()
+    await asyncio.wait_for(checking.wait(), 5)
+    assert controller.wait_to_update(install) != ""
+    release.set()
+    await until(lambda: fired == [True])
+    assert installed == [True]
+
+
 @pytest.mark.parametrize("now", [False, True])
 async def test_a_restart_asked_again_during_an_update_still_waits_for_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, now: bool
