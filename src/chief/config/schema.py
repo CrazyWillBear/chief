@@ -94,7 +94,8 @@ class AlwaysScope:
 # The built-in permission group a chat with other people takes when it names none;
 # config's tool_profiles may redefine it, but then it needs an allow.
 TEXTING = "texting"
-# The built-in group of every tool, which an owner's chat takes when it names none.
+# The built-in group an owner's chat takes when it names none: every tool, unless
+# config's tool_profiles redefines it, which also needs an allow.
 FULL = "full"
 # The groups a new squad member starts on, where the squad has none of its own.
 NEW_MEMBER_GROUPS = ("developer",)

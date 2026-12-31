@@ -1089,7 +1089,7 @@ async def test_the_default_groups_never_give_more_than_the_maker_may_reach(
 ) -> None:
     squads._tool_sets.set_profiles(
         {
-            "online": ToolProfile(permissions=Permissions(internet="yes")),
+            "online": ToolProfile(("shell",), permissions=Permissions(internet="yes")),
             "reader": ToolProfile(permissions=Permissions(chats="all")),
         }
     )

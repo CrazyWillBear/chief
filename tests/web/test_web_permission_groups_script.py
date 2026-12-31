@@ -20,7 +20,11 @@ PAGE: dict[str, Any] = {
         {"name": "mcp_exa_search", "server": "exa", "powerful": False},
         *({"name": name, "server": "mail", "powerful": False} for name in MAIL),
     ],
-    "patterns": {"mcp_mail_*": MAIL, "gone": [], "*": ["reply", "finish", "shell"]},
+    "patterns": {
+        "mcp_mail_*": MAIL,
+        "gone": [],
+        "*": ["reply", "finish", "shell", "mcp_exa_search", *MAIL],
+    },
 }
 Group = dict[str, list[str]]
 
@@ -64,6 +68,27 @@ def tool(name: str) -> dict[str, Any]:
             False,
             group("mcp_mail_*", deny=("mcp_mail_read",)),
         ),
+        # In a group of every tool, what the service gets later goes too.
+        (
+            group("*"),
+            "mcp_mail_send",
+            False,
+            group("*", "mcp_mail_read", deny=("server:mail",)),
+        ),
+        (
+            group("*", "mcp_mail_read", deny=("server:mail",)),
+            "mcp_mail_send",
+            True,
+            group("*", *MAIL, deny=("server:mail",)),
+        ),
+        (
+            group("*", *MAIL, deny=("server:mail",)),
+            "mcp_mail_read",
+            False,
+            group("*", "mcp_mail_send", deny=("server:mail",)),
+        ),
+        (group("*"), "shell", False, group("*", deny=("shell",))),
+        (group("*", deny=("shell",)), "shell", True, group("*")),
     ],
 )
 def test_a_tick_changes_one_tool(
@@ -101,7 +126,20 @@ def test_a_tool_a_pattern_leaves_out_says_which() -> None:
             group("mcp_mail_*", deny=("server:mail",)),
             "none",
         ),
-        (group("mcp_mail_*"), "some", group("mcp_mail_*"), "some"),
+        (
+            group("mcp_mail_*"),
+            "some",
+            group("mcp_mail_*", *MAIL, deny=("server:mail",)),
+            "some",
+        ),
+        (group("*"), "none", group("*", deny=("server:mail",)), "none"),
+        (group("*", deny=("server:mail",)), "all", group("*"), "all"),
+        (
+            group("*"),
+            "some",
+            group("*", *MAIL, deny=("server:mail",)),
+            "some",
+        ),
     ],
 )
 def test_a_service_is_none_some_or_all(
@@ -109,6 +147,21 @@ def test_a_service_is_none_some_or_all(
 ) -> None:
     assert call("setService", before, "mail", choice) == after
     assert call("serviceState", after, "mail") == state
+
+
+@pytest.mark.parametrize(
+    ("given", "let_in"),
+    [
+        (group("*"), True),
+        (group("*", deny=(*MAIL,)), True),  # each by name, so not what comes later
+        (group("*", deny=("server:mail",)), False),
+        (group("*", "mcp_mail_read", deny=("server:mail",)), False),
+        (group("server:mail"), True),
+        (group("mcp_mail_read"), False),
+    ],
+)
+def test_what_a_service_gets_later_is_let_in_or_not(given: Group, let_in: bool) -> None:
+    assert call("letsInLater", given, "mail") is let_in
 
 
 def test_a_service_not_connected_now_is_still_listed() -> None:
@@ -140,7 +193,7 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
 
 
 def test_what_no_box_stands_for_is_listed() -> None:
-    mixed = group("reply", "mcp_mail_*", "server:exa", deny=("gone",))
+    mixed = group("*", "reply", "mcp_mail_*", "server:exa", deny=("gone",))
     assert call("handWritten", mixed) == [
         {"entry": "mcp_mail_*", "words": "Lets in"},
         {"entry": "gone", "words": "Leaves out"},
@@ -153,6 +206,14 @@ def test_what_no_box_stands_for_is_listed() -> None:
         (group("reply", "server:exa"), "Can reply in the chat, and use all of Web"),
         (group("*"), "Can use every tool."),
         (group("*", deny=("shell",)), "Can use every tool, but not run commands."),
+        (
+            group("*", deny=("shell", "server:mail", "server:cal")),
+            "Can use every tool, but not run commands. Leaves out Mail, and Cal.",
+        ),
+        (
+            group("*", "mcp_mail_read", deny=("server:mail",)),
+            "Can use every tool. Leaves out some of Mail.",
+        ),
         (
             group("reply", "shell", "mcp_mail_read"),
             "Can run commands, reply in the chat, and use some of Mail.",

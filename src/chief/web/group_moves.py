@@ -67,6 +67,23 @@ def without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfil
     return {n: p for n, p in lists.items() if n != gone and p.allow}
 
 
+def left_bare(
+    naming: Mapping[str, Sequence[str]], gone: str, left: Mapping[str, ToolProfile]
+) -> list[str]:
+    """Name the chats or squads a group is the only one of that is enough to stay on.
+
+    Args:
+        naming: The groups each has now.
+        gone: The group that is to go.
+        left: The groups :func:`without` it.
+    """
+    return [
+        who
+        for who, names in naming.items()
+        if gone in names and not any(name in left for name in names)
+    ]
+
+
 def moves_from(
     naming: Mapping[str, Sequence[str]],
     old: str,

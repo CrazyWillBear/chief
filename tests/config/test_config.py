@@ -958,7 +958,6 @@ def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
     [
         ("{p: {allow: [shell], deny: [shell]}}", "both allow and deny"),
         ("{readonly: {allow: [read_file]}}", "built in"),
-        ("{full: {allow: [read_file]}}", "built in"),
         ("{p: {allow: shell}}", "list"),
         ("{p: {allow: [1]}}", "list"),
         ("{p: {allow: ['']}}", "list"),
@@ -967,6 +966,7 @@ def test_an_empty_packages_repo_fetches_none_and_a_blank_one_is_the_default(
         ("{p: {deny: [send_msg]}}", "send_msg"),
         ("{p: {deny: ['send_*']}}", "send_msg"),
         ("{texting: {deny: [shell]}}", "needs an allow"),
+        ("{full: {deny: [shell]}}", "needs an allow"),
         ("[p]", "mapping"),
     ],
 )

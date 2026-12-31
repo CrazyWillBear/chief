@@ -407,10 +407,10 @@ def tool_profile(name: str, spec: Any) -> ToolProfile:
         ConfigError: If the entry is not a mapping, has a key other than
             ``allow``/``deny``/``color``/``permissions``, a list that is not a
             list of names, a pattern in both lists, a deny of ``send_msg``, or is
-            named ``readonly`` or ``full``.
+            named ``readonly``, or ``texting`` or ``full`` with no ``allow``.
     """
     key = f"tool_profiles.{name}"
-    if name in (READONLY, FULL):
+    if name == READONLY:
         raise ConfigError(f"{key}: {name} is built in and can't be redefined")
     spec = mapping(spec, key)
     if unknown := set(spec) - {"allow", "deny", "color", "permissions"}:
@@ -418,10 +418,10 @@ def tool_profile(name: str, spec: Any) -> ToolProfile:
     allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
     if problem := list_problem(allow, deny):
         raise ConfigError(f"{key}: {problem}")
-    if name == TEXTING and not allow:
+    if name in (TEXTING, FULL) and not allow:
+        whose = "chats with others" if name == TEXTING else "the owner's chats"
         raise ConfigError(
-            f"{key}: texting is the permission group chats with others use, "
-            "so it needs an allow"
+            f"{key}: {name} is the permission group {whose} use, so it needs an allow"
         )
     permissions, problem = read_permissions(spec.get("permissions", {}))
     if problem:

@@ -18,15 +18,16 @@ from typing import Any
 from chief.agent.tool_sets import POWERFUL, ToolSets
 from chief.config import ConfigError, ToolProfile, edit_tool_profiles
 from chief.config.coerce import READONLY, tool_profile
-from chief.config.schema import FULL, TEXTING
+from chief.config.schema import TEXTING
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.subagents import AgentRegistry
 from chief.subagents.pool import SubagentPool
-from chief.tools.registry import matches
+from chief.tools.registry import group_admits, matches
 from chief.web.group_moves import (
     NO_SQUADS,
     Squads,
     SquadsFirstError,
+    left_bare,
     moved,
     moves_from,
     pickable,
@@ -216,6 +217,8 @@ class PermissionGroups:
         if question := self._question(moves, lists, others, agreed):
             return question
         spec["color"] = None if color == COLORS[0] else color
+        if current and was not in disk.profiles:  # its first entry, over a shipped one
+            spec["permissions"] = current.permissions.entries()
         if renamed:
             if first := moves_from(squads, was, name, None):
                 raise SquadsFirstError(first)
@@ -237,8 +240,8 @@ class PermissionGroups:
     ) -> str | None:
         """Delete a group, giving what has no other one a replacement.
 
-        A broken entry over a shipped group, or named ``readonly``, only goes: what
-        comes with chief by that name is back, and who names it keeps it.
+        An entry over a shipped group, or a broken one named ``readonly``, only goes:
+        what comes with chief by that name is back, and who names it keeps it.
 
         Args:
             name: The group.
@@ -261,9 +264,10 @@ class PermissionGroups:
         self._known(name, disk)
         order = self._order(disk)
         if self._comes_with_chief(name):
-            if name not in disk.broken:
+            if name not in disk.broken and name not in disk.profiles:
                 raise GroupError(f"{name} comes with chief, so it can't be deleted.")
-            back = self._lists(disk)  # without the entry, so with the shipped group
+            left = {n: p for n, p in disk.profiles.items() if n != name}
+            back = self._sets.with_profiles(left)  # with the shipped group
             self._check_files(back)
             if question := self._question({}, back, others, agreed):
                 return question
@@ -377,8 +381,7 @@ class PermissionGroups:
         offered = [
             name
             for name in self._tool_names()
-            if matches(name, profile.subagent_allow, self._servers)
-            and not matches(name, profile.deny, self._servers)
+            if group_admits(name, profile.subagent_allow, profile.deny, self._servers)
         ]
         return len(POWERFUL.intersection(offered)), len(offered)
 
@@ -399,7 +402,9 @@ class PermissionGroups:
             "deny": list(profile.deny),
             "permissions": asdict(profile.permissions),
             "shipped": self._comes_with_chief(name),
-            "editable": name != FULL and not problem and not disk.problem,
+            # An entry over what comes with chief, which can go again.
+            "changed": self._comes_with_chief(name) and name in disk.profiles,
+            "editable": not problem and not disk.problem,
             "problem": problem,
             "chats": chats,
             "agents": [
@@ -423,8 +428,6 @@ class PermissionGroups:
     ) -> ToolProfile:
         """Return the group being changed, if it is still as the page showed it."""
         self._known(was, disk)
-        if was == FULL:
-            raise GroupError("full is every tool, so it can't be changed.")
         if problem := disk.broken.get(was):
             raise GroupError(f"{problem}. Fix it in config.yaml, or delete it.")
         current = self._lists(disk)[was]
@@ -462,22 +465,17 @@ class PermissionGroups:
         disk: GroupsFile,
     ) -> list[str]:
         """Name each chat, squad, default and subagent with no group ``left``."""
-        default = self._new_members(disk)
-        bare = name in default and not any(n in left for n in default)
-        chats, crews = (
-            [
-                who
-                for who, names in naming.items()
-                if name in names and not any(n in left for n in names)
-            ]
-            for naming in (self._files.naming(name), squads)
+        default = {"the default for new squad members": self._new_members(disk)}
+        chats, crews, bare = (
+            left_bare(naming, name, left)
+            for naming in (self._files.naming(name), squads, default)
         )
         agents = self._agents.using(name).values()
         only = [a.name for a in agents if {*a.permission_groups} == {name}]
         return [
             *chats,
             *(f"squad {squad}" for squad in crews),
-            *(["the default for new squad members"] if bare else []),
+            *bare,
             *(f"subagent {agent}" for agent in only),
         ]
 

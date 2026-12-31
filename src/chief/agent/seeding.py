@@ -1,6 +1,6 @@
 """Create a session with its model and effort already chosen."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from chief.agent.manager import SessionManager
@@ -108,7 +108,11 @@ async def copied_limits(
         # They do nothing here, but would count once the chat names a list.
         tools.pop("on", None)
     if groups:
-        tools = _with_groups(tools, groups, has, maker, or_makers)
+        tools = _with_groups(manager, tools, groups, has, maker, or_makers)
+    elif "set" in tools and FULL in _names(tools["set"]):
+        # What was put on top of ``full`` is for that one chat.
+        tools["set"] = [FULL]
+        tools.pop("on", None)
     rest = {key: value for key, value in limits.items() if key != "tools"}
     # What the maker has may be in no file: its squad holds it, or no group gives it.
     held = manager.tool_sets.permissions(
@@ -142,8 +146,8 @@ async def create_made(
     created. A maker with other people in its chat makes only chats with other
     people, each held to the permission groups the maker is held to. An owner's chat
     makes one with other people on ``texting`` alone. With ``groups``, the new session
-    is offered only those its maker has too (:func:`_with_groups`); without a maker,
-    all of them.
+    is offered only those its maker may pass on (:func:`_with_groups`); without a maker,
+    all of them. A maker on ``full`` passes on ``full`` alone (:func:`left_behind`).
 
     Args:
         manager: Creates the session.
@@ -217,21 +221,58 @@ async def create_made(
     return True
 
 
+def _names(chosen: object) -> list[object]:
+    """The permission groups a ``set`` names, which may be one name alone."""
+    return chosen if isinstance(chosen, list) else [chosen]
+
+
+def left_behind(
+    manager: SessionManager,
+    limits: Mapping[str, object],
+    *,
+    guests: bool,
+    owners: bool,
+) -> list[str]:
+    """Name what a chat on ``full`` has besides, which a chat it makes doesn't get.
+
+    Args:
+        manager: Tells what ``full`` leaves out now.
+        limits: The chat's own, from :meth:`SessionFiles.limits_of`.
+        guests: Whether it has other people in it.
+        owners: Whether the chat it makes is the owner's alone.
+
+    Returns:
+        Its other permission groups, then the tools it adds. Empty when it is not on
+        ``full``, or the new chat starts on ``texting`` anyway.
+    """
+    block = limits.get("tools")
+    if not isinstance(block, dict) or not (guests or owners):
+        return []
+    chosen = _names(block.get("set", TEXTING if guests else FULL))
+    if FULL not in chosen:
+        return []
+    on = [] if manager.tool_sets.full_is_everything else block.get("on") or []
+    return [str(name) for name in (*chosen, *on) if name != FULL]
+
+
 def _with_groups(
+    manager: SessionManager,
     tools: dict[str, object],
     groups: Sequence[str],
     has: Sequence[str],
     maker: str,
     or_makers: bool,
 ) -> dict[str, object]:
-    """Replace a made session's permission groups with those its maker has too.
+    """Replace a made session's permission groups with those its maker may pass on.
+
+    That is one it has, or whose every tool its own groups offer.
 
     Its ``off`` entries stay; its ``on`` tools go, as they are not the groups'.
 
     Raises:
         PermissionError: If its maker has none of ``groups``, unless ``or_makers``.
     """
-    kept = [name for name in groups if FULL in has or name in has]
+    kept = [name for name in groups if manager.tool_sets.all_of(has, name)]
     if not kept and or_makers:
         kept = list(has)
     elif not kept:

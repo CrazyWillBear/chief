@@ -13,6 +13,7 @@ from chief.agent.squad_link import NoSquads
 from chief.agent.tool_sets import ToolSets
 from chief.approvals import Approval
 from chief.audit import AuditLog
+from chief.config.schema import ToolProfile
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.persistence.session_dirs import session_dir
@@ -1508,3 +1509,28 @@ async def test_a_change_tells_the_member_once(
         call("tools", thread_key="cli:member", take=["shell"]), context=CTX
     )
     assert [hearer for hearer, _, _ in notes.told] == ["cli:member"]
+
+
+@pytest.mark.parametrize(
+    ("block", "new", "told"),
+    [
+        (
+            "{set: [full, developer]}",
+            "web:new",
+            "on the group full alone, without deve",
+        ),
+        ("{on: [mcp_mail_send]}", "web:new", "full alone, without mcp_mail_send"),
+        ("{set: full}", "web:new", ""),
+        ("{set: [full, developer]}", "+15558888", ""),  # it starts on texting
+    ],
+)
+async def test_making_a_chat_says_which_groups_it_did_not_get(
+    store: MessageStore, block: str, new: str, told: str
+) -> None:
+    registry, manager = await make_owner_maker(store, f"tools: {block}\n")
+    manager.tool_sets.set_profiles({"full": ToolProfile(("*",), ("server:mail",))})
+    said = await registry.dispatch(
+        call("create", thread_key=new), context=ToolContext(OWNER, "imessage")
+    )
+    assert "registered" in said and told in said
+    assert ("without" in said) is bool(told)

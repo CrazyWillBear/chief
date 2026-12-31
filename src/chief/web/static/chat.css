@@ -211,7 +211,8 @@ details[open]::details-content{height:auto; opacity:1;}
 .pg-group > .swatch{margin-top:.3rem;}
 .pg-group h3{margin:0; font-size:1rem;}
 .pg-words{display:grid; gap:.15rem;}
-.pg-acts{display:flex; align-items:center; gap:.2rem;}
+.pg-acts{display:flex; flex-wrap:wrap; align-items:center; gap:.2rem;}
+.pg-acts .link{white-space:nowrap;}
 .pg-acts .magnet{width:2.2rem; height:2.2rem;}
 .pg-up svg{rotate:180deg;}
 .pg-dialog{width:min(36rem,calc(100vw - 2rem));}
