@@ -24,7 +24,7 @@ Everything behavioral lives in prompts — this file only enforces.
 
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -86,10 +86,13 @@ class WipeCard:
     Attributes:
         rule: The rule the card is recorded under.
         reason: Why the owner is asked, shown on the card; empty for none.
+        stored: What the call acts on holds now, shown on the card alone. The approved
+            call gets it as ``stored``, to refuse if that has changed.
     """
 
     rule: str
     reason: str = ""
+    stored: Mapping[str, object] | None = None
 
 
 # The card a call needs, or None; the card is never skipped.
@@ -254,7 +257,7 @@ class GatedTools:
             wipe := await self._wipe_rule(call, self._context)
         ):
             return await self._cards.raise_card(
-                Carded(call, rule=wipe.rule, reason=wipe.reason)
+                Carded(call, rule=wipe.rule, reason=wipe.reason, stored=wipe.stored)
             )
         if reason := self._blocked_here():
             return await self._cards.raise_card(

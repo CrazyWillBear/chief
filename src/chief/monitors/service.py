@@ -26,10 +26,16 @@ from chief.monitors.router import MonitorRouter
 from chief.monitors.transcript import Namer
 from chief.monitors.wake import WakeLog
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import MonitorRow
+from chief.persistence.models import MonitorRow, Stored
 from chief.persistence.store import MessageStore
 from chief.screen import Screen
-from chief.wake_target import RetargetStatus, delete_row, repoint, waking
+from chief.wake_target import (
+    RetargetStatus,
+    delete_row,
+    find_row,
+    repoint,
+    waking,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -147,12 +153,21 @@ class MonitorService:
             await db.commit()
         return disabled
 
+    async def find(self, monitor_id: int) -> MonitorRow | None:
+        """Load a monitor, enabled or not.
+
+        Args:
+            monitor_id: The monitor.
+        """
+        return await find_row(self._factory, MonitorRow, monitor_id)
+
     async def retarget(
         self,
         monitor_id: int,
         target: str | None,
         default_channel: str,
         default_thread: str,
+        stored: Stored | None = None,
     ) -> tuple[RetargetStatus, str]:
         """Re-point which session a monitor wakes.
 
@@ -161,6 +176,7 @@ class MonitorService:
             target: Thread key of the session to wake; None for the default.
             default_channel: Channel used when ``target`` is None.
             default_thread: Thread used when ``target`` is None.
+            stored: What the owner was shown the monitor holds, if they were asked.
 
         Returns:
             The status and the new wake thread (empty unless ``"ok"``).
@@ -168,7 +184,7 @@ class MonitorService:
         async with self._factory() as db:
             row = await db.get(MonitorRow, monitor_id)
             result = await repoint(
-                db, self.store, row, target, default_channel, default_thread
+                db, self.store, row, target, default_channel, default_thread, stored
             )
         if result[0] == "ok":
             self._cursors.forget_monitor(monitor_id)  # the new session has no context

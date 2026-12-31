@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.persistence.models import Stored
 from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
 from chief.wake_target import (
@@ -42,7 +43,11 @@ async def test_unknown_target_is_rejected_and_creates_nothing(
 
 
 async def _retarget_ok(
-    row_id: int, target: str | None, channel: str, thread: str
+    row_id: int,
+    target: str | None,
+    channel: str,
+    thread: str,
+    stored: Stored | None,
 ) -> tuple[RetargetStatus, str]:
     return "ok", target or thread
 

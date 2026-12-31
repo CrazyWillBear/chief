@@ -5,7 +5,7 @@ it is parked or blocked on, and an approved call runs: "always" saving its
 rules first, and a hook-scoped call whose value moved carded again instead.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -79,6 +79,8 @@ class Carded:
             files right in it.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.
+        stored: What the call acts on held when the card was raised. The owner sees it;
+            the chat that called is not told.
     """
 
     call: ToolCall
@@ -89,6 +91,14 @@ class Carded:
     folder: Path | None = None
     scope: str | None = None
     reason: str = ""
+    stored: Mapping[str, object] | None = None
+
+    def with_stored(self) -> ToolCall:
+        """The call as the owner sees it and as it runs once approved."""
+        if self.stored is None:
+            return self.call
+        arguments = {**self.call.arguments, "stored": dict(self.stored)}
+        return replace(self.call, arguments=arguments)
 
 
 class RunNetworked(Protocol):
@@ -180,7 +190,7 @@ class CardFlow:
 
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
-        call = carded.call
+        call = carded.with_stored()
         subagent = self.context.subagent is not None
         to = self.context.thread_key if call.name == REPLY else ""
         if carded.network is not None:
@@ -271,7 +281,7 @@ class CardFlow:
         if carded.network is not None:
             ran = await self.run_networked(call, carded.network, apps=carded.apps)
             return notice + ran
-        result = await self.run(call)
+        result = await self.run(carded.with_stored())
         # As it is without a notice: joining would drop a sent text's time.
         return notice + result if notice else result
 

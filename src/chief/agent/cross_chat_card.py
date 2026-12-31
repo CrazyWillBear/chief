@@ -1,48 +1,73 @@
-"""The owner's card for a schedule or monitor an agent aims at another chat.
+"""The owner's card for a schedule or monitor that ties an agent's chat to another.
 
-It is asked for when people other than the owner are in either chat: the one whose
-agent makes the call, or the one the schedule or monitor would wake.
+It is asked for when people other than the owner are in a chat the call ties together:
+the one that calls, the one the wake is to run in, and, for a stored schedule or
+monitor, the one it wakes now. A new monitor for a chat with other people in it needs
+the card as well when it can watch any other chat.
 """
 
 from chief.agent.manager import SessionManager
 from chief.gate import WipeCard
+from chief.persistence.models import ScheduleRow, WakeRow
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
 CROSS_CHAT_RULE = "cross_chat_timer"
 TARGET_REASON = "other people are in the chat this would wake"
 ASKER_REASON = "other people are in the chat that asks to wake another one"
-_TIMER_TOOLS = ("schedule", "monitor")
-_AIMING_ACTIONS = ("create", "retarget")
+NOW_REASON = "other people are in the chat this wakes now"
+WATCH_REASON = "other people are in the chat this would wake, and it watches others"
+TIMER_TOOLS = ("schedule", "monitor")
 
 
 async def cross_chat_card(
-    manager: SessionManager, call: ToolCall, context: ToolContext
+    manager: SessionManager, call: ToolCall, context: ToolContext, row: WakeRow | None
 ) -> WipeCard | None:
-    """Name the card a call needs for the chat it aims a schedule or monitor at.
+    """Name the card a call needs for the chats its schedule or monitor ties together.
 
     Args:
         manager: Knows each chat's channel, and so who is in it.
         call: The tool call.
         context: The chat that makes the call.
+        row: The stored schedule or monitor a retarget moves, if there is one.
 
     Returns:
-        The card, or None for a call that aims at its own chat, between two chats of
-        the owner's alone, or at a session the tool itself refuses.
+        The card, or None for a call that stays in its own chat, one between chats of
+        the owner's alone, and one the tool itself refuses.
     """
-    if call.name not in _TIMER_TOOLS:
-        return None
-    if call.arguments.get("action") not in _AIMING_ACTIONS:
+    action = call.arguments.get("action")
+    if call.name not in TIMER_TOOLS or action not in ("create", "retarget"):
         return None
     caller = context.thread_key
-    target = str(call.arguments.get("target_session") or caller)
-    if target == caller:
+    if action == "retarget" and (row is None or _refused(manager, caller, row)):
         return None
-    channel = await manager.channel(target)
+    target = str(call.arguments.get("target_session") or caller)
+    channel = context.channel if target == caller else await manager.channel(target)
     if channel is None or await manager.squads.reach_problem(caller, target):
         return None
-    if not manager.owner_only(channel, target):
+    now = caller if row is None else row.wake_thread
+    joins_others = not manager.owner_only(channel, target)
+    if caller == target == now:
+        watches = call.name == "monitor" and action == "create"
+        if watches and joins_others and not _watches_only(call, target):
+            return WipeCard(CROSS_CHAT_RULE, WATCH_REASON)
+        return None
+    if joins_others:
         return WipeCard(CROSS_CHAT_RULE, TARGET_REASON)
     if not manager.owner_only(context.channel, caller):
         return WipeCard(CROSS_CHAT_RULE, ASKER_REASON)
+    if row is not None and not manager.owner_only(row.wake_channel, now):
+        return WipeCard(CROSS_CHAT_RULE, NOW_REASON)
     return None
+
+
+def _refused(manager: SessionManager, caller: str, row: WakeRow) -> bool:
+    """Whether the tool won't move a row: it runs a command or is closed to them."""
+    if isinstance(row, ScheduleRow) and row.command:
+        return True
+    return row.wake_thread != caller and manager.squads.cut_off(caller)
+
+
+def _watches_only(call: ToolCall, thread_key: str) -> bool:
+    """Whether a new monitor reads one chat alone."""
+    return str(call.arguments.get("scope_thread") or "").strip() == thread_key

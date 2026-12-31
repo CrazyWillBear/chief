@@ -13,7 +13,7 @@ from chief.owner import deletable
 from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
 from tests.agent.test_session_tools import CTX, call, make_registry
-from tests.agent.test_wipe_card import no_fresh_schedules
+from tests.agent.test_wipe_card import no_rows
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import owner, running
 from tests.squads.test_squad_cards import cards
@@ -66,7 +66,7 @@ async def test_a_delete_of_main_is_never_carded_but_a_clear_still_is(
 ) -> None:
     await _main(store, guarded=False)
     _, manager = make_registry(store)
-    rule = session_wipe_rule(manager, no_fresh_schedules, ToolSets(manager.files), list)
+    rule = session_wipe_rule(manager, no_rows, ToolSets(manager.files), list)
     assert await rule(call("delete", thread_key=MAIN), CTX) is None
     assert await rule(call("clear", thread_key=MAIN), CTX) == WipeCard(WIPE_RULE)
 

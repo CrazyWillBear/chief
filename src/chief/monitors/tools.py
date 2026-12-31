@@ -10,6 +10,7 @@ from chief.persistence.models import MonitorRow
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.wake_target import (
+    NO_STORED_ERROR,
     Squads,
     closed_row,
     delete_reply,
@@ -43,7 +44,9 @@ _SPEC = ToolSpec(
         "action=list takes nothing. action=delete needs `monitor_id`. "
         "action=retarget needs `monitor_id` and re-points the wake to "
         "`target_session` (default this thread). Aiming at another session asks "
-        "the owner first if other people are in either chat."
+        "the owner first if other people are in either chat, or in the one it "
+        "wakes now; so does a new monitor for a chat with other people in it, "
+        "unless `scope_thread` is that chat."
     ),
     parameters={
         "type": "object",
@@ -190,7 +193,10 @@ def register_monitor_tools(
         target_session: str | None = None,
         scope_sender: str | None = None,
         scope_thread: str | None = None,
+        stored: dict[str, Any] | None = None,
     ) -> str:
+        if stored is not None and action != "retarget":
+            return NO_STORED_ERROR
         if action == "create":
             return await _create(
                 context,
@@ -211,7 +217,13 @@ def register_monitor_tools(
                 return closed
         if action == "retarget":
             return await retarget_reply(
-                "monitor", context, monitor_id, target_session, service.retarget, squads
+                "monitor",
+                context,
+                monitor_id,
+                target_session,
+                service.retarget,
+                squads,
+                stored=stored,
             )
         if action == "list":
             return await _list(context)

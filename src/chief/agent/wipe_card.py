@@ -12,13 +12,14 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from chief.agent.cross_chat_card import cross_chat_card
+from chief.agent.cross_chat_card import TIMER_TOOLS, cross_chat_card
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import copied_limits
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.tool_sets import ToolSets
 from chief.gate import WipeCard, WipeRule
 from chief.owner import deletable
+from chief.persistence.models import ScheduleRow, WakeRow, stored_words
 from chief.persistence.session_files import OWNER_HOLDER
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -32,7 +33,8 @@ LIMITS_REASON = (
     "owner took, or whose messages it may read"
 )
 
-IsFresh = Callable[[Any], Awaitable[bool]]
+# Loads a stored schedule or monitor, by its tool's name and its id.
+FindRow = Callable[[str, int], Awaitable[WakeRow | None]]
 # ``_loses_limits`` bound to a daemon's sessions and lists.
 _LosesLimits = Callable[[str, str, str], Awaitable[bool]]
 
@@ -108,7 +110,7 @@ async def _wipe_card(
 
 
 async def _schedule_card(
-    manager: SessionManager, is_fresh: IsFresh, call: ToolCall, caller: str
+    manager: SessionManager, row: WakeRow | None, call: ToolCall, caller: str
 ) -> WipeCard | None:
     """The card a ``schedule`` call that clears its target needs, if any."""
     target = call.arguments.get("target_session") or caller
@@ -120,7 +122,7 @@ async def _schedule_card(
         command = call.arguments.get("command")
         clears = call.arguments.get("fresh") is True and not command
     elif action == "retarget":
-        clears = await is_fresh(call.arguments.get("schedule_id"))
+        clears = isinstance(row, ScheduleRow) and bool(row.fresh)
     else:
         clears = False
     if clears and await _wipe_card(manager, caller, target, None):
@@ -130,7 +132,7 @@ async def _schedule_card(
 
 def session_wipe_rule(
     manager: SessionManager,
-    is_fresh: IsFresh,
+    find_row: FindRow,
     tool_sets: ToolSets,
     tool_names: Callable[[], list[str]],
 ) -> WipeRule:
@@ -140,15 +142,24 @@ def session_wipe_rule(
 
     Args:
         manager: The session manager that knows each session's maker and guard.
-        is_fresh: Whether an enabled schedule id wipes its target before each fire.
+        find_row: Loads the schedule or monitor a call would move.
         tool_sets: Answers which tools each session is offered, from the real lists.
         tool_names: Every registered tool's name.
     """
     loses_limits = partial(_loses_limits, manager, tool_sets, tool_names)
 
-    async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
+    async def moved(call: ToolCall) -> WakeRow | None:
+        if call.name not in TIMER_TOOLS or call.arguments.get("action") != "retarget":
+            return None
+        row_id = call.arguments.get(f"{call.name}_id")
+        # The tool refuses any other id.
+        return await find_row(call.name, row_id) if isinstance(row_id, int) else None
+
+    async def wipes(
+        call: ToolCall, context: ToolContext, row: WakeRow | None
+    ) -> WipeCard | None:
         if call.name == SCHEDULE_TOOL:
-            return await _schedule_card(manager, is_fresh, call, context.thread_key)
+            return await _schedule_card(manager, row, call, context.thread_key)
         if call.name != SESSION_SPEC.name:
             return None
         action = call.arguments.get("action")
@@ -165,10 +176,13 @@ def session_wipe_rule(
         )
 
     async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
-        wipe = await wipes(call, context)
-        crossing = await cross_chat_card(manager, call, context)
-        if wipe is None or crossing is None:
-            return wipe or crossing
-        return replace(crossing, reason=f"{wipe.reason}; {crossing.reason}")
+        row = await moved(call)
+        wipe = await wipes(call, context, row)
+        card = await cross_chat_card(manager, call, context, row) or wipe
+        if card is None:
+            return None
+        if wipe is not None and card is not wipe:
+            card = replace(card, reason=f"{wipe.reason}; {card.reason}")
+        return card if row is None else replace(card, stored=stored_words(row))
 
     return rule

@@ -8,24 +8,36 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.agent.squad_link import NoSquads, SquadLink
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import MonitorRow, ScheduleRow
+from chief.persistence.models import (
+    MonitorRow,
+    ScheduleRow,
+    Stored,
+    WakeRow,
+    stored_words,
+)
 from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
 
 #: How a retarget went; ``"command"`` is a schedule that wakes no session,
 #: ``"fresh-self"`` a fresh schedule aimed at the calling thread, ``"shielded"`` one
-#: aimed at a guarded session.
+#: aimed at a guarded session, ``"changed"`` a row that is not what the owner was shown.
 RetargetStatus = Literal[
-    "ok", "missing", "command", "unknown-target", "fresh-self", "shielded"
+    "ok", "missing", "command", "unknown-target", "fresh-self", "shielded", "changed"
 ]
 
-#: Re-points row ``id`` to ``target`` (or the default channel and thread),
-#: returning the status and the new wake thread (empty unless ``"ok"``).
-Retarget = Callable[[int, str | None, str, str], Awaitable[tuple[RetargetStatus, str]]]
+#: Re-points row ``id`` to ``target`` (or the default channel and thread) if it is still
+#: what the last argument says, returning the status and the new wake thread (empty
+#: unless ``"ok"``).
+Retarget = Callable[
+    [int, str | None, str, str, Stored | None], Awaitable[tuple[RetargetStatus, str]]
+]
 
 COMMAND_TARGET_ERROR = (
     "error: a command schedule wakes no session, so target_session does not apply"
 )
+
+#: The gate alone adds ``stored``, to a retarget the owner approved.
+NO_STORED_ERROR = "error: this action takes no `stored`"
 
 #: A fresh schedule wipes its target every fire, so it may never aim at the
 #: conversation that set it up (explicitly or by defaulting to it).
@@ -50,8 +62,6 @@ def shielded_error(thread_key: str | None) -> str:
 #: The squad rules, read per call: the service is attached after the tools exist.
 Squads = Callable[[], SquadLink]
 
-WakeRow = MonitorRow | ScheduleRow
-
 
 def unknown_session(target: str | None) -> str:
     """Reply for a target naming no existing session.
@@ -65,6 +75,20 @@ def unknown_session(target: str | None) -> str:
     return f"error: no such session '{target}'"
 
 
+async def find_row[R: (MonitorRow, ScheduleRow)](
+    factory: SessionFactory, model: type[R], row_id: int
+) -> R | None:
+    """Load one row by id, enabled or not.
+
+    Args:
+        factory: Database session factory.
+        model: The row's table.
+        row_id: The row to load.
+    """
+    async with factory() as db:
+        return await db.get(model, row_id)
+
+
 async def repoint(
     db: AsyncSession,
     store: MessageStore,
@@ -72,6 +96,7 @@ async def repoint(
     target: str | None,
     default_channel: str,
     default_thread: str,
+    stored: Stored | None = None,
 ) -> tuple[RetargetStatus, str]:
     """Point ``row``'s wake at ``target`` and commit.
 
@@ -85,12 +110,15 @@ async def repoint(
         target: Thread key of the session to wake; None for the default.
         default_channel: Channel used when ``target`` is None.
         default_thread: Thread used when ``target`` is None.
+        stored: What the owner was shown the row holds; None when no card was needed.
 
     Returns:
         The status and the new wake thread (empty unless ``"ok"``).
     """
     if row is None:
         return "missing", ""
+    if stored is not None and stored != stored_words(row):
+        return "changed", ""
     resolved = await store.resolve_wake_target(target, default_channel, default_thread)
     if resolved is None:
         return "unknown-target", ""
@@ -149,6 +177,7 @@ async def retarget_reply(
     retarget: Retarget,
     squads: Squads = NoSquads,
     wipes: bool = False,
+    stored: Stored | None = None,
 ) -> str:
     """Run a tool's retarget action and phrase the result.
 
@@ -160,6 +189,7 @@ async def retarget_reply(
         retarget: The service's retarget.
         squads: The squad rules on who may wake whom.
         wipes: Whether the row erases its target's transcript when it fires.
+        stored: What the owner's card showed the row holds, if there was one.
 
     Returns:
         The tool's reply.
@@ -173,10 +203,15 @@ async def retarget_reply(
     ):
         return f"error: {problem}"
     status, wake_thread = await retarget(
-        row_id, target, context.channel, context.thread_key
+        row_id, target, context.channel, context.thread_key, stored
     )
     if status == "missing":
         return f"error: no such {noun}"
+    if status == "changed":
+        return (
+            f"error: {noun} #{row_id} changed since the owner was asked, so it was not "
+            "moved"
+        )
     if status == "command":
         return COMMAND_TARGET_ERROR
     if status == "fresh-self":

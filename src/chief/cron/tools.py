@@ -16,6 +16,7 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.wake_target import (
     COMMAND_TARGET_ERROR,
     FRESH_SELF_ERROR,
+    NO_STORED_ERROR,
     Squads,
     closed_row,
     delete_reply,
@@ -44,7 +45,7 @@ _SPEC = ToolSpec(
         "transcript before every fire (a clean slate each run); fresh needs an "
         "explicit `target_session` other than this thread, and not a guarded one. "
         "Aiming at another session asks the owner first if other people are in "
-        "either chat."
+        "either chat, or in the one a retargeted schedule wakes now."
     ),
     parameters={
         "type": "object",
@@ -210,7 +211,10 @@ def register_cron_tools(
         schedule_id: Any = None,
         target_session: str | None = None,
         fresh: bool = False,
+        stored: dict[str, Any] | None = None,
     ) -> str:
+        if stored is not None and action != "retarget":
+            return NO_STORED_ERROR
         if action == "create":
             create_args = (description, spec, prompt, command, target_session)
             return await _create(
@@ -229,6 +233,7 @@ def register_cron_tools(
                 service.retarget,
                 squads,
                 wipes=await service.is_fresh(schedule_id),
+                stored=stored,
             )
         if action == "list":
             rows = own_rows(await service.list_enabled(), context, squads)
