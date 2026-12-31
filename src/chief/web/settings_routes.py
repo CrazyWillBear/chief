@@ -274,7 +274,7 @@ def build_settings_routes(
                 thread,
                 tool,
                 state,
-                extra=other_people or not tool_sets.full_is_everything,
+                extra=other_people or not tool_sets.full_offers(tool),
             ),
         )
 

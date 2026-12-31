@@ -162,6 +162,14 @@ class ToolSets:
         full = self._lists[FULL]
         return "*" in full.allow and not full.deny
 
+    def full_offers(self, name: str) -> bool:
+        """Tell whether ``full`` has a tool.
+
+        Args:
+            name: The tool's name.
+        """
+        return self._admits(self._lists[FULL], name)
+
     @property
     def lists(self) -> Mapping[str, ToolProfile]:
         """Every list by name, kept up to date in place."""
