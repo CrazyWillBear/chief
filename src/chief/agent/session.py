@@ -949,9 +949,13 @@ class Session:
             await self._adopt(compacted)
 
     async def _adopt(self, shortened: Shortened) -> None:
-        """Make a shortened transcript the thread's, in memory and in the store."""
-        self._messages = shortened.messages
+        """Make a shortened transcript the thread's, in the store first, then in memory.
+
+        A failed write leaves memory as it was, so the next shortening still counts
+        its tail from the same end as the database.
+        """
         await self._store.shorten(self.thread_key, shortened.messages, shortened.tail)
+        self._messages = shortened.messages
 
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
