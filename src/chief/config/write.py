@@ -11,7 +11,7 @@ round-trip, so the owner's comments and layout survive it, and it is written
 import io
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -19,8 +19,10 @@ from typing import Any
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import CommentMark
 from ruamel.yaml.error import YAMLError as RoundTripError
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
+from ruamel.yaml.tokens import CommentToken
 
 from chief.config.load import load_config, load_raw
 from chief.config.schema import OFF, ConfigError
@@ -48,6 +50,60 @@ def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> N
             load; the file is left as it was.
     """
     _edit(path, lambda document: _merge(document, updates, last=True))
+
+
+def edit_tool_profiles(
+    entries: Mapping[str, Mapping[str, Any] | None],
+    order: Sequence[str] | None = None,
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Set or remove ``tool_profiles`` entries, and ``tool_list_order``, in one write.
+
+    Entries not named, and every comment outside a removed line, are kept.
+
+    Args:
+        entries: Each entry's keys by its name, or None to remove the entry. A
+            key left out is kept, and one that is None or empty is removed.
+        order: The new ``tool_list_order``; None leaves it alone.
+        path: The config file.
+
+    Raises:
+        ConfigError: When the result would not load; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def change(document: CommentedMap) -> None:
+        profiles = document.get("tool_profiles")
+        if not isinstance(profiles, CommentedMap):
+            profiles = CommentedMap()
+            _add(document, "tool_profiles", profiles, last=True)
+        after = _next_key(document, "tool_profiles")
+        # A hand-typed name may be a number, which is found by its text.
+        names = {str(key): key for key in profiles}
+        for name, spec in entries.items():
+            key = names.get(name, _pinned(name))
+            if spec is None and key not in profiles:
+                continue
+            # A new entry goes last, below what the last one's comments say.
+            last = key if key in profiles or not profiles else [*profiles][-1]
+            below = _cut_below(profiles, last) if profiles else ""
+            if not isinstance(profiles.get(key), CommentedMap):
+                profiles[key] = CommentedMap()
+            following = _next_key(profiles, key)
+            if spec is None:
+                del profiles[key]
+            else:
+                _set_keys(profiles[key], spec)
+            if following is not None:
+                _put_above(profiles, following, below)
+            else:
+                _put_above(document, after, below)
+        if not profiles:
+            del document["tool_profiles"]
+        if order is not None:
+            _merge(document, {"tool_list_order": list(order)}, last=True)
+
+    _edit(path, change)
 
 
 def turn_off(
@@ -118,6 +174,68 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
             current.extend(_pinned(value[len(current) :]))
         else:
             _add(node, _pinned(key), _pinned(value), last=last)
+
+
+def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
+    """Set an entry's keys, dropping an empty one and editing a list in place."""
+    for key, value in spec.items():
+        current = entry.get(key)
+        if isinstance(current, CommentedSeq) and isinstance(value, list) and value:
+            for index in reversed(range(len(current))):
+                if current[index] not in value:
+                    _drop(current, index)
+            added = [item for item in value if item not in current]
+            current.extend(_pinned(added))
+        elif value:
+            entry[key] = _pinned(value)
+        elif key in entry:
+            _drop(entry, key)
+
+
+def _drop(node: CommentedMap | CommentedSeq, key: Any) -> None:
+    """Remove one item, keeping the comment lines above the one after it."""
+    below, following = _cut_below(node, key), _next_key(node, key)
+    del node[key]
+    if following is not None:
+        # A list's later items move up into the gap.
+        _put_above(node, key if isinstance(node, CommentedSeq) else following, below)
+
+
+def _next_key(node: CommentedMap | CommentedSeq, key: Any) -> Any:
+    """Return the key or index after ``key``, or None when it is the last."""
+    keys = list(range(len(node)) if isinstance(node, CommentedSeq) else node)
+    return next(iter(keys[keys.index(key) + 1 :]), None)
+
+
+def _cut_below(node: CommentedMap | CommentedSeq, key: Any) -> str:
+    """Take away and return the comment lines between an item and what follows it."""
+    # They ride on the last thing inside the item, after its own line's comment.
+    while True:
+        item = node.ca.items.get(key)
+        token = item[0 if isinstance(node, CommentedSeq) else 2] if item else None
+        if token is not None:
+            line, _, below = token.value.partition("\n")
+            if line.strip():
+                token.value = line + "\n"
+            else:
+                del node.ca.items[key]
+            return str(below)
+        child = node[key]
+        if not isinstance(child, CommentedMap | CommentedSeq) or not child:
+            return ""
+        node, key = child, len(child) - 1 if isinstance(child, list) else [*child][-1]
+
+
+def _put_above(node: CommentedMap | CommentedSeq, key: Any, lines: str) -> None:
+    """Put comment lines above an item, or at the end of ``node`` when it is None."""
+    if not lines:
+        return
+    token = CommentToken(lines, CommentMark(0), None)
+    if key is None:
+        node.ca.end = [token, *(node.ca.end or [])]
+        return
+    slots = node.ca.items.setdefault(key, [None, None, None, None])
+    slots[1] = [token, *(slots[1] or [])]
 
 
 def _extends(value: Any, current: Any) -> bool:

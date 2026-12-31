@@ -18,6 +18,7 @@ from chief.config import (
     Config,
     ConfigError,
     ToolProfile,
+    edit_tool_profiles,
     load_config,
     load_raw,
     merge_config,
@@ -941,3 +942,113 @@ def test_a_bad_tool_profile_is_refused(
     path.write_text(f"tool_profiles: {profiles}\n")
     with pytest.raises(ConfigError, match=match):
         load_config(path)
+
+
+@pytest.mark.parametrize("color", ["purple", "[1]", "nonsense", "null"])
+def test_a_tool_profiles_color_is_never_a_reason_to_refuse_it(
+    tmp_path: Path, color: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        f"tool_profiles: {{p: {{allow: [shell], color: {color}}}}}\n"
+        "tool_list_order: {not: a list}\n"
+    )
+
+    assert load_config(path).tool_profiles == {"p": ToolProfile(allow=("shell",))}
+
+
+BLOCK_PROFILES = """\
+# top
+tool_profiles:
+  # about a
+  a:
+    allow: [x, y]  # why
+  # about b
+  b:
+    allow:
+      - x  # keep x
+      - y
+
+# about peers
+peers:
+  loop_warn_count: 8
+"""
+FLOW_PROFILES = """\
+tool_profiles: {a: {allow: [x, y]}, b: {allow: [x, y]}}
+
+# about peers
+peers:
+  loop_warn_count: 8
+"""
+
+
+@pytest.mark.parametrize("text", [BLOCK_PROFILES, FLOW_PROFILES])
+def test_edit_tool_profiles_sets_changes_and_removes_entries(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+
+    edit_tool_profiles(
+        {
+            "a": {"allow": ["y", "z"], "deny": ["q"], "color": "teal"},
+            "b": None,
+            "off": {"allow": ["on"]},
+        },
+        ["full", "off", "a"],
+        path,
+    )
+
+    raw = load_raw(path)
+    assert raw["tool_profiles"] == {
+        "a": {"allow": ["y", "z"], "deny": ["q"], "color": "teal"},
+        "off": {"allow": ["on"]},
+    }
+    assert raw["tool_list_order"] == ["full", "off", "a"]
+    assert raw["peers"] == {"loop_warn_count": 8}
+    assert "# about peers\npeers:" in path.read_text()
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {"b": None},
+        {"a": None, "b": None},
+        {"b": {"allow": ["x"]}},
+        {"b": {"allow": ["z"]}},
+        {"b": {"allow": [], "deny": ["z"]}},
+        {"b": {"allow": ["x", "y"], "color": "teal"}},
+        {"c": {"allow": ["x"]}},
+    ],
+)
+def test_edit_tool_profiles_keeps_the_comment_above_the_next_key(
+    tmp_path: Path, entries: dict[str, dict[str, object] | None]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(BLOCK_PROFILES)
+
+    edit_tool_profiles(entries, path=path)
+
+    text = path.read_text()
+    assert "\n# about peers\npeers:" in text
+    if "a" not in entries:
+        assert "# about a" in text and "# why" in text
+
+
+def test_edit_tool_profiles_clears_a_key_given_as_none(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("tool_profiles:\n  1: {allow: [x], deny: [y], color: teal}\n")
+
+    edit_tool_profiles({"1": {"allow": ["x"], "deny": [], "color": None}}, path=path)
+
+    assert load_raw(path)["tool_profiles"] == {1: {"allow": ["x"]}}
+
+
+def test_edit_tool_profiles_that_would_not_load_leaves_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(BLOCK_PROFILES)
+
+    with pytest.raises(ConfigError, match=r"tool_profiles\.a"):
+        edit_tool_profiles({"a": {"allow": ["x"], "deny": ["x"]}}, path=path)
+
+    assert path.read_text() == BLOCK_PROFILES
