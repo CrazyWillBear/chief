@@ -187,8 +187,10 @@ class SettingsView:
         """Whose messages the chat may read: its own setting, and what counts now."""
         cut_off = self._manager.squads.cut_off(thread)
         groups = self._sets.reading_all(thread, other_people=others)
+        bad = self._files.blocked(thread) or self._files.permissions_problem(thread)
         return {
-            "set": self._files.permissions(thread).chats,
+            # A file that can't be used narrows the chat, which nobody chose.
+            "set": None if bad else self._files.permissions(thread).chats,
             "all": self._sets.reads_all_chats(
                 thread, other_people=others, cut_off=cut_off
             ),

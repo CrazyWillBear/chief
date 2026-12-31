@@ -354,6 +354,7 @@ async def test_unsaved_instructions_stay_with_their_chat(cockpit: Open) -> None:
         text, icon = page.locator("#cp-instructions"), page.locator("#policy-btn")
         unsaved = page.locator("#unsaved")
         await _panel(page)
+        await expect(page.locator("#cp-save")).to_be_disabled()
         await text.fill("Answer in French.")
         await expect(icon).to_have_accessible_name("Settings for Research. Not saved")
         await expect(unsaved).to_be_visible()
@@ -458,6 +459,7 @@ async def test_a_finished_chat_can_only_be_read(cockpit: Open) -> None:
         await page.locator("#finished li .open").click()
         panel = await _panel(page)
         await expect(page.locator("#cp-notices")).to_contain_text("finished")
+        await expect(page.locator("#cp-made")).to_contain_text("in squad crew")
         await expect(page.locator("#pol-src")).not_to_be_empty()
         usable = panel.locator("input, select, textarea, button")
         ids = await usable.evaluate_all(
@@ -470,6 +472,7 @@ async def test_a_broken_settings_file_says_how_to_fix_it(cockpit: Open) -> None:
     async with cockpit(settings="ask: [shell\nauto: yes: no\n") as (_, page):
         await _panel(page)
         await expect(page.locator("#cp-notices")).to_contain_text(SETTINGS_FILE)
+        await expect(page.locator("#cp-permissions")).not_to_contain_text("Changed")
         for control in ("#set-auto", "#cp-add", "#cp-model", "#cp-rename"):
             await expect(page.locator(control)).to_be_disabled()
         await expect(page.locator("#cp-instructions")).to_be_editable()

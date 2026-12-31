@@ -249,18 +249,22 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #cp-main h4{font-size:.9rem; margin:.5rem 0 0;}
 #chat-panel .meta{color:var(--muted); font-size:.85rem;}
 #chat-panel .bad{color:var(--bad);}
-#chat-panel :is(.link,select,textarea,input):disabled{opacity:.5; cursor:default;}
-#cp-main label{display:flex; align-items:center; justify-content:space-between;
+#chat-panel :is(.link,select,textarea,input:not([type=radio])):disabled{opacity:.5; cursor:default;}
+#cp-main label:not(.set-state){display:flex; align-items:center; justify-content:space-between;
   gap:.4rem 1rem; padding:.3rem 0;}
 #chat-panel :is(select,textarea,input:not([type=radio],[type=checkbox])){min-width:0;
   background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.3rem .5rem;}
-#cp-main label :is(select,#cp-limit){flex:0 1 12rem; width:12rem;}
+#cp-main label :is(select,#cp-limit){flex:0 1 12rem; width:12rem; text-overflow:ellipsis;}
 #cp-main fieldset{border:0; margin:0; padding:0; min-width:0;}
 #cp-main legend{padding:0;}
 #cp-instructions{display:block; width:100%; resize:vertical; margin-bottom:.3rem;}
 #cp-instructions-form .cp-line{margin-top:.4rem; justify-content:flex-start;}
 .cp-line{display:flex; align-items:center; justify-content:space-between; gap:.6rem;}
 .cp-line > span:first-child{min-width:0;}
+#chat-panel .link{flex:none;}
+#cp-add{margin-left:-.3rem;}
+#cp-delete{margin-left:-.3rem;}
+#cp-permissions .cp-from{margin-top:.3rem;}
 #cp-name{font-weight:700;}
 #cp-name-box{flex:1;}
 #chat-panel ul{list-style:none;}

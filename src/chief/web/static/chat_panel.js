@@ -73,9 +73,11 @@ document.addEventListener("keydown", (e) => {
 
 /* ---- the header ---- */
 function renderPanelIcon(){
+  panelIcon.hidden = el("rank").hidden = covered() || !state.current;
+  if (panelIcon.hidden) return;  /* a page can open before the first chat does */
   const unsaved = !!draftOf(state.current);
   const label = `Settings for ${threadTitle(state.current)}`;
-  panelIcon.hidden = covered(); panelIcon.title = "Chat settings";
+  panelIcon.title = "Chat settings";
   panelIcon.setAttribute("aria-label", unsaved ? `${label}. Not saved` : label);
   panelIcon.setAttribute("aria-expanded", String(!panel.hidden));
   el("unsaved").hidden = !unsaved;
@@ -87,8 +89,8 @@ const dotOf = (group, cls = "swatch") => {
 };
 function renderRank(){
   const mark = el("rank"), view = ownView();
-  mark.hidden = covered() || !view;
-  if (mark.hidden) return;
+  mark.hidden = !view;
+  if (!view) return;
   const {settings: {groups}, page} = view;
   const {top, dots, more} = rankMarks(page, groups.map((g) => g.name));
   mark.dataset.words = rankWords(page, groups);
@@ -168,7 +170,7 @@ function drawPanel(){
    holds. policy.js sees to its own controls */
 function lockControls({finished, locked}){
   for (const c of panelBody.querySelectorAll("input, select, textarea, button")){
-    if (c.matches("#cp-each, #cp-discard, #set-filter, [id^=pol-]")) continue;
+    if (c.matches("#cp-each, #cp-save, #cp-discard, #set-filter, [id^=pol-]")) continue;
     const off = finished || (locked && !!c.closest("[data-file]"));
     if (c === instructionsBox) c.readOnly = off;
     else c.disabled = off || "off" in c.dataset;
@@ -177,12 +179,13 @@ function lockControls({finished, locked}){
 
 function drawName(settings, thread){
   const by = settings.made_by, main = thread === "web:main";
+  const squad = finishedOf(thread)?.squad ?? settings.squad;
   el("cp-name").textContent = threadTitle(thread);
   el("cp-rename").hidden = main;
   el("cp-made").textContent = [by ? `Made by ${threadTitle(by)}`
     : main ? "Your main chat" : sessionOf(thread)?.channel === "imessage"
       ? "Began with a text message" : "Made by you",
-  settings.squad ? `in squad ${settings.squad}` : "in no squad"].join(", ");
+  squad ? `in squad ${squad}` : "in no squad"].join(", ");
 }
 /* swaps the name for a box to change it in; `back` returns the focus */
 function nameRename(on, back){
