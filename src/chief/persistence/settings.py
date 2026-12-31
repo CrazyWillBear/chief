@@ -8,8 +8,9 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
+from chief.persistence.board import newest_post
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import SessionRow
+from chief.persistence.models import SessionRow, SquadRow
 
 
 @dataclass(frozen=True)
@@ -177,7 +178,7 @@ class SessionSettings:
             await db.commit()
 
     async def start_read_marks(self) -> None:
-        """Mark every chat that has no read mark as read up to now.
+        """Mark every chat and group chat that has no read mark as read up to now.
 
         Run at boot, so chats from before the mark existed stay read while anything
         written after this point is unread.
@@ -187,6 +188,12 @@ class SessionSettings:
                 update(SessionRow)
                 .where(SessionRow.read_to.is_(None))
                 .values(read_to=datetime.now(UTC))
+            )
+            await db.execute(
+                update(SquadRow)
+                .where(SquadRow.owner_read.is_(None))
+                .values(owner_read=newest_post(SquadRow.id))
+                .execution_options(synchronize_session=False)
             )
             await db.commit()
 

@@ -200,6 +200,9 @@ class SquadRow(_Stamped, Base):
     permission_groups: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), default=None
     )
+    # The last group chat post the owner has read. NULL is a squad from before the
+    # mark existed; start_read_marks sets it at boot.
+    owner_read: Mapped[int | None] = mapped_column(Integer, default=0)
 
 
 class SquadMemberRow(_Stamped, Base):

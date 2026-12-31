@@ -140,6 +140,9 @@ def build_squad_page_routes(
     async def post(body: Body) -> str:
         return await board.post_as_owner(text_of(body, "squad"), text_of(body, "text"))
 
+    async def read(body: Body) -> None:
+        await board.read_by_owner(text_of(body, "squad"), text_of(body, "post"))
+
     async def save_task(body: Body) -> str:
         change = TaskChange(
             name=_field(body, "name"),
@@ -200,6 +203,7 @@ def build_squad_page_routes(
     return [
         Route("/squads/page", refusing(page), methods=["GET"]),
         Route("/squads/post", answering(post), methods=["POST"]),
+        Route("/squads/read", answering(read), methods=["POST"]),
         Route("/squads/tasks", answering(save_task), methods=["POST"]),
         Route("/squads/repo", answering(repo), methods=["POST"]),
         Route("/squads/instructions", answering(instructions), methods=["POST"]),

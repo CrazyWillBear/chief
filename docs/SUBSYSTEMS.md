@@ -67,7 +67,7 @@ made.
 | `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`; one of the owner's own also takes `body` (its question), `answers` and `yes`, refused when a watch would then fire on something else. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
 | `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
 | `POST /classifiers/create`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting, members_talk, unread}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner, `unread` whether its group chat has a session's post the owner has not read (see [Read marks](#read-marks)) |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
@@ -75,6 +75,7 @@ made.
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?, keep_commands?, schedules?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names; `keep_commands` keeps their commands running; `schedules` as for `POST /delete`, checked for every chat before anything is deleted |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
+| `POST /squads/read` | `{squad, post}`: the owner has read the group chat up to the post with that id |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
 | `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list clears them. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
@@ -250,6 +251,13 @@ chief, which counts as read up to when it was sent. Neither moves it past a text
 still holds for a closed desktop; that text is news from when it was held, and reading the
 chat on the page clears it. The page never guesses the dot from a `tick` or a `read`
 frame: it refetches `GET /sessions` and uses its `unread`.
+
+A squad's group chat has a mark of its own: `squads.owner_read`, the last post the owner has
+read (`BoardStore.set_owner_read`), also only moved forward. News is a session's post after
+it, never the owner's own. The page posts `POST /squads/read` with the newest post it has
+painted while the group chat is on screen, so a post it has yet to show stays unread. A
+mark that passes news sends a `squads` frame, and every open tab refetches `GET /squads`.
+Like a chat, a squad from before the mark counts as read at boot.
 
 ### Guarded sessions
 

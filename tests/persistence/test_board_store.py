@@ -372,3 +372,57 @@ async def test_a_session_joining_while_talk_is_off_keeps_no_member_mail(
     await box.mail.save_mail(_mail("m-1", B, "web:c", "peer"))
     await box.squads.add_member(squad.id, "web:c", made=False)
     assert await box.unread("web:c") == []
+
+
+async def test_a_sessions_post_is_news_to_the_owner_until_read(
+    box: Box, squad: Squad
+) -> None:
+    await box.post(squad, "p-1", author=None, label="owner")
+    assert await box.board.owner_unread() == set()  # its own words are no news
+    await box.post(squad, "p-2")
+    await box.post(squad, "p-3")
+    assert await box.board.owner_unread() == {squad.id}
+    await box.board.set_owner_read(squad.id, "p-2")
+    assert await box.board.owner_unread() == {squad.id}
+    await box.board.set_owner_read(squad.id, "p-3")
+    await box.board.set_owner_read(squad.id, "p-1")  # never back
+    assert await box.board.owner_unread() == set()
+
+
+async def test_the_owners_mark_tells_only_when_it_passes_news(
+    box: Box, squad: Squad
+) -> None:
+    told: list[None] = []
+    board = BoardStore(box.factory, lambda: told.append(None))
+    await box.post(squad, "p-1")
+    await board.set_owner_read(squad.id, "p-1")
+    assert len(told) == 1
+    await box.post(squad, "p-2", author=None, label="owner")
+    await board.set_owner_read(squad.id, "p-2")
+    await board.set_owner_read(squad.id, "p-1")
+    assert len(told) == 1
+
+
+async def test_a_post_of_another_squad_moves_no_mark(box: Box, squad: Squad) -> None:
+    await box.mail.ensure_session("web:lead2", "web")
+    other = await box.squads.insert("docs", "web:lead2", made=False)
+    await box.post(squad, "p-1")
+    await box.post(other, "p-2", author="web:lead2")
+    await box.board.set_owner_read(squad.id, "p-2")
+    await box.board.set_owner_read(squad.id, "p-none")
+    assert await box.board.owner_unread() == {squad.id, other.id}
+
+
+async def test_a_boot_starts_a_missing_mark_at_the_newest_post(
+    box: Box, squad: Squad
+) -> None:
+    await box.post(squad, "p-1")
+    async with box.factory() as db:  # as on a database from before the mark
+        await db.execute(text("UPDATE squads SET owner_read = NULL"))
+        await db.commit()
+    await box.mail.start_read_marks()
+    assert await box.board.owner_unread() == set()
+    await box.post(squad, "p-2")
+    assert await box.board.owner_unread() == {squad.id}
+    await box.mail.start_read_marks()  # a mark that is set stays
+    assert await box.board.owner_unread() == {squad.id}

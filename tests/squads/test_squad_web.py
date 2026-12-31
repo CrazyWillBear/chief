@@ -15,6 +15,7 @@ from chief.approvals import ApprovalBroker
 from chief.hooks.context import SquadSeat
 from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.squads import SquadStore
+from chief.squads.board import Board
 from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING
@@ -45,6 +46,7 @@ SQUAD_ROUTES = (
     "/squads/leader",
     "/squads/delete",
     "/squads/post",
+    "/squads/read",
     "/squads/tasks",
     "/squads/repo",
     "/squads/instructions",
@@ -79,6 +81,8 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
                 "made": ["web:lead", "web:a", "web:b"],
                 "stopped": False,
                 "waiting": 0,
+                "members_talk": True,
+                "unread": False,
             }
         ]
 
@@ -458,7 +462,11 @@ async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
         return True
 
     routes = build_squad_routes(
-        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker(), covered
+        cast(SquadService, _KeepsBusyChat()),
+        frozenset(),
+        ApprovalBroker(),
+        covered,
+        cast(Board, None),
     )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

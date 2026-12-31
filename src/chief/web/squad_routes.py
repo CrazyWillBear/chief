@@ -15,6 +15,7 @@ from starlette.routing import Route
 
 from chief.approvals import ApprovalBroker, Card
 from chief.persistence.squads import Squad
+from chief.squads.board import Board
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
@@ -29,6 +30,7 @@ def build_squad_routes(
     models: frozenset[str],
     approvals: ApprovalBroker,
     covered: Callable[[str], Awaitable[bool]],
+    board: Board,
 ) -> list[Route]:
     """Build the routes that show and change squads and proxies.
 
@@ -40,6 +42,7 @@ def build_squad_routes(
         approvals: The open cards, counted for each squad's badge.
         covered: Tells whether a package decides a thread's calls in place of
             approval cards.
+        board: Says which group chats have posts the owner has not read.
 
     Returns:
         The ``/squads`` and ``/proxy`` routes.
@@ -47,7 +50,10 @@ def build_squad_routes(
 
     async def listing(request: Request) -> Response:
         cards = approvals.open_cards()
-        views = [_view(squad, cards) for squad in await squads.all()]
+        unread = await board.owner_unread()
+        views = [
+            _view(squad, cards, squad.id in unread) for squad in await squads.all()
+        ]
         finished = [
             {
                 "thread": done.thread_key,
@@ -209,7 +215,7 @@ def _seat(body: Body) -> tuple[str | None, str | None]:
     return text_of(body, "model") or None, text_of(body, "effort") or None
 
 
-def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
+def _view(squad: Squad, cards: list[Card], unread: bool) -> dict[str, Any]:
     made = [squad.leader] if squad.leader_made else []
     made += [key for key, is_made in squad.members.items() if is_made]
     # A held card waits on the squad's leader; the rest wait on the owner.
@@ -223,4 +229,7 @@ def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
         "made": made,
         "stopped": squad.stopped,
         "waiting": waiting,
+        "members_talk": squad.members_talk,
+        # With members talk off there is no group chat to read.
+        "unread": unread and squad.members_talk,
     }

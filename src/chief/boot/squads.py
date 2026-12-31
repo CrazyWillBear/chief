@@ -311,7 +311,7 @@ def build_squads(
     register_squad_task_tool(core.registry, tasks)
 
     routes = [
-        *build_squad_routes(service, model_aliases, approvals, carded_less),
+        *build_squad_routes(service, model_aliases, approvals, carded_less, board),
         *build_squad_page_routes(
             service, board, tasks, stops, core.manager, statuses, router, approvals
         ),

@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 from sqlalchemy import ScalarSelect, Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import (
@@ -47,6 +48,19 @@ async def take_seat(db: AsyncSession, squad_id: int, thread_key: str) -> None:
     )
 
 
+def newest_post(squad_id: int | InstrumentedAttribute[int]) -> ScalarSelect[int]:
+    """Select the id of a board's newest post, 0 when it has none.
+
+    Args:
+        squad_id: The squad, or the column of an outer query that names it.
+    """
+    return (
+        select(func.coalesce(func.max(SquadPostRow.id), 0))
+        .where(SquadPostRow.squad_id == squad_id)
+        .scalar_subquery()
+    )
+
+
 async def skip_unread(db: AsyncSession, squad_id: int) -> None:
     """Pass every reader of a board over what it has not read; the caller commits.
 
@@ -62,13 +76,10 @@ async def skip_unread(db: AsyncSession, squad_id: int) -> None:
         .where(SquadWakeRow.post_id.in_(posts), SquadWakeRow.read_at.is_(None))
         .execution_options(synchronize_session=False)
     )
-    newest = select(func.coalesce(func.max(SquadPostRow.id), 0)).where(
-        SquadPostRow.squad_id == squad_id
-    )
     await db.execute(
         update(SquadReaderRow)
         .where(SquadReaderRow.squad_id == squad_id)
-        .values(read=newest.scalar_subquery())
+        .values(read=newest_post(squad_id))
         .execution_options(synchronize_session=False)
     )
 
@@ -324,3 +335,44 @@ class BoardStore:
                 query = query.where(SquadPostRow.id < start)
             rows = await db.scalars(query.order_by(SquadPostRow.id.desc()).limit(limit))
             return list(rows)[::-1]
+
+    async def owner_unread(self) -> set[int]:
+        """List the squads with a session's post the owner has not read, by row id."""
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(SquadRow.id)
+                .join(SquadPostRow, SquadPostRow.squad_id == SquadRow.id)
+                .where(
+                    SquadPostRow.author.is_not(None),
+                    SquadPostRow.id > SquadRow.owner_read,
+                )
+                .distinct()
+            )
+            return set(rows)
+
+    async def set_owner_read(self, squad_id: int, key: str) -> None:
+        """Move the owner's read mark forward to a post; never back.
+
+        Args:
+            squad_id: The squad.
+            key: The newest post the owner has seen; one that is not on the board
+                moves nothing.
+        """
+        read = (
+            select(SquadPostRow.id)
+            .where(SquadPostRow.squad_id == squad_id, SquadPostRow.key == key)
+            .scalar_subquery()
+        )
+        had_news = squad_id in await self.owner_unread()
+        async with self._factory() as db:
+            moved = await db.scalar(
+                update(SquadRow)
+                .where(SquadRow.id == squad_id, SquadRow.owner_read < read)
+                .values(owner_read=read)
+                .returning(SquadRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+        # Each call makes every tab refetch its list, so none where nothing was new.
+        if moved is not None and had_news:
+            self._changed()
