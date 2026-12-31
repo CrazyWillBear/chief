@@ -405,7 +405,7 @@ agent can show them in its own session; in another, showing needs the same owner
 approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-A session is offered what any of its tool lists allows, less what is off
+A session is offered what any of its permission groups allows, less what is off
 (`agent/tool_sets.py`; the lists and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 `HookRegistry.tool_lists` holds the lists packages register.
@@ -420,12 +420,12 @@ A session made by `session create` or by a squad copies its maker's `ask` rules,
 block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
 whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
-people, and its tool lists, even the default, are written into the new chat's `set`.
+people, and its permission groups, even the default, are written into the new chat's `set`.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
 (`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
-A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
+A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
 chats' offers are compared through the configured lists. A clear is not. Any delete
 withdraws the chat's open approval cards without a message and saves nothing from them
@@ -691,8 +691,7 @@ Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
 `SUBAGENT_NEVER`, below), `permission_groups` (a legacy `tool_profile` is one group),
-`model | None`, `effort | None`, `deny_tools`, and `invalid | None` (why a bad tool
-list makes the file unrunnable).
+`model | None`, `effort | None`, `deny_tools`, and `invalid | None` (why a bad permission group or tool makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 

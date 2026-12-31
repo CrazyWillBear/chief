@@ -81,7 +81,7 @@ OWNER_HOLDER = "owner"
 _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
-    "tools": "no tool list counts until the file is fixed",
+    "tools": "no permission group counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
 }
 # Said with a file that cannot be used: its chat's calls ask, nothing is saved.
@@ -390,7 +390,7 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
-        """Set the tool lists a chat is offered from.
+        """Set the permission groups a chat is offered from.
 
         [] clears them, and the tools added on top of them.
 

@@ -631,7 +631,7 @@ queues behind the very turn it would unblock.
 
 A chat whose audience is not the owner has no owner-only floor on its tools. What it is
 offered is the chat's `tools` block: `set` names one or more lists (`texting` unless the
-owner names another; CONFIG.md, "Tool lists"), `on` adds tools and `off` removes them.
+owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them.
 Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
 rule, so each call is carded.
 
@@ -658,7 +658,7 @@ Such a chat makes only chats with other people: `session create` and `squad` ref
 make an owner's chat (web, cli or an owner handle) from it, or one keyed `web:` or
 `cli:` on any channel. A chat's tools are built for its stored channel, whichever
 channel opens it. A chat it does make gets its
-tool lists by name, the default `texting` included, along with its other limits
+permission groups by name, the default `texting` included, along with its other limits
 (`agent/seeding.py`). One made from an owner's chat starts on `texting` alone: it gets
 that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`. No tool
 adds a list to a chat: the owner does it in the panel or the file, and an agent's write

@@ -1,17 +1,17 @@
 """Which tools a session is offered, from its Settings.yaml ``tools`` block.
 
-``set`` names a tool list, or several (a built-in one, or ``tool_profiles``), which
-add up: a tool is offered if any of them admits it, and a list's ``deny`` counts only
-inside that list. An entry is a tool name, a glob, or ``server:<name>`` for one MCP
+``set`` names a permission group, or several (a built-in one, or ``tool_profiles``),
+which add up: a tool is offered if any of them admits it, and a list's ``deny`` counts
+only inside that list. An entry is a tool name, a glob, or ``server:<name>`` for one MCP
 server's tools. ``on`` adds extra names on top of the lists, and ``off`` takes names
 away whatever the lists say, each marked with the session that took it. A chat that
 names no list takes ``full``, or ``texting`` if it has other people (anyone but the
-owner) in it. A list that is unknown, or has no ``allow``, is skipped and the owner
-told once. The owner's own chat always keeps the reporting tools. With no list left it
-is offered those and its ``on`` tools, with a bad block those alone; a chat with other
+owner) in it. A list that is unknown, or has no ``allow``, is skipped and the owner told
+once. The owner's own chat always keeps the reporting tools. With no list left it is
+offered those and its ``on`` tools, with a bad block those alone; a chat with other
 people is then offered nothing. Only the owner picks a chat's lists, so they may offer
-it anything; ``steer_words`` says what the panel warns about. The block is read live,
-so an edit applies to the next model call.
+it anything; ``steer_words`` says what the panel warns about. The block is read live, so
+an edit applies to the next model call.
 """
 
 from collections.abc import Mapping
@@ -168,7 +168,8 @@ class ToolSets:
                 self._told.add((thread_key, name))
                 self._files.add_problem(
                     thread_key,
-                    f"{self._files.settings_path(thread_key)}: tool list {name!r} "
+                    f"{self._files.settings_path(thread_key)}: "
+                    f"permission group {name!r} "
                     "is not defined, or has no allow — skipped",
                 )
 

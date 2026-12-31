@@ -84,7 +84,8 @@ class AgentDef:
     effort: str | None = None
     permission_groups: tuple[str, ...] = ()  # the run's groups, added up
     deny_tools: tuple[str, ...] = ()
-    #: Why the file can't run (a bad group or tool list); spawn_agent reports it.
+    #: Why the file can't run (a bad permission group, tool or deny entry);
+    #: spawn_agent reports it.
     invalid: str | None = None
 
 
