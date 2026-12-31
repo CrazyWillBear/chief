@@ -239,7 +239,8 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .with-panel :is(#topbar,#scroll,#dock){grid-column:1;}
 #chat-panel{grid-area:1/2/4/3; display:flex; flex-direction:column; min-width:0; min-height:0;
   background:var(--page); border-left:2px solid var(--soft); line-height:1.4;}
-.with-panel #policy-btn{position:absolute; top:.9rem; right:1.25rem;}
+/* no top: it stays at the height the header's own row would give it */
+.with-panel #policy-btn{position:absolute; right:1.25rem;}
 #policy-btn[aria-expanded="true"]::before{
   transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
 .cp-head{padding:.9rem 4.6rem .6rem 1.1rem; line-height:1.35;}
