@@ -4,7 +4,7 @@ A change is written to config.yaml first, then made live, so one that can't be
 saved changes nothing. Which effort counts when: ``chief.agent.model_defaults``.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,7 +38,7 @@ class ModelSettings:
     def __init__(
         self,
         manager: SessionManager,
-        names: frozenset[str],
+        names: Set[str],
         aliases: Mapping[str, AliasSpec],
     ) -> None:
         """Bind to the manager that holds the live defaults.

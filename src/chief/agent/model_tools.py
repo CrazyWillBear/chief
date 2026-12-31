@@ -6,6 +6,8 @@ subscription backend). No self-thread guard is needed: ``set_model`` only
 records an override and does not race the in-flight transcript commit.
 """
 
+from collections.abc import Set
+
 from chief.agent.manager import SessionManager
 from chief.provider.base import ToolSpec
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -35,7 +37,7 @@ _SPEC = ToolSpec(
 def register_switch_model_tool(
     registry: ToolRegistry,
     manager: SessionManager,
-    model_aliases: frozenset[str] = frozenset(),
+    model_aliases: Set[str] = frozenset(),
 ) -> None:
     """Register the approval-gated ``switch_model`` tool.
 

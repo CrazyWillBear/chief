@@ -8,6 +8,7 @@ alias's; then medium. The first two are asked for here, and
 
 from dataclasses import dataclass, field
 
+from chief.provider.model_names import ModelNames
 from chief.provider.sampling import MEDIUM
 
 
@@ -19,12 +20,49 @@ class ModelDefaults:
         model: The default model.
         effort: The effort set for what runs on that model; None leaves it to the
             alias. :meth:`effort_for` says what is asked for.
+        downgrade: The model used once the budget is spent, if any.
+        names: Tells a stored model that is missing.
     """
 
     model: str
     effort: str | None = None
+    downgrade: str | None = None
+    names: ModelNames = field(default_factory=ModelNames)
     # The (model, level) pairs a provider refused since the effort was last set.
     _refused: set[tuple[str, str]] = field(default_factory=set)
+
+    def own(self, stored: str | None, thread: str) -> str | None:
+        """Return a stored choice that can run.
+
+        Args:
+            stored: The model chosen for a chat, if one was.
+            thread: That chat.
+
+        Returns:
+            It, or None when there is none or it is missing: the default then.
+        """
+        if stored is None or (
+            stored != self.model and self.names.missing(stored, thread)
+        ):
+            return None
+        return stored
+
+    def configured(self, name: str | None) -> str | None:
+        """Return a model that config or a file names, if it can run.
+
+        Args:
+            name: The model named, if one is.
+
+        Returns:
+            It, or None when there is none or no backend takes it.
+        """
+        if name is None or (name != self.model and self.names.lost(name)):
+            return None
+        return name
+
+    def over_budget_model(self) -> str | None:
+        """Return the model for a spent budget; None to refuse the turn."""
+        return self.configured(self.downgrade)
 
     def effort_for(self, model: str) -> str | None:
         """Return the default effort if ``model`` is the default one, else None.

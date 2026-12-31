@@ -98,7 +98,7 @@ from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.mcpclient.start_notice import StartNotices
-from chief.mcpclient.told import private_names
+from chief.missing_models import MissingModels
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
@@ -117,6 +117,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
+from chief.provider.model_names import ModelNames
 from chief.recipients import REPLY
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
@@ -128,6 +129,7 @@ from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
+from chief.told import ToldNames, private_names
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.nofollow import real_path
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
@@ -151,6 +153,7 @@ async def _build_agent_core(
     closed: Sequence[Path],
     opt_in_servers: list[str],
     screened: list[str],
+    model_names: ModelNames,
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
 
@@ -191,6 +194,7 @@ async def _build_agent_core(
         budget,
         gate.audit,
         default_model=lambda: manager.default_model,
+        own_model=lambda model: manager.defaults.configured(model),
         squads=SquadFacts(seat, instructions),
         sessions=SessionFacts(
             auto=files.auto,
@@ -376,6 +380,7 @@ async def _build_agent_core(
         max_concurrent_members=config.squads_max_concurrent,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
+        model_names=model_names,
         compactor=build_compactor(config, provider),
         restart_gate=restart,
         hooks=hooks,
@@ -542,6 +547,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     await history.ensure()
     screened = list(config.typesafe_screen_tools)  # a reload changes it in place
+    # Every name that has been an alias is kept, to tell a removed one, and which
+    # chats have chosen a removed one as written.
+    state = state_dir(config.db_path)
+    model_names = ModelNames(
+        ToldNames(state / "model-aliases.json"),
+        ToldNames(state / "models-as-written.json"),
+    )
+    model_names.update(config.provider_aliases)
     core = await _build_agent_core(
         config,
         provider,
@@ -554,6 +567,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         (root / "secrets", *blocked, *sealed),
         opt_in_servers,
         screened,
+        model_names,
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -567,7 +581,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         )
     )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
-    model_aliases = frozenset(config.provider_aliases)
+    model_aliases = model_names.aliases
     # A forward to the owner targets this row by its `(owner, primary)` tag,
     # and send_msg refuses an unknown thread — so it exists from boot. Created
     # through the manager so a new iMessage primary gets its style note seeded.
@@ -664,10 +678,24 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         channel, thread = primary
         await core.dispatcher.adapter(channel).send(thread, text)
 
+    missing = MissingModels(
+        core.manager,
+        core.dispatcher,
+        ToldNames(state_dir(config.db_path) / "missing-model-told.json"),
+        primary,
+    )
     told_path = private_names(config.db_path, "mcp-start-notified.json")
     start_notices = StartNotices(tell_owner, told_path, real_path(root))
     apply_settings, reschedule = build_apply_settings(
-        config, core, peers, squads, chats, idle_command, shell_service
+        config,
+        core,
+        peers,
+        squads,
+        chats,
+        idle_command,
+        shell_service,
+        provider,
+        alias_settings,
     )
     build_reload(
         config,
@@ -681,7 +709,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         apply_settings=apply_settings,
         reschedule=reschedule,
         warn=start_notices.warn,
-        aliases=alias_settings,
+        provider=provider,
+        missing=missing,
         root=root,
         read_only=read_only,
     )
@@ -751,6 +780,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
             lambda: start_notices.warn(mcp_configs),
+            missing.tell_owner,
             squads.sweep,
         ),
     )

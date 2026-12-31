@@ -15,7 +15,7 @@ from pathlib import Path
 
 from chief.mcpclient.config import ServerConfig, arguments, start_dir
 from chief.mcpclient.oauth_notice import NOTICE_TIMEOUT_SECONDS, Tell
-from chief.mcpclient.told import ToldNames
+from chief.told import ToldNames
 
 logger = logging.getLogger(__name__)
 

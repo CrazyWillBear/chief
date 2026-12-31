@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from chief.mcpclient.told import ToldNames, private_names
+from chief.told import ToldNames, private_names
 
 NAME = "told.json"
 

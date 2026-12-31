@@ -361,7 +361,7 @@ class ClassifierView:
         ):
             notices.append(
                 "The saved models differ from the ones in use; they apply at the next "
-                "save here or restart."
+                "save here, reload or restart."
             )
         return notices
 

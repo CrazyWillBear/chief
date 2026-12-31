@@ -14,9 +14,9 @@ from chief.mcpclient.config import ServerConfig, server_config_from_entry
 from chief.mcpclient.manager import McpManager
 from chief.mcpclient.oauth import OAuthBroker
 from chief.mcpclient.oauth_types import CALLBACK_PATH, REDIRECT_HOST, Surface
-from chief.mcpclient.told import private_names
 from chief.owner import primary_target
 from chief.policy import owner_audience
+from chief.told import private_names
 
 TOKEN_DIR = Path("secrets/mcp-oauth")
 

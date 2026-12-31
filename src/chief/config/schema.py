@@ -50,11 +50,13 @@ class BackendSpec:
     Anthropic's). ``api_key`` is resolved AT LOAD from ``api_key_env`` (an env
     var name) then ``api_key_secret`` (a filename under ``secrets/``) — mirroring
     how ``openrouter_api_key`` resolves. No inline keys ever live in the yaml.
+    ``key_source`` names where the key was read from, empty with none.
     """
 
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
     kind: str = "openai"
+    key_source: str = field(default="", compare=False)
 
 
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
@@ -77,6 +79,10 @@ class AliasSpec:
     model: str
     effort: str | None = None
     temperature: bool = True
+
+    def renames(self, name: str) -> bool:
+        """Whether ``name`` stands for something else, not only its own settings."""
+        return (self.backend, self.model) != ("default", name)
 
 
 @dataclass(frozen=True)
@@ -156,10 +162,10 @@ class Config:
     db_path: Path = Path("data/chief.db")
     socket_path: Path = Path("data/chief.sock")
     max_concurrent_sessions: int = 10
-    openrouter_api_key: str = ""
+    openrouter_api_key: str = field(default="", repr=False)
     # TypeSafe (System One) answers the classifiers whose model is ``jev``.
     # No key = their backup model answers (docs/CONFIG.md).
-    typesafe_api_key: str = ""
+    typesafe_api_key: str = field(default="", repr=False)
     typesafe_base_url: str = "https://api.typesafe.ai/v1"
     typesafe_model: str = "jev-latest"
     typesafe_screen_threshold: Ratio = 0.85
@@ -193,7 +199,7 @@ class Config:
     quiet_hours: str = ""
     web_host: str = "127.0.0.1"
     web_port: int = 8130
-    web_password: str = ""
+    web_password: str = field(default="", repr=False)
     skills_dir: Path = Path("skills")
     agents_dir: Path = Path("agents")
     classifiers_dir: Path = Path("classifiers")

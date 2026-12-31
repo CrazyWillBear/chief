@@ -78,7 +78,8 @@ def build_general_routes(
             return PlainTextResponse("unknown chat", status_code=404)
         # A loaded chat goes by what it holds: a hand edit reaches it later.
         session = manager.peek(thread)
-        own_model = session.model_override if session else manager.files.model(thread)
+        stored = session.model_override if session else manager.files.model(thread)
+        own_model = manager.defaults.own(stored, thread)
         own_effort = session.effort if session else manager.files.effort(thread)
         model = own_model or manager.default_model
         effort, source = models.effort(own_effort, model)

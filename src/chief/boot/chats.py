@@ -1,5 +1,7 @@
 """Boot phase for setting up chats with other people: the channel and its tool."""
 
+from collections.abc import Set
+
 from chief.boot.monitors import contacts_roster
 from chief.boot.squads import Squads
 from chief.boot.wiring import Core
@@ -16,7 +18,7 @@ def build_chats(
     core: Core,
     config: Config,
     squads: Squads,
-    model_aliases: frozenset[str],
+    model_aliases: Set[str],
     on_made: SessionMadeHook,
 ) -> ChatSetup | None:
     """Give agents ``chat_setup``, where there is a channel to set chats up on.

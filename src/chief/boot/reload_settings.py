@@ -1,18 +1,46 @@
 """Boot phase for ``reload``'s plain settings: who holds each, and how it is set."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import replace
 
+from chief.boot.hooks import build_typesafe
 from chief.boot.squads import Squads
 from chief.boot.wiring import Core, compaction_settings
 from chief.chats.setup import ChatSetup
-from chief.config import Config
+from chief.classifier_models import ClassifierModels
+from chief.config import AliasSpec, Config
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import replace_update_schedule
 from chief.daemon import Peers
 from chief.idle_commands import IdleCompactCommand
+from chief.provider.base import Provider
+from chief.provider.factory import swap_provider
+from chief.provider.sampling import SamplingPolicy
 from chief.reload.settings import SETTINGS
 from chief.tools.shell.service import ShellService
+
+# What the backends and the windows of their models are built from.
+_PROVIDER = {
+    "temperature",
+    "openrouter_api_key",
+    "provider_base_url",
+    "provider_backends",
+    "provider_aliases",
+}
+# What the TypeSafe client is built from.
+_TYPESAFE = {
+    "typesafe_api_key",
+    "typesafe_base_url",
+    "typesafe_model",
+    "typesafe_usd_per_mtok",
+    "typesafe_timeout_s",
+}
+
+
+def _refill[K, V](target: MutableMapping[K, V], source: MutableMapping[K, V]) -> None:
+    """Give a mapping that others hold new content."""
+    target.clear()
+    target.update(source)
 
 
 def build_apply_settings(
@@ -23,6 +51,8 @@ def build_apply_settings(
     chats: ChatSetup | None,
     idle: IdleCompactCommand,
     shell: ShellService,
+    provider: Provider,
+    aliases: MutableMapping[str, AliasSpec],
 ) -> tuple[Callable[[Config, set[str]], None], Callable[[Config], Awaitable[None]]]:
     """Build what puts changed settings into the running parts.
 
@@ -35,6 +65,8 @@ def build_apply_settings(
         chats: The other holder of the member limit, where there is one.
         idle: What ``/idle-compact on`` sets.
         shell: The shells' limits.
+        provider: What every model call goes through.
+        aliases: The live alias table.
 
     Returns:
         One that sets the changed fields, waiting for nothing, and one that then
@@ -43,6 +75,31 @@ def build_apply_settings(
 
     def with_settings(new: Config) -> Config:
         return replace(config, **{name: getattr(new, name) for name in SETTINGS})
+
+    def apply_models(now: Config, changed: set[str]) -> None:
+        defaults = core.manager.defaults
+        if changed & _PROVIDER:
+            defaults.names.update(now.provider_aliases)
+            if isinstance(provider, SamplingPolicy):
+                swap_provider(provider, now)  # replaces the alias table too
+            else:  # a test's own provider has no backends to change
+                _refill(aliases, now.provider_aliases)
+        if "models" in changed:
+            core.manager.set_default_model(now.default_model)
+            defaults.downgrade = now.models.get("downgrade")
+        if changed & {"models", "classifiers"}:
+            # In place, as package hooks hold ``models``; and both handed over, as a
+            # save on the Settings page gives the classifiers mappings of its own.
+            _refill(config.models, now.models)
+            _refill(config.classifiers, now.classifiers)
+            core.classifier.set_models(
+                ClassifierModels(config.models, config.classifiers)
+            )
+        # Again for a new provider, which may take what the old one refused.
+        if changed & {"default_effort", *_PROVIDER}:
+            defaults.set_effort(now.default_effort)
+        if changed & _TYPESAFE:
+            core.classifier.typesafe = build_typesafe(now, core.budget)
 
     def apply(new: Config, changed: set[str]) -> None:
         # Only what changed: a command may have set the rest since the card.
@@ -55,8 +112,9 @@ def build_apply_settings(
             core.budget.set_limits(now.budget_cap_usd, now.budget_warn_ratio)
         if "quiet_hours" in changed:
             core.cron.set_quiet(parse_quiet_hours(now.quiet_hours))
+        apply_models(now, changed)
         compactor = core.manager.compactor
-        if touched("compaction_") and compactor is not None:
+        if (touched("compaction_") or changed & _PROVIDER) and compactor is not None:
             settings = compaction_settings(now)
             compactor.configure(settings.pop("resolver"), **settings)
         if "compaction_limit" in changed:
@@ -85,8 +143,7 @@ def build_apply_settings(
             shell.set_limits(now.shell_timeout_seconds, now.shell_output_limit)
         if "stream_channel_defaults" in changed:
             # In place: the dispatcher, the session tool and the web hold this one.
-            config.stream_channel_defaults.clear()
-            config.stream_channel_defaults.update(now.stream_channel_defaults)
+            _refill(config.stream_channel_defaults, now.stream_channel_defaults)
         if "typesafe_screen_threshold" in changed:
             core.screen.set_threshold(now.typesafe_screen_threshold)
 

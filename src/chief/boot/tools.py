@@ -11,7 +11,7 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 import contextlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from functools import partial
 from pathlib import Path
 
@@ -162,7 +162,7 @@ def register_native_tools(
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
     private: Sequence[Path] = (),
-    model_aliases: frozenset[str] = frozenset(),
+    model_aliases: Set[str] = frozenset(),
     ask: AskApproval | None = None,
     approvals: ApprovalBroker | None = None,
     outcomes: CardOutcomes | None = None,

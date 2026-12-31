@@ -5,7 +5,7 @@ burning money. No model call is ever involved.
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Set
 from dataclasses import replace
 
 from chief.adapters.base import OWNER, Message
@@ -40,7 +40,7 @@ class CommandSet:
         cron: CronService,
         store: MessageStore,
         skills: SkillLibrary | None = None,
-        model_aliases: frozenset[str] = frozenset(),
+        model_aliases: Set[str] = frozenset(),
         pool: SubagentPool | None = None,
         alias_settings: Mapping[str, AliasSpec] | None = None,
         idle: IdleCompactCommand | None = None,
@@ -234,7 +234,11 @@ class CommandSet:
     async def _model(self, args: str, message: Message) -> str:
         session = await self._manager.get_or_create(message.thread_key, message.channel)
         if not args:
-            where = "this thread" if session.model_override else "default"
+            stored = session.model_override
+            where = "this thread" if stored else "default"
+            defaults = self._manager.defaults
+            if stored and defaults.own(stored, message.thread_key) is None:
+                where = f"default, until {stored} is set up again"
             return f"model: {session.model} ({where})"
         if args == DEFAULT:
             await self._manager.clear_model(message.thread_key, message.channel)

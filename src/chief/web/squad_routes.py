@@ -6,7 +6,7 @@ session lost its proxy by joining a squad, auto mode does not cover a new squad,
 delete skipped guarded chats: then its text says so.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from typing import Any
 
 from starlette.requests import Request
@@ -26,7 +26,7 @@ Body = dict[str, Any]
 
 def build_squad_routes(
     squads: SquadService,
-    models: frozenset[str],
+    models: Set[str],
     approvals: ApprovalBroker,
     covered: Callable[[str], Awaitable[bool]],
 ) -> list[Route]:

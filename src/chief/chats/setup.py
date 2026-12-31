@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from dataclasses import dataclass, replace
 
 from chief.agent.manager import SessionManager
@@ -144,7 +144,7 @@ class ChatSetup:
         tool_sets: ToolSets,
         monitors: MonitorService,
         squads: SquadService,
-        model_aliases: frozenset[str],
+        model_aliases: Set[str],
         on_made: SessionMadeHook,
         max_members: int,
         keeps_cards: Callable[[str], Awaitable[bool]],

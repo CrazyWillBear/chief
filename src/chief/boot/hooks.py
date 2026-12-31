@@ -50,6 +50,31 @@ SCREEN_TIMEOUT_SHARE = 0.8
 _DATA_ROOT = Path("data/hooks")
 
 
+def build_typesafe(config: Config, budget: Budget) -> TypeSafeClient | None:
+    """Build the client that answers as ``jev``.
+
+    Args:
+        config: Supplies the typesafe settings and the key.
+        budget: Where request cost is recorded.
+
+    Returns:
+        The client, or None without a key.
+    """
+    if not config.typesafe_api_key:
+        return None
+    # A stalled TypeSafe must fail inside the tool screen's budget, leaving
+    # the fallback time to run, rather than eat the whole budget itself.
+    base_s = config.hooks_timeout_seconds * SCREEN_TIMEOUT_SHARE
+    return TypeSafeClient(
+        config.typesafe_api_key,
+        budget=budget,
+        base_url=config.typesafe_base_url,
+        model=config.typesafe_model,
+        usd_per_mtok=config.typesafe_usd_per_mtok,
+        timeout_s=min(config.typesafe_timeout_s, base_s / 2),
+    )
+
+
 def build_hooks(
     config: Config,
     provider: Provider,
@@ -57,6 +82,7 @@ def build_hooks(
     audit: AuditLog | None = None,
     *,
     default_model: Callable[[], str],
+    own_model: Callable[[str | None], str | None] = lambda model: model,
     squads: SquadFacts = NO_SQUADS,
     sessions: SessionFacts = NO_SESSIONS,
     screened: list[str] | None = None,
@@ -74,6 +100,7 @@ def build_hooks(
         budget: Spend tracker shared with TypeSafe and the classifier.
         audit: Log the classifier and the screen record their runs to, if any.
         default_model: Reads the live default model on each call.
+        own_model: Returns a configured model that can run, else None.
         squads: What package hooks may read about squads.
         sessions: What package hooks may read and write about each chat's own
             settings.
@@ -85,20 +112,6 @@ def build_hooks(
     """
     hooks = HookRegistry()
     base_s = config.hooks_timeout_seconds * SCREEN_TIMEOUT_SHARE
-    # A stalled TypeSafe must fail inside the tool screen's budget, leaving
-    # the fallback time to run, rather than eat the whole budget itself.
-    typesafe = (
-        TypeSafeClient(
-            config.typesafe_api_key,
-            budget=budget,
-            base_url=config.typesafe_base_url,
-            model=config.typesafe_model,
-            usd_per_mtok=config.typesafe_usd_per_mtok,
-            timeout_s=min(config.typesafe_timeout_s, base_s / 2),
-        )
-        if config.typesafe_api_key
-        else None
-    )
     classifier = Classifier(
         provider,
         instance_registry(
@@ -108,9 +121,10 @@ def build_hooks(
             installed=INSTALLED_REGISTRY,
         ),
         default_model,
-        typesafe=typesafe,
+        typesafe=build_typesafe(config, budget),
         models=ClassifierModels(config.models, config.classifiers),
         audit=audit,
+        own_model=own_model,
         # As for TypeSafe: a stalled first model leaves the backup its half.
         timeout_s=base_s / 2,
     )

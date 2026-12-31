@@ -121,7 +121,8 @@ class Core:
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.
     spawn_groups: PassableGroups
-    # The classifiers the settings page reads, and the one that answers.
+    # The one classifier: the settings page reads it and both that and a reload
+    # change what answers.
     classifier: Classifier
     # Which files a call's chat reaches; the gate asks the same one.
     reach: Confine
@@ -183,7 +184,7 @@ def compaction_settings(config: Config) -> dict[str, Any]:
         aliases=[
             name
             for name, alias in config.provider_aliases.items()
-            if (alias.backend, alias.model) != ("default", name)
+            if alias.renames(name)
         ],
         base_url=config.provider_base_url,
         api_key=config.openrouter_api_key,

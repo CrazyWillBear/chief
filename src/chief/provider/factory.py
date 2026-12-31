@@ -43,12 +43,26 @@ def build_provider(
             config_path, model, setting, alias.backend, alias.model, date.today()
         )
 
-    anthropic = {
-        name
-        for name, spec in config.provider_backends.items()
-        if spec.kind == "anthropic"
-    }
-    return SamplingPolicy(_routed(config), table, save_off, anthropic)
+    return SamplingPolicy(_routed(config), table, save_off, *_traits(config))
+
+
+def swap_provider(policy: SamplingPolicy, config: Config) -> None:
+    """Point a running policy at what ``config`` says; waits for nothing.
+
+    Args:
+        policy: The policy every caller holds.
+        config: A config a start would accept (``chief.startcheck``).
+    """
+    policy.swap(_routed(config), config.provider_aliases, *_traits(config))
+
+
+def _traits(config: Config) -> tuple[set[str], dict[str, str]]:
+    """Which backends send no temperature, and each backend's address."""
+    backends = config.provider_backends
+    anthropic = {name for name, spec in backends.items() if spec.kind == "anthropic"}
+    urls = {name: f"{spec.kind} {spec.base_url}" for name, spec in backends.items()}
+    urls.setdefault("default", config.provider_base_url)
+    return anthropic, urls
 
 
 def _routed(config: Config) -> Provider:
