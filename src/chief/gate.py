@@ -23,6 +23,7 @@ Everything behavioral lives in prompts — this file only enforces.
 """
 
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
@@ -326,7 +327,7 @@ class GatedTools:
         if self._here_allows(rule):
             return await self._clear(call, f"here:{rule}")
         # "Always" needs a folder that is there: one made later may be a link.
-        once = None if target.parent.is_dir() else OUTSIDE
+        once = None if os.path.isdir(target.parent) else OUTSIDE
         return await self._cards.raise_card(
             Carded(call, folder=target.parent, rule=once, reason=outside_text(target))
         )

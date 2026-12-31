@@ -293,3 +293,28 @@ async def test_a_held_chat_whose_folder_is_a_link_reaches_nothing(
     folder.symlink_to(tmp_path / "real")
     path = str(folder / "f.txt")
     assert (await held(tmp_path, folder, "read_file", path=path)).startswith("error:")
+
+
+@pytest.mark.skipif(not Path("/proc/self").exists(), reason="no /proc here")
+async def test_file_tools_do_not_open_proc(tmp_path: Path) -> None:
+    (tmp_path / "link").symlink_to("/proc/self")
+    for path in ("/proc/self/status", "/proc/version", "link/status"):
+        assert "you may not read it" in await call(tmp_path, "read_file", path=path)
+    wrote = await call(tmp_path, "write_file", path="/proc/self/comm", content="x")
+    assert "you may not write it" in wrote
+
+
+async def test_a_worktrees_files_may_be_named_like_a_chats_setup(
+    tmp_path: Path,
+) -> None:
+    folder, tree = tmp_path / "chat", tmp_path / "tree"
+
+    async def reach(_context: ToolContext | None) -> Reach:
+        return Reach((folder, tree), anywhere=False, guests=True)
+
+    registry = ToolRegistry()
+    register_file_tools(registry, tmp_path, confine=reach, kept=("Settings.yaml",))
+    for place, said in ((tree, "wrote"), (folder, "own setup")):
+        path = str(place / "settings.yaml")
+        args = {"path": path, "content": "x"}
+        assert said in await registry.dispatch(ToolCall("1", "write_file", args))

@@ -16,6 +16,7 @@ config itself, which the self-edit skill otherwise teaches it to do.
 """
 
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -263,7 +264,7 @@ def outside_text(target: Path) -> str:
     Args:
         target: The file it writes.
     """
-    does = "changes" if target.exists() else "creates"
+    does = "changes" if os.path.exists(target) else "creates"
     return (
         f"This {does} a file outside this chat's own folder, and other people write "
         "in this chat."

@@ -66,9 +66,9 @@ _Lists = Mapping[str, ToolProfile]
 # What the panel warns with, for the tools with words of their own.
 _STEERS = {
     "shell": "terminal commands, which reach past this chat",
-    "write_file": "writing files in its own folder",
-    "edit_file": "writing files in its own folder",
-    "read_file": "reading files in its own folder",
+    "write_file": "writing files",
+    "edit_file": "writing files",
+    "read_file": "reading files",
     "session": "managing your chats",
     "squad": "running squads",
     FINISH: "squad reports",

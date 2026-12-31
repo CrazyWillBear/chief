@@ -12,12 +12,12 @@ prompts are inert until a ``restart`` loads them.
 
 In every chat, nothing under the instance's ``secrets/`` or a
 ``shell.blocked_paths`` dir comes back through read_file or edit_file — the
-same paths the shell sandbox hides. The check is by file identity
-(device + inode), not path text, so symlinks, ``..``, a different letter case
-on macOS, firmlinks, and hardlinks all land on the refusal. write_file may
-still store a new secret there. A ``sealed`` folder (auto mode's decision
-records) is refused to all three, and what holds other chats' messages
-(``private``) to a chat that may not read them.
+same paths the shell sandbox hides, nor anything under ``/proc``. The check is
+by file identity (device + inode), not path text, so symlinks, ``..``, a different
+letter case on macOS, firmlinks, and hardlinks all land on the refusal. write_file
+may still store a new secret there, where only the owner writes in the chat. A
+``sealed`` folder (auto mode's decision records) is refused to all three, and what
+holds other chats' messages (``private``) to a chat that may not read them.
 
 The tools follow no symlink when they open a file (``nofollow``): the gate
 (``CoreRules.pin``) and ``read_file`` resolve the path first, so the file that
@@ -91,15 +91,17 @@ class Reach(NamedTuple):
     """Which files a chat's file tools reach.
 
     Attributes:
-        own: The chat's own folders, resolved. A link swapped in for one since then
-            is not followed.
+        own: The chat's own folders, resolved, its session folder first. A link
+            swapped in for one since then is not followed.
         anywhere: Whether it reaches any path, not just those.
         guests: Whether other people write in the chat.
+        closed: Folders such a chat never writes in.
     """
 
     own: tuple[Path, ...] = ()
     anywhere: bool = True
     guests: bool = False
+    closed: tuple[Path, ...] = ()
 
     def is_own(self, target: Path) -> bool:
         """Whether a resolved path is in one of the chat's own folders.
@@ -120,6 +122,23 @@ class Reach(NamedTuple):
         folders = " and ".join(str(folder) for folder in self.own)
         return f"in this chat, file tools only reach {folders}"
 
+    def write_refusal(self, target: Path) -> str | None:
+        """Say why the chat does not write to a resolved path; None when it does.
+
+        Args:
+            target: The path, resolved.
+        """
+        if self.guests and is_within(target, self.closed):
+            return _closed_text(str(target), "write")
+        return self.refusal(target)
+
+
+def _closed_text(path: str, verb: str) -> str:
+    return f"{path} is in secrets/, a blocked path or /proc; you may not {verb} it"
+
+
+#: The running programs' own files, chief's too: no chat's file tools open them.
+PROC = Path("/proc")
 
 # What a call's chat reaches. It raises to refuse the call.
 Confine = Callable[[ToolContext | None], Awaitable[Reach]]
@@ -211,7 +230,7 @@ def register_file_tools(
         blocked: Directories refused like ``secrets/`` (``shell.blocked_paths``).
         sealed: Directories no tool reads or writes.
         confine: Says what a call's chat reaches.
-        kept: File names in its own folders that a chat with other people may read
+        kept: File names in its session folder that a chat with other people may read
             but not write.
         private: What only a chat that may read every chat reads or writes.
         reads_all: Whether a thread may; None = none may.
@@ -229,23 +248,27 @@ def register_file_tools(
         """The file a call opens, or why its chat may not."""
         chat = await confine(context)
         target = real_path(resolve(path))
-        if problem := chat.refusal(target):
+        if problem := chat.write_refusal(target) if writing else chat.refusal(target):
             return f"error: {problem}"
-        own = chat.is_own(target)
-        if writing and own and chat.guests and target.name.casefold() in kept_names:
-            return (
-                f"error: {target.name} is this chat's own setup; you may not write it"
-            )
+        if writing and chat.guests:
+            if _is_hidden(target, hidden):
+                return refused(path, "write")
+            setup = target.name.casefold() in kept_names
+            if setup and target.is_relative_to(chat.own[0]):
+                return (
+                    f"error: {target.name} is this chat's own setup; you may not "
+                    "write it"
+                )
         # As it was judged and carded: a link swapped in since then is refused when
         # the file is opened, never followed.
-        return target if own else resolve(path)
+        return target if chat.is_own(target) else resolve(path)
 
     def refused(path: str, verb: str = "read") -> str:
-        return f"error: {path} is in secrets/ or a blocked path; you may not {verb} it"
+        return f"error: {_closed_text(path, verb)}"
 
     # Not part of ``hidden``: its hardlink scan would stat every file in them.
     async def closed(target: Path, context: ToolContext | None) -> bool:
-        if is_within(target, sealed):
+        if is_within(target, (*sealed, PROC)):
             return True
         if not is_within(target, private):
             return False

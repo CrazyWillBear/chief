@@ -236,3 +236,41 @@ async def test_a_write_the_chat_may_not_make_raises_no_card(box: Box) -> None:
         box.settings(thread, text + "ask: [write_file]\n")
         assert HELD in await box.write(thread, box.outside / "a.txt")
     assert box.cards() == 0
+
+
+async def test_a_write_chief_cannot_make_is_an_error_not_a_lost_turn(box: Box) -> None:
+    box.settings(PERSON, ANY)
+    shut = box.outside / "shut"
+    shut.mkdir()
+    shut.chmod(0)
+    try:
+        for target in (
+            shut / "a.txt",
+            shut / "in" / "a.txt",
+            box.outside / ("n" * 300),
+        ):
+            assert WAITING in await box.write(PERSON, target)
+            _, told = await box.answer("yes")
+            assert "cannot write" in told
+    finally:
+        shut.chmod(0o700)
+
+
+async def test_other_people_never_write_where_secrets_are(box: Box) -> None:
+    box.settings(PERSON, ANY)
+    secrets = box.home / "secrets"
+    secrets.mkdir(exist_ok=True)
+    (secrets / "key").write_text("hush")
+    blocked = Path.home() / ".ssh" / "chief-test-key"
+    link = box.outside / "link"
+    link.symlink_to(secrets)
+    paths = (secrets / "key", secrets / "new", blocked, link / "key")
+    said = {await box.write(PERSON, path) for path in paths}
+    assert all("you may not write it" in text for text in said)
+    edited = await box.call(PERSON, "edit_file", secrets / "key", old="hush", new="x")
+    assert "you may not write it" in edited
+    assert box.cards() == 0
+    assert [path.name for path in secrets.iterdir()] == ["key"]
+    assert "wrote" in await box.write(
+        "web:a", secrets / "new"
+    )  # the owner's stores one

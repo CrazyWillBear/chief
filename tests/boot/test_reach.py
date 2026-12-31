@@ -35,7 +35,9 @@ async def test_the_squads_shared_folder_is_the_owners_sessions_alone(
         async def seat(self, thread_key: str) -> SquadSeat | None:
             return cast(SquadSeat, seat)
 
-        async def worktree(self, thread_key: str) -> Path | None:
+        async def worktree(
+            self, thread_key: str, *, leading: bool = False
+        ) -> Path | None:
             return tree
 
     class Seat:

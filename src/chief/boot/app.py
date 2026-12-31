@@ -12,6 +12,7 @@ deterministic fake (the one scripted fake CI allows, PRD #183).
 """
 
 import logging
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -134,8 +135,12 @@ async def _build_agent_core(
     skills: SkillLibrary,
     shell_service: ShellService,
     history: InstanceHistory,
+    closed: Sequence[Path],
 ) -> Core:
-    """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron."""
+    """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
+
+    ``closed`` is where a chat with other people never writes.
+    """
     # The trio stays in one scope so ``tools_factory``'s late binding of
     # ``dispatcher`` (created below it) resolves at call time; splitting them
     # would break the closure cycle.
@@ -231,7 +236,9 @@ async def _build_agent_core(
             return "ask"
         return permissions(channel, thread_key).internet or "ask"
 
-    reach = file_reach(Path.cwd(), permissions, audience, lambda: manager.squads)
+    reach = file_reach(
+        Path.cwd(), permissions, audience, lambda: manager.squads, closed
+    )
     beyond, outside = write_rules(reach, gate.policy.rules)
 
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
@@ -475,6 +482,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         skills,
         shell_service,
         history,
+        (root / "secrets", *blocked, *sealed),
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)

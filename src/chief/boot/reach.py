@@ -1,6 +1,6 @@
 """Which files each chat's file tools reach, by its ``files`` permission."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 from chief.agent.squad_link import SquadLink
@@ -12,7 +12,7 @@ from chief.policy import Audience
 from chief.provider.base import ToolCall
 from chief.squads.shared import own_shared_dir
 from chief.tools import ToolContext
-from chief.tools.files import Confine, Reach
+from chief.tools.files import PROC, Confine, Reach
 from chief.tools.nofollow import real_path
 
 
@@ -21,6 +21,7 @@ def file_reach(
     permissions: Callable[[str, str], Permissions],
     audience: Audience,
     squads: Callable[[], SquadLink],
+    closed: Sequence[Path] = (),
 ) -> Confine:
     """Build the answer to what a call's chat reaches, read anew at each call.
 
@@ -29,7 +30,10 @@ def file_reach(
         permissions: What a ``(channel, thread)`` may reach now.
         audience: Whether a ``(channel, thread)`` is the owner's alone.
         squads: The sessions' squads, attached after the tools are.
+        closed: Folders a chat with other people never writes in, ``secrets/`` and
+            the blocked paths among them.
     """
+    shut = (*closed, PROC)
 
     async def reach(context: ToolContext | None) -> Reach:
         if context is None:
@@ -40,13 +44,13 @@ def file_reach(
         if anywhere and not guests:
             return Reach()
         own = [real_path(root) / session_dir(thread)]
-        if worktree := await squads().worktree(thread):
+        if worktree := await squads().worktree(thread, leading=not guests):
             own.append(worktree)
         # The owner's sessions write their squad's folder; other people's never do.
         if not guests and not squads().cut_off(thread):
             if seat := await squads().seat(thread):
                 own.append(own_shared_dir(seat))
-        return Reach(tuple(own), anywhere, guests)
+        return Reach(tuple(own), anywhere, guests, shut)
 
     return reach
 
@@ -70,7 +74,7 @@ def write_rules(
         target = rules.target(call)
         if target is None:
             return None
-        return (await reach(context)).refusal(real_path(target))
+        return (await reach(context)).write_refusal(real_path(target))
 
     async def outside(call: ToolCall, context: ToolContext) -> Path | None:
         target = rules.target(call)

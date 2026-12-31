@@ -170,6 +170,19 @@ async def test_a_member_held_to_its_own_folder_keeps_its_worktree(
             assert path.read_text() == "one\n"
 
 
+async def test_a_leader_held_to_its_own_folder_keeps_its_worktree(
+    instance: Path, repo: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    async with daemon(instance, sock_path, provider) as app:
+        await make_site(app, repo)
+        SessionFiles().set_permission("web:lead", "files", "own")
+        trees = instance / "worktrees" / "site"
+        for name, said in (("lead", "one"), ("a", "file tools only reach")):
+            path = str(trees / name / "f.txt")
+            assert said in await use(app, provider, "web:lead", "read_file", path=path)
+
+
 async def test_a_subagent_shares_its_parents_worktree(
     instance: Path, repo: Path, sock_path: Path
 ) -> None:
