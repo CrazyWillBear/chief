@@ -47,9 +47,10 @@ function clAnswer(form, at, draw, changed){
   word.onchange = changed;
   const radio = make("input");
   radio.type = "radio"; radio.name = "cl-yes"; radio.checked = form.yes === at;
-  radio.setAttribute("aria-label", `Answer ${at + 1} is the yes`);
-  radio.onchange = () => { form.yes = at; changed(); draw(`[aria-label="Answer ${at + 1} is the yes"]`); };
-  yes.append(radio, "yes");
+  const label = `Answer ${at + 1} counts as yes`;
+  radio.setAttribute("aria-label", label);
+  radio.onchange = () => { form.yes = at; changed(); draw(`[aria-label="${label}"]`); };
+  yes.append(radio, "counts as yes");
   line.append(word, yes);
   if (form.a.length > 2) {
     const remove = clButton("Remove", () => {

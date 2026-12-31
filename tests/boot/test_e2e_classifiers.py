@@ -448,6 +448,9 @@ async def test_the_new_classifier_screen_names_what_is_missing(
         await expect(screen.locator("#cl-name-line")).to_have_text(
             "chief will call it delivery-late"
         )
+        await expect(screen.locator(".cl-isyes")).to_have_text(["counts as yes"] * 2)
+        await screen.get_by_label("Answer 2 counts as yes").check()
+        await expect(screen.get_by_label("Answer 2 counts as yes")).to_be_focused()
         await screen.get_by_role("button", name="Add an answer").click()
         await page.click("#cl-own-save")
         await expect(screen).to_contain_text("Write the question.")
