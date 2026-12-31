@@ -480,6 +480,9 @@ class Session:
                 yield
             finally:
                 self._not_begun = False
+                # An outcome stored ahead of this turn is written without the lock.
+                async with self._storing:
+                    pass
 
     def queue_outcome(
         self,

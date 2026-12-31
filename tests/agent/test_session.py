@@ -1372,6 +1372,50 @@ async def test_an_outcome_its_own_turn_could_not_store_is_read_by_the_next(
     assert (await store.load("cli:t"))[:-1] == [*_pair(), *_pair(2)]
 
 
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_turn_that_never_begins_lets_go_once_an_outcome_is_stored(
+    cancels: int, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    manager = make_manager(provider, store)
+    session = await manager.get_or_create("cli:t", "cli")
+    session._gate = restart = RestartController(lambda: None)
+    restart.request()
+    turn = asyncio.create_task(session.run_turn("hi", noop_delta, "owner"))
+    async with asyncio.timeout(5):
+        while not session._not_begun:
+            await asyncio.sleep(0)
+    real = store.append
+    storing, go_on = asyncio.Event(), asyncio.Event()
+
+    async def append(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        storing.set()
+        await go_on.wait()
+        await real(thread_key, messages)
+
+    monkeypatch.setattr(store, "append", append)
+    session.queue_outcome(_pair())
+    delivery = asyncio.create_task(session.run_outcome_turn(noop_delta, "system"))
+    await asyncio.wait_for(storing.wait(), 5)
+
+    for _ in range(cancels):
+        turn.cancel()
+        await asyncio.sleep(0.01)
+    # Only a second cancel, which must not leave the chat held, ends the wait.
+    assert session.busy == (cancels == 1)
+    assert not session._not_begun
+    if cancels == 1:
+        assert not await manager.clear("cli:t"), "the outcome is being stored"
+
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(turn, 5)
+    await restart.fire_if_requested()  # its exec fails, and turns go on
+    result = await asyncio.wait_for(delivery, 5)
+    assert result is not None and result.text == "noted"
+    assert (await store.load("cli:t"))[:2] == _pair()
+
+
 async def test_typed_approval_outcome_text_stays_a_plain_user_message(
     store: MessageStore,
 ) -> None:
