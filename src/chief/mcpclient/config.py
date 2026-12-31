@@ -2,6 +2,8 @@
 
 import logging
 import math
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -11,6 +13,9 @@ from chief.tools import matches
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 30.0
+# What an address may carry as a secret: a password and its query.
+_USERINFO = re.compile(r"(?<=://)[^/\s]*@")
+_QUERY = re.compile(r"(://[^\s'\"?]*\?|\?(?=[^\s'\"]*=))[^\s'\"]+")
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,26 @@ class ServerConfig:
         """Filter globs that match none of ``tools`` (likely typos)."""
         globs = (*(self.include_tools or ()), *self.exclude_tools)
         return [g for g in globs if not any(matches(t, (g,)) for t in tools)]
+
+
+def tool_prefix(server: str) -> str:
+    """What the registered names of a server's tools start with."""
+    return f"mcp_{server}_"
+
+
+def mask(text: str, secrets: Iterable[str] = ()) -> str:
+    """``text`` without what may be secret, for whatever is shown, logged or audited.
+
+    Args:
+        text: What is about to be said.
+        secrets: Values to hide wherever they are.
+
+    Returns:
+        The text without them, and without any address's password and query.
+    """
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "…")
+    return _QUERY.sub(r"\1…", _USERINFO.sub("…@", text))
 
 
 def server_config_from_entry(name: str, entry: dict[str, Any]) -> ServerConfig | None:

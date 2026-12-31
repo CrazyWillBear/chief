@@ -6,15 +6,23 @@ that differs from what runs is named as needing a restart.
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from chief.agent.mcp_hide import tool_list
 from chief.config import Config
 from chief.config.load import yaml_key
+from chief.config.schema import AlwaysScope
 from chief.gate_rules import EXA_SERVER
-from chief.mcpclient.config import ServerConfig, server_config_from_entry
+from chief.mcpclient.config import (
+    ServerConfig,
+    mask,
+    server_config_from_entry,
+    tool_prefix,
+)
 
 #: The keys a reload applies; any other changed key waits for a restart.
 APPLIED = (
@@ -67,6 +75,8 @@ class Plan:
     data: bytes
     new: Config
     approved: set[str]
+    #: The "always allow" rules when this was worked out: only what differs is applied.
+    before: set[str]
     #: Connect these and put them in: new and changed servers.
     servers: dict[str, ServerConfig] = field(default_factory=dict)
     #: Failed servers with an unchanged entry, to try again.
@@ -104,7 +114,7 @@ def compare(
     Raises:
         ReloadRefused: If a new or changed server entry can't be read.
     """
-    plan = Plan(data, new, approved)
+    plan = Plan(data, new, approved, set(running.approved))
     plan.restart = [
         yaml_key(f.name)
         for f in fields(Config)
@@ -113,6 +123,10 @@ def compare(
     ]
     _servers(plan, running, desktop_closed)
     _gate(plan, running)
+    for name in plan.retry if plan.changes else ():  # a retry alone raises no card
+        if lines := _approved_lines(name, plan):
+            plan.changes += [f"try failed MCP server {_quoted(name)} again", *lines]
+    plan.changes = [mask(line) for line in plan.changes]
     return plan
 
 
@@ -136,21 +150,22 @@ def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
                     f"stop MCP server {_quoted(name)}: it needs chief's desktop, "
                     "which is closed"
                 )
-        elif server == old:
-            if name in running.failed:
-                plan.retry[name] = server
-        elif running.needs_walls(entry):
+        elif server == old and name not in running.failed:
+            continue
+        elif running.needs_walls(entry):  # a failed one too: its file may be new
             plan.held.append(name)
             plan.restart.append(
                 f"mcp_servers.{name} (it runs files of chief's own folder that the "
                 "shell can change until a restart)"
             )
+        elif server == old:
+            plan.retry[name] = server
         elif old is not None and old.auth == server.auth == "oauth":
             plan.held.append(name)
             plan.restart.append(f"mcp_servers.{name} (it signs in)")
         else:
             plan.servers[name] = server
-            plan.changes += _server_lines(name, server, entry, old, running)
+            plan.changes += _server_lines(name, server, old, running, plan)
     for name in dict.fromkeys([*running.servers, *old_entries]):
         if name in entries:
             continue
@@ -163,11 +178,12 @@ def _servers(plan: Plan, running: Running, desktop_closed: bool) -> None:
 def _server_lines(
     name: str,
     server: ServerConfig,
-    entry: Mapping[str, Any],
     old: ServerConfig | None,
     running: Running,
+    plan: Plan,
 ) -> list[str]:
     """Say on the card what one new or changed server is."""
+    entry = plan.new.mcp_servers[name]
     title = f"MCP server {_quoted(name)}"
     if old is None:
         lines = [f"add {title}, {_target(entry)}; its tools show once it connects"]
@@ -178,19 +194,20 @@ def _server_lines(
             if getattr(server, f.name) != getattr(old, f.name)
         ]
         lines = [f"change {title} ({', '.join(changed)}), {_target(entry)}"]
+        was_entry = running.config.mcp_servers.get(name, {})
+        lines += [
+            f"  {key}: {_value(was_entry, key)} -> {_value(entry, key)}"
+            for key in changed
+            if key not in ("env", "headers")  # their values are secrets
+        ]
         if tools := running.tools(name):
             lines.append(f"  it offers now: {tool_list(_quoted(name), tools)}")
-        if (old.command, old.url) != (server.command, server.url):
-            saved = sorted(
-                rule
-                for rule in running.approved
-                if rule.split("(", 1)[0] in running.tools(name)
-            )
-            if saved:
-                lines.append(
-                    '  an earlier "always" still counts for its tools: '
-                    + ", ".join(map(_quoted, saved))
-                )
+    lines += _approved_lines(name, plan)
+    if server.session_context and not (old and old.session_context):
+        lines.append(
+            "  it is told which chat calls it (session_context), which can be a "
+            "phone number"
+        )
     was = old is not None and old.opt_in
     if server.opt_in and not was:
         lines.append(
@@ -201,6 +218,22 @@ def _server_lines(
     if name == EXA_SERVER:
         lines.append(f"  a server called {EXA_SERVER} runs its tools without asking")
     return lines
+
+
+def _approved_lines(name: str, plan: Plan) -> list[str]:
+    """Say which "always" answers will count for a server's tools unasked."""
+    kept = plan.before & plan.approved  # added ones are lines of their own
+    lines = []
+    if "*" in kept:
+        lines.append('  gate.approved has "*": its tools run without asking')
+    if saved := sorted(rule for rule in kept if rule.startswith(tool_prefix(name))):
+        rules = ", ".join(map(_quoted, saved))
+        lines.append(f'  an earlier "always" still counts for its tools: {rules}')
+    return lines
+
+
+def _value(entry: Mapping[str, Any], key: str) -> str:
+    return json.dumps(entry[key], default=str) if key in entry else "unset"
 
 
 def _target(entry: Mapping[str, Any]) -> str:
@@ -233,10 +266,15 @@ def _gate(plan: Plan, running: Running) -> None:
         ]
     scopes, was = new.gate_always_scope, old.gate_always_scope
     plan.changes += [
-        f"gate.always_scope changes for {_quoted(tool)}"
+        f"gate.always_scope for {_quoted(tool)}: "
+        f"{_scope(was.get(tool))} -> {_scope(scopes.get(tool))}"
         for tool in sorted({*scopes, *was})
         if scopes.get(tool) != was.get(tool)
     ]
+
+
+def _scope(scope: AlwaysScope | None) -> str:
+    return "unset" if scope is None else json.dumps(asdict(scope))
 
 
 def _quoted(name: str) -> str:
@@ -261,10 +299,13 @@ def read_twice(path: Path, load: Callable[[Path], Config]) -> tuple[bytes, Confi
         data = path.read_bytes()
         config = load(path)
         unchanged = path.read_bytes() == data
+    except yaml.MarkedYAMLError as exc:  # its own text quotes the line
+        mark = exc.problem_mark
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ReloadRefused(f"config.yaml is invalid: a YAML error{where}") from None
     except Exception as exc:
-        raise ReloadRefused(
-            f"config.yaml is invalid: {type(exc).__name__}: {exc}"
-        ) from exc
+        why = mask(f"{type(exc).__name__}: {exc}")
+        raise ReloadRefused(f"config.yaml is invalid: {why}") from exc
     if not unchanged:
         raise ReloadRefused("config.yaml changed while it was read; try again")
     return data, config

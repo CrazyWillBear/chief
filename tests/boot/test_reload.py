@@ -19,7 +19,9 @@ from chief.adapters.base import Message
 from chief.boot.app import App
 from chief.config import load_config
 from chief.home import code_dir
+from chief.mcpclient.manager import McpManager
 from chief.provider.base import ToolCall
+from chief.reload import reloader
 from chief.reload.reloader import Reloader, reload_command
 from tests.boot.test_app import boot, send_frame, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
@@ -407,3 +409,63 @@ async def test_a_card_open_at_a_shutdown_is_kept_for_the_next_start(box: Box) ->
     await box.stop()
     await box.start()
     assert len(await box.app.open_cards.left_open()) == 1
+
+
+async def test_a_script_written_after_boot_is_not_run_by_a_retry(box: Box) -> None:
+    box.write({"late": {"command": [sys.executable, "late.py"]}})
+    await box.start()
+    (box.instance / "late.py").write_text(SCRIPT.format(tools=("ping",), says="pong"))
+    box.send("/reload")
+    assert "mcp_servers.late" in await box.read("Nothing to reload")
+    assert box.tools() == set()
+
+
+async def test_a_file_written_while_the_card_is_open_is_not_run(box: Box) -> None:
+    box.write({})
+    await box.start()
+    box.write({"late": {"command": [sys.executable, "late"]}})
+    box.send("/reload")
+    _, number = await box.card()
+    (box.instance / "late").write_text(SCRIPT.format(tools=("ping",), says="pong"))
+    box.send(f"yes {number}")
+    assert "needs a restart" in await box.read("nothing changed")
+    assert box.tools() == set()
+
+
+async def test_no_reload_while_boot_is_still_connecting(box: Box) -> None:
+    box.write({})
+    await box.start()
+    assert box.app.mcp_manager.booted
+    box.app.mcp_manager.booted = False
+    box.send("/reload")
+    assert "still connecting" in await box.read("Nothing changed")
+
+
+async def test_a_config_put_back_leaves_nothing_to_apply_and_says_so(box: Box) -> None:
+    box.write({})
+    await box.start()
+    box.write({"mail": box.server("mail", "read")})
+    box.send("/reload")
+    _, number = await box.card()
+    box.write({})
+    box.send(f"yes {number}")
+    assert await box.read("nothing left to apply")
+
+
+async def test_an_old_connection_that_will_not_end_holds_nothing_up(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    swap, over = McpManager.swap, asyncio.Event()
+
+    def stuck(self: McpManager, *args: Any) -> list[asyncio.Task[Any]]:
+        return [*swap(self, *args), asyncio.create_task(over.wait())]
+
+    monkeypatch.setattr(McpManager, "swap", stuck)
+    monkeypatch.setattr(reloader, "CLOSE_SECONDS", 0.1)
+    box.write({})
+    await box.start()
+    box.write({"mail": box.server("mail", "read")})
+    await box.reload()
+    box.write({})
+    assert 'removed "mail"' in await box.reload()
+    over.set()

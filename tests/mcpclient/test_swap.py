@@ -5,6 +5,7 @@ that can't start leaves everything as it was.
 """
 
 import asyncio
+import contextlib
 import sys
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -17,6 +18,7 @@ from mcp import ClientSession
 
 from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
+from chief.mcpclient import manager, supervisor
 from chief.mcpclient.config import ServerConfig
 from chief.mcpclient.manager import McpManager
 from chief.mcpclient.supervisor import _reason
@@ -290,3 +292,41 @@ def test_why_a_server_did_not_start_carries_no_secret() -> None:
     why = _reason(config, ExceptionGroup("g", [error]))
     assert why.startswith("ValueError: refused … at https://…@host/mcp?…")
     assert "123456" not in why and "abc123" not in why
+
+
+async def test_boot_is_done_connecting_only_after_the_last_server(rig: Rig) -> None:
+    assert not rig.manager.booted
+    broken = ServerConfig(name="gone", command=("no-such-program-here",))
+    await rig.manager.connect_boot([broken, rig.config("bank", "pay")])
+    assert rig.manager.booted and "mcp_bank_pay" in rig.names
+
+
+async def test_a_prepared_server_that_will_not_end_is_left_behind(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = await rig.manager.prepare(rig.config("bank", "pay"))
+    real, over = server.task, asyncio.Event()
+
+    async def stubborn() -> None:
+        while not over.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await over.wait()
+
+    server.task = asyncio.create_task(stubborn())
+    await asyncio.sleep(0)
+    monkeypatch.setattr(manager, "CLOSE_SECONDS", 0.1)
+    await asyncio.wait_for(rig.manager.discard(server), 5)
+    over.set()
+    real.cancel()
+
+
+async def test_a_failed_start_logs_no_password(
+    rig: Rig, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "http://me:hunter2@127.0.0.1:1/mcp?key=abc123"
+    refused = AsyncMock(side_effect=ValueError(f"cannot reach {url}"))
+    monkeypatch.setattr(supervisor, "open_session", refused)
+    with pytest.raises(RuntimeError) as failed:
+        await rig.manager.prepare(ServerConfig(name="a", url=url, timeout=5))
+    for text in (str(failed.value), caplog.text):
+        assert "hunter2" not in text and "abc123" not in text

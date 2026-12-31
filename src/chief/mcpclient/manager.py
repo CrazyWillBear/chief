@@ -16,6 +16,7 @@ from chief.mcpclient.config import (
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
     ServerConfig,
     server_config_from_entry,
+    tool_prefix,
 )
 from chief.mcpclient.supervisor import Supervisor
 from chief.provider.base import ToolCall, ToolSpec
@@ -118,9 +119,8 @@ class McpVisibility(FilteredDispatcher):
         return mcp_hidden(name, self._registered, self._hidden())
 
 
-def _prefix(server: str) -> str:
-    """What the names of a server's tools start with."""
-    return f"mcp_{server}_"
+#: How long a connection gets to end before it is left to end on its own.
+CLOSE_SECONDS = 10.0
 
 
 class Connection:
@@ -211,6 +211,8 @@ class McpManager:
         self._stopped = False
         # The names each server was last warned it can't have.
         self._told: dict[str, list[str]] = {}
+        #: Whether :meth:`connect_boot` has been through its servers.
+        self.booted = False
         #: Why each server that could not start did not, by its name.
         self.failed: dict[str, str] = {}
 
@@ -236,6 +238,21 @@ class McpManager:
             self.failed[config.name] = str(error)
             raise
         return self._adopt(server, last_wins=True)
+
+    async def connect_boot(self, configs: Iterable[ServerConfig]) -> None:
+        """Connect the configured servers one by one; a failure is logged.
+
+        A dead sidecar must not keep the whole daemon down.
+
+        Args:
+            configs: The servers to connect.
+        """
+        for config in configs:
+            try:
+                await self.connect(config)
+            except Exception:
+                logger.exception("mcp server %s failed to connect", config.name)
+        self.booted = True
 
     async def prepare(self, config: ServerConfig) -> "Connection":
         """Connect a server beside those that run, without showing its tools.
@@ -288,7 +305,7 @@ class McpManager:
             server.task.cancel()
             if config.auth == "oauth" and self._broker is not None:
                 self._broker.disabled(config.name)  # nothing is running it now
-            await asyncio.gather(server.task, return_exceptions=True)
+            await asyncio.wait({server.task}, timeout=CLOSE_SECONDS)
             raise
         return server
 
@@ -301,7 +318,7 @@ class McpManager:
         server.task.cancel()
         if server.config.auth == "oauth":
             self._forget_login(server.config.name, "chief did not add the server")
-        await asyncio.gather(server.task, return_exceptions=True)
+        await asyncio.wait({server.task}, timeout=CLOSE_SECONDS)
 
     def swap(
         self, prepared: Sequence["Connection"], removed: Iterable[str]
@@ -364,7 +381,7 @@ class McpManager:
         name = server.config.name
         self._servers[name] = server
         self.failed.pop(name, None)
-        self._registry.turn_on(_prefix(name))
+        self._registry.turn_on(tool_prefix(name))
         if server.config.opt_in and name not in self._opt_in_servers:
             self._opt_in_servers.append(name)
         server.shown = True
@@ -381,7 +398,7 @@ class McpManager:
             self._opt_in_servers.remove(name)
         if successor is None:
             why = f"mcp server '{name}' was removed from chief's config"
-            self._registry.turn_off(_prefix(name), why)
+            self._registry.turn_off(tool_prefix(name), why)
         if successor is None or successor.auth != "oauth":
             # By name: one that failed to start has a login record too.
             what = "removed from" if successor is None else "changed in"
@@ -428,7 +445,7 @@ class McpManager:
         built = []
         for tool in tools:
             spec = ToolSpec(
-                name=f"{_prefix(server)}{tool.name}",
+                name=f"{tool_prefix(server)}{tool.name}",
                 description=tool.description or "",
                 parameters=tool.inputSchema,
             )

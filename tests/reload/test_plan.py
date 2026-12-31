@@ -7,9 +7,12 @@ from typing import Any
 import pytest
 
 from chief.boot.walls import needs_walls
-from chief.config import Config
+from chief.config import Config, load_config
+from chief.config.schema import AlwaysScope
+from chief.gate_policy import GatePolicy
 from chief.mcpclient.config import ServerConfig, server_config_from_entry
-from chief.reload.plan import Plan, ReloadRefused, Running, compare
+from chief.reload.plan import Plan, ReloadRefused, Running, compare, read_twice
+from chief.reload.reloader import Reloader
 
 
 def plan(
@@ -125,3 +128,99 @@ def test_what_needs_walls_is_code_in_the_instance_the_shell_can_change(
 
 def test_a_parsed_config_is_what_is_compared() -> None:
     assert ServerConfig("a", command=("x",)) == ServerConfig("a", command=("x",))
+
+
+def test_a_failed_server_that_needs_walls_is_not_tried_again() -> None:
+    entry = {"command": ["here"]}
+    again = plan({"a": entry}, {"a": entry}, failed=("a",), walls=("here",))
+    assert not again.retry and again.held == ["a"]
+    assert "until a restart" in again.restart[0]
+
+
+@pytest.mark.parametrize(
+    "old",
+    [{}, {"a": {"command": ["x"], "env": {"A": "1"}}}],
+    ids=["new", "failed and changed"],
+)
+def test_an_always_that_will_count_for_a_server_is_named(old: dict[str, Any]) -> None:
+    rules = {"mcp_a_pay", "mcp_b_read", "*"}
+    entry = {"command": ["x"]}
+    said = "\n".join(
+        plan(
+            old,
+            {"a": entry},
+            failed=tuple(old),
+            approved=rules,
+            gate_approved=tuple(rules),
+        ).changes
+    )
+    assert '"mcp_a_pay"' in said and "mcp_b_read" not in said
+    assert 'gate.approved has "*"' in said
+
+
+def test_a_server_told_which_chat_calls_is_said() -> None:
+    new = plan({}, {"a": {"command": ["x"], "session_context": True}})
+    assert "which chat calls" in "\n".join(new.changes)
+
+
+def test_old_and_new_values_are_on_the_card() -> None:
+    old = {"command": ["x"], "exclude_tools": ["*"], "env": {"A": "old-value"}}
+    new = {"command": ["y"], "exclude_tools": [], "env": {"A": "new-value"}}
+    said = "\n".join(plan({"a": old}, {"a": new}).changes)
+    assert 'exclude_tools: ["*"] -> []' in said
+    assert 'command: ["x"] -> ["y"]' in said
+    assert "old-value" not in said and "new-value" not in said
+    scoped = plan({}, {}, gate_always_scope={"shell": AlwaysScope(args=("command",))})
+    assert 'gate.always_scope for "shell": unset -> ' in scoped.changes[0]
+    assert '"command"' in scoped.changes[0]
+
+
+def test_an_address_shows_no_password_and_no_query_value() -> None:
+    url = "https://me:hunter2@host/mcp?key=abc123"
+    rule = f"shell: curl {url}"
+    said = "\n".join(
+        plan(
+            {"a": {"url": "https://host"}},
+            {"a": {"url": url}, "b": {"command": ["x", "--db", url]}},
+            gate_approved=(rule, "mail_?x"),
+            approved={rule, "mail_?x"},
+        ).changes
+    )
+    assert "hunter2" not in said and "abc123" not in said
+    assert "https://…@host/mcp?…" in said
+    added = "\n".join(plan({}, {}, gate_never=(rule, "mail_?x")).changes)
+    assert "hunter2" not in added and '"mail_?x"' in added
+
+
+def test_a_config_that_does_not_parse_is_not_quoted(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("a: 1\nurl: https://me:hunter2@host: [\n")
+    with pytest.raises(ReloadRefused) as refused:
+        read_twice(path, load_config)
+    assert "line 2, column" in str(refused.value)
+    assert "hunter2" not in str(refused.value)
+
+
+def test_an_always_saved_after_the_card_outlasts_the_change() -> None:
+    nothing: Any = None
+    policy = GatePolicy(approved={"old"})
+    reloader = Reloader(
+        path=Path(),
+        config=Config(),
+        servers={},
+        manager=nothing,
+        registry=nothing,
+        policy=policy,
+        approved_file=Path(),
+        screened=[],
+        cards=nothing,
+        restart=nothing,
+        tell=nothing,
+        live=nothing,
+        needs_walls=nothing,
+        audit=nothing,
+    )
+    new = plan({}, {}, approved={"old"}, gate_approved=("new",))
+    policy.allow_always("tapped since")
+    reloader._set_gate(new)
+    assert policy.approved == {"new", "tapped since"}

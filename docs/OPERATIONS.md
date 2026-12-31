@@ -340,6 +340,7 @@ needing a restart, and left as it is.
 - **All or nothing.** If `config.yaml` changed after the card, you are asked again. New
   and changed servers connect beside the old ones; if one can't start, nothing changes
   and the answer says why.
+- **Not during boot.** While chief is still connecting its servers, a reload is refused.
 - **Between turns.** It waits for running subagents (up to
   `subagents.restart_wait_s`), then holds new messages while running turns finish. A
   turn or call still going after 30 seconds stops the reload, not the turn. A restart
@@ -347,7 +348,8 @@ needing a restart, and left as it is.
 - **Waiting cards** for a changed or removed server's tools, or for a tool now in
   `gate.never`, are withdrawn, and their chats are told.
 - **These still need a restart:** a server whose command, script or folder is inside the
-  instance and not yet read-only to the shell (a restart walls it off first), and a
+  instance and not yet read-only to the shell (a restart walls it off first; a failed one
+  too), and a
   change to an entry that signs in (`auth: oauth`); adding or removing one is fine.
 
 ## The service

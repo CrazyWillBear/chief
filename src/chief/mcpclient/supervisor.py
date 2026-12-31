@@ -10,7 +10,7 @@ An ``auth: oauth`` server that hits a real auth failure is parked as
 
 import asyncio
 import logging
-import re
+import traceback
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from mcp import ClientSession
 from mcp.types import TextContent
 
-from chief.mcpclient.config import ServerConfig
+from chief.mcpclient.config import ServerConfig, mask
 from chief.mcpclient.oauth_types import (
     LoginAttempt,
     NeedsAuth,
@@ -122,7 +122,8 @@ class Supervisor:
                 return await self._await_login(ready, broker), False
         self._drop()
         if not ready.done():
-            logger.error("mcp server %s failed to start", name, exc_info=exc)
+            trace = _trace(self.config, exc)
+            logger.error("mcp server %s failed to start\n%s", name, trace)
             why = _reason(self.config, exc)
             failed = f"mcp server {name} failed to start: {why}"
             ready.set_exception(RuntimeError(failed))
@@ -132,10 +133,10 @@ class Supervisor:
         if broker is not None:
             broker.disconnected(name)
         logger.error(
-            "mcp server %s connection failed; retrying in %ss",
+            "mcp server %s connection failed; retrying in %ss\n%s",
             name,
             RECONNECT_DELAY_SECONDS,
-            exc_info=exc,
+            _trace(self.config, exc),
         )
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
         return None, False
@@ -235,15 +236,20 @@ class Supervisor:
 def _reason(config: ServerConfig, exc: BaseException) -> str:
     """Why a server did not start, without what its config may keep secret."""
     error = leaf(exc)
-    text = f"{type(error).__name__}: {error}"
+    text = mask(f"{type(error).__name__}: {error}", _secrets(config))
+    return " ".join(text.split())[:300]
+
+
+def _trace(config: ServerConfig, exc: BaseException) -> str:
+    """The whole traceback for the log, masked as :func:`_reason` is."""
+    return mask("".join(traceback.format_exception(exc)), _secrets(config))
+
+
+def _secrets(config: ServerConfig) -> set[str]:
+    """What the config's headers and env hold, whole and word by word."""
     values = [*(config.headers or {}).values(), *(config.env or {}).values()]
     parts = {part for value in values for part in (str(value), *str(value).split())}
-    for part in sorted(parts, key=len, reverse=True):
-        if len(part) >= _SECRET_LENGTH:
-            text = text.replace(part, "…")
-    text = re.sub(r"(?<=://)[^/\s]*@", "…@", text)  # a password in an address
-    text = re.sub(r"(?<=\?)[^\s'\"]+", "…", text)  # and a key in its query
-    return " ".join(text.split())[:300]
+    return {part for part in parts if len(part) >= _SECRET_LENGTH}
 
 
 async def _call_tool(

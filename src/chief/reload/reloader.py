@@ -8,6 +8,7 @@ step changes nothing.
 
 import asyncio
 import logging
+import traceback
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -26,8 +27,8 @@ from chief.gate_policy import GatePolicy
 from chief.gate_store import load_approved
 from chief.gate_text import NO, YES, numbered_answers
 from chief.handover import DESKTOP_CLOSED, desktop_closed
-from chief.mcpclient.config import ServerConfig
-from chief.mcpclient.manager import Connection, McpManager
+from chief.mcpclient.config import ServerConfig, mask, tool_prefix
+from chief.mcpclient.manager import CLOSE_SECONDS, Connection, McpManager
 from chief.provider.base import ToolSpec
 from chief.reload.plan import (
     Plan,
@@ -136,6 +137,8 @@ class Reloader:
         return "trying again what failed; the result comes as a message"
 
     async def _plan(self) -> Plan:
+        if not self.manager.booted:  # boot would undo what is swapped in
+            raise ReloadRefused("chief is still connecting its MCP servers")
         data, new = await asyncio.to_thread(read_twice, self.path, check_startable)
         running = Running(
             config=self.live(self.config, new),
@@ -173,8 +176,8 @@ class Reloader:
         except (ReloadRefused, NotQuietError) as refused:
             said = f"nothing changed: {refused}."
         except Exception as error:
-            logger.exception("a reload failed")
-            said = f"it failed: {type(error).__name__}: {error}"
+            logger.error("a reload failed\n%s", mask(traceback.format_exc()))
+            said = mask(f"it failed: {type(error).__name__}: {error}")
         finally:
             self._busy = False  # before it is said: the next may be asked at once
             if said:
@@ -223,11 +226,21 @@ class Reloader:
         prepared: list[Connection] = []
         failed: list[str] = []
         if self._ending:  # one may still refresh the login of a server back again
-            await asyncio.wait(self._ending)
+            _, pending = await asyncio.wait(self._ending, timeout=CLOSE_SECONDS)
+            self._ending = [*pending]
+            if pending and any(c.auth == "oauth" for c in plan.servers.values()):
+                raise ReloadRefused("an old connection is still closing; try again")
         try:
             for name, config in {**plan.servers, **plan.retry}.items():
                 if self.restart.leaving():
                     raise NotQuietError("chief is restarting, updating or stopping")
+                # Again: a file it runs may have been written since the card.
+                if self.needs_walls(plan.new.mcp_servers[name]):
+                    why = f"mcp_servers.{name} runs files the shell can change"
+                    if name in plan.servers:
+                        raise ReloadRefused(f"{why}; it needs a restart")
+                    failed.append(f"{why}; it needs a restart")
+                    continue
                 try:
                     prepared.append(await self.manager.prepare(config))
                 except Exception as error:
@@ -236,7 +249,8 @@ class Reloader:
                     self.manager.failed[name] = str(error)
                     failed.append(str(error))
             if not (prepared or plan.changes or plan.closed):
-                return "\n".join([*failed, *_restart_note(plan)])
+                nothing = "nothing left to apply: config.yaml matches what runs."
+                return "\n".join([*failed, *_restart_note(plan)]) or nothing
             return await between_turns(
                 self.restart,
                 partial(self._swap, plan, prepared, failed),
@@ -261,11 +275,11 @@ class Reloader:
         gone = {tool for name in leaving for tool in self.manager.tools(name)}
         gone |= set(plan.new.gate_never) - self.policy.never
         withdrawn = self.cards.approvals.withdraw_where(partial(_asks_about, gone))
-        self._ending = self.manager.swap(up, plan.removed)
+        self._ending += self.manager.swap(up, plan.removed)
         # Removed yet still configured: it needs the desktop, which is closed.
         desktop = [n for n in plan.removed if n in plan.new.mcp_servers]
         for name in (*plan.closed, *desktop):
-            self.registry.turn_off(f"mcp_{name}_", DESKTOP_CLOSED)
+            self.registry.turn_off(tool_prefix(name), DESKTOP_CLOSED)
         self._set_gate(plan)
         self._remember(plan, up)
         lines = ["Reloaded config.yaml."]
@@ -294,8 +308,9 @@ class Reloader:
     def _set_gate(self, plan: Plan) -> None:
         new = plan.new
         self.policy.never = frozenset(new.gate_never)
-        self.policy.approved.clear()  # in place: others hold this very set
-        self.policy.approved.update(plan.approved)
+        # Only the differences, in place: an "always" tapped since the card stays.
+        self.policy.approved.difference_update(plan.before - plan.approved)
+        self.policy.approved.update(plan.approved - plan.before)
         always_ask = frozenset(new.gate_always_ask)
         self.policy.rules = replace(self.policy.rules, always_ask=always_ask)
         self.policy.always_scope = new.gate_always_scope

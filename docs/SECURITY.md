@@ -549,16 +549,21 @@ Passing one does nothing.
 
 A reload puts `config.yaml`'s MCP servers and gate lists in force, which a restart did
 with no card of its own. It always raises one, built from the diff against what runs:
-commands and addresses as written, names of `env` and `headers` entries but never their
-values, every gate entry added or removed, a server called `exa` (which runs without
-asking), and the saved "always" rules that carry over to a changed server. It offers no
-"always", no hook and no auto mode answers it, and subagents never get the tool. What was
-on the card is what is applied: a file changed since is asked about again, and the
-servers were parsed (secrets expanded) before the card. A server that would run code of
-the instance which the shell can still change waits for a restart, as only a start walls
-it off. Waiting cards for a changed or removed server's tools are withdrawn in the same
-step, so a yes given for one server never runs on another. Why a server failed to start
-is reported without header or `env` values, or a password or query in an address.
+commands and addresses as written, old and new values of what changed, names of `env` and
+`headers` entries but never their values, every gate entry added or removed, and what lets
+a new or changed server act unasked (a server called `exa`, `"*"` or a saved "always"
+matching its tools) or learn who calls (`session_context`). It offers no "always", no hook
+and no auto mode answers it, and subagents never get the tool.
+
+What was on the card is what is applied: a file changed since is asked about again, the
+servers were parsed (secrets expanded) before the card, and only the gate rules the card
+added or removed change. A server never starts while it would run code of the instance
+which the shell can still change, a failed one tried again included; only a restart walls
+that off, and it is checked again right before the start. Waiting cards for a changed or
+removed server's tools are withdrawn in the same step, so a yes given for one server never
+runs on another. It is refused while boot is still connecting servers. What is shown,
+logged or audited carries no header or `env` value of a server that failed, no password
+or query of an address, and no quoted line of a `config.yaml` that doesn't parse.
 
 ## Approvals — `approvals.py`
 
