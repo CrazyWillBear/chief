@@ -170,7 +170,7 @@ def test_nothing_is_made_through_a_link(tmp_path: Path, vault: Path) -> None:
     with pytest.raises(FolderError):
         tie(vault, _folders(tmp_path), MIA, "Mia")
     with pytest.raises(OSError):
-        open_folder(vault, "people/Mia", make=True)
+        open_folder(vault, "people/Mia", make=True).__enter__()
     assert list(outside.iterdir()) == []
 
 

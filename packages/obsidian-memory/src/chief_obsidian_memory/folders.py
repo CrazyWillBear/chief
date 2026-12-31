@@ -10,8 +10,8 @@ import errno
 import logging
 import os
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from functools import cache
 from itertools import chain, count
 from pathlib import Path
@@ -114,7 +114,10 @@ class ChatFolders:
                 return
             block = load_raw(self.config).get("obsidian_memory")
         except Exception as exc:
-            raise FolderError(f"{self.config} can't be read: {exc}") from exc
+            # The type only: the error can quote the file, which may hold credentials.
+            raise FolderError(
+                f"{self.config} can't be read: {type(exc).__name__}"
+            ) from None
         ties = block.get("chat_folders") if isinstance(block, Mapping) else None
         if ties is not None and not isinstance(ties, Mapping):
             raise FolderError("obsidian_memory.chat_folders must map chats to folders")
@@ -163,7 +166,8 @@ def folder_problem(folder: object, others: Iterable[object]) -> str | None:
     return None
 
 
-def open_folder(vault: Path, folder: str, *, make: bool = False) -> int:
+@contextmanager
+def open_folder(vault: Path, folder: str, *, make: bool = False) -> Iterator[int]:
     """Open a folder of the vault, following no link inside the vault.
 
     Args:
@@ -171,8 +175,8 @@ def open_folder(vault: Path, folder: str, *, make: bool = False) -> int:
         folder: The vault-relative folder; "" is the root.
         make: Create it if it is missing.
 
-    Returns:
-        A directory descriptor; the caller closes it.
+    Yields:
+        A directory descriptor, closed after.
 
     Raises:
         OSError: It is missing, not a folder, or behind a link.
@@ -182,7 +186,11 @@ def open_folder(vault: Path, folder: str, *, make: bool = False) -> int:
         raise OSError(errno.ELOOP, "a link is on the way to it", str(path))
     if make:
         path.mkdir(parents=True, exist_ok=True)
-    return open_resolved(path, os.O_RDONLY | os.O_DIRECTORY)
+    folder_fd = open_resolved(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield folder_fd
+    finally:
+        os.close(folder_fd)
 
 
 def planned_folder(
@@ -207,16 +215,12 @@ def planned_folder(
     base = " ".join(shown.split())[:_NAME_CHARS].strip(" .") or "chat"
     taken = {_folded(Path(folder).parts) for folder in folders.named()}
     try:
-        folder_fd = open_folder(vault, PEOPLE)
+        with open_folder(vault, PEOPLE) as folder_fd:
+            taken |= {_folded((PEOPLE, entry)) for entry in os.listdir(folder_fd)}
     except FileNotFoundError:
         pass
     except OSError as exc:
         raise FolderError(f"{PEOPLE}/ in the vault can't be used: {exc}") from exc
-    else:
-        try:
-            taken |= {_folded((PEOPLE, entry)) for entry in os.listdir(folder_fd)}
-        finally:
-            os.close(folder_fd)
     names = chain([base], (f"{base} {n}" for n in count(2)))
     free = next(n for n in names if _folded((PEOPLE, n)) not in taken)
     return f"{PEOPLE}/{free}", None if free == base else f"{PEOPLE}/{base}"
@@ -241,12 +245,9 @@ def tie(vault: Path, folders: ChatFolders, thread_key: str, name: str) -> str:
         return held
     folder, _ = planned_folder(vault, folders, name)
     try:
-        parent = open_folder(vault, PEOPLE, make=True)
-        try:
+        with open_folder(vault, PEOPLE, make=True) as parent:
             # Fails on one made since it was picked, so none is tied unseen.
             os.mkdir(Path(folder).name, dir_fd=parent)
-        finally:
-            os.close(parent)
     except OSError as exc:
         raise FolderError(f"{folder} could not be made: {exc}") from exc
     try:

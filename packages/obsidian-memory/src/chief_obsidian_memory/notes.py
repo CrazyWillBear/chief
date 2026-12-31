@@ -82,8 +82,7 @@ def write_chat_note(
         NoteError: The note does not fit the folder's limits.
         OSError: The write failed.
     """
-    folder_fd = open_folder(vault, folder, make=True)
-    try:
+    with open_folder(vault, folder, make=True) as folder_fd:
         files = _notes_in(folder_fd)
         if file not in files and len(files) >= _CHAT_NOTES:
             raise NoteError(
@@ -92,8 +91,6 @@ def write_chat_note(
             )
         write_note(folder_fd, file, text, mode, _CHAT_NOTE_CHARS)
         size = sum(len(section) for section in _sections(folder_fd, cap_tokens))
-    finally:
-        os.close(folder_fd)
     room = cap_tokens * CHARS_PER_TOKEN
     told = f"Saved {file}. The notes take {size} of the {room} characters shown a turn."
     return told if size <= room else f"{told} What is over is cut: shorten them."
@@ -112,13 +109,11 @@ def notes_block(vault: Path, folder: str, cap_tokens: int) -> str | None:
         folder count, and no link does.
     """
     try:
-        folder_fd = open_folder(vault, folder)
+        with open_folder(vault, folder) as folder_fd:
+            sections = list(_sections(folder_fd, cap_tokens))
     except FileNotFoundError:
         return None
-    try:
-        return capped(_HEADER, list(_sections(folder_fd, cap_tokens)), cap_tokens)
-    finally:
-        os.close(folder_fd)
+    return capped(_HEADER, sections, cap_tokens)
 
 
 def _name_problem(file: str) -> str | None:
