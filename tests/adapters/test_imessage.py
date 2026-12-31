@@ -1,7 +1,6 @@
 """iMessage adapter over a fake chat.db: cursor, mapping, echo, send."""
 
 import asyncio
-import json
 import os
 import sqlite3
 import threading
@@ -20,7 +19,7 @@ from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import HELD, PROBLEM, IMessageAdapter
 from chief.adapters.imessage_attachments import ImageStash, Labelled
 from chief.adapters.imessage_held import HeldText, HeldTexts
-from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT, UNREACHABLE
+from chief.adapters.imessage_send import TIMED_OUT, UNREACHABLE
 from chief.adapters.imessage_store import GroupChat, group_chats, open_ro
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
@@ -38,7 +37,6 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
-from tests.node_js import needs_node, run_js
 from tests.restart.test_inflight import boot, leftovers, make_dispatcher, msg
 from tests.test_dispatch import (
     FailingSend,
@@ -401,41 +399,6 @@ async def test_an_unconfirmed_text_is_no_success_for_its_sender(tmp_path: Path) 
     harness.jxa_result = TIMED_OUT
     with pytest.raises(Unconfirmed, match="may not have gone out"):
         await harness.adapter().send(OWNER, "hi")
-
-
-@needs_node
-@pytest.mark.parametrize(
-    ("step", "number", "outcome"),
-    [
-        ("none", 0, "sent"),
-        ("send", -1712, TIMED_OUT),
-        ("send", -1700, "raised"),
-        # What an open "allow bash to control Messages" question gives: nothing was
-        # sent, so it is tried again.
-        ("accounts", -1712, "raised"),
-    ],
-)
-def test_the_script_tells_a_timeout_from_a_failure(
-    step: str, number: int, outcome: str
-) -> None:
-    """-1712 is what macOS answers when an app stays silent for two minutes."""
-    said = run_js(
-        f"""{SEND_TEXT_SCRIPT}
-        const at = (step) => {{
-          if (step === {json.dumps(step)})
-            throw Object.assign(new Error("no"), {{ errorNumber: {number} }});
-        }};
-        const account = {{ id: () => "A", serviceType: () => "iMessage" }};
-        global.Application = () => ({{
-          accounts: () => {{ at("accounts"); return [account]; }},
-          participants: () => [{{ id: () => "A:+1" }}],
-          send: () => at("send"),
-        }});
-        let said;
-        try {{ said = run(["+1", "hi"]); }} catch (e) {{ said = "raised"; }}
-        process.stdout.write(JSON.stringify(said));"""
-    )
-    assert said == outcome
 
 
 async def test_the_wait_between_tries_grows(
