@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from playwright.async_api import Browser, Page, ViewportSize, expect
+from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
 
 from chief.boot.app import App
 from chief.home import code_dir
@@ -56,6 +56,7 @@ async def _classifiers(
         await login(page, base)
         await page.click("#settings-open")
         await page.click("#st-tab-classifiers")
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
         yield app, page
         await page.close()
 
@@ -67,7 +68,7 @@ async def test_the_tab_lists_each_classifier_with_its_facts(
         rows = page.locator("#cl-list > li")
         await expect(rows).to_have_count(len(SHIPPED))
         for row, title in zip(await rows.all(), SHIPPED, strict=True):
-            await expect(row.locator("summary")).to_contain_text(title)
+            await expect(row.locator("summary.cl-sum")).to_contain_text(title)
         await expect(page.locator("#cl-judge")).to_be_visible()
         await expect(page.locator("#cl-key")).to_have_text("Jev key: none")
 
@@ -78,3 +79,136 @@ async def test_the_key_shows_as_in_place_and_its_value_never_does(
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
         await expect(page.locator("#cl-key")).to_have_text("Jev key: in place")
         assert KEY not in await page.content()
+
+
+def _row(page: Page, title: str) -> Locator:
+    return page.locator("#cl-list > li", has_text=title)
+
+
+async def _open(page: Page, title: str) -> Locator:
+    """The row for ``title``, with its details open so its sliders can be reached."""
+    row = _row(page, title)
+    await row.locator("summary.cl-sum").click()
+    return row
+
+
+async def test_a_change_lists_in_the_bar_and_undo_drops_it(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        bar = page.locator("#cl-bar")
+        await expect(bar).to_be_hidden()
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(bar).to_be_visible()
+        await expect(page.locator("#cl-changes")).to_contain_text(
+            "Judge model: unset → test-model."
+        )
+        await expect(page.locator("#cl-save")).to_be_enabled()
+        await page.click("#cl-undo")
+        await expect(bar).to_be_hidden()
+        await expect(page.locator("#cl-judge")).to_have_value("")
+
+
+async def test_save_writes_the_change_and_the_page_shows_it(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await page.locator("#cl-judge").select_option("test-model")
+        await page.click("#cl-save")
+        await expect(page.locator("#cl-bar")).to_be_hidden()
+        await expect(page.locator("#cl-judge")).to_have_value("test-model")
+        saved = yaml.safe_load((Path.cwd() / "config.yaml").read_text())
+        assert saved["models"]["classifier"] == "test-model"
+
+
+async def test_a_weaker_change_is_saved_only_as_save_anyway(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        row = await _open(page, "Auto mode checks")
+        number = row.locator("input[type=number]").first
+        await number.fill("0.9")
+        await number.press("Tab")
+        await expect(page.locator("#cl-bar-note")).to_contain_text(
+            "Raises the score that flags in Auto mode checks, so less gets flagged."
+        )
+        await expect(page.locator("#cl-save")).to_have_text("Save anyway")
+        await page.click("#cl-save")
+        await expect(page.locator("#cl-bar")).to_be_hidden()
+        await expect(number).to_have_value("0.9")
+
+
+async def test_reset_puts_a_slider_back_to_its_shipped_value(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        row = await _open(page, "Auto mode checks")
+        number = row.locator("input[type=number]").first
+        await number.fill("0.9")
+        await number.press("Tab")
+        await expect(page.locator("#cl-bar")).to_be_visible()
+        await row.get_by_role("button", name="Reset").first.click()
+        await expect(number).to_have_value("0.6")
+        await expect(page.locator("#cl-bar")).to_be_hidden()
+
+
+async def test_sliders_are_greyed_with_the_reason_when_there_is_no_key(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        row = await _open(page, "Auto mode checks")
+        await expect(row.locator("input[type=range]").first).to_be_disabled()
+        await expect(row.locator(".cl-why").first).to_contain_text("Jev key")
+
+
+async def test_sliders_are_enabled_when_the_key_is_set(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        row = await _open(page, "Auto mode checks")
+        await expect(row.locator("input[type=range]").first).to_be_enabled()
+
+
+async def test_a_change_after_the_config_moved_is_refused_in_the_bar(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        (Path.cwd() / "config.yaml").write_text(
+            yaml.safe_dump({"models": {"default": "test-model", "other": "x"}})
+        )
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(page.locator("#cl-bar-note")).to_contain_text("Press Undo")
+        await expect(page.locator("#cl-save")).to_be_disabled()
+        await page.click("#cl-undo")
+        await expect(page.locator('#cl-judge option[value="x"]')).to_have_count(1)
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(page.locator("#cl-save")).to_be_enabled()
+
+
+async def test_a_judge_without_scores_greys_the_sliders_until_undo(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        row = await _open(page, "Auto mode checks")
+        slider = row.locator("input[type=range]").first
+        await expect(slider).to_be_enabled()
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(slider).to_be_disabled()
+        await expect(row.locator(".cl-why").first).to_contain_text("gives no scores")
+        await page.click("#cl-undo")
+        await expect(slider).to_be_enabled()
+
+
+async def test_a_save_after_the_config_moved_shows_the_reason_and_keeps_the_draft(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(page.locator("#cl-changes")).to_contain_text("Judge model")
+        (Path.cwd() / "config.yaml").write_text(
+            yaml.safe_dump({"models": {"default": "test-model", "other": "x"}})
+        )
+        await page.click("#cl-save")
+        await expect(page.locator("#cl-bar-note")).to_contain_text("Press Undo")
+        await expect(page.locator("#cl-changes")).to_contain_text("Judge model")
+        await expect(page.locator("#cl-save")).to_be_disabled()

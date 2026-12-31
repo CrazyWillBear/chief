@@ -186,8 +186,16 @@
         <ol id="pg-list" class="sp-list"></ol>
       </section>
       <section id="st-classifiers" class="sp-part" role="tabpanel" aria-labelledby="st-tab-classifiers" hidden>
-        <p class="meta">A classifier answers a yes or no question for chief. Its judge and
-          scores apply at once; its wording is saved from the bar.</p>
+        <p class="meta">A classifier answers a yes or no question for chief. Judges, scores
+          and wording save from the bar when you press Save.</p>
+        <div id="cl-bar" class="cl-bar" hidden>
+          <ul id="cl-changes" class="meta"></ul>
+          <p id="cl-bar-note" class="set-notice" hidden></p>
+          <div class="cl-bar-buttons">
+            <button id="cl-undo" class="box" type="button">Undo</button>
+            <button id="cl-save" class="box on" type="button" disabled>Save</button>
+          </div>
+        </div>
         <div id="cl-notices"></div>
         <h3>Who judges</h3>
         <div class="cl-who">

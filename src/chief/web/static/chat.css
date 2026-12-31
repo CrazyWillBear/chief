@@ -215,6 +215,18 @@ details[open]::details-content{height:auto; opacity:1;}
 .cl-sum{display:flex; flex-wrap:wrap; align-items:baseline; gap:.15rem .7rem; cursor:pointer;}
 .cl-title{font-weight:700;}
 .cl-badge{font-size:.75rem; padding:0 .45rem; border:1px solid var(--soft); border-radius:999px;}
+.cl-bar{position:sticky; top:0; z-index:1; display:grid; gap:.4rem; padding:.6rem .8rem;
+  background:var(--page); border:2px solid var(--line); border-radius:12px;}
+.cl-bar ul{margin:0; padding-left:1.2rem;}
+.cl-bar-buttons{display:flex; justify-content:flex-end; gap:.5rem;}
+.cl-body{display:grid; gap:.6rem; margin-top:.6rem;}
+.cl-slider{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem;}
+.cl-slider > :is(.cl-name,.cl-q,.cl-ends){flex-basis:100%;}
+.cl-name{font-weight:700;}
+.cl-slider input[type=range]{flex:1 1 10rem;}
+.cl-slider input[type=number]{width:4.5rem;}
+.cl-ends{display:flex; justify-content:space-between; margin:0;}
+.cl-why{margin:0;}
 .pg-dialog{width:min(36rem,calc(100vw - 2rem));}
 #pg-dialog{max-height:calc(100dvh - 2rem); overflow:hidden;}
 /* only the body scrolls; the padding keeps focus rings inside its edge */

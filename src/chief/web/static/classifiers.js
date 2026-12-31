@@ -1,8 +1,15 @@
-/* The settings page's classifiers tab: who judges, and one row per classifier. The
-   state comes from GET /classifiers and is drawn here. Names are prefixed cl, as the
-   page shares one scope with the others. */
+/* The settings page's classifiers tab: who judges, one row per classifier, and the bar
+   that saves the changes. The state comes from GET /classifiers and is drawn here. The
+   draft holds what the owner has changed and not saved, in the shape POST
+   /classifiers/save takes, and only what differs from the page. Names are prefixed cl,
+   as the page shares one scope with the others. */
 let clPage = null;          /* the state as the server last sent it */
 const clOpen = new Set();   /* the rows whose details are open, kept across redraws */
+let clDraft = null;         /* the unsaved changes, or null */
+let clReply = null;         /* the last preview of the draft: changes, weaker and rows */
+let clRefusal = "";         /* why the draft can't be saved, if it can't */
+let clPending = false;      /* a preview or save is on its way */
+let clSeq = 0;              /* the latest request; a reply to an older one is ignored */
 
 async function loadClassifiers(){
   const page = await getJSON("/classifiers");
@@ -16,14 +23,15 @@ function drawClassifiers(){
   el("cl-notices").replaceChildren(...clPage.notices.map((t) => make("p", "set-notice", t)));
   drawWho();
   setItems(el("cl-list"), clPage.classifiers.map(clRow));
+  clPaint();
 }
 
 /* the judge and backup in config.yaml, whether a Jev key is in place, and the backup's
-   use over the last week */
+   use over the last week; the selects show the draft's choice when it has one */
 function drawWho(){
-  const {judge, backup, models, keyed, week} = clPage;
-  clModels(el("cl-judge"), models, judge);
-  clModels(el("cl-backup"), models, backup);
+  const {models, keyed, week} = clPage;
+  clModels(el("cl-judge"), models, clDraft?.judge ?? clPage.judge, "Not set");
+  clModels(el("cl-backup"), models, clDraft?.backup ?? clPage.backup, "Not set");
   el("cl-key").textContent = `Jev key: ${keyed ? "in place" : "none"}`;
   el("cl-week").textContent = week.runs
     ? `In the last 7 days the backup answered ${week.backup} of ${week.runs} runs.`
@@ -31,9 +39,9 @@ function drawWho(){
 }
 
 /* a select of the models, its blank choice first; a model no longer listed stays shown */
-function clModels(select, models, value){
+function clModels(select, models, value, blank){
   const names = [...new Set(["", ...models, value])];
-  select.replaceChildren(...names.map((name) => new Option(name || "Not set", name)));
+  select.replaceChildren(...names.map((name) => new Option(name || blank, name)));
   select.value = value;
 }
 
@@ -48,7 +56,7 @@ function clRow(row){
     span("meta", row.yes_does), make("code", "set-raw", row.name),
     span("meta", clOrigin(row.origin)), span("meta", clLast(row.last)),
     ...clBadges(row).map((text) => span("cl-badge", text)));
-  box.append(sum);
+  box.append(sum, clBody(row));
   li.append(box); return li;
 }
 
@@ -71,3 +79,182 @@ function clBadges(row){
     row.last?.model === null && "Nothing answered",
   ].filter(Boolean);
 }
+
+/* a row's judge, its fallback sentence, and its thresholds */
+function clBody(row){
+  const body = make("div", "cl-body"), judge = make("select"), pick = make("label");
+  clModels(judge, clPage.models, clDraft?.classifiers[row.file]?.model ?? row.model,
+    "Same as the others");
+  judge.onchange = () => clChange((d) => clPut(clEntry(d, row), "model", judge.value, row.model));
+  pick.append("Judge for this one ", judge);
+  const sliders = clSliders(row);
+  body.append(pick, make("p", "meta", `Without an answer: ${row.unanswered}`), ...sliders);
+  if (sliders.length) body.append(make("p", "meta cl-why"));
+  return body;
+}
+
+/* the screen's one threshold, or one per check */
+function clSliders(row){
+  if (row.screen) {
+    return [clSlider(row, "", row.screen.value, row.screen.default, "",
+      ["withholds more", "withholds less"])];
+  }
+  return row.checks.map((check) => clSlider(row, check.name, check.value, check.shipped,
+    check.question, ["asks you more", "asks you less"]));
+}
+
+/* a range and a number that show one threshold, with its shipped value and Reset. The
+   draft takes a value when the owner lets go of the range or leaves the number. */
+function clSlider(row, name, page, shipped, question, [more, less]){
+  const label = name || "Threshold", wrap = make("div", "cl-slider");
+  const range = make("input"), number = make("input"), reset = make("button", "box", "Reset");
+  range.type = "range"; number.type = "number"; reset.type = "button";
+  Object.assign(range, {min: 0.05, max: 0.95, step: 0.01});
+  Object.assign(number, {min: 0.05, max: 0.95, step: 0.01});
+  range.setAttribute("aria-label", label);
+  number.setAttribute("aria-label", `${label} number`);
+  range.value = number.value = clDrafted(row, name) ?? page;
+  range.oninput = () => (number.value = range.value);
+  range.onchange = () => clSetThreshold(row, name, Number(range.value), page);
+  number.onchange = () => {
+    if (Number.isNaN(number.valueAsNumber)) return (number.value = range.value);
+    const value = clRound(Math.min(0.95, Math.max(0.05, number.valueAsNumber)));
+    range.value = number.value = value;
+    clSetThreshold(row, name, value, page);
+  };
+  reset.onclick = () => {
+    range.value = number.value = shipped;
+    clSetThreshold(row, name, shipped, page);
+  };
+  const ends = make("p", "meta cl-ends");
+  ends.append(more, less);
+  wrap.append(span("cl-name", label), span("meta cl-q", question), range, number, reset, ends,
+    span("meta", `Shipped ${shipped.toFixed(2)}`));
+  return wrap;
+}
+
+const clRound = (n) => Math.round(n * 100) / 100;
+
+/* the draft's threshold for a row: the screen's, or a check's by name; undefined if none */
+function clDrafted(row, name){
+  const entry = clDraft?.classifiers[row.file];
+  return name ? entry?.thresholds?.[name] : entry?.threshold;
+}
+
+function clSetThreshold(row, name, value, page){
+  clChange((d) => {
+    const entry = clEntry(d, row);
+    if (name) clPut(entry.thresholds ??= {}, name, value, page);
+    else clPut(entry, "threshold", value, page);
+  });
+}
+
+/* the one way to change the draft: make it if needed, apply `edit`, drop what is back at
+   the page's value, and preview what is left */
+function clChange(edit){
+  clDraft ??= {config_version: clPage.config_version, classifiers: {}};
+  edit(clDraft);
+  clTidy();
+  if (clDraft) clPreview();
+  else clDrop();
+}
+
+/* holder[key] takes the value, or loses the key when the value is the page's, so the
+   draft holds only changes */
+function clPut(holder, key, value, page){
+  if (value === page) delete holder[key];
+  else holder[key] = value;
+}
+
+/* a row's entry in the draft, which keeps the row's version from its first change */
+function clEntry(d, row){
+  return (d.classifiers[row.file] ??= {version: row.version});
+}
+
+/* an entry with nothing left in it goes, and so does the draft when nothing is left */
+function clTidy(){
+  for (const [file, entry] of Object.entries(clDraft.classifiers)) {
+    if (entry.thresholds && !Object.keys(entry.thresholds).length) delete entry.thresholds;
+    if (Object.keys(entry).length === 1) delete clDraft.classifiers[file];
+  }
+  const changed = "judge" in clDraft || "backup" in clDraft
+    || Object.keys(clDraft.classifiers).length > 0;
+  if (!changed) clDraft = null;
+}
+
+/* forgets the draft and its preview, ignores any reply still on its way, and repaints */
+function clDrop(){
+  clDraft = null; clReply = null; clRefusal = ""; clPending = false; clSeq++;
+  clPaint();
+}
+
+/* asks the server what the draft would do; a reply to an older request is ignored */
+async function clPreview(){
+  const seq = ++clSeq;
+  clPending = true; clRefusal = ""; clPaint();
+  let reply = null;
+  const failed = await postJSON("/classifiers/preview", clDraft,
+    (text) => { reply = JSON.parse(text); });
+  if (seq !== clSeq) return;
+  clPending = false;
+  if (failed) clRefusal = failed;
+  else clReply = reply;
+  clPaint();
+}
+
+function clPaint(){ clPaintBar(); clPaintGrey(); }
+
+/* the bar lists what the preview says the draft changes; a refusal, or the weaker
+   sentences, go in its note, and a weaker draft's Save reads "Save anyway" */
+function clPaintBar(){
+  el("cl-bar").hidden = !clDraft;
+  el("cl-changes").replaceChildren(...(clReply?.changes ?? []).map((text) => make("li", "", text)));
+  const note = clRefusal || (clReply?.weaker ?? []).join("\n");
+  el("cl-bar-note").textContent = note;
+  el("cl-bar-note").hidden = !note;
+  el("cl-save").textContent = clReply?.weaker.length ? "Save anyway" : "Save";
+  el("cl-save").disabled = !clReply || clPending || !!clRefusal;
+}
+
+/* a threshold means nothing where its judge gives no scores, so its sliders grey out */
+function clPaintGrey(){
+  for (const li of el("cl-list").children) {
+    const seen = clReply?.rows[li.dataset.file] ?? clPageRow(li.dataset.file);
+    for (const input of li.querySelectorAll(".cl-slider input")) input.disabled = !seen.scored;
+    const why = li.querySelector(".cl-why");
+    if (why) {
+      why.hidden = seen.scored;
+      why.textContent = clPage.keyed ? "Its judge gives no scores."
+        : "Scores need the Jev key, which isn't set.";
+    }
+  }
+}
+
+function clPageRow(file){
+  return clPage.classifiers.find((row) => row.file === file);
+}
+
+function clUndo(){
+  clDrop();
+  loadClassifiers();
+}
+
+/* saves the draft with its weaker changes agreed to. The server answers with the weaker
+   sentences, saving nothing, when they are not agreed; with the reason when the page has
+   moved, and then the draft stays for the owner to undo. */
+async function clSave(){
+  clSeq++; clPending = true; clPaintBar();
+  let asked = "";
+  const failed = await postJSON("/classifiers/save",
+    {...clDraft, agreed: clReply.weaker.join("\n")}, (text) => { asked = text; });
+  clPending = false;
+  if (failed) { clRefusal = failed; clPaint(); return loadClassifiers(); }
+  if (asked) { clReply = {...clReply, weaker: asked.split("\n")}; return clPaint(); }
+  clDrop();
+  loadClassifiers();
+}
+
+el("cl-judge").onchange = () => clChange((d) => clPut(d, "judge", el("cl-judge").value, clPage.judge));
+el("cl-backup").onchange = () => clChange((d) => clPut(d, "backup", el("cl-backup").value, clPage.backup));
+el("cl-undo").onclick = clUndo;
+el("cl-save").onclick = clSave;
