@@ -232,6 +232,8 @@ def test_in_total_names_each_permission_that_does_something() -> None:
     [
         (False, None, "aren\u2019t held to this"),
         (True, None, "see this chat\u2019s own folder, its squad\u2019s shared folder"),
+        (True, None, "Of chief\u2019s own files,"),
+        (True, None, "Other files on this computer stay open to them."),
         # With no walls around them, they are held to nothing.
         (True, "no walls", "aren\u2019t held to this"),
     ],

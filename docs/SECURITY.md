@@ -1641,9 +1641,10 @@ Limits:
   if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and the blocked folders, and secret env vars
   other than the three above (a backend's `api_key_env`), are readable. So is a
-  key in an MCP server's `env`: the shell may read `config.yaml`. That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
-  open because agents work through `gh` and `claude`. Log chief into GitHub with
-  a fine-grained token for only the repos it works on.
+  key in an MCP server's `env`: the shell of an owner's chat may read `config.yaml`.
+  That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
+  open because agents work through `gh` and `claude`. Log chief into GitHub with a
+  fine-grained token for only the repos it works on.
 - A login folder created after boot is readable until the next restart. If one is
   a symlink, the real folder is hidden, but the shell can delete or repoint the
   link, and the next boot then misses that folder: list the real one in
