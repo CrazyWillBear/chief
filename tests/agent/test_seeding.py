@@ -4,6 +4,9 @@ import pytest
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made, create_seeded
+from chief.agent.tool_sets import ToolSets
+from chief.config.schema import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
@@ -213,6 +216,40 @@ async def test_a_maker_offered_everything_passes_on_all_the_groups(
     assert disk_settings("web:a") == {
         "tools": {"set": ["basic", "developer"], "off": {"shell": "owner"}}
     }
+
+
+@pytest.mark.parametrize(
+    ("maker", "kept"),
+    [
+        ("tools: {set: basic}", ["basic"]),
+        ("tools: {set: [basic, reader]}", ["basic", "reader"]),
+        ("tools: {set: full}", ["basic", "reader"]),
+    ],
+)
+async def test_a_group_that_reads_all_chats_is_passed_on_only_by_who_has_it(
+    manager: SessionManager, maker: str, kept: list[str]
+) -> None:
+    write_maker(maker)
+    groups = ["basic", "reader"]
+    await create_made(
+        manager, ALIASES, "web:a", "web", "web:maker", None, groups=groups
+    )
+    reader = ToolProfile(allow=("read_file",), permissions=Permissions(chats="all"))
+    sets = ToolSets(manager.files, {"reader": reader})
+    assert sets.chosen("web:a", other_people=False) == kept
+    reads_all = sets.reads_all_chats("web:a", other_people=False)
+    assert reads_all == ("reader" in kept)
+
+
+async def test_a_maker_held_to_its_own_chat_passes_that_on_with_the_groups(
+    manager: SessionManager,
+) -> None:
+    write_maker("permissions: {chats: own}")
+    await create_made(
+        manager, ALIASES, "web:a", "web", "web:maker", None, groups=["full"]
+    )
+    sets = ToolSets(manager.files)
+    assert not sets.reads_all_chats("web:a", other_people=False)
 
 
 async def test_a_maker_with_none_of_the_groups_makes_nothing(

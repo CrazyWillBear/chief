@@ -711,7 +711,9 @@ the chat's groups or in the files: no tool does, and an agent's write to them is
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
 `all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
 the ones its maker also has, all of them only if the maker has `full`, and an add that has
-none of them is refused. A bad `permissions` block counts as `own`. The panel warns before
+none of them is refused. So a group with `all` reaches such a member only from a maker
+that names it or has `full`. A member made this way is always a web chat, never one with
+other people in it. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question
 as for tools, when a save, rename or delete there would newly give such a chat `all`,
