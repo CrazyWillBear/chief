@@ -123,11 +123,9 @@ class SessionManager:
         self.defaults = ModelDefaults(default_model, default_effort)
         self._system_prompt = system_prompt
         self._semaphore = asyncio.Semaphore(max_concurrent)
-        self._member_semaphore = (
-            None
-            if max_concurrent_members is None
-            else asyncio.Semaphore(max_concurrent_members)
-        )
+        self._member_semaphore: asyncio.Semaphore | None = None
+        if max_concurrent_members is not None:
+            self.set_member_cap(max_concurrent_members)
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -533,6 +531,16 @@ class SessionManager:
         """
         if self._compactor is not None:
             self._compactor.default_limit = limit
+
+    def set_member_cap(self, max_concurrent_members: int) -> None:
+        """Change how many squad members' turns run at once.
+
+        Turns already running keep their slot, so it can be passed until they end.
+
+        Args:
+            max_concurrent_members: The cap.
+        """
+        self._member_semaphore = asyncio.Semaphore(max_concurrent_members)
 
     async def set_effort(
         self, thread_key: str, channel: str, effort: str | None

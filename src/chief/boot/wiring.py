@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import yaml
 from starlette.routing import Route
@@ -53,7 +54,7 @@ from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
-from chief.screen_outage import ScreenOutage
+from chief.screen import Screen
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.squads.changes import HeldSquads
@@ -106,7 +107,8 @@ class Core:
     skills_poller: SkillsPoller
     hooks: HookRegistry
     cards: CardSurface
-    outage: ScreenOutage
+    # The one injection screen, of tool results and monitor events.
+    screen: Screen
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.
@@ -141,6 +143,28 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
     Returns:
         The compactor.
     """
+
+    def budgeted(thread: str, channel: str) -> bool:
+        return not owner_audience(channel, thread, config.imessage_owner_handles)
+
+    return Compactor(
+        provider,
+        config.default_model,
+        limit=config.compaction_limit,
+        budgeted=budgeted,
+        **compaction_settings(config),
+    )
+
+
+def compaction_settings(config: Config) -> dict[str, Any]:
+    """Make what :meth:`~chief.agent.compaction.Compactor.configure` takes.
+
+    Args:
+        config: Supplies the compaction and provider settings.
+
+    Returns:
+        The keyword arguments.
+    """
     resolver = WindowResolver(
         windows=config.compaction_windows,
         default_window=config.compaction_default_window,
@@ -154,24 +178,16 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
         base_url=config.provider_base_url,
         api_key=config.openrouter_api_key,
     )
-
-    def budgeted(thread: str, channel: str) -> bool:
-        return not owner_audience(channel, thread, config.imessage_owner_handles)
-
-    return Compactor(
-        provider,
-        config.default_model,
-        resolver,
-        ratio=config.compaction_ratio,
-        limit=config.compaction_limit,
-        keep_chat=config.compaction_keep_chat,
-        keep_recent=config.compaction_keep_recent,
-        trim_tool_tokens=config.compaction_trim_tool_tokens,
-        note_max_tokens=config.compaction_note_max_tokens,
-        prompt_file=config.compaction_prompt_file,
-        message_budget=config.compaction_message_budget,
-        budgeted=budgeted,
-    )
+    return {
+        "resolver": resolver,
+        "ratio": config.compaction_ratio,
+        "keep_chat": config.compaction_keep_chat,
+        "keep_recent": config.compaction_keep_recent,
+        "trim_tool_tokens": config.compaction_trim_tool_tokens,
+        "note_max_tokens": config.compaction_note_max_tokens,
+        "prompt_file": config.compaction_prompt_file,
+        "message_budget": config.compaction_message_budget,
+    }
 
 
 def build_gate(

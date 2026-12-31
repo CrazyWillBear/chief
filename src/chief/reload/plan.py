@@ -1,7 +1,8 @@
 """What a reload of config.yaml would change, and how its card says so.
 
-Only the MCP servers and the gate's lists can change while chief runs. Every other key
-that differs from what runs is named as needing a restart.
+The MCP servers, the gate's lists and the settings of :mod:`chief.reload.settings` can
+change while chief runs. Every other key that differs from what runs is named as needing
+a restart.
 """
 
 import json
@@ -24,6 +25,7 @@ from chief.mcpclient.config import (
     server_config_from_entry,
     tool_prefix,
 )
+from chief.reload.settings import SETTINGS, setting_lines
 
 #: The keys a reload applies; any other changed key waits for a restart.
 APPLIED = (
@@ -33,6 +35,7 @@ APPLIED = (
     "gate_always_ask",
     "gate_always_scope",
     "typesafe_screen_tools",
+    *SETTINGS,
 )
 # The gate's lists, and what adding a name to each or removing it does.
 _LISTS = (
@@ -85,6 +88,8 @@ class Plan:
     removed: list[str] = field(default_factory=list)
     #: Server entries a restart is needed for; what runs of them stays.
     held: list[str] = field(default_factory=list)
+    #: The settings that change, by Config field.
+    settings: set[str] = field(default_factory=set)
     #: New servers needing the desktop, which is closed.
     closed: list[str] = field(default_factory=list)
     #: One line of the card for each change the owner is asked about.
@@ -113,7 +118,8 @@ def compare(
         The plan.
 
     Raises:
-        ReloadRefused: If a new or changed server entry can't be read.
+        ReloadRefused: If a new or changed server entry can't be read, or a changed
+            update schedule is no schedule.
     """
     plan = Plan(data, new, approved, set(running.approved))
     plan.restart = [
@@ -124,6 +130,13 @@ def compare(
     ]
     _servers(plan, running, desktop_closed)
     _gate(plan, running)
+    try:
+        plan.changes += setting_lines(running.config, new)
+    except ValueError as exc:
+        raise ReloadRefused(str(exc)) from None
+    plan.settings = {
+        name for name in SETTINGS if getattr(running.config, name) != getattr(new, name)
+    }
     for name in plan.retry if plan.changes else ():  # a retry alone raises no card
         if lines := _approved_lines(name, plan):
             plan.changes += [f"try failed MCP server {_quoted(name)} again", *lines]

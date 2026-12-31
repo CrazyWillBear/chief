@@ -165,9 +165,17 @@ class ChatSetup:
         self._squads = squads
         self._aliases = model_aliases
         self._on_made = on_made
-        self._max_members = max_members
+        self.set_max_members(max_members)
         self._keeps_cards = keeps_cards
         self._lock = asyncio.Lock()
+
+    def set_max_members(self, max_members: int) -> None:
+        """Change the member limit the card says a squad is at.
+
+        Args:
+            max_members: Most members a squad takes without the owner's approval.
+        """
+        self._max_members = max_members
 
     async def plan(self, request: ChatRequest) -> ChatPlan:
         """Work out what a request would do; nothing is changed.

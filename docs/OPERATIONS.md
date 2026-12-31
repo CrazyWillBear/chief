@@ -329,14 +329,28 @@ restore.
 ## Applying config without a restart: `reload`
 
 The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
-`mcp_servers`, `gate.never`, `gate.approved`, `gate.always_ask`, `gate.always_scope`
-and `typesafe.screen_tools`. Every other key that differs from what runs is named as
-needing a restart, and left as it is.
+
+- `mcp_servers`, `gate.never`, `gate.approved`, `gate.always_ask`, `gate.always_scope`
+- `typesafe.screen_tools` and `typesafe.screen_threshold`
+- `budget`, `quiet_hours`, `compaction`, `squads`, `peers`,
+  `subagents.idle_timeout_s` (not the rest of `subagents`)
+- `shell.timeout_seconds`, `shell.output_limit`, `stream.channel_defaults`
+- `update.schedule`
+
+Every other key that differs from what runs is named as needing a restart, and left as
+it is.
 
 - **You are asked first**, with a card of exactly what changes: what each server runs
   or reaches (the names of its `env` and `headers` entries, never their values), its
-  tools, and each gate entry added or removed. There is no "always" for this card.
+  tools, each gate entry added or removed, and each other key as `key: old -> new`. A
+  line that loosens something (a higher spending cap or none, a longer shell timeout,
+  shorter quiet hours, and the like) says so, and one chief can't judge says to check it. There is no "always" for this card.
   Only trying failed servers again needs none.
+- **The update schedule** is replaced only when `update.schedule` itself changed, so
+  one chief retuned or deleted stays otherwise. Emptied, it is removed; with
+  `update.autonomy: off` none is made.
+- **A lowered cap on turns** (`squads.max_concurrent`, `squads.max_subagents`) can be
+  passed for a moment by a turn that was already running.
 - **All or nothing.** If `config.yaml` changed after the card, you are asked again. New
   and changed servers connect beside the old ones; if one can't start, nothing changes
   and the answer says why.
@@ -554,6 +568,7 @@ directly always works.
 a matching **prompt** schedule — chief woken as a normal turn, so quiet hours and
 safe-boundary restarts come for free. Config is the source of truth: chief can
 retune or delete the schedule, but clearing the key is what stops it coming back.
+A changed key applies with `reload` too.
 
 ### The packages clone
 

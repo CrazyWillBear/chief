@@ -146,6 +146,14 @@ class Screen:
         self._audit = audit
         self.outage = ScreenOutage(audit)
 
+    def set_threshold(self, threshold: float) -> None:
+        """Change the TypeSafe score at or above which text is flagged.
+
+        Args:
+            threshold: The score.
+        """
+        self._threshold = threshold
+
     async def check(
         self,
         text: str,

@@ -48,7 +48,7 @@ class WakeLimit(Periodic):
         super().__init__(TICK_S)
         self._store = store
         self._manager = manager
-        self._per_hour = per_hour
+        self.set_per_hour(per_hour)
         self._wake = wake
         self._paused = paused
         self._clock = clock
@@ -58,6 +58,14 @@ class WakeLimit(Periodic):
         # (reader, member) pairs with admitted mail that no turn has read yet.
         self._queued: set[tuple[str, str]] = set()
         self._on_held: Callable[[str], None] = lambda _reader: None
+
+    def set_per_hour(self, per_hour: int) -> None:
+        """Change the wakes each member may make in an hour; those made still count.
+
+        Args:
+            per_hour: The wakes.
+        """
+        self._per_hour = per_hour
 
     def set_on_held(self, callback: Callable[[str], None]) -> None:
         """Call ``callback`` with a reader whenever a wake of its leader is refused."""

@@ -46,6 +46,7 @@ from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.reach import file_reach, write_rules
 from chief.boot.reload import build_reload
+from chief.boot.reload_settings import build_apply_settings
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
@@ -446,7 +447,7 @@ async def _build_agent_core(
         skills_poller,
         hooks,
         cards,
-        screen.outage,
+        screen,
         tool_sets,
         spawn_groups,
         reach,
@@ -573,6 +574,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     assert shell_service.reads_all is not None  # set with the core
     register_rollback_tool(core.registry, history, shell_service.reads_all)
     await ensure_update_schedule(core.cron, config)
+    idle_command = IdleCompactCommand(
+        core.idle, core.manager, store, config.compaction_idle_default_s
+    )
     commands = CommandSet(
         core.manager,
         core.monitors,
@@ -582,9 +586,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases=model_aliases,
         pool=peers.pool,
         alias_settings=alias_settings,
-        idle=IdleCompactCommand(
-            core.idle, core.manager, store, config.compaction_idle_default_s
-        ),
+        idle=idle_command,
     )
     commands.register("rollback", rollback_command(history, shell_service.reads_all))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))
@@ -606,7 +608,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service,
         made,
     )
-    build_chats(core, config, squads, model_aliases, made)
+    chats = build_chats(core, config, squads, model_aliases, made)
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)
     sessions = SessionCommand(
@@ -631,6 +633,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     start_notices = StartNotices(
         tell_owner, config.db_path.parent / "mcp-start-notified.json", real_path(root)
     )
+    apply_settings, reschedule = build_apply_settings(
+        config, core, peers, squads, chats, idle_command, shell_service
+    )
     build_reload(
         config,
         core,
@@ -640,6 +645,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_manager,
         mcp_configs,
         screened=screened,
+        apply_settings=apply_settings,
+        reschedule=reschedule,
         warn=start_notices.warn,
         aliases=alias_settings,
         root=root,
@@ -691,7 +698,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         statuses=squads.statuses,
         cards=core.cards,
         open_cards=open_cards,
-        outage=core.outage,
+        outage=core.screen.outage,
         peers=peers,
         history=history,
         inflight=core.inflight,

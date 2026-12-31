@@ -429,14 +429,23 @@ class ShellHost:
                 no shell a line. A run granted network never has one.
         """
         self._workdir = workdir
-        self._timeout = timeout
-        self._output_limit = output_limit
+        self.set_limits(timeout, output_limit)
         self._argv = argv or resolve_shell()
         self._answer = answer
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
         self._shells: dict[Hashable, _Shell] = {}
         self._closing: set[asyncio.Task[None]] = set()
+
+    def set_limits(self, timeout: float, output_limit: int) -> None:
+        """Change the limits of every command from now on.
+
+        Args:
+            timeout: Default seconds a command may run.
+            output_limit: Per-stream cap on captured output.
+        """
+        self._timeout = timeout
+        self._output_limit = output_limit
 
     async def cwd(
         self,

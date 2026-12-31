@@ -68,9 +68,18 @@ class Budget:
             warn_ratio: Fraction of the cap at which the state turns WARN.
         """
         self._factory = factory
+        self.set_limits(cap_usd, warn_ratio)
+        self._on_squad_spend: Callable[[str], Awaitable[None]] = _nothing
+
+    def set_limits(self, cap_usd: float, warn_ratio: float) -> None:
+        """Change the cap and the warning point; the spend so far counts against them.
+
+        Args:
+            cap_usd: Monthly cap in dollars; 0 means unlimited.
+            warn_ratio: Fraction of the cap at which the state turns WARN.
+        """
         self._cap = cap_usd
         self._warn_ratio = warn_ratio
-        self._on_squad_spend: Callable[[str], Awaitable[None]] = _nothing
 
     def set_on_squad_spend(self, callback: Callable[[str], Awaitable[None]]) -> None:
         """Run ``callback`` after each costed charge to a squad is committed.

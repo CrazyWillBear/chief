@@ -49,6 +49,14 @@ class SquadAdder:
         self._max_members = max_members
         self._keeps_cards = keeps_cards
 
+    def set_max_members(self, max_members: int) -> None:
+        """Change the most members a squad takes without the owner's approval.
+
+        Args:
+            max_members: The limit.
+        """
+        self._max_members = max_members
+
     async def add(
         self,
         context: ToolContext,

@@ -2,6 +2,9 @@
 
 ## How config resolves
 
+A changed key waits for a restart unless `reload` applies it
+([OPERATIONS.md](./OPERATIONS.md) lists which).
+
 `config.yaml` (install-local, in the instance dir `~/.chief` — see
 [On-disk layout](#on-disk-layout)) is seeded from `config.default.yaml`
 (tracked template) on first install. `load_raw` returns `{}` when the file is
