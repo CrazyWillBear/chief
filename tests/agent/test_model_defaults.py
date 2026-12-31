@@ -113,7 +113,37 @@ async def test_a_refused_default_effort_becomes_medium_and_the_owner_is_told_onc
     assert await _turn(manager) is None
 
     assert [s.effort for s in backend.sent] == ["xhigh", "medium", "medium"]
-    assert manager.defaults.effort == "medium"
+    assert manager.defaults.effort == "xhigh"  # what is set stays as it is
+
+
+async def test_a_refusal_counts_only_for_the_model_that_refused(
+    store: MessageStore,
+) -> None:
+    refusals = refuse_effort_except("medium")
+    backend = Backend(lambda sent: refusals(sent) if picky[0] else None)
+    picky = [True]
+    aliases = {"opus": AliasSpec("proxy", "x", effort="low")}
+    policy = SamplingPolicy(backend, aliases, lambda *_: True)
+    manager = _manager(store, policy, "xhigh")
+    assert await _turn(manager) == REFUSED_DEFAULT
+
+    picky[0] = False
+    manager.set_default_model("opus")
+    assert await _turn(manager) is None
+    assert backend.sent[-1].effort == "xhigh"  # not medium, which opus never needed
+
+    manager.set_default_model(DEFAULT_MODEL)
+    assert await _turn(manager) is None
+    assert backend.sent[-1].effort == "medium"  # still remembered
+
+
+def test_setting_the_default_effort_forgets_what_was_refused() -> None:
+    defaults = ModelDefaults("sonnet", "xhigh")
+    assert defaults.refused("sonnet", "xhigh")
+    assert not defaults.refused("sonnet", "xhigh")  # a turn beside it said so already
+    assert defaults.effort_for("sonnet") == "medium"
+    defaults.set_effort("xhigh")
+    assert defaults.effort_for("sonnet") == "xhigh"
 
 
 async def test_a_chats_own_refused_level_leaves_the_same_default_to_be_told_later(
@@ -125,11 +155,11 @@ async def test_a_chats_own_refused_level_leaves_the_same_default_to_be_told_late
 
     assert await _turn(manager) == "sonnet rejected xhigh; using medium"
     assert manager.files.effort("cli:t") is None
-    assert manager.defaults.effort == "xhigh"
+    assert manager.defaults.effort_for(DEFAULT_MODEL) == "xhigh"
 
     # The next chat to use the default is the one that drops it, and says so.
     assert await _turn(manager, "cli:next") == REFUSED_DEFAULT
-    assert manager.defaults.effort == "medium"
+    assert manager.defaults.effort_for(DEFAULT_MODEL) == "medium"
     assert await _turn(manager, "cli:next") is None
     assert await _turn(manager) is None
     tried = ["xhigh", "medium"]

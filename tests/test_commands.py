@@ -761,6 +761,33 @@ async def test_effort_global_off_is_kept_as_off_and_a_model_without_effort_is_na
     )
 
 
+async def test_effort_global_shows_what_is_set_after_a_refusal_and_retries_a_save(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+    await commands.run(msg("/effort-global xhigh"))
+    manager.defaults.refused("default-model", "xhigh")
+
+    shown = "default effort: xhigh, for default-model"
+    assert await commands.run(msg("/effort-global")) == shown
+    assert await commands.run(msg("/effort")) == "effort: medium (follows the default)"
+    await commands.run(msg("/model-global big/model"))
+    assert await commands.run(msg("/effort-global")) == (
+        "default effort: xhigh, for big/model"
+    )
+    assert await commands.run(msg("/effort")) == "effort: xhigh (follows the default)"
+
+    await commands.run(msg("/model-global default-model"))
+    await commands.run(msg("/effort-global xhigh"))
+    assert await commands.run(msg("/effort")) == "effort: xhigh (follows the default)"
+
+
 @pytest.mark.parametrize(
     ("text", "sender", "reply"),
     [

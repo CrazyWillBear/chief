@@ -89,7 +89,7 @@ class ModelSettings:
             merge_config({"models": {"default_effort": saved}})
         except (ConfigError, OSError) as exc:
             return str(exc)
-        self._manager.defaults.effort = saved
+        self._manager.defaults.set_effort(saved)
         return None
 
     def effort(self, own: str | None, model: str) -> tuple[str, EffortSource]:

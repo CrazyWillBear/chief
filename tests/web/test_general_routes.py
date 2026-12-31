@@ -149,6 +149,22 @@ async def test_a_refused_change_says_why_and_changes_nothing(
     assert not (home / "config.yaml").exists()
 
 
+async def test_a_refused_default_effort_is_still_shown_as_it_is_set(
+    store: MessageStore, home: Path
+) -> None:
+    page = _page(store, home)
+    client, manager = page
+    await client.post("/general/effort", json={"effort": "xhigh"})
+    manager.defaults.refused("m", "xhigh")
+    effort = (await _read(page))["effort"]
+    assert (effort["value"], effort["now"]) == ("xhigh", "medium")
+
+    await client.post("/general/model", json={"model": "haiku"})
+    effort = (await _read(page))["effort"]
+    assert (effort["value"], effort["now"]) == ("xhigh", "xhigh")
+    assert load_config(home / "config.yaml").default_effort == "xhigh"
+
+
 async def test_a_default_model_without_effort_levels_is_said_to_be_sent_none(
     store: MessageStore, home: Path
 ) -> None:
