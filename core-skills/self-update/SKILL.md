@@ -22,6 +22,10 @@ fails to boot is reverted to the one you were on.
    - **`already up to date (vX.Y.Z)`** — stop here. Nothing to do.
    - **`updated to vX.Y.Z` … `restarting`** — do nothing more. Do not call
      `restart`.
+   - **`restarting into it once these subagents finish`** — the reboot waits for
+     running subagents, up to `subagents.restart_wait_s` (600 seconds by default), and
+     no new subagent starts meanwhile. Tell the owner what it waits for. If they want
+     it sooner, they can ask you to restart now: call `restart` with `now=true`.
    - **`was tried here and reverted`** — stop. Tell the owner why, unless you have
      already told them about that release.
    - **`reverted`**, **`local commits`**, or any other error — stop and tell the

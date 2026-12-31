@@ -360,7 +360,9 @@ minute once that wait should have ended.
   job running, and waits, so the lock is free for that one. The move comes after what a
   restart would cut for good: an update, or an approved call or scheduled command. One
   of those that starts while turns are ending puts the move off, and chief takes new
-  messages meanwhile. After 10 minutes chief moves anyway.
+  messages meanwhile. After 10 minutes chief moves anyway. Running subagents are
+  waited for the same way, up to `subagents.restart_wait_s` (600 seconds by default),
+  and take no new spawns meanwhile.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
