@@ -84,6 +84,7 @@ class Supervisor:
         attempt: LoginAttempt | None = None
         try:
             while True:
+                self._honor_pending_cancel()  # a teardown may have swallowed it
                 try:
                     await self._serve_once(ready, attempt)
                 except asyncio.CancelledError:

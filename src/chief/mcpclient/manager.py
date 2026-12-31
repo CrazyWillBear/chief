@@ -363,7 +363,8 @@ class McpManager:
         tasks = [*self._tasks]
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        if tasks:
+            await asyncio.wait(tasks, timeout=CLOSE_SECONDS)
         self._servers.clear()
 
     def tools(self, server: str) -> list[str]:

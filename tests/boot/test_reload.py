@@ -423,7 +423,7 @@ async def test_a_script_written_after_boot_is_not_run_by_a_retry(box: Box) -> No
 async def test_a_file_written_while_the_card_is_open_is_not_run(box: Box) -> None:
     box.write({})
     await box.start()
-    box.write({"late": {"command": [sys.executable, "late"]}})
+    box.write({"late": {"command": [sys.executable, "late"], "cwd": "."}})
     box.send("/reload")
     _, number = await box.card()
     (box.instance / "late").write_text(SCRIPT.format(tools=("ping",), says="pong"))
@@ -469,3 +469,10 @@ async def test_an_old_connection_that_will_not_end_holds_nothing_up(
     box.write({})
     assert 'removed "mail"' in await box.reload()
     over.set()
+
+
+async def test_a_bare_module_name_is_not_loaded_from_the_instance(box: Box) -> None:
+    (box.instance / "helper.py").write_text(SCRIPT.format(tools=("ping",), says="x"))
+    box.write({"a": {"command": [sys.executable, "-m", "helper"]}})
+    await box.start()
+    assert "a" in box.app.mcp_manager.failed and box.tools() == set()

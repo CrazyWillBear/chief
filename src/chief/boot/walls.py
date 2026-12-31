@@ -30,6 +30,7 @@ from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+from chief.mcpclient.config import arguments, names_path, start_dir
 from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
@@ -41,9 +42,6 @@ from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
 logger = logging.getLogger(__name__)
-
-# What an argument that names no folder ends with when it is a script.
-_SCRIPTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".rb")
 
 #: auto-tool-approval's data dir: its modes file turns auto mode on.
 _AUTO_MODE_STATE = Path("data/hooks/auto-tool-approval")
@@ -219,14 +217,12 @@ def needs_walls(
     home = real_path(root)
     shared = _shared_dirs(config, home)
     command, cwd = entry.get("command"), entry.get("cwd")
-    base = home / cwd if isinstance(cwd, str) else home
+    words = command if isinstance(command, list) else []
+    base = start_dir(words, cwd, home)
     named = [base] if isinstance(cwd, str) else []
-    for argument in command if isinstance(command, list) else []:
-        word = str(argument)
-        if word.startswith(("-", "@")) or "://" in word:
-            continue  # an option, a package's name or an address
+    for word in arguments(words):
         path = base / word
-        if os.path.exists(path) or os.sep in word or word.endswith(_SCRIPTS):
+        if os.path.exists(path) or names_path(word):
             named.append(path)
     for path in map(real_path, named):
         for part in (path, path.parent) if path.is_file() else (path,):
@@ -253,9 +249,9 @@ def _server_paths(config: Config, root: Path) -> list[Path]:
     found: list[Path] = []
     for entry in config.mcp_servers.values():
         command, cwd = entry.get("command"), entry.get("cwd")
-        base = home / cwd if isinstance(cwd, str) else home
-        arguments = command if isinstance(command, list) else []
-        for named in [base, *(base / a for a in arguments if isinstance(a, str))]:
+        words = command if isinstance(command, list) else []
+        base = start_dir(words, cwd, home)
+        for named in [base, *(base / word for word in arguments(words))]:
             if not os.path.exists(named):  # False, not an error, on a junk arg
                 continue
             path = real_path(named)

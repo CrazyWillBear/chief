@@ -65,7 +65,8 @@ It connects and its tools appear as `mcp_<name>_<tool>`. A server
 that fails to start is logged and skipped — a dead sidecar must not keep the whole
 daemon down. Reconnects re-register tools with `replace=True`.
 
-Optional per-server keys: `env` and `cwd` (stdio only; the environment is opt-in),
+Optional per-server keys: `env` and `cwd` (stdio only; the environment is opt-in, and
+[CONFIG.md](./CONFIG.md) says where a server without `cwd` starts),
 `timeout` (connect wait, seconds), and `session_context: true`, which sends each
 tool call's calling session as `_meta` `chief/thread` + `chief/channel` — for a
 server that keeps per-session state (the playwright package's one-tab-per-session

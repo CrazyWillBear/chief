@@ -2,20 +2,28 @@
 
 import logging
 import math
+import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
+from chief.home import code_dir
 from chief.mcpclient.headers import SAFE_NAME, expand_headers
 from chief.tools import matches
+from chief.tools.nofollow import real_path
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 30.0
-# What an address may carry as a secret: a password and its query.
-_USERINFO = re.compile(r"(?<=://)[^/\s]*@")
-_QUERY = re.compile(r"(://[^\s'\"?]*\?|\?(?=[^\s'\"]*=))[^\s'\"]+")
+# What an address may carry as a secret: a user part and the values of its query. Both
+# stop where the address or a shell command would, so masking hides neither.
+_USERINFO = re.compile(r"(?<=://)[^/\s?#\\|<>;&()`]*@")
+_QUERY = re.compile(r"\?[^\s'\"#|<>;()`]*")
+_VALUE = re.compile(r"(?<==)[^&]+")
+# What an argument that names no folder ends with when it is a script.
+_SCRIPTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".rb")
 
 
 @dataclass(frozen=True)
@@ -99,11 +107,53 @@ def mask(text: str, secrets: Iterable[str] = ()) -> str:
         secrets: Values to hide wherever they are.
 
     Returns:
-        The text without them, and without any address's password and query.
+        The text without them, and without any address's user part and query values.
     """
     for secret in sorted(secrets, key=len, reverse=True):
         text = text.replace(secret, "…")
-    return _QUERY.sub(r"\1…", _USERINFO.sub("…@", text))
+    text = _USERINFO.sub("…@", text)
+    return _QUERY.sub(lambda query: _VALUE.sub("…", query[0]), text)
+
+
+def arguments(command: Iterable[object]) -> Iterator[str]:
+    """The words of a command that may name a file; an option gives its value.
+
+    A package's name and an address are left out.
+    """
+    for argument in command:
+        word = str(argument)
+        if word.startswith("-"):
+            word = word.partition("=")[2]
+        if word and not word.startswith("@") and "://" not in word:
+            yield word
+
+
+def names_path(word: str) -> bool:
+    """Whether an argument is written as a path, not as a bare name."""
+    return os.sep in word or word.endswith(_SCRIPTS)
+
+
+def start_dir(command: Iterable[object], cwd: object, home: Path) -> Path:
+    """Where a stdio server starts.
+
+    With no ``cwd``, that is the instance only for a command that names a path in it.
+    Otherwise it is the code folder, which the shell can't write, so that a bare name
+    (a module, a script without a suffix) is never loaded from the instance.
+
+    Args:
+        command: The server's command.
+        cwd: Its ``cwd`` entry, if it has one.
+        home: The instance dir, resolved.
+
+    Returns:
+        The folder.
+    """
+    if isinstance(cwd, str) and cwd:
+        return home / cwd
+    named = (home / word for word in arguments(command) if names_path(word))
+    if any(real_path(path).is_relative_to(home) for path in named):
+        return home
+    return code_dir()
 
 
 def server_config_from_entry(name: str, entry: dict[str, Any]) -> ServerConfig | None:

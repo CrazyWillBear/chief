@@ -1331,8 +1331,10 @@ does not keep the model out, so two mechanisms do:
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
-  directory included. The list is built at boot, so a new package or server is
-  covered from the next restart. Hard links to any of them are denied (macOS) or fail across the mounts
+  directory included. A server with no `cwd` whose command names no path in the instance
+  is started in the code folder, so nothing of the instance is picked up by a bare name.
+  The list is built at boot, so a new package or server is covered from the next
+  restart. Hard links to any of them are denied (macOS) or fail across the mounts
   (Linux). The directories above them can't be renamed, so they can't be
   swapped for a copy. The rest of the instance (memory, skills, prompts, new
   files) stays writable. The daemon rewrites `config.yaml` in place, because a
