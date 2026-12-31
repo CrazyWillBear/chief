@@ -4,9 +4,9 @@ import asyncio
 from collections.abc import Callable
 
 from chief.audit import AuditLog
-from chief.config import load_config
 from chief.provider.base import ToolSpec
 from chief.restart.notice import RestartNotice
+from chief.startcheck import check_startable
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _RESTART_SPEC = ToolSpec(
@@ -14,8 +14,8 @@ _RESTART_SPEC = ToolSpec(
     description=(
         "Restart the daemon so config, MCP, package and prompt changes load. "
         "Fires after your turn ends. Commits nothing and runs no checks; "
-        "refused if config.yaml fails to load. `reason` is posted when you're "
-        "back."
+        "refused if chief couldn't start from config.yaml. `reason` is posted "
+        "when you're back."
     ),
     parameters={"type": "object", "properties": {"reason": {"type": "string"}}},
 )
@@ -36,7 +36,7 @@ def register_restart_tool(
     registry: ToolRegistry,
     request: Callable[[RestartNotice | None], None],
     audit: AuditLog,
-    validate_config: Callable[[], object] = load_config,
+    validate_config: Callable[[], object] = check_startable,
 ) -> None:
     """Register the ``restart`` tool.
 
@@ -44,7 +44,7 @@ def register_restart_tool(
         registry: The tool registry to add it to.
         request: Asks for the deferred restart, reporting back per the notice.
         audit: Where each restart is recorded.
-        validate_config: Loads the live config; may raise on a bad value.
+        validate_config: Checks the live config would let chief start; raises if not.
     """
 
     async def restart(reason: str = "", context: ToolContext | None = None) -> str:

@@ -2,8 +2,9 @@
 # The full done-check: ruff format and check, mypy, and pytest split into groups
 # that run at the same time, plus the browser tests when a browser is installed.
 #
-# Usage: scripts/check.sh [-j N]
-#   -j N  run at most N groups at once (default: the number of cores)
+# Usage: scripts/check.sh [-j N] [GROUP...]
+#   -j N   run at most N groups at once (default: the number of cores)
+#   GROUP  run only these groups (default: all); CI gives each of its jobs a few
 #
 # Each group gets its own TMPDIR, removed when the group ends or the script is
 # stopped. Logs and the summary stay in a run folder under $TMPDIR (default /tmp).
@@ -13,7 +14,7 @@
 # Written for bash 3.2 and BSD tools as well as GNU: no mapfile, no wait -n.
 cd "$(dirname "$0")/.." || exit 1
 
-usage() { echo "usage: scripts/check.sh [-j N]" >&2; }
+usage() { echo "usage: scripts/check.sh [-j N] [GROUP...]" >&2; }
 
 slots=$(getconf _NPROCESSORS_ONLN)
 while getopts j: opt; do
@@ -23,11 +24,32 @@ while getopts j: opt; do
   esac
 done
 shift $((OPTIND - 1))
-[ $# -eq 0 ] || { usage; exit 2; }
 case $slots in
   ''|*[!0-9]*) usage; exit 2 ;;
 esac
 [ "$slots" -gt 0 ] || { usage; exit 2; }
+
+# A "group file" line for each test file, so each lands in exactly one group. A new
+# folder falls into rest or top. deal hands a slow set out over that many groups in
+# turn, so that each takes under two minutes on CI.
+plan=$(find tests -name 'test_*.py' -o -name '*_test.py' | sort | awk '
+  function deal(set, groups) {print set (dealt[set]++ % groups + 1), $0}
+  /^tests\/squads\/.*daemon/ {deal("daemon", 4); next}
+  /^tests\/squads\// {deal("squads", 3); next}
+  /^tests\/boot\// {deal("boot", 2); next}
+  /^tests\/(web|agent)\// {print "web", $0; next}
+  /^tests\/.*\// {deal("rest", 3); next}
+  {print "top", $0}') || exit 1
+groups=$(printf '%s\n' ruff format mypy; cut -d' ' -f1 <<< "$plan" | sort -u; echo browser)
+for name in "$@"; do
+  grep -qxF -e "$name" <<< "$groups" || {
+    usage
+    echo "no group \"$name\"; there are: ${groups//$'\n'/ }" >&2
+    exit 2
+  }
+done
+# shellcheck disable=SC2086 # group names have no spaces
+[ $# -gt 0 ] || set -- $groups
 
 base=${TMPDIR:-/tmp}
 base=${base%/}
@@ -133,26 +155,6 @@ start() {  # name, command...
   ) &
 }
 
-t=(uv run pytest -q)
-pytests() {  # name, test files...; no files must not mean "the whole suite"
-  local name=$1
-  shift
-  [ $# -eq 0 ] || start "$name" "${t[@]}" --basetemp="$out/$name/p" "$@"
-}
-
-# Each file lands in exactly one group. A new folder falls into rest or top.
-daemon=() squads=() boot=() web=() rest=() top=()
-while IFS= read -r file; do
-  case $file in
-    tests/squads/*daemon*) daemon+=("$file") ;;
-    tests/squads/*) squads+=("$file") ;;
-    tests/boot/*) boot+=("$file") ;;
-    tests/web/*|tests/agent/*) web+=("$file") ;;
-    tests/*/*) rest+=("$file") ;;
-    *) top+=("$file") ;;
-  esac
-done < <(find tests -name 'test_*.py' -o -name '*_test.py' | sort)
-
 export CHIEF_REQUIRE_SANDBOX=1
 export TMPDIR="$out/probe"
 mkdir -m 700 "$TMPDIR"
@@ -171,23 +173,29 @@ except Error as error:
 ' > "$out/probe.log" 2>&1
 probe=$?
 
-start ruff uv run ruff check .
-start format uv run ruff format --check .
-start mypy uv run mypy .
-pytests daemon "${daemon[@]}"
-pytests squads "${squads[@]}"
-pytests boot "${boot[@]}"
-pytests web "${web[@]}"
-pytests rest "${rest[@]}"
-pytests top "${top[@]}"
 note=
-if [ "$probe" -eq 3 ]; then
-  echo "browser: skipped, no browser installed (uv run playwright install chromium)"
-  note="; browser tests skipped: no browser installed"
-else
-  # A probe failure other than "no browser" lands here too, so it fails the check.
-  start browser "${t[@]}" --basetemp="$out/browser/p" -m browser
-fi
+for name in "$@"; do
+  pytest=(uv run pytest -q --basetemp="$out/$name/p")
+  case $name in
+    ruff) start ruff uv run ruff check . ;;
+    format) start format uv run ruff format --check . ;;
+    mypy) start mypy uv run mypy . ;;
+    browser)
+      if [ "$probe" -eq 3 ]; then
+        echo "browser: skipped, no browser installed (uv run playwright install chromium)"
+        note="; browser tests skipped: no browser installed"
+      else
+        # A probe failure other than "no browser" lands here too, so it fails the check.
+        start browser "${pytest[@]}" -m browser
+      fi ;;
+    *)
+      files=()
+      while read -r group file; do
+        [ "$group" != "$name" ] || files+=("$file")
+      done <<< "$plan"
+      start "$name" "${pytest[@]}" "${files[@]}" ;;
+  esac
+done
 
 wait
 failed=

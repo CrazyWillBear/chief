@@ -99,7 +99,8 @@ def seed_instance(
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
     goes on describing what core no longer does. A core file listed in
-    ``_RETIRED`` is removed the same way; any other one core drops stays.
+    ``_RETIRED`` is removed the same way; any other one core drops stays. A
+    classifier's ``model:`` line outlives a new version that names no model.
 
     Args:
         code: The checkout holding the source copies.
@@ -182,27 +183,48 @@ def _seed_tree(
             f"{source_name}/{relative.as_posix()}",
             shipped_as,
         ):
-            # A package's install.sh pins ``model:``; that alone is not an edit.
+            # A ``model:`` of its own alone is not an edit: the prompt is current.
             if not _differs_only_in_model(target, original) and kept is not None:
                 kept.append((shipped_as, original))
+            continue
+        if target.exists() and target_name == "classifiers":
+            held = target.read_text(encoding="utf-8")
+            text = _keeping_model(held, original.read_text(encoding="utf-8"))
+            if text != held:
+                target.write_text(text, encoding="utf-8")
+                seeded.append(shipped_as)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
 
 
-_MODEL_LINE = re.compile(r"^model:.*$", re.MULTILINE)
+_MODEL_LINE = re.compile(r"^model:.*\n?", re.MULTILINE)
+_FRONTMATTER_END = "\n---\n"
+
+
+def _keeping_model(held: str, shipped: str) -> str:
+    """Carry a held copy's ``model:`` line into a shipped version that names none.
+
+    An install may have written that line for the owner where core shipped the same
+    one, and dropping it would change who answers without a word.
+    """
+    head, end, body = shipped.partition(_FRONTMATTER_END)
+    line = _MODEL_LINE.search(held.partition(_FRONTMATTER_END)[0] + "\n")
+    if line is None or not end or _MODEL_LINE.search(head):
+        return shipped
+    return f"{head}\n{line[0]}{end[1:]}{body}"
 
 
 def _differs_only_in_model(copy: Path, shipped: Path) -> bool:
-    """Tell whether two classifier files differ only in their first ``model:``."""
+    """Tell whether two classifier files differ only in their first ``model:`` line."""
 
     def unpinned(path: Path) -> str | None:
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             return None
-        return _MODEL_LINE.sub("model:", text, count=1)
+        return _MODEL_LINE.sub("", text, count=1)
 
     text = unpinned(copy)
     return text is not None and text == unpinned(shipped)

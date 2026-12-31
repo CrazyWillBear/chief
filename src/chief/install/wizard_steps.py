@@ -150,7 +150,7 @@ def key_step(
 def typesafe_step(
     secrets_dir: Path, io: WizardIO, *, interactive: bool, env: Mapping[str, str]
 ) -> str:
-    """Set the optional TypeSafe key for the classifier and injection screen.
+    """Set the optional TypeSafe key, which lets ``jev`` answer the classifiers.
 
     Args:
         secrets_dir: Directory holding secrets.
@@ -169,23 +169,28 @@ def typesafe_step(
         io.say(
             heading(
                 "Do you have a TypeSafe key? (optional)",
-                "With one (https://typesafe.ai), TypeSafe screens inbound messages and "
-                "tool output for prompt injection: text that tries to give chief "
-                "orders.",
+                "With one (https://typesafe.ai), the model `jev` judges for chief: it "
+                "screens inbound messages and tool output for prompt injection (text "
+                "that tries to give chief orders), and answers the other classifiers.",
             )
         )
         key = io.prompt_secret(entry("TypeSafe API key", "skip")).strip()
     if not key:
-        # Skipping is first-class, but say so: the fallback is the weaker screen.
+        # Skipping is first-class, but say so: another model screens less well.
         io.say(
             warn(
-                "TypeSafe key: none. The models.screen_fallback model screens instead, "
-                "which is weaker"
+                "TypeSafe key: none. models.classifier_backup, else the default model, "
+                "screens instead, which is weaker"
             )
         )
         return "skipped"
     _write_secret(secrets_dir, "typesafe_api_key", key)
-    io.say(ok("TypeSafe key: saved"))
+    io.say(
+        ok(
+            "TypeSafe key: saved. `jev` answers the classifiers (models.classifier in "
+            "config.yaml picks another model)"
+        )
+    )
     return "set"
 
 

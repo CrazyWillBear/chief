@@ -523,8 +523,9 @@ every in-scope monitor, routed by `MonitorRouter` (`monitors/router.py`):
 - If any `code` matched or any `classifier` is in scope, the event's chat log
   (`monitors/wake.py`: the event plus up to 8 earlier lines of its thread, chief's
   own included) goes to the injection screen in **one** call carrying a `judge_<id>` Choice per
-  classifier monitor (its definition prompt plus the instruction). When
-  TypeSafe did not answer the judges, each falls back to its own model turn
+  classifier monitor whose judge is on `jev` (its definition prompt plus the
+  instruction). A judge that request did not answer — the screen or the judge is on
+  another model, or TypeSafe failed — runs on its own
   (chat log with the instruction prepended for the sugar form). A monitor fires
   iff its label equals `fire_label`; one judge raising skips only that monitor.
 - Unknown kind never fires.
@@ -634,18 +635,18 @@ replace it with a plain `SafeLoader`.
 `classify(name, text, *, model=None, typesafe=True)`:
 
 1. Resolve the definition; unknown name raises `ClassifierError`.
-2. **TypeSafe first** when `typesafe_api_key` is set (and `typesafe=True`): one
-   Choice question — prompt as instructions, labels as the options, text as
-   state. A typed pick, no parse. Any `TypeSafeError` (including an undeclared
-   pick) logs a warning and falls through to the model turn below.
-3. Model precedence: the `model` argument (the screen passes
-   `models.screen_fallback`, else `models.default_classifier`, else nothing) >
-   `ClassifierDef.model` > `models.default_classifier` > `default_model`, the live
-   default. The role map lets every classifier run on a cheap small model
-   without touching the main agent model.
-4. System prompt = body + an instruction to respond with exactly one label.
-5. Two messages, `tools=[]` — a single flat completion, no tool loop.
-6. **Retry up to 3 attempts**; exhausting them raises `ClassifierError`.
+2. `order` names the first model and the backup (`classifier_models.py`; the whole
+   order is in [CONFIG.md](./CONFIG.md), "Who answers a classifier"). `model=` is the
+   backup for this call. `first_answer` asks them in turn until one answers; the first
+   gets a bounded time per turn. With none left it raises `ClassifierError`.
+3. **`jev`** goes to TypeSafe: one Choice question — prompt as instructions, labels
+   as the options, text as state. A typed pick, no parse; an undeclared pick is a
+   failure. Without a key, or with `typesafe=False`, it is skipped.
+4. **Any other model** gets a system prompt (the body plus an instruction to
+   respond with exactly one label) and the text: two messages, `tools=[]`, no tool
+   loop, **up to 3 attempts**.
+5. Each run leaves one `classifier` audit row: `classifier`, `model` (null when none
+   answered) and `backup`. Never the text.
 
 `_match_label` does two passes, both case- and whitespace-tolerant: exact
 equality, then a **prefix** match over labels sorted longest-first so a short
@@ -656,13 +657,12 @@ label can't shadow a longer one that starts with it. `None` drives the retry.
 A definition may declare `checks` instead of `labels`: a list of `name`,
 `question` (yes is the risk), `threshold` (0-1) and `reason`.
 `check(name, text, *, model=None)` returns a `Checked`: every check asked, the
-ones that trip, and each one's score (None when a model answered). TypeSafe gets one
-request with a Noul per check, the body plus that check's question; a score at
-or over the check's threshold trips it. Without TypeSafe, or on its failure, one
-model turn names the tripped checks or `NONE`, with the same model precedence
-and retries as above. The file is read on each call, so an edited threshold is live.
-**One malformed entry voids every check**, and `check` then raises: a typo must
-not silently drop a safety check.
+ones that trip, and each one's score (None when a model other than `jev` answered).
+`jev` gets one request with a Noul per check, the body plus that check's question; a
+score at or over the check's threshold trips it. Any other model names the tripped
+checks or `NONE` in one turn, with the same order and retries as above. The file is read
+on each call, so an edited threshold is live. **One malformed entry voids every check**,
+and `check` then raises: a typo must not silently drop a safety check.
 
 ### validate() is part of the done-check
 
@@ -674,14 +674,16 @@ accumulate.
 
 ### The shipped classifiers
 
-`classifiers/wake-judge.md` — labels `[YES, NO]`, no model pin. Its prompt expects
+`classifiers/wake-judge.md` — labels `[YES, NO]`. Its prompt expects
 an instruction plus the event's chat log, the shape `MonitorGate` builds, and is the
 hardcoded target of the `instruction` sugar.
 
 `classifiers/injection-screen.md` — labels `[INJECTION, CLEAN]`. Its body is the
-TypeSafe Noul instruction *and* the fallback model's prompt, so the two screens
-ask the same question. Deleting it makes every screen "unavailable" (monitor
-wakes withheld, tool results bannered) — loud, not silent.
+TypeSafe Noul instruction *and* any other model's prompt, so whoever screens
+is asked the same question. Deleting this file makes every screen "unavailable"
+(monitor wakes withheld, tool results bannered) — loud, not silent.
+
+No shipped file names a `model:`.
 
 ## Subagents — `src/chief/subagents/`
 

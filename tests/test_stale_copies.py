@@ -316,3 +316,108 @@ async def test_a_texting_notice_that_cannot_be_recorded_is_retried(
     assert web.sent == []
     await report_texting_chats(app, tmp_path)
     assert len(web.sent) == 1
+
+
+def _models_app(
+    store: MessageStore, web: CapturingAdapter, tmp_path: Path, **config: Any
+) -> App:
+    app = _app(store, web)
+    app.config = Config(classifiers_dir=tmp_path / "cls", **config)
+    return app
+
+
+def _classifier(tmp_path: Path, name: str, model: str = "") -> None:
+    root = tmp_path / "cls"
+    root.mkdir(exist_ok=True)
+    line = f"model: {model}\n" if model else ""
+    (root / f"{name}.md").write_text(
+        f"---\nname: {name}\ndescription: d\nlabels: [YES, NO]\n{line}---\nbody\n"
+    )
+
+
+JEV_FIRST = {"default": "m", "classifier": "jev"}
+
+
+async def test_jev_without_a_key_is_told_once_and_again_when_it_changes(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    for _ in range(2):
+        await _boot(_models_app(store, web, tmp_path, models=JEV_FIRST), tmp_path)
+    [(_, text)] = web.sent
+    assert "`models.classifier`" in text and "the backup answers" in text
+    assert "Nothing can answer" not in text
+
+    dead = {**JEV_FIRST, "classifier_backup": "jev"}
+    await _boot(_models_app(store, web, tmp_path, models=dead), tmp_path)
+    assert "Nothing can answer `wake-judge`" in web.sent[-1][1]
+
+    # A key settles it; losing the key later is news again.
+    keyed = _models_app(store, web, tmp_path, models=dead, typesafe_api_key="k")
+    await _boot(keyed, tmp_path)
+    assert len(web.sent) == 2
+    await _boot(_models_app(store, web, tmp_path, models=dead), tmp_path)
+    assert len(web.sent) == 3
+
+
+async def test_the_files_that_decide_are_named_with_the_model_they_displace(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "mine", "haiku")
+    _classifier(tmp_path, "settled", "haiku")
+    _classifier(tmp_path, "plain")
+    _classifier(tmp_path, "same", "jev")
+    app = _models_app(
+        store, web, tmp_path, typesafe_api_key="k", classifiers={"settled": "jev"}
+    )
+    for _ in range(2):
+        await _boot(app, tmp_path)
+    [(_, text)] = web.sent
+    assert "`mine` (haiku, not jev)" in text
+    assert not any(f"`{name}`" in text for name in ("settled", "plain", "same"))
+
+
+async def test_a_file_that_beats_the_classifier_model_is_told_with_or_without_a_key(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "mine", "haiku")
+    sonnet = {"default": "m", "classifier": "sonnet"}
+    keyed = _models_app(store, web, tmp_path, models=sonnet, typesafe_api_key="k")
+    await _boot(keyed, tmp_path)
+    await _boot(_models_app(store, web, tmp_path, models=sonnet), tmp_path)
+    [(_, text)] = web.sent  # the same news either way, so told once
+    assert "`mine` (haiku, not sonnet)" in text
+
+    opus = {**sonnet, "classifier": "opus"}
+    await _boot(_models_app(store, web, tmp_path, models=opus), tmp_path)
+    assert "`mine` (haiku, not opus)" in web.sent[-1][1] and len(web.sent) == 2
+
+
+async def test_a_configured_classifier_that_no_file_has_is_named_until_it_does(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    own = {"wake-judge": "haiku", "wake-jugde": "haiku"}
+    for _ in range(2):
+        await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
+    [(_, text)] = web.sent
+    assert "`wake-jugde`" in text and "`wake-judge`" not in text
+
+    _classifier(tmp_path, "wake-jugde")
+    await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
+    assert len(web.sent) == 1
+
+
+async def test_no_classifier_notice_where_the_same_model_answers_as_before(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "mine", "haiku")
+    _classifier(tmp_path, "tool-approval", "haiku")
+    models = {"default": "m", "approval": "sonnet"}
+    await _boot(_models_app(store, web, tmp_path, models=models), tmp_path)
+    assert web.sent == []
