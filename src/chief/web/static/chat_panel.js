@@ -1,19 +1,20 @@
 /* The open chat's settings, in a panel beside it, and the mark of its permission groups
    in the header. The panel stays open from chat to chat, and each change is saved as it
    is made. Only the instructions have a Save: until then this browser keeps what was
-   typed, and the panel's icon says so. */
+   typed, and the panel's icon says so. What must be agreed to first is asked in the
+   panel, where the change was made. */
 const panel = el("chat-panel"), panelBody = el("cp-body"), panelIcon = el("policy-btn"),
   instructionsBox = el("cp-instructions"), limitBox = el("cp-limit");
-const LEVELS = {main: "cp-main", tools: "cp-tools", add: "cp-picker"};
+const LEVELS = {main: "cp-main", tools: "cp-tools"};
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "off"];
-const DECLINED = "Nothing was changed.";
 let panelView = null;    /* the open chat's settings as last read, with all the groups */
 let panelSig = "";       /* what the panel last drew */
 let panelAsked = 0;      /* the newest read: an older answer changes nothing */
 let panelStale = false;  /* a redraw is due: only a read that has drawn clears it */
 let panelFailed = false;  /* the newest read got no answer */
-let panelLevel = "main", panelFrom = null;  /* the button that opened the level */
+let panelLevel = "main";
 let panelSeat = "";      /* the chat and squad its "Reach me through" was read for */
+let panelWaits = null;   /* the change that waits for a yes; see waitForYes */
 
 /* ---- opening, closing and its levels ---- */
 const phone = matchMedia("(max-width:760px)"), tight = matchMedia("(max-width:1100px)");
@@ -38,6 +39,7 @@ function openPanel(at){
 function closePanel(){
   if (panel.hidden) return;
   panel.hidden = true; panelSeat = ""; polThread = null;  /* read again on opening */
+  panelWaits = null; closePicker();
   el("pane").classList.remove("with-panel");
   fitPage(); renderPanelIcon();
 }
@@ -46,30 +48,40 @@ function leavePanel(){ closePanel(); panelIcon.focus(); }
 function showLevel(level){
   panelLevel = level;
   for (const [name, id] of Object.entries(LEVELS)) el(id).hidden = name !== level;
-  el("cp-back").hidden = level === "main";
-  nameRename(false); titlePanel();
+  el("cp-back").hidden = level === "main"; panel.classList.toggle("deeper", level !== "main");
+  panelWaits = null; closePicker(); nameRename(false); titlePanel();
 }
 function titlePanel(){
-  const title = threadTitle(state.current);
-  el("cp-title").textContent = {main: `Settings for ${title}`, tools: `Each tool in ${title}`,
-    add: `Add a permission group to ${title}`}[panelLevel];
+  const title = threadTitle(state.current), deeper = panelLevel !== "main";
+  panel.setAttribute("aria-label", `Settings for ${title}`);
+  el("cp-title").textContent = deeper ? "Tools" : title; el("cp-title").title = title;
+  el("cp-rename").hidden = deeper || state.current === "web:main" || !ownView();
 }
-function goDeeper(level, from){
-  panelFrom = from; showLevel(level); panelBody.scrollTop = 0; el("cp-title").focus();
+/* the tools level; `search` looks for one at once */
+function openTools(search = ""){
+  toolSearch = search; onlyChanged = false; shutInSearch.clear();
+  showLevel("tools"); drawPanel(); panelBody.scrollTop = 0;
+  (search ? setFilter : el("cp-back")).focus();
 }
-function goBack(){ showLevel("main"); panelFrom?.focus(); }
+function goBack(){ showLevel("main"); drawPanel(); el("cp-each").focus(); }
 
 panelIcon.onclick = () => panel.hidden ? openPanel() : closePanel();
 el("rank").onclick = () => openPanel(el("cp-groups-h"));
 el("cp-leave").onclick = leavePanel;
 el("cp-back").onclick = goBack;
+el("cp-each").onclick = () => openTools();
 /* a dialog, a menu, the drawer or a list of completions takes its own Escape */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || panel.hidden || e.defaultPrevented
     || document.querySelector("dialog[open], :popover-open:not(#tip)")) return;
-  if (!el("cp-name-form").hidden) nameRename(false, true);
-  else if (panelLevel !== "main") goBack();
+  if (!el("cp-picker").hidden) closePicker(true);
+  else if (panelWaits) answerNo();
+  else if (!el("cp-name-form").hidden) nameRename(false, true);
+  else if (panelLevel === "tools" && toolSearch){
+    toolSearch = ""; drawPanel(); setFilter.focus();
+  } else if (panelLevel !== "main") goBack();
   else leavePanel();
+  e.preventDefault();
 });
 
 /* ---- the header ---- */
@@ -92,8 +104,8 @@ function renderRank(){
   const mark = el("rank"), view = ownView();
   mark.hidden = !view;
   if (!view) return;
-  const {settings: {groups}, page} = view;
-  const {top, dots, more} = rankMarks(page, groups.map((g) => g.name));
+  const {settings: {groups, other_people: others}, page} = view;
+  const {top, dots, more} = rankMarks(page, groups.map((g) => g.name), others);
   mark.dataset.words = rankWords(page, groups);
   mark.setAttribute("aria-label", mark.dataset.words);
   mark.replaceChildren(...top ? [dotOf(top, "swatch ringed")] : [],
@@ -128,24 +140,82 @@ async function loadPanel(redraw = false){
   panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel();
 }
 
-/* whether it was saved; either way the owner is told, and the panel shows what counts */
-async function saveSetting(path, body){
-  const url = "/settings/" + path, sent = {thread: panelView.thread, ...body};
-  let said = "Saved.";
-  const reason = path === "autocompact"
-    ? await postJSON(url, sent, (text) => { said = text; }) : await postAgreed(url, sent);
-  if (reason) notice(reason === DECLINED ? reason : `Not saved: ${reason}`, "bad");
-  else notice(said);
+/* the pill at the panel's end; `undo` puts back what was done */
+let sayTimer;
+function say(words, undo){
+  const pill = el("cp-said"), back = undo && make("button", "link", "Undo");
+  if (back){ back.type = "button"; back.onclick = undo; }
+  pill.replaceChildren(span(null, words), ...back ? [back] : []);
+  pill.classList.add("shown"); clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => pill.classList.remove("shown"), undo ? 8000 : 2500);
+}
+
+/* saves a change; whether it was saved. What the server wants agreed to first is asked
+   at `where`, a place that askAt draws. `focus` is the data-key to go to once it is
+   saved, `from` once it is not; `picked` is the choice that waits */
+async function saveSetting(path, body, {said = "Saved", undo, ...at} = {}){
+  const {thread} = panelView;
+  let words = "";
+  const reason = await postJSON("/settings/" + path, {thread, ...body},
+    (text) => { words = text; });
+  if (state.current !== thread) return !reason;
+  panelWaits = null;
+  if (words && !reason && path !== "autocompact"){
+    /* the chat it is about is the one in view */
+    waitForYes({...at, title: words.startsWith("Other people") ? "Give other people more?"
+      : "Let commands go online without asking?", words: words.replace(thread, () => "this chat"),
+    run: () => saveSetting(path, {...body, agreed: words}, {said, undo, ...at})});
+    return false;
+  }
+  if (reason) notice(`Not saved: ${reason}`, "bad");
+  else say(words || said, undo);
   await loadPanel(true);
+  focusKey(reason ? at.from : at.focus);
   return !reason;
+}
+
+/* ---- a yes, asked where the change was made ---- */
+function waitForYes(waits){
+  panelWaits = waits; drawPanel();
+  el("cp-alert").textContent = `${waits.title} ${waits.words}`;
+  /* a choice stays under the hand that made it; what has no place of its own does not */
+  if (!focusKey(waits.picked)) focusKey("ask-no");
+  panel.querySelector(".cp-ask")?.scrollIntoView({block: "nearest"});
+}
+function answerNo(){
+  const {from} = panelWaits; panelWaits = null; drawPanel(); focusKey(from);
+}
+function askAt(where){
+  if (panelWaits?.where !== where) return [];
+  const {title, words, yes = "Allow it", run} = panelWaits;
+  const box = make("div", "cp-ask"), row = make("div", "row");
+  const no = make("button", "cp-btn", "Cancel"), ok = make("button", "cp-btn on", yes);
+  const name = make("strong", null, title), text = make("p", null, words);
+  name.id = "cp-ask-title"; text.id = "cp-ask-words";
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-labelledby", name.id); box.setAttribute("aria-describedby", text.id);
+  no.type = ok.type = "button"; no.dataset.key = "ask-no"; ok.dataset.key = "ask-yes";
+  no.onclick = answerNo;
+  ok.onclick = () => { ok.disabled = true; run(); };
+  row.append(no, ok); box.append(name, text, row); return [box];
+}
+const waitingFor = (where) => panelWaits?.where === where ? panelWaits.picked : null;
+
+/* gives the focus to what has a data-key; whether there was one */
+function focusKey(key){
+  const target = key && !panel.hidden
+    && panelBody.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  target?.focus({preventScroll: true}); return !!target;
 }
 
 /* ---- drawing ---- */
 function drawPanel(){
   if (panel.hidden) return;
   const view = ownView(), inside = panel.contains(document.activeElement);
+  const key = document.activeElement?.dataset?.key, place = panelBody.scrollTop;
   titlePanel();
   el("cp-none").hidden = !!view; el("cp-main").hidden = !view || panelLevel !== "main";
+  el("cp-made").textContent = "";
   el("cp-none").textContent = sessionOf(state.current)?.draft
     ? "This chat has no settings until its first message."
     : panelFailed ? "This chat\u2019s settings can\u2019t be read now."
@@ -156,23 +226,25 @@ function drawPanel(){
   const {settings, page, thread} = view;
   if (settings.finished) el("cp-notices").append(make("p", "meta",
     "This chat is finished, so its settings can only be read."));
-  drawName(settings, thread); drawGroupChips(settings, page); drawPicker(settings, page);
-  drawPermissions(settings); drawInstructions(); drawModel(settings);
-  drawRules(settings); drawTools(settings.tools); drawEnd(settings, thread);
+  drawName(settings, thread); drawGroups(settings, page); drawEach(settings.tools);
+  drawPermissions(settings, page); drawInstructions(); drawModel(settings);
+  drawRules(settings); drawTools(settings, page); drawEnd(settings, thread);
   lockControls(settings);
   if (polThread !== thread) loadPolicy(thread);
   if (panelSeat !== `${thread}\n${settings.squad}`){
     panelSeat = `${thread}\n${settings.squad}`; loadProxy(thread);
   }
-  /* what had the focus is gone, such as a group that was removed */
-  if (inside && !panel.contains(document.activeElement)) el("cp-title").focus({preventScroll: true});
+  panelBody.scrollTop = place;
+  /* what had the focus was drawn again, or is gone, such as a group that was removed */
+  if (inside && !panel.contains(document.activeElement) && !focusKey(key))
+    el("cp-title").focus({preventScroll: true});
 }
 
 /* a finished chat changes nowhere; one whose file can't be used, not in what the file
    holds. policy.js sees to its own controls */
 function lockControls({finished, locked}){
-  for (const c of panelBody.querySelectorAll("input, select, textarea, button")){
-    if (c.matches("#cp-each, #cp-save, #cp-discard, #set-filter, [id^=pol-]")) continue;
+  for (const c of panel.querySelectorAll("input, select, textarea, button")){
+    if (c.matches("#cp-leave, #cp-back, #cp-each, #cp-save, #cp-discard, #set-filter, .cp-look, [id^=pol-]")) continue;
     const off = finished || (locked && !!c.closest("[data-file]"));
     if (c === instructionsBox) c.readOnly = off;
     else c.disabled = off || "off" in c.dataset;
@@ -180,14 +252,13 @@ function lockControls({finished, locked}){
 }
 
 function drawName(settings, thread){
-  const by = settings.made_by, main = thread === "web:main";
-  const squad = finishedOf(thread)?.squad ?? settings.squad;
-  el("cp-name").textContent = threadTitle(thread);
-  el("cp-rename").hidden = main;
-  el("cp-made").textContent = [by ? `Made by ${threadTitle(by)}`
-    : main ? "Your main chat" : sessionOf(thread)?.channel === "imessage"
-      ? "Began with a text message" : "Made by you",
-  squad ? `in squad ${squad}` : "in no squad"].join(", ");
+  const by = settings.made_by, squad = finishedOf(thread)?.squad ?? settings.squad;
+  const made = [by && `Made by ${threadTitle(by)}`, squad && `${by ? "in" : "In"} squad ${squad}`]
+    .filter(Boolean).join(", ");
+  el("cp-made").textContent = panelLevel !== "main" ? threadTitle(thread)
+    : [settings.other_people ? "Other people write here."
+      : thread === "web:main" ? "Your main chat." : "Your chat.", made && made + "."]
+      .filter(Boolean).join(" ");
 }
 /* swaps the name for a box to change it in; `back` returns the focus */
 function nameRename(on, back){
@@ -210,74 +281,65 @@ const linkButton = (words, act, key, label) => {
   if (label) b.setAttribute("aria-label", label);
   return b;
 };
-const removeGroup = (name) => saveSetting("groups", {remove: name});
-
-function drawGroupChips(settings, page){
-  const {groups} = settings, ranked = rankOf(page, groups.map((g) => g.name));
-  const gone = groups.filter((g) => !ranked.some((r) => r.name === g.name));
-  const chip = ({name, color, adds}) => {
-    const li = make("li", "cp-chip"), dot = dotOf({color});
-    li.classList.toggle("gone", !color);
-    li.append(dot, span(null, name));
-    if (!color) li.append(span("meta", "no longer exists"));
-    else if (!adds) li.append(span("meta", "adds nothing"));
-    li.append(linkButton("\u00d7", () => removeGroup(name), "remove " + name, `Remove ${name}`));
-    return li;
-  };
-  setItems(el("cp-groups"), ranked.length || gone.length ? [...ranked, ...gone].map(chip)
-    : [make("li", "meta", "None, so no tools come from groups.")]);
-  el("cp-total").textContent = inTotal(page, settings);
-  el("cp-steer").hidden = !settings.steer.length;
-  setItems(el("cp-steers"), settings.steer.map(({group, tool, words}) => {
-    const li = make("li", "cp-line");
-    /* a tool switched on by itself stays when the groups go */
-    const title = group ?? `${toolTitle(tool)}, set here`;
-    const remove = () => group ? removeGroup(group) : setTool(tool, "default");
-    li.append(span(null, `${title}: ${words.join(", ")}`), linkButton("Remove", remove,
-      `steer ${group ?? tool}`, group ? `Remove ${group}` : `Undo the change to ${toolTitle(tool)}`));
-    return li;
-  }));
+/* one choice of a few, joined. `picked` waits for a yes, and `value` still counts */
+function choice(name, label, options, value, pick){
+  const box = make("div", "cp-seg"), picked = waitingFor(name);
+  box.setAttribute("role", "radiogroup"); box.setAttribute("aria-label", label);
+  for (const [option, words, full] of options){
+    const item = make("label", "set-state"), input = make("input");
+    const key = `${name}=${option}`;
+    if (option === "ask") item.classList.add("asks");
+    if (option === "off" || option === "no") item.classList.add("offs");
+    if (picked === key) item.classList.add("waits");
+    Object.assign(input, {type: "radio", name, value: option, checked: option === value,
+      onchange: () => pick(option, {where: name, picked: key, focus: key,
+        from: value === null ? key : `${name}=${value}`})});
+    if (full) input.setAttribute("aria-label", full);
+    input.dataset.key = key; item.append(input, span(null, words)); box.append(item);
+  }
+  return box;
 }
-
-/* the groups the chat could still get, each with its color and what it gives */
-function drawPicker(settings, page){
-  const has = settings.groups.map((g) => g.name);
-  const others = page.groups.filter((g) => !forSubagents(g) && !g.problem && !has.includes(g.name));
-  setItems(el("cp-picker"), others.length ? others.map((group) => {
-    const li = make("li"), pick = make("button", "cp-pick"), words = span("set-words");
-    pick.type = "button"; pick.dataset.key = "add " + group.name;
-    words.append(span("cp-pick-name", group.name), span("meta", groupSentence(page, group)));
-    pick.append(dotOf(group), words); li.append(pick);
-    pick.onclick = async () => {
-      if (await saveSetting("groups", {add: group.name})) goBack();
-    };
-    return li;
-  }) : [make("li", "meta", "This chat has every group there is.")]);
+/* the groups that give something, or `none` */
+function fromGroups(page, names, none){
+  if (!names.length) return [span(null, none)];
+  return names.map((name) => {
+    const from = span("cp-from");
+    from.append(dotOf(page.groups.find((g) => g.name === name) ?? {}), name); return from;
+  });
 }
-el("cp-add").onclick = (e) => goDeeper("add", e.currentTarget);
-el("cp-each").onclick = (e) => {
-  setFilter.value = ""; applyFilter(); goDeeper("tools", e.currentTarget);
-};
-
 /* what was changed for this chat, with its way back */
 function changedHere(words, undo, key, label){
-  const line = span("cp-from", words);
+  const line = span("cp-here"); line.append(span("cp-mark"), words);
   if (undo) line.append(" ", linkButton("Undo", undo, key, label));
   return line;
 }
+
 const PERMISSIONS = [
-  ["chats", "Chats it can read", [["own", "Its own"], ["all", "All chats"]]],
+  ["chats", "Chats it can read", [["own", "Its own"], ["all", "All", "All chats"]]],
   ["internet", "Internet from the terminal", [["no", "No"], ["ask", "Ask"], ["yes", "Yes"]]],
   ["files", "Files it can reach", [["own", "Own folder"], ["any", "Any file"]]]];
-function drawPermissions({permissions}){
+function drawPermissions(settings, page){
   setItems(el("cp-permissions"), PERMISSIONS.map(([name, title, options]) => {
-    const box = make("fieldset"), from = permissionFrom(permissions[name]);
-    const save = (value) => saveSetting("permissions", {[name]: value});
-    box.append(make("legend", null, title),
-      choices("cp-" + name, options, permissions[name].now, save),
-      changedHere(from.words, from.changed && (() => save("")), "undo " + name,
-        `Undo the change to ${title.toLowerCase()}`));
-    return box;
+    const {set, now, from, unset} = settings.permissions[name], where = "may " + name;
+    const box = make("div", "cp-perm"), meta = make("p", "cp-meta");
+    const save = (value, at) => saveSetting("permissions", {[name]: value}, at);
+    const row = choice(where, title, options, unset ? null : now, save);
+    box.append(make("h4", null, title), row, meta);
+    if (unset){
+      for (const input of row.querySelectorAll("input")) input.dataset.off = "";
+      meta.append(unset); return box;
+    }
+    if (set) meta.append(changedHere("Changed here", () => save("",
+      {where, focus: `undo ${name}`, from: `undo ${name}`}), `undo ${name}`,
+    `Undo the change to ${title.toLowerCase()}`));
+    else meta.append(...from.length ? [span(null, "From")] : [], ...fromGroups(page, from, "Default"));
+    if (name === "internet" && !isOn(settings, NEEDS.internet)){
+      const show = linkButton("Show the tool", () => openTools(toolTitle("shell")), "show shell");
+      show.classList.add("cp-look"); box.classList.add("inert");
+      const note = make("p", "cp-note", "Does nothing here: no terminal. "); note.append(show);
+      box.append(note);
+    }
+    box.append(...askAt(where)); return box;
   }));
 }
 
@@ -308,7 +370,7 @@ el("cp-limit-form").onsubmit = (e) => e.preventDefault();
 
 function ruleItem(rule, list){
   const li = make("li", "cp-line");
-  li.append(span(null, rule), linkButton("\u00d7", () => saveSetting("forget", {rule, list}),
+  li.append(span(null, rule), linkButton("Forget", () => saveSetting("forget", {rule, list}),
     `${list} ${rule}`, `Forget ${rule}`));
   return li;
 }
@@ -323,12 +385,20 @@ el("set-auto").onchange = ({target: {value}}) =>
 
 function drawEnd({finished}, thread){
   const session = sessionOf(thread), can = !finished && !!session && deletable(session);
-  el("cp-delete").hidden = !can; el("cp-kept").hidden = can;
+  const asks = panelWaits?.where === "delete";
+  el("cp-delete").hidden = !can || asks; el("cp-kept").hidden = can;
   el("cp-kept").textContent = finished ? "Chief deletes this chat a week after it finished."
     : thread === "web:main" ? "Your main chat can\u2019t be deleted."
     : "This chat is guarded, so it can\u2019t be deleted.";
+  setItems(el("cp-delete-ask"), askAt("delete"));
 }
-el("cp-delete").onclick = () => delBuf(state.current);
+el("cp-delete").onclick = () => {
+  const thread = state.current, home = squadOf(state.squads, thread);
+  /* a leader's chat is a question about its squad too, which has a dialog of its own */
+  if (home?.leader === thread && home.members.length) return delBuf(thread);
+  waitForYes({where: "delete", from: "delete", title: `Delete \u201c${threadTitle(thread)}\u201d?`,
+    words: deleteWords(thread), yes: "Delete", run: () => eraseChat(thread)});
+};
 
 /* ---- the instructions ---- */
 /* what was typed and not saved, by chat: {text, before}, where `before` is the file's
@@ -359,9 +429,8 @@ function drawInstructions(){
   const draft = draftOf(thread), shown = asTyped(draft?.text ?? text);
   if (instructionsBox.value !== shown) instructionsBox.value = shown;
   const size = [...shown].length, changed = draft && draft.before !== text;
-  el("cp-count").textContent = `Chief reads this on every turn here. ${size} of `
-    + `${INSTRUCTIONS_MAX} characters${size > INSTRUCTIONS_MAX ? ", so it can\u2019t be saved" : ""}.`
-    + (draft ? " Not saved." : "");
+  el("cp-count").textContent = `${size} of ${INSTRUCTIONS_MAX}`
+    + (size > INSTRUCTIONS_MAX ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
   el("cp-discard").hidden = !draft; el("cp-save").disabled = finished || !draft;
   showProblem("cp-instructions-problem", changed
     ? "The file changed after you started typing. Copy your text, then discard it to see the file."
@@ -387,7 +456,7 @@ el("cp-instructions-form").onsubmit = async (e) => {
     const now = draftOf(thread);  /* typed on while it was being saved */
     if (now?.text === sent.text) dropDraft(thread);
     else if (now) keepDraft(thread, {...now, before: sent.text.trim()});
-    notice("Saved the instructions.");
+    say("Saved");
   }
   await loadPanel(true);
 };

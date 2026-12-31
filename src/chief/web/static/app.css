@@ -231,76 +231,189 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .switch:checked{background:var(--ink); border-color:var(--ink);}
 .switch:checked::before{transform:translateX(20px); background:var(--page);}
 
-/* ---- the chat's settings, beside it ---- */
-#pane.with-panel{display:grid; grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 23rem;}
-.with-panel #topbar{grid-column:1/-1;}
-.with-panel :is(#scroll,#dock){grid-column:1;}
-#chat-panel{grid-area:2/2/4/3; display:flex; flex-direction:column; min-height:0;
+/* ---- the chat's settings, beside it ----
+   The panel stands in the corner the icon is in, which keeps its place over it. It is
+   not positioned itself, so the icon paints above it without a z-index: that would
+   make a stacking context, and the magnet's blend needs none */
+#pane.with-panel{display:grid; grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 23.5rem;}
+.with-panel :is(#topbar,#scroll,#dock){grid-column:1;}
+#chat-panel{grid-area:1/2/4/3; display:flex; flex-direction:column; min-width:0; min-height:0;
   background:var(--page); border-left:2px solid var(--soft); line-height:1.4;}
-.cp-head{padding:.4rem 1.2rem .5rem;}
-.cp-head h2{font-size:1.15rem; overflow-wrap:anywhere;}
-.cp-head .link{margin-left:-.3rem;}
+.with-panel #policy-btn{position:absolute; top:.9rem; right:1.25rem;}
+#policy-btn[aria-expanded="true"]::before{
+  transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
+.cp-head{padding:.9rem 4.6rem .6rem 1.1rem; line-height:1.35;}
+#cp-named{display:flex; align-items:baseline; gap:.4rem;}
+#cp-title{font-size:1.25rem; min-width:0; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap;}
+#cp-rename{font-size:.85rem;}
+#cp-name-form{display:flex; gap:.5rem;}
+#cp-name-box{flex:1; font-weight:700;}
+#cp-made{font-size:.8rem !important; overflow-wrap:anywhere;}
+.cp-back{display:flex; align-items:center; gap:.2rem; margin:0 0 .3rem -.3rem; padding:.1rem .3rem;
+  font-size:.85rem;}
+.cp-back svg{width:1rem; height:1rem;}
 #cp-leave{display:none;}
-:is(#cp-title,#cp-groups-h):focus{outline:none;}
-#cp-body{flex:1; min-height:0; overflow-y:auto; padding:0 1.2rem 1.4rem;
-  overflow-wrap:anywhere;}
-#cp-main > *{padding:.9rem 0; border-top:2px solid var(--soft);}
-#cp-main h3{font-size:1rem; margin:0 0 .3rem;}
-#cp-main h4{font-size:.9rem; margin:.5rem 0 0;}
+:is(#cp-title,#cp-groups-h,#cp-services):focus{outline:none;}
+#cp-body{flex:1; min-height:0; overflow-y:auto; padding:0 1.1rem 4rem; overflow-wrap:anywhere;
+  scroll-padding-top:7rem;}
+#cp-main > *{padding:.9rem 0 1rem; border-top:2px solid var(--soft);}
+#cp-main > :first-child{border-top:0; padding-top:.3rem;}
+#chat-panel :is(h3,h4){margin:0; font-size:1rem;}
+#cp-main h3{margin-bottom:.5rem;}
+#cp-main section > div > h4{margin:.5rem 0 0; font-size:.85rem; font-weight:400; color:var(--muted);}
 #chat-panel .meta{color:var(--muted); font-size:.85rem;}
 #chat-panel .bad{color:var(--bad);}
-#chat-panel :is(.link,select,textarea,input:not([type=radio])):disabled{opacity:.5; cursor:default;}
+#chat-panel ul{list-style:none;}
+#chat-panel .link{flex:none;}
+#chat-panel :is(.link,select,textarea,.cp-btn,input:not([type=radio])):disabled{opacity:.5;
+  cursor:default;}
 #cp-main label:not(.set-state){display:flex; align-items:center; justify-content:space-between;
-  gap:.4rem 1rem; padding:.3rem 0;}
+  gap:.4rem .75rem; padding:.35rem 0;}
 #chat-panel :is(select,textarea,input:not([type=radio],[type=checkbox])){min-width:0;
   background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.3rem .5rem;}
-#cp-main label :is(select,#cp-limit){flex:0 1 12rem; width:12rem; text-overflow:ellipsis;}
-#cp-main fieldset{border:0; margin:0; padding:0; min-width:0;}
-#cp-main legend{padding:0;}
-#cp-instructions{display:block; width:100%; resize:vertical; margin-bottom:.3rem;}
-#cp-instructions-form .cp-line{margin-top:.4rem; justify-content:flex-start;}
-.cp-line{display:flex; align-items:center; justify-content:space-between; gap:.6rem;}
-.cp-line > span:first-child{min-width:0;}
-#chat-panel .link{flex:none;}
-#cp-add{margin-left:-.3rem;}
-#cp-delete{margin-left:-.3rem;}
-#cp-permissions .cp-from{margin-top:.3rem;}
-#cp-permissions fieldset + fieldset{margin-top:.8rem;}
-#cp-name{font-weight:700;}
-#cp-name-box{flex:1;}
-#chat-panel ul{list-style:none;}
-.cp-chips{display:flex; flex-wrap:wrap; gap:.4rem;}
-.cp-chip{display:flex; align-items:center; gap:.4rem; padding:.15rem .3rem .15rem .6rem;
-  border:2px solid var(--group,var(--line)); border-radius:999px;}
-.cp-chip.gone{border-style:dashed; color:var(--muted);}
-.cp-chip.gone .swatch{display:none;}
-.cp-chip .link{color:inherit; line-height:1;}
-.cp-warn{margin-top:.6rem; padding:.6rem .8rem; border:2px solid var(--need); border-radius:12px;
+#cp-main label :is(select,#cp-limit){flex:0 1 11rem; width:11rem; text-overflow:ellipsis;}
+#cp-instructions{display:block; width:100%; resize:vertical; margin-bottom:.35rem;}
+.cp-line{display:flex; align-items:center; justify-content:space-between; gap:.6rem;
   font-size:.9rem;}
-.cp-next{display:flex; align-items:center; gap:.6rem; width:100%; text-align:left;
-  padding:.5rem .8rem; border:2px solid var(--line);}
-.cp-next > :first-child{flex:1;}
-.cp-next::after{content:""; width:.45rem; height:.45rem; border:solid currentColor;
-  border-width:1.5px 1.5px 0 0; transform:rotate(45deg);}
-.cp-pick{display:flex; align-items:flex-start; gap:.7rem; width:100%; text-align:left;
-  margin-bottom:.5rem; padding:.6rem .8rem; border:2px solid var(--soft);}
-.cp-pick .swatch{margin-top:.25rem;}
-.cp-pick-name{font-weight:700;}
-@media (hover:hover){:is(.cp-next,.cp-pick):enabled:hover{border-color:var(--ink);}}
-.cp-from{display:block; font-size:.85rem; color:var(--muted);}
+.cp-line > span:first-child{min-width:0;}
 #cp-see summary{display:flex; align-items:center; gap:.45rem; cursor:pointer;}
 #cp-see summary h3{margin:0;}
-#set-filter{width:100%; margin:.4rem 0;}
-.set-group h3{font-size:.95rem; margin:.8rem 0 .2rem;}
-.set-row{display:flex; flex-wrap:wrap; justify-content:space-between;
-  align-items:center; gap:.4rem .8rem; padding:.35rem 0;}
+.cp-note{font-size:.85rem; color:var(--muted); line-height:1.45; margin-top:.5rem;}
+.cp-btn{padding:.25rem .8rem; border:2px solid var(--line); font-size:.88rem;}
+.cp-btn.on{background:var(--ink); border-color:var(--ink); color:var(--page);}
+
+/* the groups: a chip each, whose dot turns into a minus */
+.cp-chips-wrap{position:relative;}
+.cp-chips{display:flex; flex-wrap:wrap; gap:.4rem;}
+.cp-chip{display:flex; align-items:center; height:2rem; max-width:100%; padding-right:.7rem;
+  border:2px solid color-mix(in srgb,var(--group) 50%,var(--page)); border-radius:10px; line-height:1;}
+.cp-chip > .swatch{margin:0 .5rem;}
+.cp-chip .swatch{width:.85rem; height:.85rem;}
+#chat-panel .cp-minus{display:grid; place-items:center; width:1.9rem; height:100%; border-radius:8px;}
+.cp-minus .swatch{position:relative; transition:transform .15s;}
+.cp-minus .swatch::after{content:""; position:absolute; left:22%; right:22%; top:calc(50% - 1px);
+  height:2px; border-radius:2px; background:var(--page); opacity:0;}
+.cp-minus:focus-visible{outline-offset:-1px;}
+.cp-chip:is(:hover,:focus-within) .cp-minus:enabled .swatch{transform:scale(1.25);}
+.cp-chip:is(:hover,:focus-within) .cp-minus:enabled .swatch::after{opacity:1;}
+.cp-chip-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.92rem;
+  padding:.2rem 0;}
+.cp-chip:is(.covered,.gone) .cp-chip-name{color:var(--muted);}
+.cp-chip:is(.gone,.waits){border-style:dashed;}
+.cp-chip.gone{--group:var(--muted); border-color:var(--line);}
+.cp-chip.waits{border-color:var(--group);}
+.cp-add{display:flex; align-items:center; justify-content:center; gap:.35rem; height:2rem;
+  min-width:2rem; padding:0 .45rem; border:2px solid var(--line); border-radius:10px; font-size:.92rem;}
+.cp-add svg{width:1rem; height:1rem; stroke-width:2.2;}
+.cp-add[aria-expanded="true"]{background:var(--ink); border-color:var(--ink); color:var(--page);}
+.cp-total{margin-top:.7rem; font-size:.92rem; line-height:1.45;}
+#cp-picker{position:absolute; left:0; right:0; top:calc(100% + .4rem); z-index:6; padding:.4rem;
+  background:var(--page); border:2px solid var(--line); border-radius:12px;
+  box-shadow:0 .6rem 1.6rem rgb(0 0 0/.18);}
+:is(#cp-find-group,#set-filter){width:100%; padding:.4rem .6rem !important;}
+#cp-found{max-height:min(19rem,45vh); overflow-y:auto; margin-top:.3rem;}
+#cp-found li{display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:.55rem;
+  align-items:center; padding:.4rem .5rem; border-radius:8px; cursor:pointer; line-height:1.35;}
+#cp-found small{grid-column:2; color:var(--muted); font-size:.82rem; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis;}
+#cp-found [aria-selected="true"]{background:var(--soft);}
+#cp-found [aria-selected="true"] small{color:var(--ink);}
+#cp-picker .cp-note{padding:.4rem .5rem; margin:0;}
+
+/* a yes asked in place, and a warning that stays */
+.cp-ask,.cp-warn{margin-top:.6rem; padding:.65rem .75rem; border:2px solid var(--need);
+  border-radius:12px; font-size:.88rem; line-height:1.45;}
+.cp-ask p{max-height:9rem; overflow-y:auto;}
+.cp-ask .row{margin-top:.55rem; justify-content:flex-end;}
+#cp-steers li{display:flex; align-items:baseline; gap:.5rem; margin-top:.4rem;}
+#cp-steers .swatch{width:.7rem; height:.7rem;}
+.cp-steer-words{flex:1; min-width:0;}
+#cp-steers .link{padding:0;}
+.cp-next{display:flex; align-items:center; justify-content:space-between; gap:.5rem; width:100%;
+  text-align:left; padding:.55rem .8rem; border:2px solid var(--line);}
+.cp-next small{display:block; color:var(--muted); font-size:.82rem;}
+.cp-next svg{width:1.1rem; height:1.1rem;}
+@media (hover:hover){:is(.cp-next,.cp-btn):enabled:hover{border-color:var(--ink);}
+  .cp-add:enabled:hover{background:var(--ink); border-color:var(--ink); color:var(--page);}}
+
+/* On, Ask or Off, and every other choice of the same shape, joined. The chosen On is
+   ink, Ask is amber and Off is grey, so a long column can be scanned */
+.cp-seg{display:inline-flex; flex:none; gap:2px; padding:2px; border:2px solid var(--soft);
+  border-radius:12px; align-self:start; justify-self:start;}
+.cp-seg .set-state{position:relative; display:grid; place-items:center; min-width:2.6rem;
+  height:1.6rem; padding:0 .5rem; border:0; border-radius:8px; font-size:.82rem;
+  color:var(--muted); white-space:nowrap;}
+@media (hover:hover){.cp-seg .set-state:hover:not(:has(:disabled,:checked)){
+  box-shadow:inset 0 0 0 2px var(--soft); color:var(--ink);}}
+.cp-seg .set-state:has(:checked){color:var(--page); font-weight:700;}
+.cp-seg .asks:has(:checked){background:var(--need);}
+.cp-seg .offs:has(:checked){background:var(--soft); color:var(--ink);}
+.cp-seg .set-state:has(:disabled){opacity:1;}
+.cp-seg:has(:disabled), .inert > .cp-seg{opacity:.55;}
+.cp-seg .waits{outline:2px dashed var(--need); color:var(--ink);}
+.cp-meta{display:flex; flex-wrap:wrap; align-items:center; gap:0 .6rem; font-size:.8rem;
+  color:var(--muted); line-height:1.5;}
+.cp-from{display:inline-flex; align-items:center; gap:.3rem;}
+.cp-from .swatch{width:.55rem; height:.55rem;}
+.cp-here{color:var(--ink);}
+.cp-meta .asks{color:var(--need);}
+.cp-meta .zero{opacity:.75;}
+.cp-mark{display:inline-block; width:.45rem; height:.45rem; border-radius:50%;
+  background:var(--link); margin-right:.3rem; vertical-align:.1em;}
+:is(.cp-meta,.cp-note,#cp-changes) .link{padding:0 .15rem;}
+.cp-perm{padding:.55rem 0;}
+.cp-perm:first-child{padding-top:0;}
+.cp-perm + .cp-perm{border-top:1px solid var(--soft);}
+#cp-main .cp-perm > h4{margin:0 0 .35rem; font-size:1rem; color:inherit;}
+.cp-perm .cp-meta{margin-top:.3rem;}
+.cp-perm .cp-note{margin-top:.1rem; font-size:.8rem;}
+
+/* the tools level */
+#cp-find{position:sticky; top:0; z-index:3; background:var(--page); padding:.4rem 0 .35rem;}
+#cp-changes{display:flex; flex-wrap:wrap; align-items:center; gap:0 .5rem; min-height:1.7rem;
+  margin-top:.3rem; font-size:.85rem; color:var(--muted);}
+.cp-jump{margin-left:auto;}
+#chat-panel .cp-heading{margin:.8rem 0 0; font-size:.8rem; color:var(--muted);
+  text-transform:uppercase; letter-spacing:.05em;}
+.cp-tool{display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:.6rem;
+  padding:.45rem 0;}
+.cp-tool + .cp-tool{border-top:1px solid var(--soft);}
+.cp-tool-name{line-height:1.35; padding-top:.2rem;}
+.cp-tool > .cp-meta{grid-column:1/-1; margin-top:-.15rem;}
+.cp-tool > .cp-ask{grid-column:1/-1;}
+.cp-fixed{font-size:.82rem; color:var(--muted); padding:.25rem .6rem;}
+#chat-panel #cp-services{margin:1.3rem 0 .4rem; scroll-margin-top:.5rem;}
+.cp-service{border-top:2px solid var(--soft);}
+.cp-service:last-child{border-bottom:2px solid var(--soft);}
+.cp-service-head{display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:.5rem;
+  align-items:center; padding:.45rem 0; background:var(--page);}
+.expanded > .cp-service-head{position:sticky; top:var(--find,0); z-index:2;
+  box-shadow:0 2px var(--soft);}
+.cp-fold{display:flex; align-items:center; gap:.45rem; width:100%; padding:.1rem 0;
+  text-align:left; border-radius:6px; font-weight:700;}
+.cp-fold svg{width:1rem; height:1rem; rotate:-90deg; transition:rotate .2s;}
+.cp-fold[aria-expanded="true"] svg{rotate:0deg;}
+.cp-fold span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.cp-service-head > .cp-seg{grid-row:1; grid-column:2;}
+.cp-service-head > .cp-meta{grid-column:1/-1; padding-left:1.45rem; gap:0 .55rem;}
+.cp-service-head > .cp-ask{grid-column:1/-1;}
+.cp-service-tools{padding:0 0 .3rem 1.45rem;}
+
+/* what was just saved, over the panel's end */
+#cp-said{position:relative; z-index:8; align-self:center; display:flex; align-items:center;
+  gap:.6rem; height:2rem; margin:-2.9rem 1rem .9rem; padding:0 .9rem; border-radius:999px;
+  background:var(--ink); color:var(--page); font-size:.85rem; white-space:nowrap;
+  max-width:calc(100% - 2rem); transition:opacity .25s,visibility .25s;}
+#cp-said:not(.shown){opacity:0; visibility:hidden;}
+#cp-said > span{overflow:hidden; text-overflow:ellipsis;}
+#cp-said .link{color:inherit; text-decoration:underline;}
+.set-notice{color:var(--bad); font-size:.9rem; line-height:1.4; margin:.4rem 0;
+  overflow-wrap:anywhere;}
 .set-words{display:flex; flex-direction:column; flex:1 1 8rem; min-width:0;}
 .set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
   overflow-wrap:anywhere;}
-.set-note,.set-fixed{color:var(--muted); font-size:.85rem;}
-.set-notice{color:var(--bad); font-size:.9rem; line-height:1.4; margin:.4rem 0;
-  overflow-wrap:anywhere;}
-.set-states{display:flex; gap:.3rem;}
+.set-note{color:var(--muted); font-size:.85rem;}
 .set-state{cursor:pointer; padding:.25rem .6rem;
   border:2px solid var(--line); border-radius:12px; font-size:.85rem;}
 .set-state:has(input:checked){background:var(--ink); color:var(--page);
@@ -392,8 +505,9 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   #pane:not(.on-page) #model.spare{display:none;}
   /* the panel takes the whole screen; a notice still shows, over it */
   #pane.with-panel{display:flex;}
-  #chat-panel{position:fixed; inset:0; z-index:8; border:0; padding-top:.4rem;}
-  #cp-leave{display:block;}
+  #chat-panel{position:fixed; inset:0; z-index:8; border:0;}
+  .cp-head{padding-right:1.1rem;}
+  #chat-panel:not(.deeper) #cp-leave{display:flex;}
   .with-panel #toast{position:fixed; inset:auto .75rem .25rem; z-index:9;}
   /* a narrow header words Stopped as a pause mark */
   .squad .label{position:absolute; width:1px; height:1px; overflow:hidden;
@@ -401,6 +515,17 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   .squad-stopped svg{display:block; width:.9rem; height:.9rem;}
 }
 @media (hover:none){
+  .cp-minus:enabled .swatch{transform:scale(1.25);}
+  .cp-minus:enabled .swatch::after{opacity:1;}
+  .cp-chip,.cp-add{height:2.75rem;}
+  .cp-add{min-width:2.75rem;}
+  #chat-panel .cp-minus{width:2.5rem;}
+  .cp-seg .set-state{height:2.45rem; min-width:2.8rem;}
+  /* a tall choice stands beside two short lines, not above the second */
+  .cp-tool > :is(.cp-seg,.cp-fixed){grid-column:2; grid-row:1/span 2;}
+  .cp-tool > .cp-meta{grid-column:1; align-self:start;}
+  .cp-btn,.cp-fold,.cp-next{min-height:2.75rem;}
+  #cp-changes .link{min-height:2rem;}
   .rowbtn{opacity:.75;}
   /* a chat's pin and x are in its menu; a pinned chat shows its mark instead */
   #buflist li:not(.squad) :is(.kill,.pin){display:none;}

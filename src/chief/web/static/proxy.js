@@ -32,7 +32,7 @@ proxySelect.onchange = async () => {
   const reason = await postJSON("/proxy", {thread: state.current,
     proxy: proxySelect.value});
   if (reason) notice(`Settings not saved: ${reason}.`, "bad");
-  else notice("Saved.");
+  else say("Saved");
   /* saves may end in any order, so only after the last is the server's choice final */
   if (!--proxySaves) loadProxy(state.current);
 };

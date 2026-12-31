@@ -29,7 +29,7 @@ async function savePolicy(policy){
   const tk = state.current;
   const reason = await postJSON("/policy", {thread: tk, policy});
   if (reason) notice(`Settings not saved: ${reason}.`, "bad");
-  else notice("Saved.");
+  else say("Saved");
   loadPolicy(tk);
   // Refresh the cached send_guard so the send confirm honors the just-saved
   // policy — /sessions recomputes it server-side (guard_audience).

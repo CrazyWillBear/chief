@@ -49,8 +49,10 @@ def call(name: str, *args: object) -> Any:
     return run_js(f"{source}process.stdout.write(JSON.stringify({name}({given})));")
 
 
-def marks(groups: list[dict[str, Any]], names: list[str]) -> tuple[Any, list[str], int]:
-    said = call("rankMarks", page(*groups), names)
+def marks(
+    groups: list[dict[str, Any]], names: list[str], others: bool = False
+) -> tuple[Any, list[str], int]:
+    said = call("rankMarks", page(*groups), names, others)
     top = said["top"] and said["top"]["name"]
     return top, [dot["name"] for dot in said["dots"]], said["more"]
 
@@ -91,33 +93,12 @@ def test_a_group_of_permissions_alone_adds_them() -> None:
     assert marks(groups, every) == ("files", ["online"], 0)
 
 
-def test_in_total_names_every_permission_and_an_opt_in_tool_that_is_on() -> None:
-    maps = [
-        {"name": f"mcp_maps_{n}", "server": "maps", "powerful": False, "opt_in": True}
-        for n in ("find", "route")
-    ]
-    shown = page(group("full", "*"))
-    shown["tools"] = [*TOOLS, *maps]
-
-    def total(*on: str) -> object:
-        names = [tool["name"] for tool in TOOLS] + [*on]
-        return call(
-            "inTotal",
-            shown,
-            {
-                "groups": [{"name": "full"}],
-                "tools": [{"name": name, "state": "on"} for name in names],
-                "permissions": {
-                    "chats": {"now": "own"},
-                    "internet": {"now": "yes"},
-                    "files": {"now": "any"},
-                },
-            },
-        )
-
-    reach = "Can use the internet from the terminal without asking. Can reach any file."
-    assert total() == f"Can use every tool. Leaves out Maps. {reach}"
-    assert total("mcp_maps_find", "mcp_maps_route") == f"Can use every tool. {reach}"
+def test_reaching_any_file_adds_something_only_where_others_write() -> None:
+    """The owner's own chats reach any file anyway."""
+    groups = [group("files", "read_file"), group("any", permissions={"files": "any"})]
+    names = ["files", "any"]
+    assert marks(groups, names) == ("files", [], 0)
+    assert marks(groups, names, others=True) == ("files", ["any"], 0)
 
 
 def test_past_six_marks_the_rest_are_counted() -> None:
@@ -144,51 +125,92 @@ def test_the_mark_is_said_in_words(names: list[str], words: str) -> None:
     assert call("rankWords", shown, [{"name": name} for name in names]) == words
 
 
-@pytest.mark.parametrize(
-    ("groups", "on", "reads", "words"),
-    [
-        ([], [], False, "Can’t use any tool."),
-        (
-            ["mail"],
-            ["reply", "mcp_mail_read", "mcp_mail_send"],
-            False,
-            "Can reply in the chat, and use all of Mail.",
-        ),
-        (["mail"], ["mcp_mail_read"], False, "Can use some of Mail."),
-        (
-            ["full"],
-            ["reply", "read_file", "mcp_mail_read", "mcp_mail_send"],
-            True,
-            "Can use every tool, but not run commands. Can read all chats’ messages.",
-        ),
-        # Tools set to On here count like a group's.
-        ([], [tool["name"] for tool in TOOLS], False, "Can use every tool."),
-    ],
-)
-def test_in_total_counts_the_groups_and_what_was_changed_here(
-    groups: list[str], on: list[str], reads: bool, words: str
-) -> None:
-    settings = {
-        "groups": [{"name": name} for name in groups],
+def chat(
+    on: dict[str, str], tools: list[dict[str, Any]] | None = None, **reach: Any
+) -> dict[str, Any]:
+    """A chat's settings, with the state of each tool that isn't off."""
+    now = {"chats": "own", "internet": "ask", "files": "own"}
+    given = {name: {"now": value} for name, value in now.items()}
+    return {
         "tools": [
-            {"name": t["name"], "state": "ask" if t["name"] in on else "off"}
-            for t in TOOLS
+            {
+                "name": t["name"],
+                "group": t["server"] or "Built in",
+                "state": on.get(t["name"], "off"),
+                "fixed": False,
+            }
+            for t in tools or TOOLS
         ],
-        "permissions": {"chats": {"now": "all" if reads else "own"}},
+        "permissions": {**given, **{k: v for k, v in reach.items() if k in now}},
+        "other_people": reach.get("others", False),
     }
-    shown = page(group("full", "*"), group("mail", "server:mail"))
-    assert call("inTotal", shown, settings) == words
+
+
+ALL_ON = {t["name"]: "on" for t in TOOLS}
 
 
 @pytest.mark.parametrize(
-    ("entry", "words", "changed"),
+    ("on", "can", "count"),
     [
-        ({"set": None, "now": "own", "from": []}, "the default", False),
-        ({"set": None, "now": "all", "from": ["full"]}, "from full", False),
-        ({"set": "own", "now": "own", "from": ["full"]}, "Changed here", True),
+        ({}, "has no tools.", "0 of 5 tools."),
+        (ALL_ON, "can use every tool.", "5 of 5 tools."),
+        (
+            {"reply": "on", "mcp_mail_read": "ask", "mcp_mail_send": "ask"},
+            "can reply in this chat, and use all of Mail.",
+            "3 of 5 tools, 2 ask first.",
+        ),
+        (
+            {"mcp_mail_read": "ask"},
+            "can use some of Mail.",
+            "1 of 5 tools, 1 asks first.",
+        ),
+        # The powerful ones first.
+        (
+            {"reply": "on", "read_file": "on", "shell": "on"},
+            "can run commands, reply in this chat, and read files.",
+            "3 of 5 tools.",
+        ),
     ],
 )
-def test_a_permission_says_where_it_comes_from(
-    entry: dict[str, Any], words: str, changed: bool
+def test_in_total_says_what_the_chat_can_do_and_how_many_tools(
+    on: dict[str, str], can: str, count: str
 ) -> None:
-    assert call("permissionFrom", entry) == {"words": words, "changed": changed}
+    assert call("inTotal", page(), chat(on)) == {"can": can, "count": count}
+
+
+def test_in_total_counts_what_it_has_no_room_to_name() -> None:
+    names = ["shell", "write_file", "edit_file", "monitor", "schedule", "reply"]
+    own = [{"name": n, "server": None, "powerful": n != "reply"} for n in names]
+    services = [
+        {"name": f"mcp_s{n}_x", "server": f"s{n}", "powerful": False} for n in range(4)
+    ]
+    tools = [*own, *services, {"name": "off", "server": None, "powerful": False}]
+    on = {t["name"]: "on" for t in tools[:-1]}
+    said = call("inTotal", {**page(), "tools": tools}, chat(on, tools))
+    assert said["can"] == (
+        "can run commands, write files, edit files, do 3 more things, "
+        "and use 4 services."
+    )
+
+
+def test_in_total_names_each_permission_that_does_something() -> None:
+    reach = {
+        "chats": {"now": "all"},
+        "internet": {"now": "yes"},
+        "files": {"now": "any"},
+    }
+
+    def says(on: dict[str, str], **more: Any) -> str:
+        can: str = call("inTotal", page(), chat(on, **{**reach, **more}))["can"]
+        return can.partition(". ")[2]
+
+    chats = "Can read all chats\u2019 messages."
+    online = "Can use the internet from the terminal without asking."
+    terminal = {"shell": "on", "read_file": "on"}
+    assert says(terminal) == f"{chats} {online}"  # any file is an own chat's default
+    assert says(terminal, others=True) == f"{chats} {online} Can reach any file."
+    assert says({"read_file": "on"}, others=True) == "Can reach any file."
+    assert says({"reply": "on"}, others=True) == ""
+    # Without a sandbox it can't be set, so it says nothing of the internet.
+    unset = {"now": "yes", "unset": "Can't be set"}
+    assert says(terminal, internet=unset) == chats

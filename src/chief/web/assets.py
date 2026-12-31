@@ -35,6 +35,7 @@ SCRIPT_PARTS = (
     "permission_groups.js",  # the settings page and its permission groups
     "chat_panel_pure.js",  # how a chat's groups rank, and what they add up to
     "chat_panel.js",  # the open chat's settings panel, and the rank in the header
+    "chat_panel_groups.js",  # its permission groups: the chips and the search to add
     "chat_panel_tools.js",  # its second level: each tool On, Ask or Off
     "markdown.js",  # the markdown renderer
 )

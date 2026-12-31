@@ -176,38 +176,45 @@
             d="M10 16V4M5 9l5-5 5 5"/></svg></button>
       </form>
     </div>
-    <aside id="chat-panel" hidden aria-labelledby="cp-title">
-      <div class="cp-head">
-        <button id="cp-leave" class="link" type="button">Back to the chat</button>
-        <button id="cp-back" class="link" type="button" hidden>Back to all settings</button>
-        <h2 id="cp-title" tabindex="-1"></h2>
+    <aside id="chat-panel" hidden>
+      <div class="cp-head" data-file>
+        <button id="cp-leave" class="link cp-back" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5"/></svg>Back to the chat</button>
+        <button id="cp-back" class="link cp-back" type="button" data-key="back" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5"/></svg>Settings</button>
+        <div id="cp-named"><h2 id="cp-title" tabindex="-1"></h2>
+          <button id="cp-rename" class="link" type="button">Rename</button></div>
+        <form id="cp-name-form" hidden>
+          <input id="cp-name-box" aria-label="The chat's name" autocomplete="off">
+          <button class="cp-btn" type="submit">Save</button></form>
+        <p id="cp-made" class="meta"></p>
       </div>
       <div id="cp-body">
         <p id="cp-none" class="meta" hidden></p>
         <div id="cp-notices" class="cp-notices"></div>
         <div id="cp-main">
-          <section aria-labelledby="cp-name-h" data-file>
-            <h3 id="cp-name-h">Name</h3>
-            <div id="cp-named" class="cp-line"><span id="cp-name"></span>
-              <button id="cp-rename" class="link" type="button">Rename</button></div>
-            <form id="cp-name-form" class="cp-line" hidden>
-              <input id="cp-name-box" aria-labelledby="cp-name-h" autocomplete="off">
-              <button class="box" type="submit">Save</button></form>
-            <p id="cp-made" class="meta"></p>
-          </section>
           <section aria-labelledby="cp-groups-h" data-file>
             <h3 id="cp-groups-h" tabindex="-1">Permission groups</h3>
-            <ul id="cp-groups" class="cp-chips"></ul>
-            <button id="cp-add" class="link" type="button">Add a permission group</button>
-            <p class="meta">In total: <span id="cp-total"></span></p>
+            <div class="cp-chips-wrap">
+              <ul id="cp-groups" class="cp-chips" aria-label="Permission groups of this chat"></ul>
+              <div id="cp-picker" role="dialog" aria-label="Add a permission group" hidden>
+                <input id="cp-find-group" type="search" placeholder="Find a group"
+                  aria-label="Find a group" role="combobox" aria-expanded="true"
+                  aria-controls="cp-found" autocomplete="off">
+                <ul id="cp-found" role="listbox" aria-label="Permission groups"></ul>
+                <p id="cp-found-none" class="cp-note" hidden></p>
+              </div>
+            </div>
+            <div id="cp-groups-ask"></div>
+            <div id="cp-groups-notes"></div>
+            <p class="cp-total"><strong>In total:</strong> <span id="cp-total"></span>
+              <span id="cp-total-count" class="meta"></span></p>
             <div id="cp-steer" class="cp-warn" hidden>
-              <p>Other people in this chat can steer what these give:</p>
+              <strong>Other people here can steer what these give</strong>
               <ul id="cp-steers"></ul></div>
           </section>
-          <section aria-labelledby="cp-each-h">
-            <h3 id="cp-each-h">Tools</h3>
+          <section aria-label="Tools">
             <button id="cp-each" class="cp-next" type="button">
-              <span>Each tool</span><span id="cp-changed" class="meta"></span></button>
+              <span><strong>Each tool</strong><small id="cp-changed"></small></span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg></button>
           </section>
           <section aria-labelledby="cp-permissions-h" data-file>
             <h3 id="cp-permissions-h">Permissions</h3>
@@ -216,16 +223,17 @@
           <section aria-labelledby="cp-instructions-h">
             <h3 id="cp-instructions-h">Instructions</h3>
             <form id="cp-instructions-form">
-              <textarea id="cp-instructions" rows="6" autocomplete="off"
+              <textarea id="cp-instructions" rows="4" autocomplete="off"
+                placeholder="What chief should know in this chat"
                 aria-labelledby="cp-instructions-h" aria-describedby="cp-count"></textarea>
-              <p id="cp-count" class="meta"></p>
               <p id="cp-instructions-problem" class="set-notice" hidden></p>
-              <div class="cp-line"><button class="box" type="submit" id="cp-save">Save</button>
-                <button id="cp-discard" class="link" type="button" hidden>Discard my changes</button></div>
+              <div class="cp-line"><span id="cp-count" class="meta"></span>
+                <span><button id="cp-discard" class="link" type="button" hidden>Discard</button>
+                  <button class="cp-btn" type="submit" id="cp-save">Save</button></span></div>
             </form>
           </section>
           <section aria-labelledby="cp-model-h" data-file>
-            <h3 id="cp-model-h">Model and effort</h3>
+            <h3 id="cp-model-h">Model</h3>
             <label>Model <select id="cp-model"></select></label>
             <label>Effort <select id="cp-effort"></select></label>
             <form id="cp-limit-form"><label>Shorten at
@@ -236,7 +244,7 @@
           </section>
           <section aria-labelledby="cp-asking-h" data-file>
             <h3 id="cp-asking-h">Asking you first</h3>
-            <label>Auto mode for this chat
+            <label>Auto mode
               <select id="set-auto">
                 <option value="">The default</option>
                 <option value="true">On</option>
@@ -267,18 +275,24 @@
               <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
           </details>
           <section id="cp-end" aria-label="Delete this chat">
-            <button id="cp-delete" class="link bad" type="button">Delete this chat</button>
+            <button id="cp-delete" class="cp-btn bad" type="button" data-key="delete">Delete this chat</button>
+            <div id="cp-delete-ask"></div>
             <p id="cp-kept" class="meta"></p>
           </section>
         </div>
         <div id="cp-tools" data-file hidden>
-          <p class="meta">What chief may use in this chat. "Ask" asks you before every call.</p>
-          <input id="set-filter" type="search" placeholder="Find a tool" aria-label="Find a tool">
+          <div id="cp-find">
+            <input id="set-filter" type="search" placeholder="Find a tool" aria-label="Find a tool"
+              autocomplete="off">
+            <div id="cp-changes"></div>
+          </div>
+          <div id="cp-all-ask"></div>
           <div id="set-tools"></div>
-          <p id="set-nothing" class="meta" hidden>No tool has that name.</p>
+          <p id="set-nothing" class="cp-note" hidden></p>
         </div>
-        <ul id="cp-picker" hidden></ul>
       </div>
+      <div id="cp-said" role="status"></div>
+      <p id="cp-alert" class="sr" role="status"></p>
     </aside>
   </section>
 </div>

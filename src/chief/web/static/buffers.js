@@ -218,12 +218,12 @@ async function toggleVerify(tk, verified){
   await loadSessions();
 }
 
+const deleteWords = (tk) =>
+  "Everything said in this chat is erased. This can't be undone." + comesBack(tk);
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);
-  if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
-    "Everything said in this chat is erased. This can't be undone." + comesBack(tk),
-    "Delete")) return;
+  if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`, deleteWords(tk), "Delete")) return;
   await eraseChat(tk);
 }
 

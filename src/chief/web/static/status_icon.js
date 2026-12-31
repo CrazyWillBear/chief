@@ -97,6 +97,7 @@ document.addEventListener("pointerout", (e) => {
   if (icon && !icon.contains(e.relatedTarget)) tipOn(null);
 });
 document.addEventListener("focusin", (e) => {
+  if (e.target.matches(".cp-minus:focus-visible")) return tipOn(e.target.closest("[data-words]"));
   if (!e.target.matches("#rank:focus-visible, #buflist :is(.open,.icon):focus-visible")) return;
   tipOn(e.target.matches(".icon, #rank") ? e.target : e.target.querySelector(".icon"));
 });
