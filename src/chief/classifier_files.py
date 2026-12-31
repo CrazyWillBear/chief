@@ -193,12 +193,18 @@ def rewrite(text: str, change: Callable[[CommentedMap], None]) -> str:
         The new text, with the owner's comments in the frontmatter kept.
 
     Raises:
-        ValueError: When the text has no frontmatter, or the result does not read
-            back as the mapping ``change`` made; the file is not to be written.
+        ValueError: When the text has no frontmatter, ruamel can't load what PyYAML
+            can (a repeated key, for one), or the result does not read back as the
+            mapping ``change`` made; the file is not to be written.
     """
     frontmatter.parse(text, LabelSafeLoader)
     _, head, body = text.split("---", 2)
-    expected = round_trip(_INDENT).load(head) or CommentedMap()
+    # ruamel's constructors leak many error types, as PyYAML's do in frontmatter.parse.
+    try:
+        expected = round_trip(_INDENT).load(head) or CommentedMap()
+    except Exception as exc:
+        why = getattr(exc, "problem", None) or exc
+        raise ValueError(f"its frontmatter can't be edited: {why}") from exc
     change(expected)
     out = "---\n" + edit_yaml(head, change, indent=_INDENT) + "---" + body
     if frontmatter.parse(out, LabelSafeLoader)[0] != expected:
@@ -211,14 +217,15 @@ def with_body(text: str, body: str) -> str:
 
     Args:
         text: The classifier file's text.
-        body: The new body, as :func:`chief.frontmatter.parse` returns one: the
-            text after the frontmatter's closing ``---``.
+        body: The new body. It is put on its own lines, ending in one newline: a
+            body on the closing ``---`` line would hide the frontmatter's end.
 
     Raises:
         ValueError: When the result does not read back with that body.
     """
     frontmatter.parse(text, LabelSafeLoader)
     _, _, rest = text.split("---", 2)
+    body = "\n" + body.strip("\n") + "\n"
     out = text[: len(text) - len(rest)] + body
     if frontmatter.parse(out, LabelSafeLoader)[1] != body:
         raise ValueError("the new body would not read back as written")

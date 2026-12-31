@@ -575,6 +575,24 @@ def test_an_edited_classifier_not_in_utf8_boots_and_is_kept_as_it_is(
     assert kept == [("classifiers/judge.md", code / "core-classifiers/judge.md")]
 
 
+def test_an_edited_classifier_with_a_repeated_key_boots_and_is_kept_as_it_is(
+    tmp_path: Path,
+) -> None:
+    """The loader takes such a file; the editor that would add core's check doesn't."""
+    code, home = _judge_home(tmp_path)
+    copy = home / "classifiers/judge.md"
+    held = _JUDGE_V1.replace("name: judge\n", "name: judge\nname: judge\n")
+    assert held != _JUDGE_V1
+    _write(copy, held)
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, kept=kept) == []
+
+    assert copy.read_text() == held
+    assert kept == [("classifiers/judge.md", code / "core-classifiers/judge.md")]
+
+
 def test_an_edit_of_the_version_already_seeded_is_not_reported(tmp_path: Path) -> None:
     """Core shipped nothing new, so this release did not keep the owner's wording."""
     code, home = _judge_home(tmp_path)

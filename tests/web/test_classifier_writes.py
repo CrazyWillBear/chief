@@ -401,3 +401,51 @@ def test_a_score_change_is_told_in_the_numbers_that_apply(tmp_path: Path) -> Non
         "Auto mode checks, outsider: 0.6 → 0.4.",
         f"Injection screen, threshold: {default} → 0.3.",
     ]
+
+
+def test_a_repeated_key_refuses_a_wording_change(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL,))
+    path = current.folder / TOOL_FILE
+    path.write_text(path.read_text().replace("---\n", "---\nname: tool-approval\n", 1))
+    before = path.read_text()
+    draft = row_draft(current, TOOL_FILE, questions={"spend": "Does it cost money?"})
+    with pytest.raises(Refusal, match="wasn't changed"):
+        page_of(current).save(start(current, {TOOL_FILE: draft}))
+    assert path.read_text() == before
+
+
+def test_a_model_line_outlives_a_wording_save_and_a_restore(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    path = current.folder / SCREEN_FILE
+    path.write_text(path.read_text().replace("---\n", f"---\nmodel: {MY_MODEL}\n", 1))
+    page = page_of(current)
+    draft = start(
+        current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, body="New wording.")}
+    )
+    page.save(draft.model_copy(update={"agreed": page.save(draft)}))
+    assert path.read_text().endswith("\n---\nNew wording.\n")
+    page.restore(SCREEN_FILE, row_of(read(current), SCREEN_FILE)["version"])
+    assert "New wording." not in path.read_text()
+    assert row_of(read(current), SCREEN_FILE)["model"] == MY_MODEL
+
+
+def test_deleting_a_second_file_of_a_name_leaves_its_settings_and_watches(
+    tmp_path: Path,
+) -> None:
+    current = rig(
+        tmp_path,
+        copies=(TOOL,),
+        yaml_text="classifiers:\n  tool-approval: {thresholds: {spend: 0.3}}\n",
+    )
+    old = current.folder / "tool-approval-old.md"
+    old.write_text((current.folder / TOOL_FILE).read_text())
+    page, watches = page_of(current), [watch_on("tool-approval", "YES")]
+    asked = page.delete_question(old.name, watches)
+    assert "#7" not in asked and TOOL_FILE in asked
+    assert page.watches_on(old.name, watches) == []
+    page.delete(old.name, row_of(read(current), old.name)["version"], watches)
+    assert not old.exists()
+    saved = load_config(current.config_path).classifiers["tool-approval"]
+    assert saved.thresholds == {"spend": 0.3}
+    last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
+    assert last["action"] == "delete" and last["watches"] == []

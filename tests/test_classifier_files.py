@@ -148,6 +148,12 @@ def test_with_body_keeps_the_frontmatter_bytes_and_takes_the_new_body() -> None:
     assert parse(out, LabelSafeLoader)[1] == "\nNew body, with a --- rule.\n"
 
 
+def test_with_body_puts_a_bare_body_on_its_own_lines() -> None:
+    head = CHECKED[: CHECKED.index("\nBody.")]
+
+    assert cf.with_body(CHECKED, "New body.") == head + "\nNew body.\n"
+
+
 def test_with_body_refuses_a_text_without_frontmatter() -> None:
     with pytest.raises(FrontmatterError):
         cf.with_body("no head", "body")

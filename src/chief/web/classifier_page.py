@@ -30,7 +30,7 @@ from chief.web.classifier_edits import (
     valid,
     wording_of,
 )
-from chief.web.classifier_view import ClassifierView, Loaded
+from chief.web.classifier_view import ClassifierView, Loaded, watches_on
 from chief.web.json_routes import Refusal
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
@@ -242,7 +242,7 @@ class ClassifierPage:
             )
         name = _name(file, loaded)
         body, labels, yes = wording_of(question, answers, yes)
-        broken = [w for w in _watches_on(name, watches) if breaks(w, usable, yes)]
+        broken = [w for w in watches_on(name, watches) if breaks(w, usable, yes)]
         if broken:
             ids = ", ".join(f"#{w.id}" for w in broken)
             raise Refusal(
@@ -270,15 +270,25 @@ class ClassifierPage:
             self._write_config({}, {name: own})
 
     def watches_on(self, file: str, watches: list[MonitorRow]) -> list[MonitorRow]:
-        """The watches that fire on this file's classifier."""
-        return _watches_on(_name(file, self._lookup(file)), watches)
+        """The watches a delete of this file takes with it.
+
+        None when another file has the same name, as they go on with that one.
+        """
+        name = _name(file, self._lookup(file))
+        return [] if self._namesake(file, name) else watches_on(name, watches)
 
     def delete_question(self, file: str, watches: list[MonitorRow]) -> str:
         """Say what deleting the file does, for the owner to agree to."""
         loaded = self._lookup(file)
         _own_or_removed(file, loaded)
         kept = f"A copy of {file} is kept under kept/."
-        mine = _watches_on(_name(file, loaded), watches)
+        name = _name(file, loaded)
+        if other := self._namesake(file, name):
+            return (
+                f"Delete {file}? {other} is also named {name}, so the settings and "
+                f"watches of {name} stay. {kept}"
+            )
+        mine = self.watches_on(file, watches)
         if not mine:
             return f"Delete {file}? {kept}"
         ids = ", ".join(f"#{w.id} {w.description}" for w in mine)
@@ -289,17 +299,21 @@ class ClassifierPage:
         self._current(file, version)
 
     def delete(self, file: str, version: str, watches: list[MonitorRow]) -> None:
-        """Delete a file, keeping a copy, and drop its config entry if it has one."""
+        """Delete a file, keeping a copy, and drop its config entry if it has one.
+
+        The entry stays when another file has the same name, as it is that one's too.
+        """
         loaded = self._current(file, version)
         _own_or_removed(file, loaded)
         name = _name(file, loaded)
-        ids = [w.id for w in _watches_on(name, watches)]
+        shared = self._namesake(file, name) is not None
+        ids = [w.id for w in self.watches_on(file, watches)]
         self._record("delete", name, watches=ids, wording=True)
         try:
             cf.remove(self._view.folder, file)
         except (OSError, ValueError) as exc:
             raise Refusal(f"{file} wasn't deleted: {exc}") from exc
-        if name in self._config().classifiers:
+        if not shared and name in self._config().classifiers:
             self._write_config({}, {name: None})
 
     def _plan(self, draft: Draft) -> _Plan:
@@ -467,6 +481,15 @@ class ClassifierPage:
             raise Refusal(f"{file} isn't one the page lists.")
         return loaded
 
+    def _namesake(self, file: str, name: str) -> str | None:
+        """Another listed file whose classifier has this name, if there is one."""
+        snap = self._view.snapshot()
+        for entry in self._view.entries(snap):
+            loaded = self._view.load(snap, entry.file)
+            if entry.file != file and loaded and _name(entry.file, loaded) == name:
+                return entry.file
+        return None
+
     def _current(self, file: str, version: str) -> Loaded:
         loaded = self._lookup(file)
         held = loaded.text
@@ -511,15 +534,6 @@ def _only_own(file: str, loaded: Loaded) -> None:
 def _own_or_removed(file: str, loaded: Loaded) -> None:
     if loaded.entry.origin != "yours" and not loaded.entry.removed:
         raise Refusal(_OWN_ONLY.format(file))
-
-
-def _watches_on(name: str, watches: list[MonitorRow]) -> list[MonitorRow]:
-    return [
-        w
-        for w in watches
-        if w.predicate.get("kind") == "classifier"
-        and w.predicate.get("classifier") == name
-    ]
 
 
 def _model(value: str, allowed: set[str]) -> str | None:

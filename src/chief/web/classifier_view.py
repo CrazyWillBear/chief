@@ -318,9 +318,7 @@ class ClassifierView:
             "last": _last(facts.newest.get(name)),
             "watches": [
                 f"#{watch.id} {watch.description}"
-                for watch in facts.watches
-                if watch.predicate.get("kind") == "classifier"
-                and watch.predicate.get("classifier") == name
+                for watch in watches_on(name, facts.watches)
             ],
             "request": _request(entry.origin, usable),
         }
@@ -374,6 +372,16 @@ class ClassifierView:
                 "save here or restart."
             )
         return notices
+
+
+def watches_on(name: str, watches: list[MonitorRow]) -> list[MonitorRow]:
+    """The watches that ask the classifier of this name."""
+    return [
+        watch
+        for watch in watches
+        if watch.predicate.get("kind") == "classifier"
+        and watch.predicate.get("classifier") == name
+    ]
 
 
 def _listing_order(entry: Entry) -> tuple[int, str]:
