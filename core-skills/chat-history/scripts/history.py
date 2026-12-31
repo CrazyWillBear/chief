@@ -33,11 +33,14 @@ def ask(question: dict[str, Any]) -> dict[str, Any]:
     with open(os.environ["CHIEF_LINE_LOCK"], "a") as lock:  # made anew if cleaned up
         fcntl.flock(lock, fcntl.LOCK_EX)  # one question on the line at a time
         with socket.socket(fileno=os.dup(int(os.environ["CHIEF_LINE"]))) as line:
-            line.sendall(json.dumps({**question, "id": mark}).encode() + b"\n")
-            for raw in line.makefile("rb"):
-                answer: dict[str, Any] = json.loads(raw)
-                if answer.pop("id", None) == mark:  # else a killed program's answer
-                    return answer
+            try:
+                line.sendall(json.dumps({**question, "id": mark}).encode() + b"\n")
+                for raw in line.makefile("rb"):
+                    answer: dict[str, Any] = json.loads(raw)
+                    if answer.pop("id", None) == mark:  # else a killed program's answer
+                        return answer
+            except ConnectionError:  # closed before or while asking
+                pass
     sys.exit("chief closed the line; it is back with this chat's next new shell")
 
 

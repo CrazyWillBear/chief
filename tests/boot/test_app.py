@@ -16,14 +16,17 @@ import pytest
 from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
 from chief.approval_tools import PENDING_NOTE
+from chief.audit import AUDIT_NAME
 from chief.boot.app import App, build_app
 from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider
 from chief.bus import Event
 from chief.config import AliasSpec, BackendSpec, Config, load_config
+from chief.entrypoint import tell_after_resumes
 from chief.gate_text import pending_text
 from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
+from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
@@ -1060,6 +1063,34 @@ async def test_boot_tells_the_owner_once_when_the_shell_is_unsandboxed(
     assert status.read_text() == "turned off (shell.sandbox: false)"
 
 
+async def test_boot_names_a_schedule_left_behind_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    config = make_config(tmp_path, sock_path)
+    app, streams = await boot(config, FakeProvider([]))
+    schedule = await app.cron_service.create(
+        description="brief",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:ghost",
+        prompt="say hi",
+    )
+    await shutdown(app, streams)
+
+    for _ in range(2):  # no page is open, so only the transcript can keep it
+        app, streams = await boot(config, FakeProvider([]))
+        try:
+            await tell_after_resumes(app, tmp_path, [], [])
+            [notice] = await app.store.load("web:main")
+            assert (
+                f"#{schedule} [@every 60] brief -> wakes web:ghost"
+                in (notice["content"])
+            )
+            assert len(await app.cron_service.list_enabled()) == 1
+        finally:
+            await shutdown(app, streams)
+
+
 async def test_a_restart_waits_for_a_scheduled_command(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1088,3 +1119,246 @@ async def test_a_restart_waits_for_a_scheduled_command(
                 await asyncio.sleep(0.02)
     finally:
         await shutdown(app, streams)
+
+
+def ended_in_audit(app: App) -> list[tuple[int, str]]:
+    """The schedules the audit log says ended, each with its deleted chat."""
+    lines = (app.config.db_path.parent / AUDIT_NAME).read_text().splitlines()
+    return [
+        (entry["schedule"], entry["chat"])
+        for entry in map(json.loads, lines)
+        if entry["kind"] == "schedule_ended"
+    ]
+
+
+async def test_a_web_delete_ends_the_chats_schedules_and_tells_their_maker(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await app.store.ensure_session("web:a", "web")
+        await app.store.ensure_session("web:b", "web")
+        schedule = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+            made_by="web:b",
+        )
+
+        resp = await client.post("/delete", json={"thread": "web:a"})
+
+        assert resp.status_code == 200
+        assert await app.cron_service.list_enabled() == []
+        told = await app.store.unread_mail("web:b")
+        assert len(told) == 1
+        assert "schedules you made for it ended" in told[0].text
+        assert ended_in_audit(app) == [(schedule, "web:a")]
+
+
+async def test_a_web_delete_ends_a_command_that_is_running(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    beats = tmp_path / "beats"
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await app.store.ensure_session("web:a", "web")
+        schedule = await app.cron_service.create(
+            description="beat",
+            spec="@every 0.05",
+            wake_channel="web",
+            wake_thread="web:a",
+            command=f"while :; do echo x >> '{beats}'; sleep 0.05; done",
+        )
+        # The loop slept a full poll on finding no schedule at boot.
+        await app.cron_service.stop()
+        app.cron_service.start()
+        async with asyncio.timeout(20):
+            while not beats.exists():
+                await asyncio.sleep(0.02)
+
+        resp = await client.post("/delete", json={"thread": "web:a"})
+
+        assert resp.status_code == 200
+        assert await app.cron_service.list_enabled() == []
+        assert ended_in_audit(app) == [(schedule, "web:a")]
+        async with asyncio.timeout(20):  # the kill may land just after the reply
+            size = -1
+            while size != (size := beats.stat().st_size):
+                await asyncio.sleep(0.5)
+
+
+async def test_a_web_delete_keeping_commands_ends_only_the_wake(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await app.store.ensure_session("web:a", "web")
+        wake = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+        )
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+
+        resp = await client.post(
+            "/delete", json={"thread": "web:a", "keep_commands": True}
+        )
+
+        assert resp.status_code == 200
+        assert [row.id for row in await app.cron_service.list_enabled()] == [command]
+        assert await app.store.left_behind() == []
+        assert ended_in_audit(app) == [(wake, "web:a")]
+
+
+@pytest.mark.parametrize("answer", ["no", "yes"])
+async def test_the_session_tools_delete_cards_the_schedules_it_would_end(
+    tmp_path: Path, sock_path: Path, answer: str
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a"}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+        schedule = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+        )
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert f"#{schedule} [@every 60] brief -> wakes web:a" in card["question"]
+        assert len(await app.cron_service.list_enabled()) == 1
+
+        resp = await client.post("/approve", json={"id": 1, "answer": answer})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        kept = answer == "no"
+        assert (await app.store.channel("web:a") is not None) == kept
+        assert len(await app.cron_service.list_enabled()) == int(kept)
+        assert ended_in_audit(app) == ([] if kept else [(schedule, "web:a")])
+
+
+@pytest.mark.parametrize("answer", ["no", "yes"])
+async def test_the_session_tools_keep_commands_ends_only_the_wake_once_approved(
+    tmp_path: Path, sock_path: Path, answer: str
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a", "keep_commands": True}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+        wake = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+        )
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert f"#{wake} [@every 60] brief -> wakes web:a" in card["question"]
+        assert f"#{command} [@every 60] backup -> runs `ls`" in card["question"]
+        assert "scheduled commands stay" in card["question"]
+
+        resp = await client.post("/approve", json={"id": 1, "answer": answer})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        approved = answer == "yes"
+        assert (await app.store.channel("web:a") is None) == approved
+        remaining = [row.id for row in await app.cron_service.list_enabled()]
+        assert remaining == ([command] if approved else [wake, command])
+        assert ended_in_audit(app) == ([(wake, "web:a")] if approved else [])
+
+
+@pytest.mark.parametrize("listed", [0, 1])
+async def test_an_approved_delete_is_refused_when_its_card_misses_a_schedule(
+    tmp_path: Path, sock_path: Path, listed: int
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a"}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+
+        async def add_command() -> None:
+            await app.cron_service.create(
+                description="backup",
+                spec="@every 60",
+                wake_channel="web",
+                wake_thread="web:a",
+                command="ls",
+            )
+
+        for _ in range(listed):
+            await add_command()
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert card["question"].count("backup") == listed
+        await add_command()
+
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        assert SCHEDULES_CHANGED in json.dumps(provider.calls[-1])
+        assert await app.store.channel("web:a") == "web"
+        assert len(await app.cron_service.list_enabled()) == listed + 1
+
+
+async def test_an_approved_delete_is_refused_when_a_carded_id_went_to_a_new_schedule(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a"}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+
+        async def add(command: str) -> int:
+            return await app.cron_service.create(
+                description="backup",
+                spec="@every 60",
+                wake_channel="web",
+                wake_thread="web:a",
+                command=command,
+            )
+
+        old = await add("ls")
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert "runs `ls`" in card["question"]
+        await app.cron_service.delete(old)
+        assert await add("rm notes") == old  # sqlite hands the id out again
+
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        assert SCHEDULES_CHANGED in json.dumps(provider.calls[-1])
+        assert await app.store.channel("web:a") == "web"
+        left = await app.cron_service.list_enabled()
+        assert [row.command for row in left] == ["rm notes"]

@@ -16,7 +16,7 @@ from chief.monitors.predicate import watches_only
 from chief.monitors.service import MonitorService
 from chief.monitors.transcript import quote
 from chief.permissions import Permissions, read_permissions
-from chief.persistence.models import MonitorRow
+from chief.persistence.models import MonitorRow, Stored, stored_words
 from chief.persistence.session_files import LOCKED_TOOLS
 from chief.persistence.squads import Squad
 from chief.squads.cards import KEEPS_CARDS_NOTE, outside_note
@@ -60,6 +60,7 @@ class Watch:
         judged: Whether a judge picks which messages it wakes on.
         description: What each wake tells the session it is for.
         instruction: What its judge is asked; "" for none.
+        stored: All it did when planned; it is moved only while it still does.
     """
 
     id: int
@@ -69,6 +70,7 @@ class Watch:
     judged: bool
     description: str
     instruction: str
+    stored: Stored
 
 
 @dataclass(frozen=True)
@@ -107,21 +109,25 @@ class _Undo:
     """What this call did so far, to take back in reverse."""
 
     def __init__(self) -> None:
-        self._steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+        self._steps: list[tuple[str, Callable[[], Awaitable[object]]]] = []
 
-    def add(self, what: str, step: Callable[[], Awaitable[None]]) -> None:
+    def add(self, what: str, step: Callable[[], Awaitable[object]]) -> None:
         self._steps.append((what, step))
 
-    async def run(self) -> list[str]:
-        """Take every step back, and name the ones that could not be."""
-        left = []
+    async def run(self) -> tuple[list[str], list[str]]:
+        """Take every step back; name those taken back and those that could not be.
+
+        A step that answers False found nothing of this call's to take back.
+        """
+        done, left = [], []
         for what, step in reversed(self._steps):
             try:
-                await step()
+                if await step() is not False:
+                    done.append(what)
             except Exception as error:
                 logger.exception("could not undo a chat's set-up: %s", what)
                 left.append(f"{what} ({error})")
-        return left
+        return done, left
 
 
 class ChatSetup:
@@ -247,11 +253,16 @@ class ChatSetup:
                 await self._start_watch(approved, undo)
                 await self._join_squad(request.caller, approved)
             except BaseException as error:  # a shutdown's cancel must undo as well
-                left = await undo.run()
+                done, left = await undo.run()
                 if not isinstance(error, Exception):
                     raise
                 logger.warning("a chat's set-up failed", exc_info=True)
-                kept = f"could not undo: {'; '.join(left)}" if left else "all undone"
+                if left:
+                    kept = f"could not undo: {'; '.join(left)}"
+                elif done:
+                    kept = f"all undone ({', '.join(done)})"
+                else:
+                    kept = "nothing was changed"
                 raise ChatError(f"the set-up failed: {error}; {kept}") from error
 
     async def stop(self, caller: str, who: str) -> str:
@@ -374,6 +385,7 @@ class ChatSetup:
             judged,
             row.description,
             str(row.predicate.get("instruction", "")),
+            stored_words(row),
         )
 
     async def _make_session(self, caller: str, plan: ChatPlan, undo: _Undo) -> None:
@@ -382,11 +394,12 @@ class ChatSetup:
         key = plan.target.thread_key
         somebody_elses = False
 
-        async def delete() -> None:
+        async def delete() -> bool:
             if somebody_elses or await self._manager.channel(key) is None:
-                return
+                return False
             if not await self._manager.delete(key):
                 raise ChatError("it is in the middle of a turn")
+            return True
 
         # Before the step, which can fail once the session is there.
         undo.add("the new session", delete)
@@ -438,14 +451,10 @@ class ChatSetup:
                 wake_thread=key,
                 predicate=self._channel.watch(key),
             )
-
-            async def delete() -> None:
-                await self._monitors.delete(made)
-
-            undo.add("its monitor", delete)
+            undo.add("its monitor", lambda: self._monitors.delete(made))
         elif watch.wake_thread != key:
             # The words there were written for another session.
-            await self._point(watch.id, channel, key, words)
+            await self._point(watch.id, channel, key, words, watch.stored)
             undo.add(
                 "whom its monitor wakes",
                 lambda: self._point(
@@ -454,14 +463,20 @@ class ChatSetup:
             )
 
     async def _point(
-        self, monitor_id: int, channel: str, thread: str, words: str
+        self,
+        monitor_id: int,
+        channel: str,
+        thread: str,
+        words: str,
+        stored: Stored | None = None,
     ) -> None:
         # As the default: that one is taken as it is, even if its session is gone.
         status, _ = await self._monitors.retarget(
-            monitor_id, None, channel, thread, description=words
+            monitor_id, None, channel, thread, stored, description=words
         )
         if status != "ok":
-            raise ChatError(f"monitor #{monitor_id} can't be re-pointed ({status})")
+            why = "it changed since the owner was asked" if status == "changed" else ""
+            raise ChatError(f"monitor #{monitor_id} was not moved: {why or status}")
 
     async def _join_squad(self, caller: str, plan: ChatPlan) -> None:
         """Join the squad, last: taking its only member out again would delete it."""

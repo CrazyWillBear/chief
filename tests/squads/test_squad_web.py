@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from chief.adapters.base import SYSTEM, Message
 from chief.approvals import ApprovalBroker
 from chief.hooks.context import SquadSeat
+from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.squads import SquadStore
 from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
@@ -388,10 +389,67 @@ async def test_a_delete_says_which_guarded_chats_it_skipped(
         assert "web:a" in left and "web:lead" not in left
 
 
+@pytest.mark.parametrize("keep", [True, False])
+async def test_a_squad_delete_ends_a_made_chats_command_unless_kept(
+    tmp_path: Path, sock_path: Path, keep: bool
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+        body = {"squad": "squad-1", "sessions": True, "keep_commands": keep}
+
+        assert (await client.post("/squads/delete", json=body)).status_code == 200
+
+        assert await app.store.channel("web:a") is None
+        remaining = [row.id for row in await app.cron_service.list_enabled()]
+        assert remaining == ([command] if keep else [])
+
+
+async def test_a_squad_delete_changes_nothing_when_a_chats_schedules_changed(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        shown = (await client.get("/delete", params={"thread": "web:a"})).json()["ids"]
+        await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+        body = {"squad": "squad-1", "sessions": True, "schedules": shown}
+
+        refused = await client.post("/squads/delete", json=body)
+
+        assert (refused.status_code, refused.text) == (409, SCHEDULES_CHANGED)
+        assert (await client.get("/squads")).json()["squads"] != []
+        assert await app.store.channel("web:a") == "web"
+        assert await app.store.channel("web:lead") == "web"
+
+        now = (await client.get("/delete", params={"thread": "web:a"})).json()
+        body["schedules"] = now["ids"]
+        assert (await client.post("/squads/delete", json=body)).status_code == 200
+        assert await app.cron_service.list_enabled() == []
+
+
 class _KeepsBusyChat:
     """Stands in for the service: the squad goes, but a busy made chat stayed."""
 
-    async def delete(self, squad: str, *, sessions: bool = False) -> Deletion:
+    async def delete(
+        self,
+        squad: str,
+        *,
+        sessions: bool = False,
+        keep_commands: bool = False,
+        shown: object = None,
+    ) -> Deletion:
         return Deletion(sessions=[], kept=["web:beta"])
 
 

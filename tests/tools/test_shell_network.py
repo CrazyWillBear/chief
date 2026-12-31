@@ -143,6 +143,12 @@ def test_failed_when_the_wall_stops_an_open() -> None:
     assert NetworkRules().failed(_result(1, refused))
 
 
+def test_failed_when_the_wall_stops_control_of_an_app() -> None:
+    refused = "Messages got an error: A privilege violation occurred. (-10004)"
+    result = _result(1, f"execution error: {refused}")
+    assert NetworkRules.wants_apps(result) and NetworkRules().failed(result)
+
+
 def test_macos_refusing_an_apple_event_is_not_a_network_failure() -> None:
     denied = "Not authorized to send Apple events to Finder. (-1743)"
     assert not NetworkRules().failed(_result(1, f"execution error: {denied}"))

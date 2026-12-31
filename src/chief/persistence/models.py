@@ -1,5 +1,6 @@
 """SQLAlchemy schema. Fresh v2 schema — created with ``create_all``, no Alembic."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,6 +12,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    func,
     literal_column,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -349,13 +351,49 @@ class ScheduleRow(_Stamped, Base):
     wake_thread: Mapped[str] = mapped_column(String)
     prompt: Mapped[str] = mapped_column(String, default="")
     # Exactly one of prompt/command is set: a command row fires unattended on
-    # its own shell and never wakes the agent, so it carries no prompt.
+    # its own shell and never wakes the agent, so it carries no prompt. A wake
+    # holds None; rows stored as "" before create wrote None count as wakes too.
     command: Mapped[str | None] = mapped_column(String, default=None)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # A fresh prompt schedule wipes its target session's transcript right
     # before each fire, so every run starts clean (a daily brief). Nullable so
     # the additive column reconcile can add it to an existing database.
     fresh: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # The thread that made it, so that thread is told when it ends. Nullable so
+    # the column reconcile adds it to an existing database; old rows have none.
+    made_by: Mapped[str | None] = mapped_column(String, default=None)
+    # A command the owner kept when its chat was deleted: it runs on with no chat.
+    # Nullable so the column reconcile adds it to an existing database.
+    kept: Mapped[bool | None] = mapped_column(Boolean, default=None)
+
+    @property
+    def identity(self) -> str:
+        """Tells this schedule from any other, a later one with its id included."""
+        # sqlite hands a deleted schedule's id out again.
+        return f"{self.id} {self.created_at.isoformat()}"
+
+
+# Matches the schedules that hold no command, whether stored as None or "".
+NO_COMMAND = func.coalesce(ScheduleRow.command, "") == ""
+
+
+WakeRow = MonitorRow | ScheduleRow
+
+# What such a row held when the owner was shown it (``stored_words``).
+Stored = Mapping[str, object]
+
+
+def stored_words(row: WakeRow) -> Stored:
+    """Say what a schedule or monitor does now, for the owner's card on moving it.
+
+    Args:
+        row: The row as stored.
+    """
+    shared: Stored = {"wakes": row.wake_thread, "description": row.description}
+    if isinstance(row, ScheduleRow):
+        own = {"spec": row.spec, "prompt": row.prompt, "fresh": bool(row.fresh)}
+        return {**shared, **own}
+    return {**shared, "watches": row.watch_channel, "predicate": row.predicate}
 
 
 class SpendRow(_Stamped, Base):

@@ -19,7 +19,9 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
+from chief.cron.service import CronService
 from chief.handover import JOB_ENVS
 from chief.home import code_dir
 from chief.install import checkout
@@ -27,6 +29,24 @@ from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
 
 _FIXTURE_VAULT = Path(__file__).parent / "fixtures" / "vault"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> Iterator[None]:
+    """Stop a run that has a browser test whose file doesn't say ``mark.browser``.
+
+    scripts/check.sh finds the browser tests by that text, so one marked only from
+    elsewhere (an import, a conftest hook) would run nowhere, with CI still green.
+    """
+    collected = list(items)  # before -m deselects any
+    yield  # after every hook that adds a mark
+    marked = {item.path for item in collected if item.get_closest_marker("browser")}
+    unwritten = [p for p in sorted(marked) if "mark.browser" not in p.read_text()]
+    if unwritten:
+        names = ", ".join(map(str, unwritten))
+        raise pytest.UsageError(
+            f"write pytest.mark.browser in {names}: scripts/check.sh looks for it"
+        )
 
 
 @pytest.fixture
@@ -203,6 +223,16 @@ def sock_path() -> Iterator[Path]:
 @pytest.fixture
 def store(engine: AsyncEngine) -> MessageStore:
     return MessageStore(make_session_factory(engine))
+
+
+@pytest.fixture
+def cron(engine: AsyncEngine) -> CronService:
+    """A cron service over the test database that never fires anything."""
+    return CronService(make_session_factory(engine), _nothing_wakes)
+
+
+async def _nothing_wakes(message: Message) -> None:
+    raise AssertionError("nothing wakes in these tests")
 
 
 @pytest.fixture(scope="session")

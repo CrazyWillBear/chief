@@ -143,8 +143,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
 
 Who *triggers* a turn and who *hears* it are separate questions. A thread's
 audience is the owner only when `owner_audience(channel, thread, owner_handles)`
-says so: `web`/`cli` always, an iMessage (or any) thread only when its key is an
-owner handle (the owner's 1:1). Everything else — a stranger's 1:1, a
+says so: `web`/`cli` unless its key names somebody (a phone number, an email address or a
+group's id, `policy.is_address`), and any other thread, or one with such a key, only when
+the key is an owner handle (the owner's 1:1). `session action=create` refuses a new
+`web`/`cli` chat whose key names somebody else. Everything else — a stranger's 1:1, a
 group, an unknown package channel — is a non-owner audience, and **nothing is
 auto-sent there, whoever triggered the turn**: a peer message, a monitor or cron
 wake, or the owner typing into that thread from the web cockpit. The dispatcher
@@ -207,7 +209,7 @@ path the shell can write and then opens it must do the same, resolving with
    write the chat may not make (`boot/reach.py`, "Files a chat can reach" below) is
    refused here for the same reasons.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
-   runs that one call and saves no rule; the card says so. Two sources:
+   runs that one call and saves no rule; the card says so. The sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
      the code checkout, `config.yaml` (all of it: gate rules, sandbox, blocked
      paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
@@ -224,14 +226,28 @@ path the shell can write and then opens it must do the same, resolving with
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
      settings file cannot be used: a matching call cards before the lists and hooks,
      once only, and no hook clears it.
+   - **A `schedule` or `monitor` that ties two chats together**
+     (`cross_chat_timer+card:<answer>`, `agent/cross_chat_card.py`): creating one for
+     another chat, or retargeting one, when people other than the owner are in the calling
+     chat, the chat it would wake or the chat it wakes now; and creating a `monitor` for a
+     chat with other people in it, unless `scope_thread` is that chat. The card is never
+     held for a squad's leader. A schedule for its own chat, and either tool between chats
+     of the owner's alone, needs none, nor does a monitor that wakes the owner's own chat
+     about any other. This rule comes before the others here.
+
+   Any card for a retarget, whatever rule raised it, shows what the row holds (`stored`):
+   its prompt or match, and the chat it wakes. The calling chat is not shown that, and an
+   approved retarget cards again if the row changed before the owner answered. A retarget
+   that carries any other argument is refused, as the card would show it.
 
    Then, where other people write in the chat, a file write **outside its own folders**
    is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
    (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `session`, `schedule` and `monitor`,
-   `chat_setup` (its `start` always raises an owner card of its own; a session whose chat
-   reaches anyone but the owner, or a subagent, has neither action), and
+   has no network and cannot write the floor), `session`, `schedule` and `monitor` (once past
+   the card for another chat, above), `chat_setup` (its `start` always raises an owner card
+   of its own; a session whose chat reaches anyone but the owner, or a subagent, has
+   neither action), and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread, or a task call
    for a member whose chat has other people in it.
@@ -301,9 +317,9 @@ path the shell can write and then opens it must do the same, resolving with
    and `search` are not listed. `launchctl` is not listed either: the wall
    refuses job creation in every profile, so a grant could not help.
    On macOS 26.5.2, `imsg chats` reads offline without a refusal, so reads stay
-   card-free. An offline Apple event is refused as Finder not running (`-600`),
-   and an offline `open` fails with LaunchServices error `-54`; both signatures
-   hold the call for the gate. macOS's own Apple event permission refusal
+   card-free. An offline Apple event is refused as Finder not running (`-600`)
+   or as a privilege violation (`-10004`), and an offline `open` fails with
+   LaunchServices error `-54`; these signatures hold the call for the gate. macOS's own Apple event permission refusal
    (`-1743`) is not a network signature, since a network grant cannot fix it. A
    granted Apple event has not been seen to work: Terminal on the test Mac has no
    Automation permission. A known command is matched by its program's
@@ -821,11 +837,13 @@ shell starts with one end of a socket pair, so chief knows who asks by the end i
 holds, never by what the question says. No other shell can open that end. The questions
 are three fixed ones (list, search, read), never SQL, and the permission is read again
 for each. A chat's subagents share one shell, and a scheduled command has its own; both
-ask as that chat, and may read what it may when they ask. Once that chat is deleted its
-scheduled commands count as no chat's, also when a new one gets the same name. Its
+ask as that chat, and may read what it may when they ask. A delete ends that chat's
+scheduled commands with it, unless the delete keeps them (`keep_commands`); a kept one, or
+one that outlived its chat (from before that rule), counts as no chat's, and a new chat
+with the same name does not inherit it. Its
 shells are closed when it is deleted, with the programs still running in them (a
-schedule's shell also with the schedule), so none can ask as the next chat by that
-name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
+schedule's shell with the schedule). A kept command that is running then runs on, but
+gets no more answers, and its shell is closed when it ends. So none can ask as the next chat by that name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
 its shell's process group with `setsid` run on; it gets no answers. Which chat a shell
 belongs to is never read from a name (`ShellKey`): an agent can name a chat anything. A
 granted network run gets no answers. The line is no wall between a chat and what it
@@ -1061,9 +1079,10 @@ message outside its squad only to answer a session that messaged it
 (`SquadView.reach_problem`): a member may wake only sessions in its squad, and only
 its own squad may wake or act on a member. Only a squad's leader may delete or clear
 its sessions with the `session` tool, and a delete of a session with limits its maker's
-new chats would lack needs the owner's card. A finished temporary session can neither message
-nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
-(`id`, `sender`, `to`, `reply_to` — never the text).
+new chats would lack, or one whose delete would end or keep schedules, needs the owner's
+card. A finished temporary session can neither message nor be messaged, whoever asks. Every
+`send_msg` writes a `peer_message` audit line (`id`, `sender`, `to`, `reply_to` — never
+the text).
 
 **The owner's first message to a squad member** is the one mail stored as `owner`. It
 carries the owner's authority: the judge reads it as the owner's request. Only

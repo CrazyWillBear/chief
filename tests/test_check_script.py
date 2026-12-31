@@ -1,6 +1,7 @@
 """scripts/check.sh runs every test file in exactly one group, and stops cleanly.
 
 CI's jobs, which each call it with some of the groups, run every file once too.
+A file with browser tests also runs once in a browser group, for those tests.
 
 Nothing real runs here. A fake ``uv`` and ``df`` sit first on PATH and record each
 call the script makes. Knobs make the fake misbehave on purpose: ``FAIL`` fails a
@@ -24,12 +25,16 @@ from typing import TypedDict
 import pytest
 import yaml
 
+pytest_plugins = ["pytester"]
+
 REPO = Path(__file__).resolve().parent.parent
+# Spelled in two halves so that check.sh doesn't deal this file to a browser group.
+BROWSER_MARK = "mark." + "browser"
 SCRIPT = REPO / "scripts" / "check.sh"
 CI_JOBS = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())["jobs"]
 # One group per entry the real repo starts: ruff, format, mypy, daemon1-4,
-# squads1-3, rest1-3, boot1-2, web, top, browser.
-REAL_GROUPS = 18
+# squads1-3, rest1-3, boot1-2, web, top, browser1-3.
+REAL_GROUPS = 20
 NEW_TESTS = [
     "tests/newthing/test_a.py",
     "tests/squads/deeper/test_b.py",
@@ -114,9 +119,9 @@ def _env(root: Path, *, df: str = HEALTHY_DF, **knobs: str) -> dict[str, str]:
     calls = root / "calls"
     calls.mkdir()
     (root / "tmp").mkdir()
-    # The caller's CHIEF_REQUIRE_SANDBOX must not leak in: the assertions need the
-    # script itself to set it.
-    env = {k: v for k, v in os.environ.items() if k != "CHIEF_REQUIRE_SANDBOX"}
+    # The caller's CHIEF_REQUIRE_* must not leak in: the assertions need the script
+    # itself to set the sandbox one, and a test of its own sets the browser one.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CHIEF_REQUIRE_")}
     env["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
     env.update(TMPDIR=str(root / "tmp"), CALLS=str(calls), FAKE_DF=df, **knobs)
     return env
@@ -151,6 +156,10 @@ def _is_browser(call: Call) -> bool:
 
 def _files(call: Call) -> list[str]:
     return [arg for arg in call["argv"] if arg.endswith(".py")]
+
+
+def _browser_files() -> list[str]:
+    return [f for f in _test_files() if BROWSER_MARK in (REPO / f).read_text()]
 
 
 def _run_folder(env: dict[str, str]) -> Path:
@@ -200,24 +209,24 @@ def test_every_test_file_runs_in_exactly_one_group(tmp_path: Path, where: str) -
     jobs = [""]
     if where == "CI":
         jobs = CI_JOBS["groups"]["strategy"]["matrix"]["groups"]
-        steps = [step.get("run") for step in CI_JOBS["groups"]["steps"]]
-        assert "scripts/check.sh ${{ matrix.groups }}" in steps
+        (check,) = (
+            step
+            for step in CI_JOBS["groups"]["steps"]
+            if step.get("run") == "scripts/check.sh ${{ matrix.groups }}"
+        )
+        # A runner that lost its browser must fail, not skip.
+        assert check["env"]["CHIEF_REQUIRE_BROWSER"] == "1"
     for groups in jobs:
         result = _run(SCRIPT, env, *groups.split())
         assert result.returncode == 0, result.stdout + result.stderr
     calls = _calls(env)
 
-    ran = sorted(f for call in calls if _is_pytest(call) for f in _files(call))
-    assert ran == _test_files()
-    # A pytest call with no file would run the whole suite; only the browser group
-    # may run that way, and it runs with -m browser.
-    assert [
-        call["argv"]
-        for call in calls
-        if _is_pytest(call) and not _files(call) and not _is_browser(call)
-    ] == []
-    # CI has no browser; cockpit-e2e.yml runs those tests.
-    assert sum(_is_browser(call) for call in calls) == (where == "one machine")
+    plain = [c for c in calls if _is_pytest(c) and not _is_browser(c)]
+    assert sorted(f for c in plain for f in _files(c)) == _test_files()
+    browser = [c for c in calls if _is_browser(c)]
+    assert sorted(f for c in browser for f in _files(c)) == _browser_files()
+    # A pytest call with no file would run the whole suite.
+    assert all(_files(c) for c in plain + browser)
 
     argvs = [call["argv"] for call in calls]
     for command in (
@@ -334,6 +343,51 @@ def test_skipped_browser_tests_are_named(tmp_path: Path) -> None:
     assert result.stdout.splitlines()[-1] == (
         "check passed; browser tests skipped: no browser installed"
     )
+
+
+def test_browser_runs_every_browser_test_in_one_group(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    result = _run(SCRIPT, env, "browser")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    (call,) = _calls(env)
+    # No file: pytest collects the marked tests itself.
+    assert _is_browser(call) and not _files(call)
+
+
+def test_a_required_browser_that_is_missing_is_not_skipped(tmp_path: Path) -> None:
+    env = _env(tmp_path, PROBE_EXIT="3", CHIEF_REQUIRE_BROWSER="1", FAIL="browser")
+    result = _run(SCRIPT, env, "browser1")
+
+    assert result.returncode == 1
+    assert result.stdout.splitlines()[-1] == "check FAILED: browser1"
+
+
+@pytest.mark.parametrize("marked_by", ["an import", "a conftest"])
+def test_a_browser_mark_not_written_in_its_file_stops_the_run(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, marked_by: str
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", str(REPO))
+    pytester.makeconftest("from tests.conftest import pytest_collection_modifyitems")
+    test = "def test_a() -> None: pass"
+    if marked_by == "an import":
+        pytester.makepyfile(marks=f"import pytest\npytestmark = pytest.{BROWSER_MARK}")
+        path = pytester.makepyfile(test_sneaky=f"from marks import pytestmark\n{test}")
+    else:
+        folder = pytester.mkdir("sub")
+        (folder / "conftest.py").write_text(
+            "def pytest_collection_modifyitems(items):\n"
+            "    for item in items:\n"
+            "        item.add_marker('browser')\n"
+        )
+        path = folder / "test_sneaky.py"
+        path.write_text(test)
+
+    # One file, and the marked test deselected, as in a plain run.
+    result = pytester.runpytest_subprocess("-m", "not browser", path)
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines([f"*write pytest.{BROWSER_MARK} in*test_sneaky.py*"])
 
 
 @pytest.mark.parametrize(

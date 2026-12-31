@@ -213,11 +213,12 @@ def owner_audience(channel: str, thread: str, owner_handles: tuple[str, ...]) ->
     Returns:
         True for an internal surface (web/cli) or a thread keyed on an owner
         handle (the owner's 1:1). Everything else, a stranger's 1:1,
-        a group, any unknown external channel, is a non-owner audience.
+        a group, any unknown external channel, is a non-owner audience. So is a
+        key that is someone else's address, whatever the channel.
     """
     # Fails closed (PRD #308: nothing is auto-sent to a non-owner), so a
     # package-added channel is quiet until proven owner-only.
-    if channel in INTERNAL_CHANNELS:
+    if channel in INTERNAL_CHANNELS and not is_address(thread):
         return True
     norm = {normalize_handle(h) for h in owner_handles if h.strip()}
     return normalize_handle(thread) in norm
