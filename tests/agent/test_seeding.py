@@ -322,10 +322,11 @@ async def test_a_group_that_reads_all_chats_is_passed_on_only_by_who_has_it(
 ) -> None:
     write_maker(maker)
     groups = ["basic", "reader"]
+    reader = ToolProfile(allow=("read_file",), permissions=Permissions(chats="all"))
+    manager.tool_sets.set_profiles({"reader": reader})
     await create_made(
         manager, ALIASES, "web:a", "web", "web:maker", None, groups=groups
     )
-    reader = ToolProfile(allow=("read_file",), permissions=Permissions(chats="all"))
     sets = ToolSets(manager.files, {"reader": reader})
     assert sets.chosen("web:a", other_people=False) == kept
     reads = sets.permissions("web:a", other_people=False).chats
@@ -433,3 +434,51 @@ async def test_a_session_made_from_groups_alone_has_no_maker_to_record(
         manager, ALIASES, "web:a", "web", None, on_made, groups=["basic"]
     )
     assert told == []
+
+
+LEFT_OUT = {
+    "full": ToolProfile(("*",), ("server:mail",), Permissions(chats="all")),
+    "mail": ToolProfile(("server:mail",)),
+}
+
+
+@pytest.mark.parametrize(
+    ("block", "copied"),
+    [
+        ("{set: [full, mail]}", {"set": ["full"]}),
+        ("{set: [mail, full], on: [mcp_mail_send]}", {"set": ["full"]}),
+        (
+            "{set: full, on: [x], off: {y: owner}}",
+            {"set": ["full"], "off": {"y": "owner"}},
+        ),
+        ("{on: [mcp_mail_send]}", None),
+        ("{set: [basic, mail], on: [x]}", {"set": ["basic", "mail"], "on": ["x"]}),
+    ],
+)
+async def test_what_a_chat_on_full_has_besides_stays_with_it(
+    manager: SessionManager, block: str, copied: dict[str, object] | None
+) -> None:
+    manager.tool_sets.set_profiles(LEFT_OUT)
+    write_maker(f"tools: {block}\n")
+    assert await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    assert disk_settings("web:a").get("tools") == copied
+
+
+@pytest.mark.parametrize(
+    ("maker", "kept"),
+    [
+        ("{set: full}", ["basic"]),
+        ("{set: [full, mail]}", ["basic", "mail"]),  # it has the group itself
+        ("{set: full, on: [mcp_mail_send]}", ["basic"]),
+    ],
+)
+async def test_a_squad_gets_from_full_only_what_full_offers(
+    manager: SessionManager, maker: str, kept: list[str]
+) -> None:
+    manager.tool_sets.set_profiles(LEFT_OUT)
+    write_maker(f"tools: {maker}\n")
+    groups = ["basic", "mail"]
+    await create_made(
+        manager, ALIASES, "web:a", "web", "web:maker", None, groups=groups
+    )
+    assert disk_settings("web:a")["tools"] == {"set": kept}
