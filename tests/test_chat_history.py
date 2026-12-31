@@ -197,7 +197,7 @@ async def test_a_shortened_chat_shows_what_its_model_reads(
     listed = await ask(filled, False, query="chats")
     assert [c["messages"] for c in listed["chats"]] == [2]
     found = await ask(filled, False, query="search", words="bill")
-    assert len(found["messages"]) == 2  # the note and the kept message
+    assert texts(found) == ["The café bill is bill.pdf."]  # nobody said the note
     read = texts(await ask(filled, False, query="read", chat=ME))
     assert read[-1] == "The café bill is bill.pdf."
     assert not any("Where is the Café bill?" in text for text in read)
