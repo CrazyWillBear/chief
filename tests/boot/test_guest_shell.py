@@ -276,6 +276,12 @@ async def test_a_squads_member_sees_its_shared_folder_and_worktree(
             "git -c user.name=a -c user.email=a@x commit -q --allow-empty -m w "
             "&& echo committed",
         )
+        write = f"echo NEW > {shared}/plan.md; touch {shared}/added; true"
+        for files in ("own", "any"):
+            _set(GUEST, files, "own")
+            await _run(app, GUEST, write)
+            assert [p.name for p in shared.iterdir()] == ["plan.md"], files
+            assert (shared / "plan.md").read_text() == "PLAN\n", files
     finally:
         await app.stop()
 

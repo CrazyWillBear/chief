@@ -225,7 +225,8 @@ def guest_walls(config: Config, root: Path, reach: Reach) -> Walls:
     shared folder and what commands run from; one that reaches any file sees all but
     what is private. What turns up in the instance's top folder later is not seen.
 
-    It only reads the skills and agent definitions, which the daemon loads.
+    It only reads the skills and agent definitions, which the daemon loads, and its
+    squad's shared folder, as its file tools do.
 
     Args:
         config: Supplies the data, package, skill, agent and classifier dirs.
@@ -244,9 +245,9 @@ def guest_walls(config: Config, root: Path, reach: Reach) -> Walls:
     # Told here, as config.yaml is hidden from it.
     env = (f"{PACKAGES_DIR_ENV}={config.packages_dir}",)
     # The classifiers are read-only to every shell.
-    loaded = (home / config.skills_dir, home / config.agents_dir)
+    unwritten = (home / config.skills_dir, home / config.agents_dir, *reach.shared)
     # Only what is there can be bound.
-    kept = tuple(path for path in loaded if path.exists())
+    kept = tuple(path for path in unwritten if path.exists())
     if reach.anywhere:
         entries = (home / n for n in os.listdir(home) if not _copies_config(n))
         return Walls(hidden, home, tuple(entries), env=env, read_only=kept)

@@ -98,7 +98,7 @@ class Reach(NamedTuple):
         closed: Folders such a chat never writes in.
         private: Folders and files such a chat neither reads nor writes.
         shared: Its squad's shared folder, which the shell of a chat with other
-            people sees; the file tools reach it only where ``own`` holds it too.
+            people only reads; the file tools reach it only where ``own`` holds it.
     """
 
     own: tuple[Path, ...] = ()

@@ -832,7 +832,8 @@ The shell and the file tools ask one function (`boot/reach.py`) what the chat re
 instance only named entries of its top folder, under an empty read-only one, so what
 turns up there later stays unseen. `secrets/`, `state/`, `config.yaml`, its copies and
 `config-history/` are hidden whatever is set. `skills/` and `agents/`, which the daemon
-loads, are read-only there whatever is set (`classifiers/` is to every shell), and neither
+loads, and the squad's shared folder, which the file tools there don't write without a
+card, are read-only there whatever is set (`classifiers/` is to every shell). Neither
 loader follows a link out of its folder.
 
 - **`own`** sees the chat's own folder, its squad's shared folder, its worktree, and what
