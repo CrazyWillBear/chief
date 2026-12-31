@@ -62,14 +62,16 @@ async def _scroll_to(page: Page, text: str) -> None:
 
 async def _top_of(page: Page, text: str) -> float:
     """Where the message ``text`` sits, in pixels from the top of the view."""
-    return await page.evaluate(
-        """(text) => {
-            const body = [...document.querySelectorAll('.msg .body')]
-                .find((b) => b.textContent.trim() === text);
-            return body.closest('.msg').getBoundingClientRect().top
-                - document.getElementById('scroll').getBoundingClientRect().top;
-        }""",
-        text,
+    return float(
+        await page.evaluate(
+            """(text) => {
+                const body = [...document.querySelectorAll('.msg .body')]
+                    .find((b) => b.textContent.trim() === text);
+                return body.closest('.msg').getBoundingClientRect().top
+                    - document.getElementById('scroll').getBoundingClientRect().top;
+            }""",
+            text,
+        )
     )
 
 
