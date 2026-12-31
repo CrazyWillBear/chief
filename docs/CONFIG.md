@@ -73,6 +73,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 |---|---|---|---|---|
 | `models.<role>` | `models` | `dict[str,str]` | `{"default": "qwen/qwen3-coder"}` | — |
 | `models.temperature` | `temperature` | `float` | `0.0` | — |
+| `models.default_effort` | `default_effort` | `str \| None` | `None` | — |
 | `classifiers.<name>.model` | `classifiers` | `dict[str,str]` | `{}` | — |
 | `provider_base_url` | `provider_base_url` | `str` | OpenRouter v1 | `CHIEF_PROVIDER_BASE_URL` |
 | `provider_backends.<n>` | `provider_backends` | `dict[str,BackendSpec]` | `{}` | via `api_key_env` |
@@ -194,7 +195,8 @@ Notes on specific keys:
   older role, and which names under `classifiers:` no file has. When no
   model can answer, a safety check withholds or asks. Read at boot, except the
   files, which are read on each call.
-- **`temperature` is popped out of the `models` block**, not a sibling key.
+- **`temperature` and `default_effort` are popped out of the `models` block**, not
+  sibling keys.
 - **`tool_profiles.<n>`** is a permission group: one a chat may be given (Permission
   groups, below), and one an agent file's or a spawn's `permission_groups` may name
   (`chief.subagents.tool_filter`). `allow` and `deny`
