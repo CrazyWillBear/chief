@@ -449,3 +449,27 @@ def test_deleting_a_second_file_of_a_name_leaves_its_settings_and_watches(
     assert saved.thresholds == {"spend": 0.3}
     last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert last["action"] == "delete" and last["watches"] == []
+
+
+@pytest.mark.parametrize(
+    ("source", "file"), [(SCREEN, SCREEN_FILE), (TOOL, TOOL_FILE)]
+)
+@pytest.mark.parametrize(
+    ("own", "said"), [("scoreless/model", "scor"), (MY_MODEL, "no backup")]
+)
+def test_a_judge_of_its_own_that_weakens_is_not_saved_unasked(
+    tmp_path: Path, source: str, file: str, own: str, said: str
+) -> None:
+    """A model without scores, and the backup taken as the classifier's own judge."""
+    current = rig(
+        tmp_path,
+        copies=(source,),
+        keyed=True,
+        yaml_text=(
+            f"models:\n  default: scoreless/model\n  classifier_backup: {MY_MODEL}\n"
+        ),
+    )
+    draft = start(current, {file: row_draft(current, file, model=own)})
+    before = current.config_path.read_bytes()
+    assert said in page_of(current).save(draft)
+    assert current.config_path.read_bytes() == before

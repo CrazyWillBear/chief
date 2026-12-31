@@ -350,7 +350,9 @@ class ClassifierPage:
                 raise Refusal(f"{file} isn't one the page lists.")
             if change.version != row["version"]:
                 raise Refusal(_STALE.format(file))
-            settled[file] = self._settle(plan, cfg, row, now_loaded, change, allowed)
+            settled[row["name"]] = self._settle(
+                plan, cfg, row, now_loaded, change, allowed
+            )
         after = ClassifierModels(
             {
                 key: value
