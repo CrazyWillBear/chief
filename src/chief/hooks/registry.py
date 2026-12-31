@@ -22,8 +22,9 @@ is recomputed and never saved. Neither ever sits in the system message.
   ``pre_tool`` hook off for that very thread, so core asks before a squad takes it in
 - ``session_made`` ``(new_thread, maker_thread)`` — told once an agent has made
   a new thread, so a package can give the new thread a choice it copied
-- ``chat_card`` ``(thread_key, name, is_group) -> str | None`` — a line for the card
-  that asks the owner to set up a chat with others (:mod:`chief.hooks.chats`)
+- ``chat_card`` ``(thread_key, name, is_group, maker_thread) -> str | None`` — a line
+  for the card that asks the owner to set up a chat with others
+  (:mod:`chief.hooks.chats`)
 - ``chat_ready`` ``(thread_key, name, is_group)`` — told once that chat is set up
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)

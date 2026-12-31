@@ -955,7 +955,8 @@ stay in `data/hooks/auto-tool-approval/modes.json`.
 - A new chat copies its maker's setting when it is made: a squad member's, the squad's
   current setting; otherwise the maker's own pin; with neither, the new chat follows the
   global switch. The chat is written off first, so a crash between the two writes leaves
-  it off.
+  it off. The card that sets up a chat with other people (`chat_setup`) says so when auto
+  mode will be on in it.
 - The two mode commands are the owner's alone; a peer or system message gets an error.
 - Choices made after the update are kept in the chat files and `moved`. An older release
   reads only `sessions`: it shows the old pin again for a chat that had one, even if the

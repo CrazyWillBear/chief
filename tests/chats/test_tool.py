@@ -120,8 +120,10 @@ async def test_packages_speak_on_the_card_and_hear_once_it_is_done(
     desk = Desk(rig)
     heard: list[tuple[str, str, bool, bool]] = []
 
-    async def line(thread_key: str, name: str, is_group: bool) -> str:
-        return f"will keep notes on {name}"
+    async def line(
+        thread_key: str, name: str, is_group: bool, maker: str | None
+    ) -> str:
+        return f"will keep notes on {name} for {maker}"
 
     async def ready(thread_key: str, name: str, is_group: bool) -> None:
         there = await rig.manager.channel(thread_key) is not None
@@ -130,11 +132,14 @@ async def test_packages_speak_on_the_card_and_hear_once_it_is_done(
     desk.hooks.register_chat_card("notes", line)
     desk.hooks.register_chat_ready("notes", ready)
     await desk.call(action="start", who="Family")
-    assert "also: notes: will keep notes on Family" in desk.cards[0]
+    assert "also: notes: will keep notes on Family for web:main" in desk.cards[0]
     assert heard == [(FAMILY, "Family", True, True)]
     desk.answer = Approval.DENY
     await desk.call(**START)
     assert len(heard) == 1
+    # One that is there already copies nothing from the chat that asks.
+    await desk.call(action="start", who="Family")
+    assert "keep notes on Family for None" in desk.cards[2]
 
 
 async def test_the_card_warns_of_what_an_existing_chat_has_of_its_own(

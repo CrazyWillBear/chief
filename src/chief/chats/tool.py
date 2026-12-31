@@ -95,6 +95,7 @@ class _ChatTool:
                 target.thread_key,
                 target.name,
                 target.is_group,
+                None if plan.exists else request.caller,
             ),
         ]
         steers = self._steerable(list(plan.lists), plan.on, plan.permissions)

@@ -10,8 +10,9 @@ if TYPE_CHECKING:
 
 #: Told ``(thread_key, name, is_group)`` once a chat with others is set up.
 ChatReadyHook = Callable[[str, str, bool], Awaitable[None]]
-#: Asked ``(thread_key, name, is_group)`` for a line on the owner's card.
-ChatCardHook = Callable[[str, str, bool], Awaitable[str | None]]
+#: Asked ``(thread_key, name, is_group, maker_thread)`` for a line on the owner's card;
+#: ``maker_thread`` is the calling thread, None when the chat is there already.
+ChatCardHook = Callable[[str, str, bool, str | None], Awaitable[str | None]]
 
 
 async def tell_chat_ready(
@@ -52,6 +53,7 @@ async def chat_card_lines(
     thread_key: str,
     name: str,
     is_group: bool,
+    maker_thread: str | None,
 ) -> list[str]:
     """Collect the lines packages add to the card that sets a chat up.
 
@@ -62,6 +64,8 @@ async def chat_card_lines(
         thread_key: The chat's thread.
         name: The display name of the person or group.
         is_group: Whether it is a group.
+        maker_thread: The calling thread, whose settings the new chat copies; None
+            when the chat is there already and copies none.
 
     Returns:
         One line per package with something to say, led by the package's name.
@@ -69,7 +73,8 @@ async def chat_card_lines(
     lines = []
     for package, fn in hooks.chat_card():
         try:
-            said = await asyncio.wait_for(fn(thread_key, name, is_group), timeout)
+            asked = fn(thread_key, name, is_group, maker_thread)
+            said = await asyncio.wait_for(asked, timeout)
             # Squashed, so a package's text can't pass for more of the card.
             line = " ".join(said.split()) if said is not None else ""
         except Exception:

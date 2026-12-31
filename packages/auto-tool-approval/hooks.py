@@ -375,10 +375,29 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     async def pinned_off(thread_key: str) -> bool:
         return modes.pin(thread_key) is False
 
-    @hooks.session_made
-    async def copy_choice(new_thread: str, maker_thread: str) -> None:
+    async def choice_for_new(maker_thread: str) -> bool | None:
         # A new chat copies what its maker's setting gives now: a squad's current
         # setting, else the maker's own pin. With neither, it follows the global.
+        seat = await seat_of(maker_thread)
+        return modes.pin(maker_thread) if seat is None else modes.on(maker_thread, seat)
+
+    @hooks.chat_card
+    async def says_auto(
+        thread_key: str, name: str, is_group: bool, maker_thread: str | None
+    ) -> str | None:
+        if maker_thread is None:
+            on = modes.on(thread_key, await seat_of(thread_key))
+            what = "auto mode is on there already"
+        else:
+            choice = await choice_for_new(maker_thread)
+            on = modes.global_on if choice is None else choice
+            what = "auto mode will be on there, as in the chat that asks"
+        if not on:
+            return None
+        return f"{what}, so it may text people without a card if no risk check trips"
+
+    @hooks.session_made
+    async def copy_choice(new_thread: str, maker_thread: str) -> None:
         # A squad that cannot be read starts the new chat off, not on the global.
         # Off first, so a lookup that hangs or a crash leaves the chat off. A chat
         # that cannot be written is pended off until a later boot.
@@ -386,17 +405,11 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
             modes.set_chat(new_thread, False)
         except OSError:
             modes.pend(new_thread, False)
-        choice: bool | None
         try:
-            seat = await seat_of(maker_thread)
+            choice = await choice_for_new(maker_thread)
         except Exception:
             context.logger.exception("squad lookup failed; the new chat starts off")
             choice = False
-        else:
-            if seat is None:
-                choice = modes.pin(maker_thread)
-            else:
-                choice = modes.on(maker_thread, seat)
         try:
             modes.set_chat(new_thread, choice)
         except OSError:
