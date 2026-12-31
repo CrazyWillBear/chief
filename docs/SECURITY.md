@@ -885,6 +885,7 @@ owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds
   shows them marked as other people's words (`folders.py`, `server.py`). A note counts
   by its folder's tie and by the `from_chat_with_someone_else` line that every write of
   a chat's puts in its front matter, so it stays one when it is moved or the tie goes.
+  Saving over it from the owner's chat keeps the line.
 - **Nothing else in the vault reaches such a chat** unless the owner gives it a group
   with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
   chat is on already). Even then its searches leave out every other chat's folder, and

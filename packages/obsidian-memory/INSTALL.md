@@ -177,8 +177,10 @@ offer folders for the chats there already are (step 11).
    card, and those notes leave ambient recall and pinned notes. Run it yourself only if your shell can write `config.yaml`.
 
    Each note a chat writes has a `from_chat_with_someone_else` line in its front matter,
-   which keeps it marked, and out of recall, wherever it is moved. Removing that line by
-   hand makes it the owner's own note once it is in no chat's folder.
+   which keeps it marked, and out of recall, wherever it is moved. `mcp_vault_save` and
+   `mcp_chatnotes_write` never take it off, a replace from the owner's own chat included:
+   only editing the note by hand does, which makes it the owner's own once it is in no
+   chat's folder.
 
    The ties are `obsidian_memory.chat_folders` in `config.yaml`,
    read live: no restart. A folder that is outside the vault, behind a link, or the

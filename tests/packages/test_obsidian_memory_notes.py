@@ -330,3 +330,26 @@ def test_another_users_note_that_may_not_be_written_is_left_alone(
         _write(vault, "a.md", "new", "replace")
     assert note.read_text() == "old\n"
     assert [path.name for path in note.parent.iterdir()] == ["a.md"]
+
+
+def test_the_owners_replace_keeps_the_stamp_and_a_hand_edit_takes_it_off(
+    vault: Path,
+) -> None:
+    note = vault / MIA / "a.md"
+    _write(vault, "a.md", "theirs")
+
+    def owner_replaces(text: str) -> str:
+        with open_folder(vault, MIA) as folder_fd:
+            write_note(folder_fd, "a.md", text, "replace", 100)
+        return note.read_text()
+
+    # Chief writes here, often tidying their note, so the words can still be theirs.
+    assert owner_replaces("tidied") == STAMP + "tidied\n"
+    # Read and written back whole: the one stamp, not two.
+    assert owner_replaces(STAMP + "again") == STAMP + "again\n"
+    line = STAMP.splitlines(keepends=True)[1]
+    assert owner_replaces("---\ntags: [x]\n---\ny") == (
+        f"---\n{line}tags: [x]\n---\ny\n"
+    )
+    note.write_text("by hand\n")
+    assert owner_replaces("mine") == "mine\n"

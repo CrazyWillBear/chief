@@ -183,21 +183,21 @@ class ChatFolders:
         self._named = [folder for folder in ties.values() if isinstance(folder, str)]
 
 
-def is_stamped(lines: Iterable[str]) -> bool:
-    """Whether a note's front matter says a chat with other people wrote it.
+def find_stamp(lines: Iterable[str]) -> str | None:
+    """The front-matter line saying a chat with other people wrote a note, if any.
 
     Args:
         lines: The note's lines.
     """
     lines = iter(lines)
     if next(lines, "").lstrip("\ufeff").rstrip() != "---":
-        return False
+        return None
     for line in lines:
         if line.rstrip() == "---":
-            return False
+            return None
         if line.startswith(f"{STAMP_KEY}:"):
-            return True
-    return False
+            return line.rstrip()
+    return None
 
 
 def folder_problem(folder: object, others: Iterable[object]) -> str | None:
@@ -352,7 +352,7 @@ def _stamped_file(path: Path) -> bool:
         if not path.is_file():
             return False
         with path.open(encoding="utf-8", errors="replace") as note:
-            return is_stamped(note)
+            return find_stamp(note) is not None
     except OSError:
         return True
 

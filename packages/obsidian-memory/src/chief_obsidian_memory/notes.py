@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 from chief_obsidian_memory.clip import CHARS_PER_TOKEN
-from chief_obsidian_memory.folders import STAMP_KEY, is_stamped, open_folder
+from chief_obsidian_memory.folders import STAMP_KEY, find_stamp, open_folder
 from chief_obsidian_memory.pinned import capped, joined
 
 Mode = Literal["new", "append", "replace"]
@@ -56,7 +56,8 @@ def write_note(
         mode: ``new`` refuses a file that is there; ``append`` adds to one or starts
             it; ``replace`` overwrites one that is there.
         limit: The most characters it may hold after.
-        stamp: The front-matter line the note must carry, for a chat's.
+        stamp: The front-matter line the note must carry, for a chat's. One that
+            is there stays without it too.
 
     Raises:
         NoteError: The name, the text or the mode does not fit, the note to add to is
@@ -80,8 +81,13 @@ def write_note(
     size = len(text) - (len(kept) - len(_unstamped(kept)))
     if size > limit:
         raise NoteError(f"{file} would hold {size} characters, and {limit} is the most")
-    if stamp and not is_stamped(kept.splitlines()):
-        text = _with_stamp(text, stamp, merge=bool(kept))
+    # Whether the text is a chat's own words, which may only go behind the stamp.
+    chats = stamp is not None
+    if mode == "replace" and not chats and find_stamp(text.splitlines()) is None:
+        # Words written over a chat's note can still be that chat's.
+        stamp = find_stamp((held or "").splitlines())
+    if stamp and find_stamp(kept.splitlines()) is None:
+        text = _with_stamp(text, stamp, merge=bool(kept) or not chats)
     if held is None:
         _create(folder_fd, file, text.encode())
     else:
@@ -181,7 +187,7 @@ def _stamp_line(folder: str) -> str:
     # A chat with no saved name is named by its number or address: never write that.
     if "@" in name or sum(char.isdigit() for char in name) >= 5:
         name = f"unnamed {sha256(folder.encode()).hexdigest()[:8]}"
-    return f"{STAMP_KEY}: {json.dumps(name[:_LABEL_CHARS], ensure_ascii=False)}\n"
+    return f"{STAMP_KEY}: {json.dumps(name[:_LABEL_CHARS], ensure_ascii=False)}"
 
 
 def _with_stamp(text: str, line: str, *, merge: bool) -> str:
@@ -189,8 +195,8 @@ def _with_stamp(text: str, line: str, *, merge: bool) -> str:
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     body = text.removeprefix("\ufeff")
     if merge and (head := re.match(r"---[ \t]*\r?\n", body)):
-        return f"{bom}{head[0]}{line}{body[head.end() :]}"
-    return f"{bom}---\n{line}---\n{body}"
+        return f"{bom}{head[0]}{line}\n{body[head.end() :]}"
+    return f"{bom}---\n{line}\n---\n{body}"
 
 
 def _unstamped(text: str) -> str:
