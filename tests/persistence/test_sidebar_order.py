@@ -107,7 +107,7 @@ def test_adding_many_shown_keys_takes_time_in_proportion_to_them() -> None:
             compared += 1
             return str.__eq__(self, other)
 
-    shown = [Key(n) for n in range(400)]
-    stored = [Key(n) for n in range(0, 400, 2)]
+    shown: list[str] = [Key(n) for n in range(400)]
+    stored: list[str] = [Key(n) for n in range(0, 400, 2)]
     assert merged(stored, shown) == shown
     assert compared < 10 * len(shown)

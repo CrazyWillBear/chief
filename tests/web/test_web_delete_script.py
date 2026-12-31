@@ -53,8 +53,8 @@ def run(act: str, squads: str = "[]") -> dict[str, Any]:
     page = _PAGE.replace("SQUADS", squads).replace(
         "CHANGED", json.dumps(SCHEDULES_CHANGED)
     )
-    parts = ("buffers_pure.js", "buffers.js", "squads.js")
-    parts += ("arrange_pure.js", "arrange.js")
+    parts = [f"{name}.js" for name in ("buffers_pure", "buffers", "squads")]
+    parts += ["arrange_pure.js", "arrange.js"]
     script = page + "".join(read(name) for name in parts) + _STUBS
     done = "process.stdout.write(JSON.stringify({asked, sent, notices}))"
     result: dict[str, Any] = run_js(f"{script}{act}.then(() => {done});")
