@@ -9,6 +9,8 @@ RunJxa = Callable[[str, tuple[str, ...]], Awaitable[str]]
 
 #: What the script returns when Messages took the text but never said it was sent.
 TIMED_OUT = "timed out"
+#: What the script returns when there is no way to reach the handle: nothing was sent.
+UNREACHABLE = "unreachable"
 
 SEND_TEXT_SCRIPT = (
     "function run(argv) {\n"
@@ -23,18 +25,27 @@ SEND_TEXT_SCRIPT = (
     "  const account = app.accounts().find(function (a) {\n"
     "    try { return a.serviceType() === 'iMessage'; } catch (e) { return false; }\n"
     "  });\n"
+    "  // Never fall back to SMS: with no iMessage account there is nowhere to send.\n"
+    f"  if (account === undefined) return '{UNREACHABLE}';\n"
     "  const want = account.id() + ':' + argv[0];\n"
     "  let target = app.participants().find(function (p) {\n"
     "    try { return p.id() === want; } catch (e) { return false; }\n"
     "  });\n"
     "  if (target === undefined) {\n"
-    "    target = account.participants.byId('iMessage;-;' + argv[0]);\n"
+    "    // No participant yet, so look the handle up by name on this account only:\n"
+    "    // the JXA form of AppleScript's `buddy <handle> of <service>`.\n"
+    "    // byName also matches a contact's name, and an SMS sender ID can spell one,\n"
+    "    // so only a phone number or an email address is looked up.\n"
+    f"    if (!/^\\+?\\d+$|^\\S+@\\S+$/.test(argv[0])) return '{UNREACHABLE}';\n"
+    "    target = account.participants.byName(argv[0]);\n"
     "  }\n"
     "  try {\n"
     "    app.send(argv[1], {to: target});\n"
     "  } catch (e) {\n"
     "    // errAETimeout, two minutes after the request: it may still go out.\n"
     f"    if (e.errorNumber === -1712) return '{TIMED_OUT}';\n"
+    "    // errAENoSuchObject: the target doesn't exist, so nothing was sent.\n"
+    f"    if (e.errorNumber === -1728) return '{UNREACHABLE}';\n"
     "    throw e;\n"
     "  }\n"
     "  return 'sent';\n"

@@ -26,6 +26,7 @@ from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import (
     SEND_TEXT_SCRIPT,
     TIMED_OUT,
+    UNREACHABLE,
     RunJxa,
     run_jxa_subprocess,
 )
@@ -212,8 +213,8 @@ class IMessageAdapter(Adapter):
             text: Message body.
 
         Raises:
-            RuntimeError: If the send fails, or Messages can't run and the handle
-                isn't the owner's.
+            RuntimeError: If the send fails, Messages can't reach the handle over
+                iMessage, or Messages can't run and the handle isn't the owner's.
             Unconfirmed: Messages took it but did not say in time that it is out.
         """
         if self._closed:
@@ -222,8 +223,13 @@ class IMessageAdapter(Adapter):
                 raise RuntimeError(DESKTOP_CLOSED)
             self._held.add(thread_key, text)
             return
-        if await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text)) == TIMED_OUT:
+        outcome = await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text))
+        if outcome == TIMED_OUT:
             raise Unconfirmed
+        if outcome == UNREACHABLE:
+            raise RuntimeError(
+                f"Messages can't reach {thread_key} over iMessage, so nothing was sent"
+            )
 
     async def _send_held(self) -> None:
         wait = _RETRY_SECONDS
