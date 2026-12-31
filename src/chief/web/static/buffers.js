@@ -86,7 +86,7 @@ function squadHead(li, squad){
   const [fold, , , icons, rest, stopped, dot, sr] = li.children, away = isFolded(squad);
   const chats = [squad.leader, ...squad.members];
   const news = away && chats.some((tk) => unread.has(tk));
-  const here = away && !state.page && chats.includes(state.current);
+  const here = away && !covered() && chats.includes(state.current);
   fold.setAttribute("aria-expanded", String(!away));
   dot.hidden = !news; li.classList.toggle("here", here);
   sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
@@ -99,7 +99,7 @@ function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
   const [icon, check, name, , when, sr] = open.children;
   const [x, pin, more] = acts.children;
-  const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
+  const title = threadTitle(s.thread), here = s.thread === state.current && !covered();
   const isNew = unread.has(s.thread);
   const member = !!squad && squad.leader !== s.thread;
   const role = squad ? (member ? "Squad member" : "Squad leader") : "";
@@ -159,7 +159,7 @@ function renderFinished(){
   summary.textContent = `Finished (${state.finished.length})`;
   placeRows(list, state.finished.map((f) => {
     const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
-    const here = f.thread === state.current && !state.page;
+    const here = f.thread === state.current && !covered();
     [threadTitle(f.thread), agoAt(f.at, Date.now()),
       f.squad + (f.shielded ? " \u00b7 guarded" : "")]
       .forEach((text, i) => { open.children[i].textContent = text; });
@@ -257,8 +257,11 @@ async function fetchSessions(){
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
   readStatuses(fetched || []);
   /* a renamed chat or a changed contacts file: the page's posts and answers name chats
-     too, so every section repaints */
-  if (learnNames(fetched || []) && state.page){ pageSig = {}; refreshPage(); }
+     too, so every section repaints, and so do the permission groups */
+  if (learnNames(fetched || [])){
+    if (state.page){ pageSig = {}; refreshPage(); }
+    if (state.settings) drawGroups();
+  }
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;
@@ -288,8 +291,8 @@ async function fetchSessions(){
     else if (!onScreen(s.thread)) unread.add(s.thread);
     else if (isCurrent()) seen(s.thread);
   });
-  /* a chat gone from behind a squad page waits there: a switch would close the page */
-  if (state.page || sessionOf(state.current) || finishedOf(state.current)){
+  /* a chat gone from behind a page waits there: a switch would close the page */
+  if (covered() || sessionOf(state.current) || finishedOf(state.current)){
     renderHeader(); renderBuffers();
   }  /* Main for a chat that is gone; the newest web chat on first load */
   else switchTo(state.current ? "web:main"

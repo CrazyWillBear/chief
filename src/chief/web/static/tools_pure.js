@@ -100,10 +100,14 @@ function cardAnswers(always, hereIn, hereOnly){
     (always && !(hereOnly && a === "always everywhere")));
 }
 
-/* the chat a reply goes to: its sidebar name, then its handle when that differs */
+/* a chat where the owner decides something: its key, then its sidebar name when that
+   differs. A group's people choose its name, so the name loses every bracket and colon
+   (but for the page's own "Group:" or "SMS:"), which could pass for the entry's end */
+const ENDS = /[\p{Ps}\p{Pe}:\u02d0\u0589\u05c3\u2236\ua789\ufe13\ufe55\uff1a]/gu;
 function chatNamed(tk){
-  const title = threadTitle(tk);
-  return title === tk ? tk : `${title} (${tk})`;
+  const title = threadTitle(tk), kind = /^(Group|SMS): /.exec(title)?.[0] ?? "";
+  const name = title.slice(kind.length).replace(ENDS, " ").replace(/\s+/g, " ").trim();
+  return title === tk || !name ? tk : `${tk} (${kind}${name})`;
 }
 
 /* an approval card split for display. The server sends the parts, with argument

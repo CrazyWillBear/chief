@@ -31,6 +31,8 @@ SCRIPT_PARTS = (
     "squad_page.js",  # the squad page: one squad's members, settings and refreshes
     "squad_page_tasks.js",  # its task columns and task dialog
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
+    "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
+    "permission_groups.js",  # the settings page and its permission groups
     "markdown.js",  # the markdown renderer
 )
 

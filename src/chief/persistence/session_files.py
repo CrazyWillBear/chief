@@ -75,7 +75,7 @@ OWNER_HOLDER = "owner"
 _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
-    "tools": "no tool list counts until the file is fixed",
+    "tools": "no permission group counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
     "permissions": "a bad entry counts as its narrowest value",
 }
@@ -263,15 +263,48 @@ class SessionFiles:
 
     def with_auto(self) -> list[str]:
         """List the chats whose file holds an auto-mode setting of their own."""
+        return [key for key in self._chats() if self.auto(key) is not None]
+
+    def naming(self, list_name: str) -> dict[str, list[str]]:
+        """Return each chat whose file names a permission group, with all it names.
+
+        A chat whose ``tools`` block is bad names none.
+
+        Args:
+            list_name: The group's name.
+        """
+        found = {}
+        for key in self._chats():
+            chosen = (self.tools(key) or {}).get("set", [])
+            names = list(chosen) if isinstance(chosen, list) else [str(chosen)]
+            if list_name in names:
+                found[key] = names
+        return found
+
+    def unread(self) -> list[str]:
+        """List the chats whose permission groups can't be told.
+
+        That is a file that can't be used, or a bad ``tools`` block.
+        """
+        return [
+            key
+            for key in self._chats(linked=True)
+            if self.unusable(key) is not None or self.tools(key) is LOCKED_TOOLS
+        ]
+
+    def _chats(self, *, linked: bool = False) -> list[str]:
+        """List the chats that have a folder of their own, a finished one's too.
+
+        A folder that is a symlink, never followed, is left out unless ``linked``.
+        """
         root = SESSIONS_DIR if self._root is None else self._root
         if root.is_symlink() or not root.is_dir():
             return []
-        keys = [
+        return [
             urllib.parse.unquote(entry.name)
             for entry in sorted(root.iterdir())
-            if entry.is_dir() and not entry.is_symlink()
+            if (linked if entry.is_symlink() else entry.is_dir())
         ]
-        return [key for key in keys if self.auto(key) is not None]
 
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]
@@ -385,7 +418,7 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
-        """Set the tool lists a chat is offered from.
+        """Set the permission groups a chat is offered from.
 
         [] clears them, and the tools added on top of them.
 

@@ -281,16 +281,20 @@ subagents:
 #   max_concurrent: 6
 #   max_subagents: 6
 
-# Named subagent tool profiles, picked by `tool_profile` in an agent file or a
-# spawn_agent call. Globs match tool names; an empty `allow` means every tool,
-# then `deny` subtracts. `readonly` is built in (every tool flagged read-only;
+# Permission groups: lists of tools a chat may be given, or a subagent through
+# `tool_profile` in its file or a spawn_agent call. The web page's Settings makes and
+# changes them here. Globs match tool names; for a subagent an empty `allow` means
+# every tool, then `deny` subtracts. `color` is only for that page. `readonly` is built in (every tool flagged read-only;
 # MCP tools are not) and can't be redefined. A pattern in both lists, or a deny
 # of send_msg (a subagent's line to its parent), fails boot.
 # tool_profiles:
 #   researcher:
 #     allow: [read_file, load_skill, "mcp_docs_*"]
+#     color: teal
 #   no-shell:
 #     deny: [shell]
+# The order that page shows them in, top to bottom; it changes nothing they allow.
+# tool_list_order: [full, researcher]
 
 # Session-to-session messaging (`send_msg`). Past `loop_warn_count` messages
 # between the same two sessions within `loop_window_s` seconds, both get a

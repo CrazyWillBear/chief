@@ -27,12 +27,15 @@ from chief.persistence.session_files import SessionFiles, session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
 from chief.session_status import Board, SessionStatuses
+from chief.subagents import AgentRegistry
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
 from chief.web.chat_names import ChatNames
+from chief.web.permission_group_routes import build_permission_group_routes
+from chief.web.permission_groups import PermissionGroups
 from chief.web.settings_routes import build_settings_routes
 from chief.web.view import render_transcript
 from tests.adapters.test_imessage import FakeStore
@@ -106,9 +109,13 @@ def build_app(
     files: SessionFiles | None = None,
     audience: Audience = lambda _channel, _thread: True,
     profiles: Mapping[str, ToolProfile] | None = None,
+    root: Path = Path("no-instance"),
     chat_names: ChatNames | None = None,
 ) -> tuple[Starlette, WebParts]:
-    """Build the web app over real core services, plus a client for it."""
+    """Build the web app over real core services, plus a client for it.
+
+    ``root`` holds the ``config.yaml`` and ``agents/`` of the permission groups page.
+    """
     hub = ObserverHub()
     adapter = WebAdapter(hub)
     factory = make_session_factory(engine)
@@ -130,6 +137,15 @@ def build_app(
     )
     approvals = ApprovalBroker()
     statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
+    tool_sets = ToolSets(manager.files, profiles, _tool_servers())
+    groups = PermissionGroups(
+        tool_sets,
+        manager.files,
+        AgentRegistry(root / "agents"),
+        _tool_names,
+        _tool_servers(),
+        root / "config.yaml",
+    )
     app = build_web_app(
         Auth("hunter2"),
         adapter,
@@ -147,13 +163,12 @@ def build_app(
         ("+15550009999",),
         statuses,
         oauth,
-        settings_routes=build_settings_routes(
-            manager,
-            ToolSets(manager.files, profiles),
-            _tool_names,
-            _tool_servers(),
-            audience,
-        ),
+        settings_routes=[
+            *build_settings_routes(
+                manager, tool_sets, _tool_names, _tool_servers(), audience
+            ),
+            *build_permission_group_routes(groups, manager, audience),
+        ],
         chat_names=chat_names,
     )
     client = httpx.AsyncClient(
@@ -1371,3 +1386,32 @@ async def test_a_read_mark_survives_a_restart(
     _, (restarted, *_rest) = build_app(engine)
     await login(restarted)
     assert not await _unread(restarted, "web:main")
+
+
+async def test_every_signed_in_post_takes_only_application_json(
+    web: WebParts,
+) -> None:
+    client, *_ = web
+    app = client._transport.app  # type: ignore[attr-defined]
+    guarded = [
+        route.path
+        for route in app.routes
+        if "POST" in (route.methods or ()) and route.path != "/login"
+    ]
+    assert {"/send", "/approve", "/settings/list", "/permission-groups/save"} <= {
+        *guarded
+    }
+    body = b'{"thread": "web:main", "text": "hi"}'
+    for path in guarded:  # signed out, it says no more than that
+        assert (await client.post(path, content=body)).status_code == 401
+    await login(client)
+    for path in guarded:
+        for sent in (None, "text/plain", "application/json-seq", "multipart/form-data"):
+            headers = {"content-type": sent} if sent else {}
+            reply = await client.post(path, content=body, headers=headers)
+            assert reply.status_code == 415, (path, sent)
+    assert HANDLED == []
+
+    headers = {"content-type": "Application/JSON; charset=utf-8"}
+    reply = await client.post("/send", content=body, headers=headers)
+    assert reply.status_code == 202

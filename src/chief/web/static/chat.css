@@ -117,12 +117,12 @@ details[open]::details-content{height:auto; opacity:1;}
 .md th{font-weight:700;}
 .md del{color:var(--muted);}
 
-/* the squad page takes the chat's place: the log and composer step aside, a notice stays */
+/* the squad page or the settings page takes the chat's place: the log and composer step aside, a notice stays */
 #pane.on-page #scroll, #pane.on-page #dock > :not(#toast){display:none !important;}
-#squadpage{flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
+:is(#squadpage,#settingspage){flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
   scrollbar-gutter:stable both-edges; overflow-wrap:anywhere;}
-#squadpage > *{max-width:var(--column); margin:0 auto 1.8rem;}
-#squadpage :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
+:is(#squadpage,#settingspage) > *{max-width:var(--column); margin:0 auto 1.8rem;}
+:is(#squadpage,#settingspage,.pg-dialog) :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
 #squadpage .quiet{color:var(--muted);}
 #squadpage .link{background:none; border:0; font:inherit; text-align:left; cursor:pointer;}
 .sp-part > h3{font-size:1rem; margin-bottom:.5rem;}
@@ -132,7 +132,7 @@ details[open]::details-content{height:auto; opacity:1;}
 #sp-waiting #sp-cards li{display:block;}
 .sp-tabs{display:flex; gap:.25rem; overflow-x:auto; box-shadow:inset 0 -2px var(--soft);
   margin-bottom:0;}
-#squadpage > [role=tabpanel]{margin-top:.9rem;}
+:is(#squadpage,#settingspage) > [role=tabpanel]{margin-top:.9rem;}
 .sp-tabs [role=tab]{background:none; border:0; border-radius:0;
   border-bottom:3px solid transparent; padding:.5rem .8rem;
   font:inherit; color:var(--muted); white-space:nowrap; cursor:pointer;}
@@ -177,3 +177,56 @@ details[open]::details-content{height:auto; opacity:1;}
 #task-edit :is(input:not([type=checkbox]),select,textarea){font:inherit; color:var(--ink);
   background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.35rem .5rem;}
 #task-edit textarea{width:100%; resize:vertical;}
+
+/* ---- the settings page ---- */
+#settings-open{display:flex; align-items:center; gap:.4rem; margin-bottom:.4rem;
+  padding:.3rem 0; color:var(--ink);}
+#settings-open svg{width:1.15rem; height:1.15rem;}
+#settings-open[aria-current]{font-weight:700;}
+#st-groups{display:grid; gap:.9rem;}
+#pg-new{flex:none;}
+/* the colors a permission group can have; each reads on either theme's page */
+[data-color]{--group:var(--ink);}
+[data-color="purple"]{--group:light-dark(#7c3aed,#b794f6);}
+[data-color="blue"]{--group:light-dark(#2563eb,#7fb0ff);}
+[data-color="teal"]{--group:light-dark(#0f766e,#5cc9bd);}
+[data-color="green"]{--group:light-dark(#3c7a1e,#93cc6f);}
+[data-color="gold"]{--group:light-dark(#946800,#e5b94e);}
+[data-color="rust"]{--group:light-dark(#b4481e,#ee9464);}
+[data-color="berry"]{--group:light-dark(#b0246b,#f08bb8);}
+.swatch{display:inline-block; flex:none; width:.95rem; height:.95rem; border-radius:50%;
+  background:var(--group);}
+.pg-group{display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.1rem .7rem;
+  align-items:start; padding:.7rem .8rem; border:2px solid var(--soft); border-radius:12px;}
+.pg-group > .swatch{margin-top:.3rem;}
+.pg-group h3{margin:0; font-size:1rem;}
+.pg-words{display:grid; gap:.15rem;}
+.pg-acts{display:flex; align-items:center; gap:.2rem;}
+.pg-acts .magnet{width:2.2rem; height:2.2rem;}
+.pg-up svg{rotate:180deg;}
+.pg-dialog{width:min(36rem,calc(100vw - 2rem));}
+#pg-dialog{max-height:calc(100dvh - 2rem); overflow:hidden;}
+/* only the body scrolls; the padding keeps focus rings inside its edge */
+#pg-form{display:flex; flex-direction:column; gap:.4rem; max-height:calc(100dvh - 5rem);}
+#pg-body{flex:1 1 auto; min-height:0; overflow-y:auto; margin:0 -.4rem; padding:.3rem .4rem;}
+.pg-dialog :is(input:not([type=radio],[type=checkbox]),select){width:100%;
+  padding:.4rem .6rem; background:var(--page); border:2px solid var(--line); border-radius:8px;}
+.pg-dialog fieldset{border:0; margin:.8rem 0 0; padding:0; min-width:0;}
+.pg-dialog legend{padding:0; font-weight:700;}
+#pg-filter{margin-top:.9rem;}
+.pg-choices{display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.3rem;}
+.pg-choices .set-state{display:flex; align-items:center; gap:.4rem;}
+/* chosen, the swatch keeps its color on the filled box: it takes the other theme's */
+.set-state:has(input:checked) .swatch{color-scheme:dark;}
+:root[data-theme="dark"] .set-state:has(input:checked) .swatch{color-scheme:light;}
+:is(#pg-dialog,#tools-panel) .set-state:has(input:focus-visible){
+  outline:2px solid var(--link); outline-offset:2px;}
+.pg-tool{display:flex; align-items:baseline; gap:.6rem; padding:.3rem 0; cursor:pointer;}
+.pg-tool input{flex:none; accent-color:var(--ink);}
+#pg-hand{list-style:none; overflow-wrap:anywhere;}
+:is(#pg-delete-body,#pg-problem,#pg-delete-problem,#ask-body){white-space:pre-line; overflow-wrap:anywhere;}
+#pg-instead-row{display:grid; gap:.25rem; margin-top:.8rem;}
+@media (max-width:760px){
+  .pg-group{grid-template-columns:auto minmax(0,1fr);}
+  .pg-acts{grid-column:2; margin-left:-.4rem;}
+}

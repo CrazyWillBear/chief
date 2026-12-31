@@ -405,10 +405,13 @@ agent can show them in its own session; in another, showing needs the same owner
 approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-A session is offered what any of its tool lists allows, less what is off
-(`agent/tool_sets.py`; the lists and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
+A session is offered what any of its permission groups allows, less what is off
+(`agent/tool_sets.py`; the groups and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
-`HookRegistry.tool_lists` holds the lists packages register.
+`HookRegistry.tool_lists` holds the groups packages register. The owner changes groups on
+the web UI's Settings page: `web/permission_groups.py` has every rule, saves with
+`config.edit_tool_profiles`, and applies with `ToolSets.set_profiles`, whose live `lists`
+subagent spawns read too.
 `session action=tools` narrows the offer, in the `Settings.yaml` `tools` block. `take` gives a
 free tool to the caller and `give_back` returns one the caller holds. A squad member's
 tools are changed only by its squad's leader; any other chat's only by the session that
@@ -420,14 +423,14 @@ A session made by `session create` or by a squad copies its maker's `ask` rules,
 block and hidden MCP globs (`limits_of`, `copied_limits`, `set_limits`): a maker
 whose file cannot be read, holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
-people, and its tool lists, even the default, are written into the new chat's `set`.
+people, and its permission groups, even the default, are written into the new chat's `set`.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
 (`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
-A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
+A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
-chats' offers are compared through the configured lists. A clear is not. Any delete
+chats' offers are compared through the configured groups. A clear is not. Any delete
 withdraws the chat's open approval cards without a message and saves nothing from them
 (`approvals.drop`); an answer already in flight can still save its rule.
 `OfferScope` (`tools/registry.py`)
