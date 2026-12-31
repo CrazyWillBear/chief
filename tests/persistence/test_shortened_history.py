@@ -1,15 +1,18 @@
 """A shortened chat keeps its folded rows for the page, out of the model's view."""
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence.db import SessionFactory, init_schema, make_session_factory
 from chief.persistence.models import MessageRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import NOTE_PREFIX
+
+MODEL_INDEX = "ix_messages_model_view"
 
 
 @pytest.fixture
@@ -356,13 +359,79 @@ async def test_a_legacy_note_shows_no_line(store: MessageStore) -> None:
     assert shown.older is False
 
 
-async def test_a_database_from_before_the_column_gains_it_and_keeps_its_rows(
-    engine: AsyncEngine, store: MessageStore
+async def _steps(engine: AsyncEngine, read: Callable[[], Awaitable[Any]]) -> list[str]:
+    """How sqlite finds the rows of the first query ``read`` makes."""
+    asked: list[tuple[str, Any]] = []
+
+    def note_query(conn: Any, cursor: Any, sql: str, values: Any, *_: Any) -> None:
+        asked.append((sql, values))
+
+    event.listen(engine.sync_engine, "before_cursor_execute", note_query)
+    await read()
+    event.remove(engine.sync_engine, "before_cursor_execute", note_query)
+    sql, values = asked[0]
+    async with engine.connect() as conn:
+        plan = await conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}", values)
+        return [step.detail for step in plan]
+
+
+@pytest.mark.parametrize(
+    ("read", "step"),
+    [
+        pytest.param(
+            lambda store: store.list_sessions(),
+            f"SEARCH messages USING INDEX {MODEL_INDEX} (thread_key=?) LEFT-JOIN",
+            id="session list",
+        ),
+        pytest.param(
+            lambda store: store.unseen(),
+            f"SCAN messages USING INDEX {MODEL_INDEX}",
+            id="unseen",
+        ),
+        pytest.param(
+            lambda store: store.load("cli:t"),
+            f"SEARCH messages USING INDEX {MODEL_INDEX} (thread_key=?)",
+            id="load",
+        ),
+        pytest.param(
+            lambda store: store.shown("cli:t"),
+            f"SEARCH messages USING INDEX {MODEL_INDEX} (thread_key=?)",
+            id="newest note",
+        ),
+    ],
+)
+async def test_what_the_model_reads_is_found_without_the_older_rows(
+    engine: AsyncEngine,
+    store: MessageStore,
+    read: Callable[[MessageStore], Awaitable[Any]],
+    step: str,
+) -> None:
+    steps = await _steps(engine, lambda: read(store))
+
+    assert step in steps
+    assert "SCAN messages" not in steps
+    assert not [found for found in steps if "TEMP B-TREE" in found]
+
+
+@pytest.mark.parametrize(
+    "lacks",
+    [
+        pytest.param([], id="index"),
+        pytest.param(["ALTER TABLE messages DROP COLUMN only_for"], id="column too"),
+    ],
+)
+async def test_a_database_from_before_gains_what_it_lacks_and_keeps_its_rows(
+    engine: AsyncEngine, store: MessageStore, lacks: list[str]
 ) -> None:
     messages = await seed(store, "cli:t", 3)
     async with engine.begin() as conn:
-        await conn.execute(text("ALTER TABLE messages DROP COLUMN only_for"))
+        for statement in [f"DROP INDEX {MODEL_INDEX}", *lacks]:
+            await conn.execute(text(statement))
 
     await init_schema(engine)
+    await init_schema(engine)  # the next boot finds it there
 
     assert await store.load("cli:t") == messages
+    async with engine.connect() as conn:
+        indexes = await conn.run_sync(lambda c: inspect(c).get_indexes("messages"))
+    assert MODEL_INDEX in {index["name"] for index in indexes}
