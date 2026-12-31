@@ -202,16 +202,23 @@ tool step starts a follow-up `system` turn as a tracked background task.
 
 `App.stop()` calls it first, before any adapter or store closes. It stops new
 turns from starting (a message that arrives then keeps its record for the next
-boot) and cancels each running turn. A turn inside a database call (between a
-session's `__aenter__` and `__aexit__`, see `persistence/db.py` `in_database`)
-is not cancelled: cutting a call strands the connection's close and hangs the
-loop at exit. That turn is looked at again every `STOP_DB_POLL`, and cancelled
-once it leaves the call. Otherwise the cancel repeats every second for at most
-`STOP_LIMIT` seconds, because a turn that swallows a cancel would run on. A turn
+boot) and cancels each running turn with `end_tasks` (`persistence/stopping.py`).
+A task inside a database call (between a session's `__aenter__` and `__aexit__`,
+see `persistence/db.py` `in_database`) is not cancelled: a cut-off read can keep its
+lock after its connection closes, until it is garbage collected, which locks the next
+boot in the same process out; a cut-off close can hang the loop at exit. That task is
+looked at again every `STOP_DB_POLL`, and cancelled once it leaves the call. Otherwise
+the cancel repeats every second for at most `STOP_LIMIT` seconds, because a task that
+swallows a cancel would run on. A turn
 still running after that is logged by thread and left, its record kept. While
 stopping, a turn's error counts as a cancel: no error reply, no stored error,
 and the record stays. Whoever cancels a task at a stop waits for it to end,
 because a second cancel during a database call hangs the exit.
+
+Everything else a stop cancels goes through `end_tasks` too. Once the adapters are
+closed, `Dispatcher.finish` ends the messages still short of a turn and lets the
+refusal notices finish, and `ApprovalBroker.aclose` ends what waits on an open card,
+all before `engine.dispose()`.
 
 ## 5. Session and the turn — `agent/session.py`, `agent/manager.py`
 

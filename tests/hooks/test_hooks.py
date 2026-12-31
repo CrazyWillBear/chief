@@ -1044,6 +1044,21 @@ async def test_uninstalled_package_hooks_are_not_loaded(
     assert registry.pre_turn() == []
 
 
+async def test_an_installed_package_that_does_not_load_is_an_error_in_the_log(
+    engine: AsyncEngine, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_hook_package(tmp_path, "fixture", GOOD_HOOK)
+    write_hook_package(tmp_path, "broken", GOOD_HOOK)
+    (tmp_path / "broken/manifest.yaml").write_text("version: 2026-13-45\n")
+    registry = HookRegistry()
+    installed: dict[str, Any] = {"fixture": {}, "broken": {}}
+    with caplog.at_level(logging.ERROR):
+        load_fixture_hooks(tmp_path, engine, registry, FakeProvider([]), installed, ())
+    assert len(registry.pre_turn()) == 1
+    [record] = caplog.records
+    assert "installed package broken" in record.getMessage()
+
+
 async def test_unsafe_manifest_name_is_skipped_no_traversal(
     engine: AsyncEngine,
     tmp_path: Path,

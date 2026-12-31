@@ -253,8 +253,8 @@ path the shell can write and then opens it must do the same, resolving with
    instance files from their history without a card (#360) but never the
    read-only files below (`config.yaml`, the classifiers, the packages, the gate
    lists; #372), and `update`, which only switches core to a release tag of
-   `update.source` (#363; that key lives in `config.yaml`, so only the owner sets
-   it)
+   `update.source` and fetches `packages_repo` (#363, #568; both keys live in
+   `config.yaml`, so only the owner sets them, and no argument names an address)
 6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
    a tool in `gate.always_scope` runs when the rule rendered from this call is
    in `approved`.
@@ -1218,11 +1218,24 @@ does not keep the model out, so two mechanisms do:
   the code checkout with the same isolation, and so does every git `update`
   and the update check run (`ls-remote`, `fetch`, the fast-forward), since a
   `~/.gitconfig` the shell wrote could otherwise allow an `ext::` source or
-  set `core.sshCommand`. The flip side: an update source that needs a
+  set `core.sshCommand`. The `ssh` such a git starts is one the daemon would run itself
+  (below), whatever the environment names. The flip side: an update source that needs a
   credential helper from `~/.gitconfig` no longer authenticates; put the
   helper in the code checkout's own `.git/config`. The update's `uv sync`
   runs with `--no-config`, so no shell-written `uv.toml` can point it at
   another package index.
+- **The packages clone** (`pkg/sync.py`): the daemon moves `data/packages/` with the
+  same isolation, only forward, and only from `packages_repo`, which takes the same
+  addresses as `update.source`. The folder is walled off, but something may have been
+  planted while there was no wall. So before any other command it reads the clone's
+  own config and refuses one with any key a plain `git clone` doesn't write: a filter
+  or `core.sshCommand` names a program, `url.*.insteadOf` another address. A file the
+  index is told not to look at counts as changed. Its lock is hidden like the update's.
+  What git and the server print reaches the agent cut to 500 characters and framed as
+  untrusted. No package
+  code runs during the fetch. An installed package's new hooks load at the next start,
+  outside the sandbox, with no card: **whoever controls `packages_repo` controls
+  chief**, as with `update.source`.
 - **Squad git is boxed** (`squads/repo_git.py`): a squad's repo has its own config,
   filters and hooks, which members can edit, so every git command the daemon runs there
   goes through the shell's offline sandbox, with hooks and fsmonitor off. With no

@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -137,6 +137,29 @@ esac
     return Checkout(upstream, remote, programs, _load(script), before)
 
 
+def _clock(
+    checkout: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+    age: float = 0,
+    tick: Callable[[int], None] = lambda _: None,
+) -> list[float]:
+    """Start the script's clock ``age`` seconds after HEAD; only its sleeps move it.
+
+    ``tick`` gets the number of sleeps so far after each one. Returns the sleeps.
+    """
+    start = int(git(checkout.repo, "show", "-s", "--format=%ct", "HEAD")) + age
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        tick(len(slept))
+
+    # The script's own name for it: subprocess sleeps too, through the real module.
+    clock = SimpleNamespace(sleep=sleep, time=lambda: start + sum(slept))
+    monkeypatch.setattr(checkout.script, "time", clock)
+    return slept
+
+
 def test_a_passing_check_run_is_enough(checkout: Checkout) -> None:
     checkout.ci_says("success", runs=["success"])
     assert checkout.release() == 0
@@ -163,9 +186,7 @@ def test_a_running_check_run_is_waited_for(
 ) -> None:
     answers: list[str | None] = [None, last]
     checkout.ci_says(None)
-    # The script's own name for it: subprocess sleeps too, through the real module.
-    clock = SimpleNamespace(sleep=lambda _: checkout.ci_says(answers.pop(0)))
-    monkeypatch.setattr(checkout.script, "time", clock)
+    _clock(checkout, monkeypatch, tick=lambda _: checkout.ci_says(answers.pop(0)))
     passed = last == "success"
     assert checkout.release() == (0 if passed else 1)
     assert answers == []
@@ -179,19 +200,49 @@ def test_a_run_still_going_is_waited_for_whatever_the_gate_says(
     checkout: Checkout, monkeypatch: pytest.MonkeyPatch, gates: list[str], last: str
 ) -> None:
     checkout.ci_says(*gates, runs=[None])
-    waits: list[float] = []
 
-    def sleep(seconds: float) -> None:
-        waits.append(seconds)
-        if len(waits) == 2:
+    def tick(sleeps: int) -> None:
+        if sleeps == 2:
             checkout.ci_says(last, runs=[last])
 
-    monkeypatch.setattr(checkout.script, "time", SimpleNamespace(sleep=sleep))
+    waits = _clock(checkout, monkeypatch, tick=tick)
     passed = last == "success"
     assert checkout.release() == (0 if passed else 1)
     assert len(waits) == 2
     assert checkout.released() is passed
     assert not checkout.check_ran
+
+
+@pytest.mark.parametrize("last", ["success", "failure"])
+def test_a_new_commit_gets_a_minute_for_its_run_to_appear(
+    checkout: Checkout, monkeypatch: pytest.MonkeyPatch, last: str
+) -> None:
+    checkout.ci_says()
+
+    def tick(sleeps: int) -> None:
+        if sleeps == 4:  # the last look of that minute
+            checkout.ci_says(runs=[None])
+        elif sleeps == 6:
+            checkout.ci_says(last, runs=[last])
+
+    waits = _clock(checkout, monkeypatch, age=5, tick=tick)
+    passed = last == "success"
+    assert checkout.release() == (0 if passed else 1)
+    assert len(waits) == 6
+    assert checkout.released() is passed
+    assert not checkout.check_ran
+
+
+@pytest.mark.parametrize(("age", "waited"), [(5, 60), (110, 60), (130, 0), (86400, 0)])
+def test_only_a_new_commit_without_a_run_is_waited_for_before_the_check(
+    checkout: Checkout, monkeypatch: pytest.MonkeyPatch, age: float, waited: float
+) -> None:
+    checkout.ci_says()
+    waits = _clock(checkout, monkeypatch, age=age)
+    assert checkout.release() == 0
+    assert sum(waits) == waited
+    assert checkout.check_ran
+    assert checkout.released()
 
 
 @pytest.mark.parametrize("ended", ["cancelled", "success"])
@@ -225,6 +276,7 @@ def test_with_no_check_run_to_go_by_it_runs_the_check(
 ) -> None:
     if why == "no run":
         checkout.ci_says()
+        _clock(checkout, monkeypatch, age=86400)
     elif why == "gh missing":
         (checkout.bin / "gh").unlink()
     elif why == "not pushed":

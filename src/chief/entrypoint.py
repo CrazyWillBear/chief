@@ -268,6 +268,7 @@ async def amain() -> None:
     try:
         from chief.boot.app import build_app
         from chief.config import load_config
+        from chief.persistence.stopping import end_tasks
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
         from chief.restart.dropped_cards import tell_dropped
         from chief.restart.resume import resume_plan
@@ -300,7 +301,7 @@ async def amain() -> None:
         raise
     record_config(instance_dir / "config.yaml", config.db_path.parent)
     # Held on to until shutdown.
-    packing = accept_boot(app, instance_dir)  # noqa: F841
+    packing = accept_boot(app, instance_dir)
     # Held on to until shutdown: it waits for its thread's resume, started below.
     reporting = asyncio.create_task(report_restart(app, instance_dir))
     await deliver_subagent_notices(app, config.db_path.parent)
@@ -338,10 +339,7 @@ async def amain() -> None:
     # A resumed turn still running is cut off by app.stop like any other; its
     # record survives, and the next boot gives up on it (one retry). A restart
     # notice still waiting on its resume was sent live, but is never recorded.
-    telling.cancel()
-    dropping.cancel()
-    reporting.cancel()
-    await asyncio.wait({telling, dropping, reporting})
+    await end_tasks((telling, dropping, reporting, packing))
     await app.stop()
     logger.info("chief stopped")
 

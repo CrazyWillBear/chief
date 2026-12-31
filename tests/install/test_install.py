@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from chief.config import load_config
+from chief.config import Config, load_config
 from chief.home import chief_home, code_dir, instance_id
 from chief.hooks.context import TurnContext
 from chief.install import (
@@ -706,7 +706,7 @@ def test_chief_update_refuses_a_config_it_could_not_start_from(
         updated.append(kwargs)
         return 0
 
-    monkeypatch.setattr("chief.install.commands.update", fake_update)
+    monkeypatch.setattr("chief.install.commands.update_box", fake_update)
     assert main(["update"]) == 1
     assert updated == []
     assert "provider_aliases.opus.backend" in capsys.readouterr().err
@@ -719,9 +719,11 @@ def test_chief_update_checks_the_config_then_updates_from_its_source(
     sources: list[object] = []
 
     def fake_update(**kwargs: object) -> int:
-        sources.append(kwargs["source"])
+        config = kwargs["config"]
+        assert isinstance(config, Config)
+        sources.append(config.update_source)
         return 0
 
-    monkeypatch.setattr("chief.install.commands.update", fake_update)
+    monkeypatch.setattr("chief.install.commands.update_box", fake_update)
     assert main(["update"]) == 0
     assert sources == ["/srv/releases"]

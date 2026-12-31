@@ -104,7 +104,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `classifiers_dir` | `classifiers_dir` | `Path` | `classifiers` | `CHIEF_CLASSIFIERS_DIR` |
 | `mcp_servers.<n>` | `mcp_servers` | `dict[str,dict]` | `{}` | — |
 | `packages_dir` | `packages_dir` | `Path` | `packages/` in the code dir | `CHIEF_PACKAGES_DIR` |
-| `packages_repo` | `packages_repo` | `str` | chief-packages repo | `CHIEF_PACKAGES_REPO` |
+| `packages_repo` | `packages_repo` | `str`, as `update.source`; `""` fetches none | chief-packages repo | `CHIEF_PACKAGES_REPO` |
 | `shell.timeout_seconds` | `shell_timeout_seconds` | `float` | `20.0` | — |
 | `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
 | `shell.sandbox` | `shell_sandbox` | `bool` | `True` | — |
@@ -525,7 +525,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
-| `packages/` | clone of `packages_repo`, pulled by `chief-pkg update` |
+| `packages/` | clone of `packages_repo`, moved forward by the `update` tool, `chief update` and `chief-pkg` |
 | `hooks/<package>/` | per-package hook scratch state |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
 | `restart_notice.json` | the thread that asked for a restart |

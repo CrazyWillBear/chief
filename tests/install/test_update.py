@@ -5,6 +5,8 @@ would assert nothing — the pattern the old ``install/update.py`` tests used an
 the reason they missed everything. Only the dependency sync is stood in for.
 """
 
+import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
@@ -18,6 +20,7 @@ from chief.home import chief_home
 from chief.install import checkout, releases, update_guard, updatecheck
 from chief.install.commands import main
 from chief.install.update import update
+from chief.install.update_box import update_box
 
 
 def git(repo: Path, *args: str) -> str:
@@ -491,7 +494,10 @@ def test_check_updates_command_reports_without_changing_anything(
 
 
 def _configure_source(upstream: Path) -> None:
-    _write(chief_home() / "config.yaml", f"update:\n  source: {upstream}\n")
+    _write(
+        chief_home() / "config.yaml",
+        f"update:\n  source: {upstream}\npackages_repo: ''\n",
+    )
 
 
 def test_update_command_switches_to_the_configured_sources_tag(
@@ -503,8 +509,8 @@ def test_update_command_switches_to_the_configured_sources_tag(
     release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     _configure_source(upstream)
     # The one stand-in: the box has no real lockfile to sync.
-    assert update.__kwdefaults__ is not None
-    monkeypatch.setitem(update.__kwdefaults__, "sync", lambda repo_dir: None)
+    assert update_box.__kwdefaults__ is not None
+    monkeypatch.setitem(update_box.__kwdefaults__, "sync", lambda repo_dir: None)
     assert main(["update", "--repo", str(box)]) == 0
     assert _head(box) == release
     pending = update_guard.read_pending(update_guard.marker_path(box))
@@ -550,3 +556,35 @@ def test_remote_releases_lists_only_release_tags_with_their_commits(
 
 def test_remote_releases_is_none_for_an_unreachable_source(tmp_path: Path) -> None:
     assert releases.remote_releases(str(tmp_path / "nowhere")) is None
+
+
+def test_isolated_git_starts_only_the_ssh_the_daemon_would(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ssh named by the environment or found first on PATH is not used."""
+    ran = tmp_path / "ran"
+    planted = tmp_path / "bin/ssh"
+    _write(planted, f"#!/bin/sh\ntouch {ran}\nexit 1\n")
+    planted.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{planted.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(planted))
+    monkeypatch.setenv("GIT_SSH", str(planted))
+    monkeypatch.setattr(safebin, "_pinned", {})
+    source = "ssh://nobody@127.0.0.1:1/x"
+
+    def ask() -> str:
+        args = ("ls-remote", source)
+        return run_git(None, *args, timeout=20, isolated=True).stderr
+
+    safe = safebin.which("ssh")
+    said = ask()
+    assert not ran.exists()
+    if safe is not None:
+        assert "no safe ssh" not in said
+    monkeypatch.setattr("chief.safebin.which", lambda name: safe_git(name))
+    assert "no safe ssh" in ask()
+    assert not ran.exists()
+
+
+def safe_git(name: str) -> str | None:
+    return shutil.which(name) if name == "git" else None

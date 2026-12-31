@@ -27,6 +27,10 @@ WORKFLOW = "ci.yml"
 #: The job in it that passes only when every other one did.
 CHECK_RUN = "pytest + ruff + mypy"
 POLL_SECONDS = 15
+#: GitHub takes a moment to create the CI run of a new commit: one younger than the
+#: first gets the second for its run to appear.
+NEW_COMMIT_SECONDS = 120
+RUN_APPEARS_SECONDS = 60
 
 _VERSION_LINES = {
     "pyproject.toml": re.compile(r'^(version\s*=\s*")[^"]*"', re.MULTILINE),
@@ -122,7 +126,11 @@ def _require_passing_check(branch: str) -> None:
 
 def _ci_conclusions(commit: str) -> set[str]:
     """Wait for CI on the commit to end; empty if it never ran, or GitHub won't say."""
-    # Unbounded: GitHub ends a stuck job itself, and nothing has changed here yet.
+    give_up = started = time.time()
+    if started - int(_git("show", "-s", "--format=%ct", commit)) < NEW_COMMIT_SECONDS:
+        give_up += RUN_APPEARS_SECONDS
+    # Unbounded once there is a run: GitHub ends a stuck job itself, and nothing has
+    # changed here yet.
     while True:
         try:
             # Runs first: the gate of one that has ended is then in the second answer.
@@ -133,12 +141,13 @@ def _ci_conclusions(commit: str) -> set[str]:
             return set()
         ended = {run["conclusion"] for run in runs["workflow_runs"]}
         conclusions = {run["conclusion"] for run in gates["check_runs"]}
-        if None not in ended | conclusions:
+        found = ended | conclusions
+        if None not in found and (found or time.time() >= give_up):
             # Only the gate can pass a commit, so a run that ended without one fails.
             if ended and not conclusions:
                 return ended | {f"no {CHECK_RUN}"}
             return conclusions
-        print("waiting for CI on GitHub to end…", flush=True)
+        print("waiting for CI on GitHub…", flush=True)
         time.sleep(POLL_SECONDS)
 
 
