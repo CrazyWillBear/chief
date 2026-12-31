@@ -923,7 +923,7 @@ async def test_a_recorded_outcome_whose_pair_never_got_stored_runs_no_turn(
     assert InflightLog(tmp_path).take_interrupted() == []
 
 
-async def test_deliver_outcome_ticks_the_tool_frame_with_the_cockpit_label(
+async def test_deliver_outcome_ticks_a_tool_frame_with_each_cockpit_label(
     store: MessageStore,
 ) -> None:
     await store.ensure_session("cli:t", "cli")
@@ -936,11 +936,13 @@ async def test_deliver_outcome_ticks_the_tool_frame_with_the_cockpit_label(
     )
     dispatcher.register(RecordingAdapter())
 
-    await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
+    second = outcome_pair(2, Outcome("denied", "denied #2: shell rm: no"))
+    await dispatcher.deliver_outcome("cli", "cli:t", [*_outcome(), *second])
 
     frames = _drain(queue)
     tools = [f for f in frames if f.get("type") == "tool"]
-    assert [f["name"] for f in tools] == ["approval #1 → approved"]
+    labels = ["approval #1 → approved", "approval #2 → denied"]
+    assert [f["name"] for f in tools] == labels
     assert not [f for f in frames if f.get("type") == "inbound"]
 
 

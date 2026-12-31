@@ -1229,6 +1229,31 @@ async def test_an_outcome_turn_with_nothing_queued_does_nothing(
     assert len(provider.calls) == 1
 
 
+async def test_an_outcome_stored_ahead_of_a_held_turn_still_gets_its_own_turn(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    restart = RestartController(lambda: None)
+    session._gate = restart
+    restart.request()
+    turn = asyncio.create_task(session.run_turn("hi", noop_delta, "owner"))
+    await asyncio.sleep(0.01)
+    assert session.busy  # held by the restart
+    stored = asyncio.Event()
+
+    session.queue_outcome(_pair(), stored.set)
+    delivery = asyncio.create_task(session.run_outcome_turn(noop_delta, "system"))
+    await asyncio.wait_for(stored.wait(), 5)
+    assert await store.load("cli:t") == _pair()
+    turn.cancel()  # so it never answers what was stored ahead of it
+    await restart.fire_if_requested()  # its exec fails, and turns go on
+
+    result = await asyncio.wait_for(delivery, 5)
+    assert result is not None and result.text == "noted"
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+
+
 async def test_typed_approval_outcome_text_stays_a_plain_user_message(
     store: MessageStore,
 ) -> None:

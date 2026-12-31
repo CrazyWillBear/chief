@@ -67,6 +67,19 @@ async def test_a_dropped_card_tells_its_session_it_did_not_run(
     assert [c.id for c in await ledger.left_open()] == [1]
 
 
+async def test_the_dropped_cards_of_one_session_are_told_together(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    for thread in ("web:a", "web:b", "web:a"):
+        dropped = await leftover(ledger, thread, held=False)
+    delivered = await run(dropped, ledger, surface(store, None, []))
+    told = {thread: str(pairs) for _, thread, pairs in delivered}
+    assert len(delivered) == 2
+    assert "restarted #1" in told["web:a"] and "restarted #3" in told["web:a"]
+    assert "restarted #2" in told["web:b"]
+
+
 async def test_a_thread_resumed_at_boot_is_still_told(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

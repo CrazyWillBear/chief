@@ -2,24 +2,27 @@
 
 A card left open never ran its call, unless the owner's approval was saved: then it
 may have partly run. Its session is told once, as an outcome, and a held card's
-leader too. Every session is told, even one whose replayed turn ran: that turn may
-not be the one the card was parked in. The
-outcome's storing forgets the card, so a card heard once is never heard again.
+leader too. A session with several such cards hears of them in one turn. Every session
+is told, even one whose replayed turn ran: that turn may not be the one the card was
+parked in. The outcome's storing forgets the card, so a card heard once is never heard
+again.
 """
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
 
 from chief.approval_tools import outcome_pair
 from chief.card_surface import CardSurface
 from chief.gate_outcomes import restarted
-from chief.gate_surface import DeliverOutcome
 from chief.persistence.open_cards import OpenCard, OpenCardStore
 
 logger = logging.getLogger(__name__)
 
 # The channel a thread was opened on, or None for an unknown thread.
 Channel = Callable[[str], Awaitable[str | None]]
+# Stores outcome pairs in (channel, thread) and runs the turn they owe.
+Deliver = Callable[[str, str, list[dict[str, Any]]], Awaitable[None]]
 
 
 async def tell_dropped(
@@ -28,7 +31,7 @@ async def tell_dropped(
     ledger: OpenCardStore,
     cards: CardSurface,
     channel: Channel,
-    deliver: DeliverOutcome,
+    deliver: Deliver,
 ) -> None:
     """Tell each dropped card's session (and held leader).
 
@@ -40,8 +43,9 @@ async def tell_dropped(
         ledger: Where the open cards are recorded.
         cards: Reaches a held card's leader.
         channel: Says which channel a thread is on.
-        deliver: Runs the outcome in the session.
+        deliver: Runs a session's outcomes in it.
     """
+    owed: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for card in cards_left:
         try:
             if card.held:
@@ -51,8 +55,12 @@ async def tell_dropped(
                 await ledger.close(card.id)
             else:
                 outcome = restarted(card.id, card.call, card.answer)
-                await deliver(
-                    thread_channel, card.thread_key, outcome_pair(card.id, outcome)
-                )
+                pairs = owed.setdefault((thread_channel, card.thread_key), [])
+                pairs.extend(outcome_pair(card.id, outcome))
         except Exception:
             logger.exception("failed to tell the session of dropped card #%d", card.id)
+    for (thread_channel, thread_key), pairs in owed.items():
+        try:
+            await deliver(thread_channel, thread_key, pairs)
+        except Exception:
+            logger.exception("failed to tell %s of its dropped cards", thread_key)
