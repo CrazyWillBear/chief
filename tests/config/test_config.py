@@ -1174,6 +1174,31 @@ def test_editing_an_entry_that_shares_its_list_is_refused(
     assert path.read_text() == text
 
 
+def test_a_new_entry_can_start_as_a_copy_with_its_comments(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(BLOCK_PROFILES)
+
+    edit_tool_profiles({"c": {"allow": ["y"]}}, path=path, copied="b")
+
+    text = path.read_text()
+    assert "  # about b\n  b:\n    allow:\n" in text and "# keep x" in text
+    assert "\n# about peers\npeers:" in text
+    assert load_raw(path)["tool_profiles"]["c"] == {"allow": ["y"]}
+
+
+def test_an_entrys_next_key_keeps_the_comment_above_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n  a:\n    allow:\n      - x\n      - y\n"
+        "    # who\n    permissions: {chats: own}\n"
+    )
+
+    edit_tool_profiles({"a": {"allow": ["x", "z"]}}, path=path)
+
+    assert "\n    # who\n    permissions: {chats: own}\n" in path.read_text()
+    assert load_raw(path)["tool_profiles"]["a"]["allow"] == ["x", "z"]
+
+
 def test_an_entry_others_share_can_be_removed(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("tool_profiles:\n  a: &a {allow: [x]}\n  b: *a\n")

@@ -12,6 +12,7 @@ import io
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,8 @@ def edit_tool_profiles(
     entries: Mapping[str, Mapping[str, Any] | None],
     order: Sequence[str] | None = None,
     path: Path = Path("config.yaml"),
+    *,
+    copied: str | None = None,
 ) -> None:
     """Set or remove ``tool_profiles`` entries, and ``tool_list_order``, in one write.
 
@@ -67,6 +70,8 @@ def edit_tool_profiles(
             key left out is kept, and one that is None or empty is removed.
         order: The new ``tool_list_order``; None leaves it alone.
         path: The config file.
+        copied: The entry a new one starts as a copy of, comments too; None
+            starts it empty.
 
     Raises:
         ConfigError: When the result would not load, or an entry shares what would
@@ -77,7 +82,7 @@ def edit_tool_profiles(
     def change(document: CommentedMap) -> None:
         if entries:
             kept = _others(document, entries)
-            _edit_entries(document, entries)
+            _edit_entries(document, entries, copied)
             now = _others(document, entries)
             if shared := [key for key in kept if kept[key] != now.get(key)]:
                 raise ConfigError(
@@ -117,7 +122,9 @@ def _plain(value: Any) -> Any:
 
 
 def _edit_entries(
-    document: CommentedMap, entries: Mapping[str, Mapping[str, Any] | None]
+    document: CommentedMap,
+    entries: Mapping[str, Mapping[str, Any] | None],
+    copied: str | None,
 ) -> None:
     """Set or remove ``tool_profiles`` entries; see :func:`edit_tool_profiles`."""
     profiles = document.get("tool_profiles")
@@ -134,6 +141,12 @@ def _edit_entries(
         # A new entry goes last, below what the last one's comments say.
         last = key if key in profiles or not profiles else [*profiles][-1]
         below = _cut_below(profiles, last) if profiles else ""
+        if key not in profiles and copied in names:
+            source = names[copied]
+            profiles[key] = deepcopy(profiles[source])
+            if source in profiles.ca.items:  # the lines above it, or on its own line
+                profiles.ca.items[key] = deepcopy(profiles.ca.items[source])
+            _cut_below(profiles, key)  # those lines stay with the copied one
         if not isinstance(profiles.get(key), CommentedMap):
             profiles[key] = CommentedMap()
         following = _next_key(profiles, key)
@@ -226,6 +239,9 @@ def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
     """Set an entry's keys, dropping an empty one and editing a list in place."""
     for key, value in spec.items():
         current = entry.get(key)
+        # The lines above the key after it ride on its last item, which may go.
+        below = _cut_below(entry, key) if key in entry else ""
+        following = _next_key(entry, key) if key in entry else None
         if isinstance(current, CommentedSeq) and isinstance(value, list) and value:
             for index in reversed(range(len(current))):
                 if current[index] not in value:
@@ -235,16 +251,16 @@ def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
         elif value:
             entry[key] = _pinned(value)
         elif key in entry:
-            _drop(entry, key)
+            del entry[key]
+        _put_above(entry, following, below)
 
 
-def _drop(node: CommentedMap | CommentedSeq, key: Any) -> None:
+def _drop(node: CommentedSeq, index: int) -> None:
     """Remove one item, keeping the comment lines above the one after it."""
-    below, following = _cut_below(node, key), _next_key(node, key)
-    del node[key]
-    if following is not None:
-        # A list's later items move up into the gap.
-        _put_above(node, key if isinstance(node, CommentedSeq) else following, below)
+    below = _cut_below(node, index)
+    del node[index]
+    if index < len(node):  # the later items moved up into the gap
+        _put_above(node, index, below)
 
 
 def _next_key(node: CommentedMap | CommentedSeq, key: Any) -> Any:
