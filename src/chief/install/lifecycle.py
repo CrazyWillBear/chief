@@ -14,9 +14,8 @@ import httpx
 from chief.config import load_config
 from chief.handover import DESKTOP, running_job
 from chief.home import chief_home, code_dir, instance_id
-from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
+from chief.install.account import DEFAULT_GROUP, DEFAULT_USER, Step, remove_steps
 from chief.install.account_setup import StepRunner, default_step_runner, run_steps
-from chief.install.account_steps import Step, remove_steps
 from chief.install.identity import tree_owner
 from chief.install.record import (
     chief_account,
@@ -27,7 +26,7 @@ from chief.install.record import (
 from chief.install.service import ServiceManager
 from chief.install.session import desktop_removal_steps
 from chief.install.window import window_removal_steps
-from chief.install.wizard_io import WizardIO
+from chief.install.wizard import WizardIO
 
 
 def web_url(port: int | None = None) -> str:

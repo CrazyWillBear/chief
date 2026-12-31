@@ -25,7 +25,7 @@ from chief.install.session import (
     session_plan,
 )
 from chief.install.units import launchd_plist
-from chief.install.wizard_io import WizardIO
+from chief.install.wizard import WizardIO
 from tests.install.fakes import FAKE_CHIEF_UID, FakeRunner, write_record
 
 _AUTO_LOGIN = [

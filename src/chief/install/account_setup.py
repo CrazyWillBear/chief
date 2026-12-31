@@ -63,7 +63,7 @@ from chief.install.window import (
     window_removal_steps,
     window_steps,
 )
-from chief.install.wizard_io import WizardIO
+from chief.install.wizard import WizardIO
 
 #: Runs one step for real, letting sudo talk to the terminal.
 StepRunner = Callable[[Step], "subprocess.CompletedProcess[str]"]
