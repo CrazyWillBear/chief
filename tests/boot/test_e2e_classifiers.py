@@ -358,7 +358,9 @@ async def test_use_chiefs_version_asks_first_and_keeps_the_owners_copy(
         assert OWN_NOTE in _copy(Path.cwd())
         await row.get_by_role("button", name="Use chief's version").click()
         await page.click("#ask-ok")
-        await expect(row.locator(".cl-badge", has_text="Newer version")).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="Newer version")).to_have_count(
+            0
+        )
         await expect(row.locator("pre.cl-diff")).to_have_count(0)
         assert OWN_NOTE not in _copy(Path.cwd())
         assert list((Path.cwd() / "classifiers" / "kept").glob("tool-approval.*.md"))
@@ -375,7 +377,9 @@ async def test_keep_mine_asks_first_and_clears_the_update(
         await row.get_by_role("button", name="Keep mine").click()
         await expect(page.locator("#ask")).to_be_visible()
         await page.click("#ask-ok")
-        await expect(row.locator(".cl-badge", has_text="Newer version")).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="Newer version")).to_have_count(
+            0
+        )
         assert OWN_NOTE in _copy(Path.cwd())
 
 
@@ -607,7 +611,9 @@ async def test_a_broken_file_says_why_what_stops_and_offers_a_way_out(
         row = await _open(page, "What to wake for")
         await row.get_by_role("button", name="Back to chief's wording").click()
         await page.click("#ask-ok")
-        await expect(row.locator(".cl-badge", has_text="Can't be read")).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="Can't be read")).to_have_count(
+            0
+        )
         await expect(row.locator("details.cl-adv")).to_have_count(1)
 
 
@@ -620,7 +626,7 @@ def _add_check(home: Path) -> None:
     records.write_text(json.dumps(raw))
 
 
-async def test_an_added_check_is_named_in_its_row(
+async def test_an_added_check_is_pointed_out_until_got_it(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, prepare=_add_check) as (
@@ -628,9 +634,17 @@ async def test_an_added_check_is_named_in_its_row(
         page,
     ):
         row = await _open(page, "Auto mode's checks")
-        await expect(row.locator(".cl-state")).to_have_text(
-            "Added by an update and in use: Ruled out."
+        await expect(row.locator(".cl-badge", has_text="New check")).to_be_visible()
+        added = row.locator(".cl-added")
+        await expect(added.locator("p")).to_have_text(
+            "The package added a check, and it is running. \u201cDid you rule this "
+            "out, and is chief doing it anyway?\u201d It was added to your version; "
+            "your wording is unchanged."
         )
+        await added.get_by_role("button", name="Got it").click()
+        await expect(added).to_have_count(0)
+        await expect(row.locator(".cl-badge", has_text="New check")).to_have_count(0)
+        await expect(page.locator("#cl-dname")).to_be_focused()
 
 
 async def test_editing_keeps_a_question_of_several_lines(

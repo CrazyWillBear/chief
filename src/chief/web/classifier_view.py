@@ -281,7 +281,7 @@ class ClassifierView:
             "edited": edited,
             "update": update,
             "by_hand": by_hand,
-            "added": list(record.added) if record is not None else [],
+            "added": _unseen(record),
             "diff": _diff(text, entry.shipped) if usable is not None else "",
             "last": _last(facts.newest.get(name)),
             "watches": [
@@ -492,6 +492,13 @@ def _flags(
         and digest(text) != (record.wrote or record.digest)
     )
     return edited, update, by_hand
+
+
+def _unseen(record: Record | None) -> list[str]:
+    """The added checks the page still points out."""
+    if record is None:
+        return []
+    return [name for name in record.added if name not in record.seen]
 
 
 def _diff(text: str | None, shipped: str | None) -> str:

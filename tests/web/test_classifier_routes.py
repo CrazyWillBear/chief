@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.web.test_web import WebParts, build_app, login
 
 TRIP = "Does the message mention a trip?"
-CHANGES = ("preview", "save", "restore", "keep", "create", "delete")
+CHANGES = ("preview", "save", "restore", "keep", "seen", "create", "delete")
 
 
 @pytest.fixture

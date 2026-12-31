@@ -375,6 +375,9 @@ def test_the_added_checks_come_from_the_record(tmp_path: Path) -> None:
         {"wake-judge.md": Record(digest=digest(shipped), added=("leak",))},
     )
     assert row_of(read(current), "wake-judge.md")["added"] == ["leak"]
+    record = Record(digest=digest(shipped), added=("leak", "more"), seen=("leak",))
+    save_records(current.folder, {"wake-judge.md": record})
+    assert row_of(read(current), "wake-judge.md")["added"] == ["more"]
 
 
 def test_each_check_is_named_and_asked_in_plain_words(tmp_path: Path) -> None:

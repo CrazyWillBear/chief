@@ -153,16 +153,35 @@ function clBadges(row){
 }
 
 /* what is unusual about a classifier, in words: why it is broken and what stops with it,
-   the checks an update added, and a package that is gone */
+   and a package that is gone */
 function clStates(row){
   const bad = [row.problem, row.problem && `Until it is fixed, ${row.broken}`];
-  const added = row.added.map((name) => row.checks.find((c) => c.name === name)?.label ?? name);
-  const news = [
-    added.length > 0 && `Added by an update and in use: ${added.join(", ")}.`,
-    row.removed && "Its package is no longer installed, so nothing uses this file.",
-  ];
+  const news = [row.removed && "Its package is no longer installed."];
   return [["set-notice", bad], ["meta", news]].flatMap(([look, texts]) =>
     texts.filter(Boolean).map((text) => make("p", `${look} cl-state`, text)));
+}
+
+/* the checks an update added, pointed out until the owner has seen them; they run either
+   way */
+function clAdded(row){
+  if (row.problem || !row.added.length) return [];
+  const part = make("section", "cl-part cl-added"), said = make("p", "");
+  const one = row.added.length === 1;
+  const who = row.origin === "chief" ? "chief" : "The package";
+  const asked = row.added.map((name) =>
+    `\u201c${row.checks.find((c) => c.name === name)?.ask ?? name}\u201d`).join(" ");
+  said.append(make("strong", "",
+    `${who} added ${one ? "a check, and it is" : "checks, and they are"} running. `),
+    `${asked} ${one ? "It was" : "They were"} added to your version; your wording is unchanged.`);
+  part.append(said, clButton("Got it", () => clSeen(row)));
+  return [part];
+}
+
+async function clSeen(row){
+  const failed = await postJSON("/classifiers/seen", {file: row.file, version: row.version});
+  if (failed) notice(failed, "bad");
+  await loadClassifiers();
+  el("cl-dname")?.focus();
 }
 
 /* one classifier's page. A broken file has only its states, the way out and, for one of
@@ -174,7 +193,7 @@ function clDetail(row){
   if (mine) from.append("Yours. The name can\u2019t change: watches find it by name.");
   else from.append(make("code", "set-raw", row.name), ` \u00b7 ${clOrigin(row.origin)}`);
   const said = !mine && row.says ? [make("p", "", row.says)] : [];
-  const top = [clBack(), name, ...said, from, ...clStates(row), ...clFiles(row)];
+  const top = [clBack(), name, ...said, from, ...clStates(row), ...clFiles(row), ...clAdded(row)];
   const editable = mine && !row.problem && !row.has_checks && row.labels.length > 0;
   const body = row.problem ? [] : [
     ...(editable ? [clUsedBy(row), clOwnFields(row)] : []),

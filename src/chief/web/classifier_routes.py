@@ -60,6 +60,10 @@ def build_classifier_routes(
         page.keep(string(body, "file"), string(body, "version"))
         return PlainTextResponse("")
 
+    async def seen(body: dict[str, Any]) -> Response:
+        page.seen(string(body, "file"), string(body, "version"))
+        return PlainTextResponse("")
+
     async def create(body: dict[str, Any]) -> Response:
         page.create(
             string(body, "name"),
@@ -88,6 +92,7 @@ def build_classifier_routes(
         "save": save,
         "restore": restore,
         "keep": keep,
+        "seen": seen,
         "create": create,
         "delete": delete,
     }

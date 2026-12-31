@@ -55,12 +55,15 @@ class Record:
         wrote: The digest of the text the page last wrote; "" when it never did.
             A file that differs from it was changed by hand.
         added: The checks core added to the copy and the owner has not yet settled.
+        seen: Those of ``added`` the page has stopped pointing out. ``added`` keeps
+            them, so the notice already told about the copy does not come again.
     """
 
     digest: str
     checks: tuple[str, ...] = ()
     wrote: str = ""
     added: tuple[str, ...] = ()
+    seen: tuple[str, ...] = ()
 
 
 def record_of(shipped: str) -> Record:
@@ -104,6 +107,7 @@ def load_records(folder: Path) -> dict[str, Record]:
                 checks=tuple(entry.get("checks", ())),
                 wrote=entry.get("wrote", ""),
                 added=tuple(entry.get("added", ())),
+                seen=tuple(entry.get("seen", ())),
             )
             for name, entry in raw.items()
         }
@@ -126,6 +130,8 @@ def _entry(record: Record) -> dict[str, Any]:
         entry["wrote"] = record.wrote
     if record.added:
         entry["added"] = list(record.added)
+    if record.seen:
+        entry["seen"] = list(record.seen)
     return entry
 
 
@@ -134,6 +140,13 @@ def keep_record(folder: Path, name: str, record: Record) -> None:
     records = load_records(folder)
     records[name] = record
     save_records(folder, records)
+
+
+def see_added(folder: Path, name: str) -> None:
+    """Stop pointing out the checks core added to one copy; they go on running."""
+    record = load_records(folder).get(name)
+    if record is not None:
+        keep_record(folder, name, replace(record, seen=record.added))
 
 
 def edited(text: str, record: Record | None) -> bool:
@@ -274,8 +287,8 @@ def take_new_checks(
         record: The copy's record, if it has one.
 
     Returns:
-        The copy's new text and its record: the digest and the page's write kept,
-        the checks core has shipped, and the names added now appended to ``added``.
+        The copy's new text and its record: the checks core has shipped, the names
+        added now appended to ``added``, and the rest kept.
 
     Raises:
         ValueError: When the copy's checks cannot take them; see :func:`add_new_checks`.
@@ -284,10 +297,9 @@ def take_new_checks(
     new_text = add_new_checks(text, shipped, seen=base.checks)
     before = set(check_names(text))
     added = [name for name in check_names(new_text) if name not in before]
-    return new_text, Record(
-        digest=base.digest,
+    return new_text, replace(
+        base,
         checks=tuple(dict.fromkeys((*base.checks, *check_names(shipped)))),
-        wrote=base.wrote,
         added=tuple(dict.fromkeys((*base.added, *added))),
     )
 
@@ -350,7 +362,9 @@ def keep_mine(folder: Path, name: str, shipped: str) -> None:
     keep_record(
         folder,
         name,
-        replace(taken, digest=digest(shipped), wrote=digest(new_text), added=()),
+        replace(
+            taken, digest=digest(shipped), wrote=digest(new_text), added=(), seen=()
+        ),
     )
 
 

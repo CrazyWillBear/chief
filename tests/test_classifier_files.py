@@ -94,7 +94,7 @@ def test_records_start_empty_and_round_trip_privately(tmp_path: Path) -> None:
 
 def test_a_record_keeps_what_the_page_wrote_and_what_was_added(tmp_path: Path) -> None:
     folder = _folder(tmp_path)
-    record = Record(digest="d", checks=("a", "b"), wrote="w", added=("b",))
+    record = Record(digest="d", checks=("a", "b"), wrote="w", added=("b",), seen=("b",))
 
     cf.save_records(folder, {"x.md": record})
 
@@ -226,6 +226,19 @@ def test_take_new_checks_records_what_it_added_once() -> None:
     again, record = cf.take_new_checks(text, shipped, record)
     assert again == text
     assert record.added == ("fresh",)
+    settled = Record(digest="", added=("fresh",), seen=("fresh",))
+    assert cf.take_new_checks(text, shipped, settled)[1].seen == ("fresh",)
+
+
+def test_seeing_an_added_check_keeps_what_the_notice_says(tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    cf.save_records(folder, {"x.md": Record(digest="d", added=("a", "b"))})
+
+    cf.see_added(folder, "x.md")
+
+    assert cf.load_records(folder)["x.md"] == Record(
+        digest="d", added=("a", "b"), seen=("a", "b")
+    )
 
 
 def test_keep_mine_takes_the_shipped_version_as_the_record_and_keeps_the_file(

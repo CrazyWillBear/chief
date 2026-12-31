@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from chief.classifier_files import Record, save_records
 from chief.classifier_models import ClassifierModels
 from chief.config import load_config
 from chief.persistence.models import MonitorRow
@@ -657,3 +658,21 @@ def test_your_own_score_warns_only_when_relied_on(tmp_path: Path) -> None:
         "Less safe. leak: something that scores from 0.30 to just under 0.50 would "
         "now be let through."
     ]
+
+
+def test_an_added_check_is_pointed_out_until_the_owner_has_seen_it(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path, copies=(TOOL,))
+    record = Record(digest="d", added=("spend",))
+    save_records(current.folder, {TOOL_FILE: record})
+    page = page_of(current)
+    version = row_of(read(current), TOOL_FILE)["version"]
+    with pytest.raises(Refusal, match="changed since you started editing"):
+        page.seen(TOOL_FILE, "old")
+    before = (current.folder / TOOL_FILE).read_bytes()
+    page.seen(TOOL_FILE, version)
+    assert row_of(read(current), TOOL_FILE)["added"] == []
+    assert (current.folder / TOOL_FILE).read_bytes() == before
+    last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
+    assert (last["action"], last["classifier"]) == ("seen", "tool-approval")

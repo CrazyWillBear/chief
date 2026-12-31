@@ -202,6 +202,15 @@ class ClassifierPage:
         except (OSError, ValueError) as exc:
             raise Refusal(f"{file} wasn't kept: {exc}") from exc
 
+    def seen(self, file: str, version: str) -> None:
+        """Stop pointing out the checks an update added to a file."""
+        loaded = self._current(file, version)
+        self._record("seen", _name(file, loaded), wording=False)
+        try:
+            cf.see_added(self._view.folder, file)
+        except OSError as exc:
+            raise Refusal(f"{file} wasn't changed: {exc}") from exc
+
     def create(
         self,
         name: str,
