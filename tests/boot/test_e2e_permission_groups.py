@@ -11,6 +11,7 @@ from playwright.async_api import Browser, Page, ViewportSize, expect
 from chief.boot.app import App
 from chief.config import load_raw
 from chief.contacts import CONTACTS_NAME
+from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.squads import SquadStore
 from tests.boot.browser import live_config, login, serving, wait_for
@@ -98,7 +99,6 @@ async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(
         await expect(full).to_contain_text(
             "Can use every tool. Can read all chats\u2019 messages."
         )
-        await expect(full.get_by_role("button", name="Change full")).to_have_count(0)
 
         await page.locator('#buflist li[data-thread="web:Research"] .open').click()
         await expect(page.locator("#settingspage")).to_be_hidden()
@@ -239,6 +239,77 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         problem = page.locator("#pg-problem")
         await expect(problem).to_have_text("There is already a group named texting.")
         await expect(page.locator('[data-key="tool reply"]')).to_be_checked()
+
+
+async def test_full_leaves_a_tool_out_and_goes_back_to_the_original(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        row = page.locator(_row(page, "full"))
+        back = page.get_by_role("button", name="Put full back to the original")
+        await expect(back).to_have_count(0)
+        await page.get_by_role("button", name="Change full").click()
+        await expect(page.locator("#pg-hand")).to_have_count(0)  # no box for its "*"
+        await page.locator('[data-key="tool shell"]').uncheck()
+        await page.click("#pg-save")
+        await expect(row).to_contain_text(
+            "Can use every tool, but not run commands. Can read all"
+        )
+        assert load_raw(Path("config.yaml"))["tool_profiles"]["full"] == {
+            "allow": ["*"],
+            "deny": ["shell"],
+            "permissions": {"chats": "all"},
+        }
+        await back.click()
+        await expect(page.locator("#pg-delete-body")).to_contain_text("Your changes")
+        await page.get_by_role("button", name="Put it back").click()
+        await expect(row).to_contain_text("Can use every tool. Can read")
+        await expect(back).to_have_count(0)
+        assert "tool_profiles" not in load_raw(Path("config.yaml"))
+
+
+async def test_a_groups_switches_give_its_chats_permissions_at_once(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (app, page):
+
+        def held() -> Permissions:
+            sets = app.dispatcher._manager.tool_sets
+            return sets.permissions("+15550001111", other_people=True)
+
+        await page.click("#pg-new")
+        await page.fill("#pg-name", "reach")
+        await page.get_by_role("checkbox", name="Reach any file").check()
+        says = page.locator("#pg-says")
+        await expect(says).to_have_text(
+            "Gives permissions and no tools. Can reach any file."
+        )
+        await page.click("#pg-save")  # nobody has it yet, so nothing is asked
+        await expect(page.locator(_row(page, "reach"))).to_contain_text("any file")
+        SessionFiles().set_tools_list("+15550001111", ["texting", "reach"])
+        assert (held().files, held().internet) == ("any", "ask")
+
+        await page.get_by_role("button", name="Change reach").click()
+        net = page.get_by_role("checkbox", name="Use the internet from the terminal")
+        await net.focus()
+        await page.keyboard.press("Space")
+        await expect(net).to_be_focused()
+        await expect(net).to_have_accessible_description(
+            re.compile("other programs on this computer and your home network")
+        )
+        await page.click("#pg-save")
+        body = page.locator("#ask-body")
+        await expect(body).to_contain_text("Every chat with this group could use")
+        await expect(body).to_contain_text("+15550001111 (Ana Silva): using the")
+        await page.click("#ask-ok")
+        await expect(page.locator("#pg-dialog")).to_be_hidden()
+        assert held().internet == "yes"
+
+        await page.get_by_role("button", name="Change reach").click()
+        await net.uncheck()
+        await page.click("#pg-save")
+        await expect(page.locator("#pg-dialog")).to_be_hidden()
+        assert (held().files, held().internet) == ("any", "ask")
 
 
 async def test_a_chat_left_without_a_group_is_named_with_its_key(

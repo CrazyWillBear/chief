@@ -10,6 +10,7 @@ nothing on: a subagent may read what its chat may. This is asked at the spawn al
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 
 from chief.agent.mcp_globs import McpGlobs, mcp_offered
 from chief.agent.tool_sets import ToolSets
@@ -161,6 +162,7 @@ class PassableGroups:
                 registered=globs.registered,
                 shown=globs.shown(thread),
                 hidden=globs.hidden(thread),
+                named=partial(self._tool_sets.names_tool, thread, other_people=other),
             )
         }
 
@@ -179,8 +181,6 @@ class PassableGroups:
         An entry that stands for no tool the chat is offered is left out, as the chat
         may not know of a hidden one.
         """
-        if name == FULL:
-            return "everything this chat has"
         if name == READONLY:
             return "this chat's read-only tools"
 
@@ -192,8 +192,8 @@ class PassableGroups:
             ]
 
         profile: ToolProfile = self._tool_sets.lists[name]
-        if profile.subagent_allow == ("*",):
-            text = "every tool"
+        if "*" in profile.subagent_allow:
+            text = "everything this chat has" if name == FULL else "every tool"
         else:
             allowed = told(profile.subagent_allow)
             text = ", ".join(allowed[:_LISTED]) or "nothing a subagent may use"
@@ -201,4 +201,11 @@ class PassableGroups:
                 text += f" and {len(allowed) - _LISTED} more"
         if denied := told(profile.deny):
             text += f" except {', '.join(denied)}"
+            kept = [
+                entry
+                for entry in told(profile.allow)
+                if f"server:{(self._servers or {}).get(entry)}" in denied
+            ]
+            if kept and "*" in profile.allow:
+                text += f", but with {', '.join(kept)}"
         return text

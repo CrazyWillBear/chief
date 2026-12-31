@@ -194,3 +194,22 @@ def test_problem_names_the_fix(tmp_path: Path) -> None:
     assert (groups.problem(CONTEXT, ["lean"], [], False) or "").startswith(
         "this chat can't pass on permission group 'lean' (pick from: "
     )
+
+
+def test_a_changed_full_says_what_it_leaves_out(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path / "chats")
+    full = ToolProfile(("*", "mcp_docs_search"), ("server:docs", "shell"))
+    sets = ToolSets(files, {"full": full}, {"mcp_docs_search": "docs"})
+    files.set_tools_list(THREAD, ["full", "developer"])  # shell is this chat's besides
+    groups = PassableGroups(
+        sets,
+        lambda: SPECS,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+        {"mcp_docs_search": "docs"},
+    )
+    said = "- full: everything this chat has except server:docs, shell, but with "
+    assert said + "mcp_docs_search\n" in groups.describe(CONTEXT) + "\n"
+    admits = groups.layer(CONTEXT, ["full"], (), ())
+    named = {s.name for s in SPECS if admits(s)}
+    assert "mcp_docs_search" in named and "shell" not in named

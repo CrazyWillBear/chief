@@ -243,7 +243,7 @@ talk is off); Settings (the [members talk](#members-talk) switch, the starting p
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
 
-**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too, or all of them if its maker has `full`, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
+**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another
@@ -392,7 +392,8 @@ set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 `tools_factory`) is wrapped in `mcpclient.manager.McpVisibility`, which drops a
 tool from `specs()` and refuses it in `dispatch()` when the thread's hide globs
 match it (registered MCP tools only; refused as plain "not available"), or when
-it is in the opt-in set and matches none of the thread's opt-in globs. Hide
+it is in the opt-in set, matches none of the thread's opt-in globs and is named by none of
+its permission groups (`ToolSets.names_tool`, by name, server or that server's prefix). Hide
 wins. Both glob lists live in the thread's `data/sessions/<thread>/Settings.yaml`
 under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 `session action=mcp_hide`, which raises its own approval card through
@@ -405,10 +406,9 @@ and rules panel shows what the first turn will be offered.
 keeps a hand edit; the live globs pick it up after a restart or `/clear`. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
-clear. That card does not stop an agent switching opt-in MCP tools on: `session
-action=mcp` writes the key itself, with no card (`session` is outright), so an
-agent can show them in its own session; in another, showing needs the same owner
-approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
+clear. `session action=mcp` and `mcp_hide` write the key themselves, after an owner
+approval card of their own (`agent/mcp_hide.py`), whichever session they are for. A
+subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A session is offered what any of its permission groups allows, less what is off
