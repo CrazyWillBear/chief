@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.handover import take_turn
-from chief.home import code_dir, enter_home, seed_instance
+from chief.home import code_dir, enter_home
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
@@ -282,6 +282,8 @@ async def amain() -> None:
             if isinstance(entry, dict) and entry.get("source") == "bundled"
         )
         kept: list[tuple[str, Path | None]] = []
+        from chief.instance_seed import seed_instance
+
         for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()

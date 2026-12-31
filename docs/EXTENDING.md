@@ -430,6 +430,10 @@ Rules that matter:
   constant note (a capability reminder) at `False` — `obsidian-memory`'s
   reminder does — or it stacks a copy per restart. A per-call override is
   [#383](https://github.com/CrazyWillBear/chief/issues/383), not yet built.
+- A `post_turn` hook, `async (result, messages) -> None`, runs after a turn that did
+  not fail. `result` holds the reply (`text`) and what the turn cost; `messages` are the
+  turn's own, the user's included. It only watches: what it returns is ignored, and the
+  reply waits for it, so start slow work in the background.
 - A `post_tool` hook may **annotate** (a `<hook>` note above the payload) or
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto
