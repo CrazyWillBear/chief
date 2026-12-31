@@ -684,7 +684,9 @@ A group only offers tools, it approves nothing: the gate still judges every call
 `gate.never` refuses its calls whatever a group says. Groups add up, so a group's `deny`
 does not hold against another group, but `off` holds against all of them. `send_msg` has
 no path of its own here: the group decides it (`texting` has it), and the gate asks per
-recipient, always when it goes to one of the owner's chats (Persisting "always", above). A bad `tools` block, or no usable group, offers such a chat nothing.
+recipient, always when it goes to one of the owner's chats (Persisting "always", above).
+A bad `tools` block, or groups none of which can be used, offers such a chat nothing. One
+whose last group was taken away (`set: []`) still has the tools in its `on`.
 
 A group may give such a chat any tool, so the panel asks once before it saves a group or a
 tool that could let the other people steer it. The Permission groups page asks too, and
@@ -698,7 +700,8 @@ Only the owner's login reaches that page's routes. That is every tool but `reply
 `schedule` or `monitor` can wake another of the owner's chats. A few have words of their
 own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
 `load_skill`); the rest share one general warning, as does any group with a pattern
-(`mcp_*`) in it. A chat with several groups shows what they let people steer together.
+(`mcp_*`) in it. For a chat with several groups, the panel says what each one lets people
+steer.
 
 The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
 `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,

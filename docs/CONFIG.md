@@ -237,8 +237,9 @@ Notes on specific keys:
   inside its own group. A tool switched off stays off whatever the groups say. A group
   that is unknown or gives neither a tool nor a permission is skipped, and the owner is told once. With none
   left, an owner's chat keeps only the reporting tools and its `on` tools, and a chat
-  with other people is offered nothing. The panel warns before it gives a chat with other people a group
-  or tool that lets them steer chief (`load_skill` included).
+  with other people is offered nothing; with `set: []`, which names none, it still has
+  its `on` tools. The panel warns before it gives a chat with other people a group or
+  tool that lets them steer chief (`load_skill` included).
   A squad's starting permission groups are these same names: a member an agent adds
   gets only those its maker has too, and no wider `permissions` than its maker's.
   A chat's prompt lists the skills only while it is offered `load_skill`.
