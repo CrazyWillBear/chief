@@ -1,9 +1,9 @@
 """Classifier definitions: the markdown files, their parser and validator.
 
 A definition is a markdown file in the classifiers dir (YAML frontmatter: name,
-description, labels, optional model and ``scores``; body: the prompt). One may
-declare ``checks`` (``classifier_checks``) instead of labels, and its body is
-then the guide every check's question shares.
+description, labels, optional model, ``scores`` and ``counts_as_yes``; body: the
+prompt). One may declare ``checks`` (``classifier_checks``) instead of labels, and
+its body is then the guide every check's question shares.
 """
 
 import logging
@@ -46,6 +46,8 @@ class ClassifierDef:
     model: str | None
     scores: dict[str, float] = field(default_factory=dict)
     checks: tuple[Check, ...] = ()
+    # The label a monitor on this classifier fires on, so it needs no fire_label.
+    counts_as_yes: str | None = None
 
     def score_of(self, label: str) -> float:
         """Map a label to its 0-1 score.
@@ -104,17 +106,36 @@ def _definition_files(root: Path) -> list[Path]:
 
 def _parse(path: Path) -> ClassifierDef | None:
     try:
-        meta, body = frontmatter.parse(path.read_text(), _LabelSafeLoader)
-        raw_labels = meta.get("labels")
-        # A bare string would load as one label per character, so refuse it.
-        if raw_labels is not None and not isinstance(raw_labels, list):
-            raise frontmatter.FrontmatterError("'labels' is not a list")
-    except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError) as exc:
         # One bad file must not take the rest with it; whoever needs this one
         # finds no definition and fails closed.
         logger.warning("classifier %s: skipped: %s", path, exc)
         return None
+    return parse_definition(path, text)
+
+
+def parse_definition(path: Path, text: str) -> ClassifierDef | None:
+    """Parse one definition's text.
+
+    Args:
+        path: Where the text is from, named in any warning.
+        text: The file's contents.
+
+    Returns:
+        The definition, or None (with a warning) when the frontmatter is unusable.
+    """
+    try:
+        meta, body = frontmatter.parse(text, _LabelSafeLoader)
+        raw_labels = meta.get("labels")
+        # A bare string would load as one label per character, so refuse it.
+        if raw_labels is not None and not isinstance(raw_labels, list):
+            raise frontmatter.FrontmatterError("'labels' is not a list")
+    except frontmatter.FrontmatterError as exc:
+        logger.warning("classifier %s: skipped: %s", path, exc)
+        return None
     labels = tuple(str(label) for label in (meta.get("labels") or ()))
+    yes = meta.get("counts_as_yes")
     return ClassifierDef(
         name=str(meta.get("name") or path.stem),
         description=str(meta.get("description") or "").strip(),
@@ -123,6 +144,7 @@ def _parse(path: Path) -> ClassifierDef | None:
         model=meta.get("model"),
         scores=_parse_scores(path, meta.get("scores"), labels),
         checks=_parse_checks(path, meta.get("checks")),
+        counts_as_yes=yes if isinstance(yes, str) and yes in labels else None,
     )
 
 
@@ -174,29 +196,41 @@ def validate(root: Path) -> list[str]:
         and a non-empty body.
     """
     # The done-check calls this, so a bogus definition fails it.
-    problems: list[str] = []
+    found: list[str] = []
     for path in _definition_files(root):
-        problems.extend(_validate_classifier(path))
-    return problems
+        found.extend(problems(path))
+    return found
 
 
-def _validate_classifier(path: Path) -> list[str]:
+def problems(path: Path) -> list[str]:
+    """Check one definition file's well-formedness.
+
+    Args:
+        path: The definition file.
+
+    Returns:
+        One message per problem; empty when the file is a usable definition.
+    """
     try:
         meta, body = frontmatter.parse(path.read_text(), _LabelSafeLoader)
-    except frontmatter.FrontmatterError as exc:
+    except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
         return [f"{path}: {exc}"]
-    problems = frontmatter.common_problems(path, meta, body)
+    found = frontmatter.common_problems(path, meta, body)
     labels, checks = meta.get("labels"), meta.get("checks")
+    declared = labels if isinstance(labels, list) else []
+    yes = meta.get("counts_as_yes")
+    if yes is not None and yes not in declared:
+        found.append(f"{path}: 'counts_as_yes' must be one of the labels")
     if checks is not None:
-        problems.extend(f"{path}: {problem}" for problem in check_problems(checks))
+        found.extend(f"{path}: {problem}" for problem in check_problems(checks))
         if labels is None:
-            return problems
+            return found
     if not isinstance(labels, list) or not labels:
-        problems.append(f"{path}: 'labels' must be a non-empty list")
+        found.append(f"{path}: 'labels' must be a non-empty list")
     elif not all(isinstance(item, str) and item.strip() for item in labels):
-        problems.append(f"{path}: every label must be a non-empty string")
-    problems.extend(_validate_scores(path, meta.get("scores"), labels))
-    return problems
+        found.append(f"{path}: every label must be a non-empty string")
+    found.extend(_validate_scores(path, meta.get("scores"), labels))
+    return found
 
 
 def _validate_scores(path: Path, scores: object, labels: object) -> list[str]:

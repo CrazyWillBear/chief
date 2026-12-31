@@ -304,6 +304,7 @@ def test_match_label_prefers_longest_prefix() -> None:
         (WAKE_JUDGE.replace("NO]", "NO]\nscores: {Z: 1}"), "scores key 'Z'"),
         (WAKE_JUDGE.replace("NO]", "NO]\nscores: {NO: 2}"), "scores value for 'NO'"),
         (WAKE_JUDGE.replace("NO]", "NO]\nscores: {NO: true}"), "scores value for"),
+        (WAKE_JUDGE.replace("NO]", "NO]\ncounts_as_yes: MAYBE"), "counts_as_yes"),
     ],
 )
 def test_validate_names_each_problem(tmp_path: Path, text: str, problem: str) -> None:
@@ -699,3 +700,16 @@ async def test_new_thresholds_reach_the_next_check(tmp_path: Path) -> None:
     classifier.set_models(ClassifierModels(own=own))
     assert classifier.settings("risks") == own["risks"]
     assert _names((await classifier.check("risks", "x")).tripped) == ["leak", "spend"]
+
+
+@pytest.mark.parametrize(
+    ("yes", "counts"),
+    [("YES", "YES"), ("MAYBE", None), ("", None), ("[YES]", None)],
+)
+def test_counts_as_yes_is_a_declared_label_or_nothing(
+    tmp_path: Path, yes: str, counts: str | None
+) -> None:
+    text = WAKE_JUDGE.replace("NO]", f"NO]\ncounts_as_yes: {yes}")
+    registry = make_classifiers(tmp_path, **{"wake-judge": text})
+    definition = registry.get("wake-judge")
+    assert definition is not None and definition.counts_as_yes == counts
