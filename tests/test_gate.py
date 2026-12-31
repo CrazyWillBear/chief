@@ -2232,7 +2232,7 @@ async def test_the_card_names_who_an_always_on_a_send_covers(tmp_path: Path) -> 
     assert "always everywhere 1 (only sends to web:a, cc web:b)" in question
     note = card_question(
         _call("send_msg", to="web:a", cc=["web:b"]),
-        covers="web:a, cc web:b",
+        covers="only sends to web:a, cc web:b",
         saves='send_msg(to="web:a", cc=["web:b"], bcc=null)',
     ).parts["note"]
     assert note == "Either always answer will cover only sends to web:a, cc web:b."

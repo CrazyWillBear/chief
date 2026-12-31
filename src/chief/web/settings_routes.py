@@ -19,6 +19,7 @@ from starlette.routing import Route
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import PERMISSION_WORDS, ToolSets, steer_words
 from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
+from chief.config.schema import FULL
 from chief.permissions import CHOICES
 from chief.persistence.instructions_edit import (
     InstructionsError,
@@ -156,7 +157,12 @@ def build_settings_routes(
         gives = state in ("on", "ask") or (state == "default" and row["groups"])
         if chat.other_people and gives and row["state"] == "off":
             _ask_first([steer_words(named, tool_sets.servers)], body)
-        files.set_tool(chat.thread, named, states[state], extra=chat.other_people)
+        files.set_tool(
+            chat.thread,
+            named,
+            states[state],
+            extra=chat.other_people or not tool_sets.offers(FULL, named),
+        )
 
     async def permissions(chat: _Chat, body: Body) -> None:
         named = [name for name in CHOICES if name in body]

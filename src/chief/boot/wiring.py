@@ -60,6 +60,7 @@ from chief.subagents import AgentRegistry
 from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
+from chief.tools.files import Confine
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
@@ -109,6 +110,8 @@ class Core:
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.
     spawn_groups: PassableGroups
+    # Which files a call's chat reaches; the gate asks the same one.
+    reach: Confine
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.

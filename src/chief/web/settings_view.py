@@ -14,7 +14,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
 from chief.agent.tool_sets import SEND_MSG, ToolSets, always_offered
 from chief.autocompact_command import shown_setting
-from chief.permissions import DEFAULTS
+from chief.permissions import defaults
 from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
 from chief.policy import Audience
 
@@ -99,13 +99,14 @@ class SettingsView:
             others: Whether it has other people in it.
         """
         frozen = self._bad(thread)
+        chosen = [group["name"] for group in self._groups(thread, others)]
         return [
-            self._tool(name, thread, others, frozen=frozen)
+            self._tool(name, thread, others, chosen, frozen=frozen)
             for name in self._listed(thread)
         ]
 
     def _tool(
-        self, name: str, thread: str, others: bool, *, frozen: bool
+        self, name: str, thread: str, others: bool, chosen: list[str], *, frozen: bool
     ) -> dict[str, Any]:
         """One tool: its state, which groups give it, and what the chat changed."""
         mcp = self._manager.mcp
@@ -120,7 +121,7 @@ class SettingsView:
         asks = name in self._files.rules(thread, "ask")
         holder = self._sets.off(thread).get(name)
         added = name in self._sets.switched_on(thread)
-        groups = self._sets.giving(thread, name, other_people=others)
+        groups = [group for group in chosen if self._sets.offers(group, name)]
         # Sending from here to the owner's own chats asks until it is set to On.
         sends = others and name == SEND_MSG
         note = None
@@ -202,6 +203,7 @@ class SettingsView:
         widest = self._sets.given(
             self._files.tools(thread), other_people=others
         ).entries()
+        default = defaults(other_people=others).entries()
         return {
             name: {
                 "set": own.get(name),
@@ -209,7 +211,7 @@ class SettingsView:
                 "from": [
                     group
                     for group, given in gives.items()
-                    if given[name] == widest[name] != DEFAULTS.entries()[name]
+                    if given[name] == widest[name] != default[name]
                 ],
             }
             for name, value in now.entries().items()

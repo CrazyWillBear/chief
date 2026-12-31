@@ -264,7 +264,8 @@ function changedHere(words, undo, key, label){
 }
 const PERMISSIONS = [
   ["chats", "Chats it can read", [["own", "Its own"], ["all", "All chats"]]],
-  ["internet", "Internet from the terminal", [["no", "No"], ["ask", "Ask"], ["yes", "Yes"]]]];
+  ["internet", "Internet from the terminal", [["no", "No"], ["ask", "Ask"], ["yes", "Yes"]]],
+  ["files", "Files it can reach", [["own", "Own folder"], ["any", "Any file"]]]];
 function drawPermissions({permissions}){
   setItems(el("cp-permissions"), PERMISSIONS.map(([name, title, options]) => {
     const box = make("fieldset"), from = permissionFrom(permissions[name]);

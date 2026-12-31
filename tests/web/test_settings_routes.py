@@ -480,6 +480,7 @@ async def test_the_owner_sets_whose_messages_a_chat_may_read(panel: WebParts) ->
     assert (await _panel(panel))["permissions"] == {
         "chats": {"set": None, "now": "all", "from": ["full"]},
         "internet": {"set": None, "now": "ask", "from": []},
+        "files": {"set": None, "now": "any", "from": []},
     }
     for value in ("own", "all"):
         assert await _set_chats(panel, value) == 200
@@ -502,6 +503,19 @@ async def test_the_owner_sets_a_chats_internet_and_keeps_what_it_reads(
         assert shown == {"set": value, "now": value, "from": []}
     await _change(panel, "permissions", internet="")
     assert files.permissions("web:a") == Permissions("own")
+
+
+async def test_reaching_any_file_waits_for_a_yes_where_there_are_other_people(
+    others: WebParts,
+) -> None:
+    files = others[4].files
+    body = (await _get(others, STRANGER)).json()
+    assert body["permissions"]["files"] == {"set": None, "now": "own", "from": []}
+    asked = await _change(others, "permissions", STRANGER, files="any")
+    assert "reading every file chief can" in asked.text
+    assert files.permissions(STRANGER).files is None
+    assert await _agreeing(others, "permissions", files="any") == ""
+    assert files.permissions(STRANGER).files == "any"
 
 
 async def test_a_permissions_change_names_one_known_permission(panel: WebParts) -> None:
@@ -634,7 +648,7 @@ async def test_a_powerful_group_waits_for_a_yes_where_there_are_other_people(
 ) -> None:
     files = others[4].files
     asked = await _change(others, "groups", STRANGER, add="files")
-    assert "reading files in its own folder" in asked.text
+    assert "reading files" in asked.text
     assert files.tools(STRANGER) is None
     stale = await _change(others, "groups", STRANGER, add="files", agreed="Sure?")
     assert stale.text == asked.text
@@ -644,9 +658,7 @@ async def test_a_powerful_group_waits_for_a_yes_where_there_are_other_people(
     assert (agreed.status_code, agreed.text) == (200, "")
     assert files.tools(STRANGER) == {"set": ["texting", "files"]}
     body = (await _get(others, STRANGER)).json()
-    assert body["steer"] == [
-        {"group": "files", "words": ["reading files in its own folder"]}
-    ]
+    assert body["steer"] == [{"group": "files", "words": ["reading files"]}]
     assert _rows(body)["read_file"]["groups"] == ["files"]
     # The owner's own chat has nobody to ask about.
     assert (await _change(others, "groups", add="files")).text == ""
@@ -842,3 +854,26 @@ async def test_a_limit_is_read_as_autocompact_reads_it(
     assert (await _change(panel, "autocompact", limit="lots")).status_code == 400
     panel[4].files.set("web:a", "autocompact", 0.4)
     assert (await _panel(panel))["autocompact"] == "40%"
+
+
+async def test_a_tool_a_changed_full_leaves_out_is_put_on_in_one_chat(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    full = ToolProfile(("*",), ("shell",))
+    panel = build_app(engine, files=SessionFiles(tmp_path), profiles={"full": full})[1]
+    await _signed_in(panel)
+    files = panel[4].files
+    body = await _panel(panel)
+    assert _states(body)["shell"] == "off"
+
+    assert await _tool(panel, "on") == 200
+    assert _states(await _panel(panel))["shell"] == "on"
+    assert files.tools("web:a") == {"on": ["shell"]}
+    assert await _tool(panel, "default") == 200
+    assert files.tools("web:a") is None
+    assert await _tool(panel, "off") == 200
+    assert _states(await _panel(panel))["shell"] == "off"
+    # One that full has needs no word of its own, so it still follows full.
+    assert await _tool(panel, "off", tool="read_file") == 200
+    assert await _tool(panel, "on", tool="read_file") == 200
+    assert files.tools("web:a") == {"off": {"shell": "owner"}}

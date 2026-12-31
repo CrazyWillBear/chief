@@ -10,7 +10,7 @@ from chief.agent.mcp_hide import (
     parse_globs,
     unmatched_note,
 )
-from chief.agent.seeding import create_made
+from chief.agent.seeding import create_made, left_behind
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
@@ -172,6 +172,12 @@ def register_session_tools(
             except ValueError as exc:
                 return f"error: invalid stream policy: {exc}"
         try:
+            left = left_behind(
+                manager,
+                manager.files.limits_of(context.thread_key),
+                guests=not manager.owner_only(context.channel, context.thread_key),
+                owners=manager.owner_only(channel, thread_key),
+            )
             created = await create_made(
                 manager,
                 model_aliases,
@@ -190,7 +196,11 @@ def register_session_tools(
         if seeding and not created:  # the row appeared after the check
             return exists_error
         if created:
-            return f"session '{thread_key}' registered"
+            return f"session '{thread_key}' registered" + (
+                f"; it is on the group full alone, without {', '.join(left)}"
+                if left
+                else ""
+            )
         if stream_policy:
             if await manager.stream_policy(thread_key) != stream_policy:
                 return f"error: '{thread_key}' exists; its stream policy was not saved"

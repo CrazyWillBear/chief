@@ -142,7 +142,7 @@ def test_the_page_lists_every_group_from_most_to_least(page: Page) -> None:
     assert set(page.names()) == {*BUILT_IN, "memory", "notes", "terminal"}
     assert page.group("notes")["color"] == "teal"
     assert page.group("terminal")["color"] == "ink"
-    assert not page.group("full")["editable"]
+    assert page.group("full")["editable"]
     assert page.group("basic")["shipped"] and not page.group("notes")["shipped"]
 
 
@@ -205,13 +205,40 @@ def test_a_built_in_group_can_be_changed_but_not_renamed_or_deleted(
 ) -> None:
     page.save("basic", was="basic", allow=["load_skill"])
     assert page.sets.lists["basic"].allow == ("load_skill",)
-    for name in ("basic", "memory"):
+    for name in ("developer", "memory"):
         with pytest.raises(GroupError, match="can't be renamed"):
             page.save("other", was=name)
         with pytest.raises(GroupError, match="can't be deleted"):
             page.groups.delete(name, None, others=[], agreed="")
-    with pytest.raises(GroupError, match="full"):
-        page.save("full", was="full", color="teal")
+
+
+def test_full_can_be_changed_and_put_back(page: Page) -> None:
+    chats = Permissions(chats="all")
+    assert page.save("full", was="full", deny=["server:mail"], color="teal") is None
+    assert page.sets.lists["full"] == ToolProfile(("*",), ("server:mail",), chats)
+    # A chief started on this file has the same group.
+    assert load_config(page.config).tool_profiles["full"] == page.sets.lists["full"]
+    shown = page.group("full")
+    assert shown["changed"] and shown["shipped"] and shown["editable"]
+    with pytest.raises(GroupError, match="at least one"):
+        page.save("full", was="full", allow=[])
+    with pytest.raises(GroupError, match="can't be renamed"):
+        page.save("most", was="full")
+
+    assert page.groups.delete("full", None, others=[], agreed="") is None
+    assert page.sets.lists["full"] == ToolProfile(("*",), (), chats)
+    assert "full" not in page.profiles() and not page.group("full")["changed"]
+    with pytest.raises(GroupError, match="can't be deleted"):
+        page.groups.delete("full", None, others=[], agreed="")
+
+
+def test_putting_full_back_asks_where_other_peoples_chats_have_it(page: Page) -> None:
+    page.save("full", was="full", deny=["server:mail"])
+    page.files.set_tools_list("+1555", ["full"])
+    asked = page.groups.delete("full", None, others=["+1555"], agreed="")
+    assert asked is not None and "+1555" in asked
+    assert page.sets.lists["full"].deny == ("server:mail",)
+    assert page.groups.delete("full", None, others=["+1555"], agreed=asked) is None
 
 
 @pytest.mark.parametrize(
@@ -742,7 +769,7 @@ def test_a_saved_change_to_who_reads_every_chat_applies_at_once(
 def test_a_new_group_never_reads_every_chat(page: Page) -> None:
     page.save("copy", allow=["*"])  # what full offers
     assert page.profiles()["copy"] == {"allow": ["*"]}
-    assert page.group("copy")["permissions"] == {"chats": None, "internet": None}
+    assert not any(page.group("copy")["permissions"].values())
     page.files.set_tools_list("web:a", ["copy"])
     assert page.sets.permissions("web:a", other_people=False).chats == "own"
 
