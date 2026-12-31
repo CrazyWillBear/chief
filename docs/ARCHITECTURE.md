@@ -132,7 +132,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   compaction** is `src/chief/agent/idle_compact.py` — a loop started beside
   cron that compacts a thread once after it sits idle; the timer is three
   columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
-  sets it.
+  sets it. A shortening keeps the folded rows as `only_for = 'page'` in the store
+  instead of deleting them; the page loads them a step at a time through
+  `web/static/older.js`, above a line that opens to the note.
 - **Agent-loop hooks** — `src/chief/hooks/`: `registry.py` (the store),
   `runner.py` (timeout-bounded execution, `<hook>` rendering),
   `context.py` (`HookContext` and the per-turn `TurnContext`), `loader.py` (the

@@ -73,7 +73,7 @@ function argList(pairs){
 
 /* the group at the transcript's tail, or a new one */
 function stepGroup(){
-  const last = log.lastElementChild;
+  const last = rowBox.lastElementChild;
   if (last && last.classList.contains("steps")) return last;
   dropEmpty();
   const g = details("steps", ""); g.append(make("div", "step-list"));
@@ -82,7 +82,7 @@ function stepGroup(){
     if (g.key) g.open ? openGroups.add(g.key) : openGroups.delete(g.key);
     if (g.open) openedGroup(g);
   };
-  log.appendChild(g); return g;
+  rowBox.appendChild(g); return g;
 }
 
 /* say what each step was about; a lone step opens with its group */

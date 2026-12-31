@@ -180,7 +180,7 @@ async def test_a_compacted_transcript_leaves_mail_as_it_was(
     await store.save_mail(mail("m-2"))
     await store.append("cli:b", [read("m-1")])
     before = await rows(factory)
-    await store.replace("cli:b", [read("m-1")])
+    await store.shorten("cli:b", [read("m-1")], tail=0)
     assert await rows(factory) == before
 
 
@@ -228,7 +228,7 @@ async def test_the_last_instructions_read_outlive_a_compaction_but_not_a_clear(
         return [r.id for r in await store.read_mail("cli:b", "lead", limit)]
 
     assert await last(5) == ["m-2", "m-3", "m-4", "m-5", "m-6"]
-    await store.replace("cli:b", [])
+    await store.shorten("cli:b", [], tail=0)
     assert await last(2) == ["m-5", "m-6"]
     await store.clear("cli:b")
     assert await last(5) == []
