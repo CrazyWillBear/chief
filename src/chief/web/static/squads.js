@@ -165,6 +165,8 @@ const showField = (id, on) => { el(id).hidden = !on; el(id).disabled = !on; };
 /* shows the fields this dialog's mode and leader choice need; the rest are disabled */
 function syncSquadForm(){
   const mode = sqDialog.dataset.mode, how = sqForm.elements.how.value;
+  /* the schedules named only while the box that ends them is ticked */
+  el("sq-ending").hidden = !(sqForm.elements.chats.checked && el("sq-ending").textContent);
   showField("sq-how", mode === "leader");
   showField("sq-new", mode === "new" || (mode === "leader" && how === "create"));
   showField("sq-chats", mode === "delete" || (mode === "leader" && how === "delete"));
@@ -178,8 +180,9 @@ sqForm.oninput = sqForm.onchange = syncSquadForm;
 el("sq-cancel").onclick = () => sqDialog.close();
 
 /* the squad dialog: resolves to the owner's answers, or null when cancelled */
-function askSquad(title, body, mode, members = []){
+function askSquad(title, body, mode, members = [], ending = ""){
   el("sq-title").textContent = title; el("sq-body").textContent = body;
+  el("sq-ending").textContent = ending;
   el("sq-ok").textContent = SQ_OK[mode];
   sqForm.reset(); sqDialog.dataset.mode = mode;
   el("sq-member").replaceChildren(
@@ -217,7 +220,8 @@ async function deleteSquad(name){
   const squad = state.squads.find((g) => g.name === name);
   const a = await askSquad(`Delete squad ${name}?`,
     "Its chats stay, unless you tick the box for the ones made for it. "
-      + "The squad's Instructions.md is deleted with it.", "delete");
+      + "The squad's Instructions.md is deleted with it.", "delete", [],
+    await endingSchedules(squad.made));
   if (a) await deleteSquadNow(squad, a.chats);
 }
 const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
@@ -227,11 +231,16 @@ const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
    With erase its chat is deleted too, as the owner's × asked */
 async function leaderOut(squad, erase){
   const who = threadTitle(squad.leader);
+  /* an erased leader's chat is named in the body, its schedules with it; the box
+     names the made chats the squad delete takes */
+  const body = [`${who} leads ${squad.name}. Choose what happens next.`,
+    erase ? comesBack(squad.leader) : "",
+    erase ? await endingSchedules([squad.leader]) : ""].filter(Boolean).join("\n");
+  const made = erase ? squad.made.filter((tk) => tk !== squad.leader) : squad.made;
   const a = await askSquad(
     erase ? `Delete \u201c${who}\u201d?`
       : `Take \u201c${who}\u201d out of ${squad.name}?`,
-    `${who} leads ${squad.name}. Choose what happens next.`
-      + (erase ? comesBack(squad.leader) : ""), "leader", squad.members);
+    body, "leader", squad.members, await endingSchedules(made));
   if (!a) return;
   const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,

@@ -205,10 +205,19 @@ async function toggleShield(tk, shielded){
   await loadSessions();
 }
 
-/* a monitor aimed at a deleted chat stays, and its next wake makes the chat anew */
+/* a watch on a deleted chat stays, and a text from it makes the chat anew */
 const comesBack = (tk) => sessionOf(tk)?.channel === "imessage"
-  ? " The texts on your phone stay. If chief still watches this chat or has a " +
-    "schedule for it, it comes back empty when someone texts it or the schedule runs." : "";
+  ? "The texts on your phone stay. If chief still watches this chat, it comes back " +
+    "empty when someone texts it." : "";
+
+/* the schedules a delete of these chats would end, as the dialogs name them; a failed
+   check is said, never left out as though there were none */
+async function endingSchedules(threads){
+  if (!threads.length) return "";
+  const query = threads.map((tk) => "thread=" + encodeURIComponent(tk)).join("&");
+  const got = await getJSON("/delete?" + query);
+  return got ? got.schedules : "chief couldn't check which schedules would end";
+}
 
 /* a verified chat's messages to others count as the owner's lead; only the owner sets it */
 async function toggleVerify(tk, verified){
@@ -221,9 +230,9 @@ async function toggleVerify(tk, verified){
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);
-  if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
-    "Everything said in this chat is erased. This can't be undone." + comesBack(tk),
-    "Delete")) return;
+  const body = ["Everything said in this chat is erased. This can't be undone.",
+    comesBack(tk), await endingSchedules([tk])].filter(Boolean).join("\n");
+  if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`, body, "Delete")) return;
   await eraseChat(tk);
 }
 
