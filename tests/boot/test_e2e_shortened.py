@@ -5,7 +5,7 @@ Chromium against a real daemon; the store is seeded directly. Opt-in: marked
 ``browser`` like the other e2e tests."""
 
 import pytest
-from playwright.async_api import Browser, Page, expect
+from playwright.async_api import Browser, Page, Route, expect
 
 from chief.boot.app import App
 from chief.provider.base import NOTE_PREFIX
@@ -145,6 +145,34 @@ async def test_a_shortening_while_scrolled_up_keeps_the_view_and_appends_its_fol
     await expect(page.get_by_text("m320", exact=True)).to_have_count(1)
     await expect(page.get_by_text("m330", exact=True)).to_have_count(1)
     await expect(page.locator(".shortened")).to_have_count(3)  # one, two, three
+
+
+async def test_a_failed_fetch_of_the_folded_rows_keeps_the_view_until_a_later_resync(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.get_by_text("m340", exact=True)).to_have_count(1)
+    await _older_step(page)
+    await expect(page.locator(".shortened")).to_have_count(2)
+    await _scroll_to(page, "m330")
+    before = await _top_of(page, "m330")
+
+    async def fail(route: Route) -> None:
+        await route.fulfill(status=500)
+
+    await page.route("**/history/older*", fail)
+    await app.store.shorten("web:main", [note("summary three"), *talk(340, 20)], 20)
+    await page.evaluate("resync(state.current)")
+    assert abs(await _top_of(page, "m330") - before) <= 2
+    await expect(page.locator(".shortened")).to_have_count(2)
+    await expect(page.locator("#toast")).to_be_visible()
+
+    await page.unroute("**/history/older*")
+    await page.evaluate("resync(state.current)")
+    await expect(page.locator(".shortened")).to_have_count(3)
+    await expect(page.get_by_text("m330", exact=True)).to_have_count(1)
 
 
 async def test_a_shortening_keeps_the_view_on_the_first_kept_message(

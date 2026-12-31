@@ -116,14 +116,16 @@ const shownRows = () => [...log.querySelectorAll(".msg:not(.eph), .shortened")]
 /* only the newest call may act, so a slow fetch can't overwrite a later one */
 async function resync(tk, repaint){
   const seq = ++resyncSeq; held ||= [];
-  const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
+  let rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
   if (seq !== resyncSeq) return;
-  loaded = !!rows;
   if (rows) keepUnstored(tk, rows);
   const paintNow = !!rows && (repaint || !sameTranscript(shownRows(), rows));
   /* a shortening that folded rows on screen: those rows come from history, above the line */
   const gap = paintNow ? await foldedSince(tk, cursorOf(rows)) : null;
   if (seq !== resyncSeq) return;
+  /* without those rows the page can't follow the shortening: it stays as it is */
+  if (gap === false) rows = null;
+  loaded = !!rows;
   const frames = held, shown = ownerRows().length; held = null;
   if (rows){
     if (paintNow) paint(tk, rows, gap);

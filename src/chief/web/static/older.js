@@ -41,14 +41,15 @@ const olderUrl = (tk, before, since) => "/history/older?thread=" + encodeURIComp
   "&before=" + before + (since == null ? "" : "&since=" + since);
 
 /* the folded rows from the line on screen up to `line`, which a shortening just made.
-   They were on screen, so they stay above the page. Null when they can't be had whole */
+   They were on screen, so they stay above the page. Null when none is needed or they
+   don't join what is on screen; false when a fetch failed, so the page keeps as it is */
 async function foldedSince(tk, line){
   const since = older.line;
   if (older.tk !== tk || line == null || line === since) return null;
   let rows = [], before = line;
   while (before != null && (since == null || before > since)){
     const data = await getJSON(olderUrl(tk, before, since));
-    if (!data) return null;
+    if (!data) return false;
     rows = [...data.rows, ...rows];
     before = data.before;
   }
