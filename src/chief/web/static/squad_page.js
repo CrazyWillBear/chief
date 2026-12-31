@@ -1,46 +1,62 @@
+/* The open squad. Its group chat is in the middle, or its leader's own chat where the
+   members can't talk to each other; what waits on the owner is above that, and its tasks,
+   members, direct messages and settings are in the side panel. Every squad frame and each
+   member's activity re-reads it, and a section repaints only when its data changed, so a
+   draft or the focus survives a refresh. Every change goes through the squad routes,
+   which refuse what the /squad command refuses. */
 
-/* The squad page: one squad's members, finished sessions, tasks, group chat and
-   settings, shown in place of the chat. Every squad frame and each member's activity re-reads
-   it, and a section repaints only when its data changed, so a draft or the focus
-   survives a refresh. Every change goes through the squad routes, which refuse what
-   the /squad command refuses. */
-
-const POST_STEP = 50;  /* posts per read; "Show older posts" adds this many */
-const spForm = {post: el("sp-post-form"), talk: el("sp-talk-form"),
+const POST_STEP = 50;  /* posts per read; each step further up adds this many */
+const spForm = {talk: el("sp-talk-form"),
   groups: el("sp-groups-form"), instructions: el("sp-instructions-form"),
   repo: el("sp-repo-form"), limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
 let pageOpens = 0;       /* opens and closes: a late save leaves a later page alone */
-let pageTab = "posts";   /* the open tab: a live refresh leaves it as it is */
+let pageTab = "tasks";   /* the open tab: a live refresh leaves it as it is */
 let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-read reads again */
 let instructionSaves = 0;  /* a read from before a save must not bring the old text back */
 
-/* shows one squad in place of the chat, blank and locked until that squad is read */
+/* opens a squad, blank and locked until it is read. The panel stays as it was, open or
+   not, as from chat to chat */
 function openPage(name){
-  if (state.page === name) return;
-  if (!mayLeaveSettings()) return;
-  closeDrawer(); closeSettings(); closePanel();
-  state.page = name; state.pageKey = state.squads.find((g) => g.name === name)?.key;
-  pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
-  clearPage(); taskDialog.close(); showTab(pageTab);
-  el("pane").classList.add("on-page"); el("squadpage").hidden = false;
-  el("squadpage").scrollTop = 0;
-  renderHeader(); renderBuffers(); refreshPage();
+  const squad = state.squads.find((g) => g.name === name);
+  if (!squad || !mayLeaveSettings()) return;
+  if (squad.members_talk || squad.leader !== state.current) leaveChat();
+  closeDrawer(); closeSettings();
+  if (state.page !== name){
+    state.page = name; state.pageKey = squad.key;
+    pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP; postSeen = null;
+    clearPage(); taskDialog.close(); showTab(pageTab);
+    refreshPage();
+  }
+  showMiddle(squad); loadPanel();
+  if (!input.disabled) input.focus();
 }
+
+/* the squad's group chat, or its leader's own chat where it has none */
+function showMiddle(squad){
+  state.group = squad.members_talk;
+  el("pane").classList.toggle("on-group", state.group); groupBox.hidden = !state.group;
+  useBox(state.group ? squad.key : "");
+  if (!state.group) return showChat(squad.leader);
+  renderHeader(); renderBuffers(); groupToBottom(); seePosts();
+}
+/* whether the middle is no longer the open squad's: talk was switched, or it has a new
+   leader and no group chat */
+const middleMoved = (squad) => state.group !== squad.members_talk
+  || (!state.group && state.current !== squad.leader);
 
 /* empties every section and locks the controls, so nothing of the last squad can show
    on, or be saved to, the next one */
 function clearPage(){
   for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-direct", "sp-cards",
-    "sp-paused", "sp-groups"])
+    "sp-paused", "sp-failed", "sp-groups"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
-  for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
-    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
+  for (const box of [el("sp-waiting"), el("sp-finished"), el("sp-older"), el("sp-none"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
     el("sp-instructions-outside"), el("sp-groups-problem"), el("sp-outside-spend"),
-    el("sp-mail-waiting"), spForm.proxy])
+    spForm.proxy])
     box.hidden = true;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
@@ -55,7 +71,6 @@ function lockPage(locked){
 /* the values the settings forms show until the owner types, and go back to on a reset */
 function setSettings(repo, landing, limit, talk, instructions){
   el("sp-talk").defaultChecked = talk;
-  el("sp-tab-posts").hidden = !talk;  /* no group chat, so no tab for it */
   /* a draft keeps the text it was started from, which its save must name; the default is
      as the server sent it, but the value never holds a \r */
   const box = el("sp-instructions");
@@ -77,15 +92,16 @@ function paintGroups(groups){
   el("sp-groups-problem").hidden = !groups.some((g) => g.chosen && g.missing);
 }
 
-/* back to the chat in view: the page and its dialog go (switchTo redraws the chrome) */
+/* back to the chat in view: the squad and its dialog go (switchTo redraws the chrome) */
 function closePage(){
   if (!state.page) return;
-  state.page = null; pageOpens++; pageView = null; taskDialog.close();
-  el("sp-stop").hidden = true;
-  el("pane").classList.remove("on-page"); el("squadpage").hidden = true;
+  state.page = null; state.group = false; pageOpens++; pageView = null; taskDialog.close();
+  el("sp-stop").hidden = el("sp-waiting").hidden = true;
+  el("pane").classList.remove("on-group"); groupBox.hidden = true;
+  useBox("");
 }
 
-/* the top bar while the page is open: the squad, and who leads it */
+/* the top bar while a squad is open: its name, and who leads it */
 function pageHeader(){
   const squad = state.squads.find((g) => g.name === state.page);
   el("title").textContent = "Squad " + state.page; el("title").title = "";
@@ -93,6 +109,7 @@ function pageHeader(){
   el("model").textContent = squad
     ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
       .filter(Boolean).join(" \u00b7 ") : "";
+  el("model").classList.remove("spare");
   el("sp-stop").hidden = false;
 }
 
@@ -112,14 +129,6 @@ function paintOutside(view){
   line.textContent = `Chats with others, outside the limit: ${money(view.outside_spent)}`
     + (view.outside_uncosted ? ", with some runs not costed" : "");
   line.hidden = !(view.outside || view.outside_spent || view.outside_uncosted);
-}
-
-/* whose mail the leader's wake limit holds back, named: it is read once the limit lifts */
-function paintMailWaiting(view){
-  const line = el("sp-mail-waiting");
-  line.textContent = `Mail waiting from ${view.mail_waiting.join(", ")}, `
-    + "read once the hourly wake limit lifts";
-  line.hidden = !view.mail_waiting.length;
 }
 
 /* re-reads the open squad. A call while a read runs makes the read go once more, so
@@ -159,15 +168,14 @@ function paintPage(view){
   const numbers = view.tasks.map((t) => t.number);
   if (sectionChanged("head",
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
-  paintWaiting(view);
   paintOutside(view);
-  paintMailWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   if (sectionChanged("direct", [view.direct, view.direct_older])) paintDirect(view);
   const names = view.members.map((m) => m.name);
   if (sectionChanged("posts", [view.posts, numbers, view.older, names]))
     paintPosts(view, numbers);
+  if (groupPinned && state.group) groupToBottom();
   showWakes();
   setSettings(view.repo || "", view.landing || "",
     view.limit == null ? "" : String(view.limit), view.members_talk, view.instructions);
@@ -175,16 +183,18 @@ function paintPage(view){
   problem.textContent = view.instructions_problem || "";
   problem.hidden = !view.instructions_problem;
   el("sp-instructions-outside").hidden = !view.outside;
-  showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
   if (sectionChanged("groups", view.permission_groups))
     paintGroups(view.permission_groups);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
+  seePosts();
 }
 
-/* the members, each with the status its sidebar row has: one copy, so they agree */
+/* the members, each with the status its sidebar row has: one copy, so they agree. What
+   waits on the owner goes by the statuses too */
 function paintMembers(){
   if (!pageView) return;
+  paintWaiting(pageView);
   const rows = pageView.members.map(({thread, name, role}) =>
     ({thread, name: chatNames.get(thread) ?? name, role, words: statusLine(statusOf[thread])}));
   if (sectionChanged("members", rows)) setItems(el("sp-members"), rows.map(memberRow));
@@ -203,22 +213,69 @@ function setItems(box, items){
   if (key) box.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
 }
 
+/* a chat named in the panel. On a phone the panel would cover it, so it closes */
+function openFromPanel(tk){
+  if (phone.matches) closePanel();
+  switchTo(tk);
+}
+
 function memberRow(m){
   const li = make("li"), open = make("button", "link", m.name);
   open.type = "button"; open.dataset.key = m.thread;
   open.title = chatNames.has(m.thread) ? m.thread : "";  /* the id, behind its label */
-  open.onclick = () => switchTo(m.thread);
+  open.onclick = () => openFromPanel(m.thread);
   li.append(open, span("sp-role", m.role === "leader" ? "Leader" : "Member"),
     span("sp-state", m.words));
   return li;
 }
 
-/* what waits on the owner, first on the page: the pairs the loop guard paused, and the
-   cards that wait on an answer. Hidden when nothing waits */
-function paintWaiting({paused, cards}){
-  el("sp-waiting").hidden = !paused.length && !cards.length;
-  if (sectionChanged("paused", paused)) paintPaused(paused);
-  if (sectionChanged("cards", cards)) paintCards(cards);
+/* what waits on the owner, above the chat: why the squad is stopped, whose mail the
+   leader's hourly wake limit holds, the sessions an error ended, the pairs the loop guard
+   paused, and the cards. In the leader's own chat its own cards and error show already */
+function paintWaiting(view){
+  const elsewhere = (thread) => state.group || thread !== state.current;
+  const cards = view.cards.filter((c) => elsewhere(c.thread));
+  const failed = view.members.filter((m) =>
+    statusOf[m.thread]?.status === "error" && elsewhere(m.thread))
+    .map((m) => [m.thread, statusOf[m.thread].reason]);
+  const names = view.mail_waiting, paused = view.paused;
+  const box = el("sp-waiting"), was = box.offsetHeight;
+  if (!sectionChanged("waiting", [view.stopped, view.spent, view.limit, names, paused,
+    cards, failed])) return;
+  box.hidden = !(view.stopped || names.length || paused.length || cards.length
+    || failed.length);
+  paintStopped(view);
+  el("sp-mail-waiting").hidden = !names.length;
+  el("sp-mail-waiting").textContent = `Mail waiting from ${names.join(", ")}, `
+    + "read once the hourly wake limit lifts";
+  paintPaused(paused); paintFailed(failed); paintCards(cards);
+  /* it takes its room from the chat below, which stays at its end */
+  if (box.offsetHeight === was) return;
+  if (state.group ? groupPinned : pinned) (state.group ? groupToBottom : toBottom)();
+}
+
+/* a squad at its limit can't be resumed until that is raised */
+function paintStopped({stopped, spent, limit}){
+  const full = limit != null && spent >= limit;
+  el("sp-stopped").hidden = !stopped; el("sp-raise").hidden = !full;
+  el("sp-stopped").firstElementChild.textContent = full
+    ? `Stopped at its ${money(limit)} limit. Raise the limit, then resume it.`
+    : "Stopped. Its members wait until you resume it.";
+}
+el("sp-raise").onclick = () => {
+  showTab("settings");
+  if (panel.hidden) openPanel(el("sp-limit")); else el("sp-limit").focus();
+};
+
+/* the sessions whose last turn an error ended, such as a limit of the model's */
+function paintFailed(failed){
+  el("sp-failed").hidden = !failed.length;
+  setItems(el("sp-failed"), failed.map(([thread, reason]) => {
+    const li = make("li"), open = make("button", "link", "Open " + threadTitle(thread));
+    open.type = "button"; open.dataset.key = thread; open.onclick = () => switchTo(thread);
+    li.append(span(null, `${threadTitle(thread)} stopped on an error: ${reason}`), open);
+    return li;
+  }));
 }
 
 /* each card is the chat's own card, answered here; "Open" goes to the chat it shows in.
@@ -257,13 +314,8 @@ function paintPaused(pairs){
   }));
 }
 
-/* shows one tab's panel and marks its tab. The open tab is kept across a live refresh;
-   where that one is hidden, the next shows in its place */
-function showTab(name){
-  pageTab = name;
-  const wanted = el("sp-tab-" + name);
-  openTab(wanted.hidden ? el("sp-tab-direct") : wanted);
-}
+/* shows one tab's panel and marks its tab, which a live refresh leaves as it is */
+function showTab(name){ pageTab = name; openTab(el("sp-tab-" + name)); }
 wireTabs(el("sp-tabs"), (tab) => showTab(tab.dataset.tab));
 
 /* the owner's direct log, oldest first; an empty log says so */
@@ -292,7 +344,7 @@ function paintFinished(threads){
   setItems(list, threads.map((tk) => {
     const li = make("li"), open = make("button", "link", threadTitle(tk));
     open.type = "button"; open.dataset.key = tk;
-    open.onclick = () => switchTo(tk);
+    open.onclick = () => openFromPanel(tk);
     li.append(open); return li;
   }));
 }
@@ -327,15 +379,10 @@ el("sp-stop").onclick = () => {
   const v = pageView;
   if (v) sendSquad(v.stopped ? "/squads/resume" : "/squads/stop", {squad: v.name});
 };
-offerNames(el("sp-post"));
 /* reads POST_STEP more of the newest rows, for the posts and the direct log alike */
 function showOlder(){ pagePosts += POST_STEP; refreshPage(); }
 el("sp-older").onclick = showOlder;
 el("sp-direct-older").onclick = showOlder;
-spForm.post.onsubmit = (e) => {
-  e.preventDefault();
-  savePage(spForm.post, "/squads/post", {squad: state.page, text: el("sp-post").value});
-};
 /* a switch saves as it is flipped, and a refusal flips it back */
 spForm.talk.onchange = async () => {
   const box = el("sp-talk"), talk = box.checked, open = pageOpens;

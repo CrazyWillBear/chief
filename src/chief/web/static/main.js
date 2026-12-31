@@ -3,10 +3,11 @@ const log = el("log"), scroller = el("scroll"), input = el("input");
 let rowBox = log;  /* where new rows land: the log, or a fragment of older rows */
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
   commands: [],
-  page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
+  page: null, pageKey: null,  /* the open squad: the panel is its */
+  group: false,  /* whether its group chat is in the middle, in place of a chat */
   settings: false};  /* whether the settings page is open there instead */
-/* a squad's page or the settings page is open in place of the chat */
-const covered = () => !!state.page || state.settings;
+/* a squad's group chat or the settings page is open in place of the chat */
+const covered = () => state.group || state.settings;
 const unread = new Set();
 /* the chat the owner is looking at: open, in a visible tab, with no page over it */
 const onScreen = (tk) => !!tk && tk === state.current && !covered() && !document.hidden;
@@ -82,38 +83,55 @@ function ask(title, body, action, schedules = null){
 }
 
 function renderHeader(){
-  renderPanelIcon();
+  renderPanelIcon(); renderComposer();
   if (state.page) return pageHeader();
   if (state.settings) return settingsHeader();
   const s = sessionOf(state.current), done = finishedOf(state.current);
-  const group = isGroup(s), ro = group || !!done;
   el("title").textContent = threadTitle(state.current);
   el("title").title = s && s.channel !== "web" ? state.current : "";
   document.title = threadTitle(state.current) + " \u2013 Chief";
   el("model").textContent = done ? "Finished in " + done.squad
     : (s && s.model) || "Default model";
   el("model").classList.toggle("spare", !done);
-  el("readonly").hidden = !group; el("finishedonly").hidden = !done;
-  el("f").hidden = ro;
-  input.disabled = ro;
+}
+
+/* the message box, and whom it writes to: the squad, its leader or the open chat. A
+   chat that can only be read has a line in its place */
+function renderComposer(){
+  const done = !state.group && !!finishedOf(state.current);
+  const others = !state.group && isGroup(sessionOf(state.current));
+  el("readonly").hidden = !others; el("finishedonly").hidden = !done;
+  el("f").hidden = input.disabled = others || done;
+  const lead = state.page && `Message ${threadTitle(state.current)}, who leads ${state.page}`;
+  input.placeholder = state.group ? "Message the squad, or @ someone" : lead || "Message chief";
+  input.setAttribute("aria-label", state.group ? `Message squad ${state.page}` : lead || "Message");
+  showWakes();
+}
+
+/* what a running turn wrote on screen is read, though its tick is still to come;
+   news the page has not caught up with is not */
+function leaveChat(){
+  if (onScreen(state.current) && isCurrent()) seen(state.current);
 }
 
 function switchTo(tk){
   if (!mayLeaveSettings()) return;
-  const open = tk === state.current;
-  /* what a running turn wrote on screen is read, though its tick is still to come;
-     news the page has not caught up with is not */
-  if (!open && onScreen(state.current) && isCurrent()) seen(state.current);
+  if (tk !== state.current) leaveChat();
   /* not for the page's own first chat: the owner may have the drawer open already */
   if (state.current) closeDrawer();
   closePage(); closeSettings();
+  showChat(tk); loadPanel();
+  if (!input.disabled) input.focus();
+}
+
+/* puts a chat in the middle */
+function showChat(tk){
+  const open = tk === state.current;
   state.current = tk;
   if (open && onScreen(tk) && isCurrent()) seen(tk);
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
   if (open){ toBottom(); fillOlder(); } else openThread(tk);
-  loadPanel();
-  if (!input.disabled) input.focus();
 }
 
 const dropEmpty = () => log.querySelector(".empty")?.remove();
@@ -173,6 +191,7 @@ function addOwner({text, group, mail, notice}){
 function completion(box, list, find, pick){
   let matches = [], sel = 0;
   const hide = () => {
+    if (list.hidden) return;  /* another list over the same box may be the one shown */
     list.hidden = true; box.removeAttribute("aria-activedescendant");
   };
   const light = (at) => {
@@ -211,7 +230,7 @@ function completion(box, list, find, pick){
 }
 
 const commandPop = completion(input, el("complete"), () => {
-  const q = input.value, command = q.startsWith("/") && !/\s/.test(q);
+  const q = input.value, command = !state.group && q.startsWith("/") && !/\s/.test(q);
   return {matches: command ? state.commands.filter((c) => c.startsWith(q)) : [],
     typed: q.length};
 }, (command) => {

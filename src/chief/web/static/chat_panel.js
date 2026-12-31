@@ -1,4 +1,4 @@
-/* The open chat's settings, in a panel beside it, and the mark of its permission groups
+/* The open chat's settings, or the open squad's (squad_page.js), in a panel beside it, and the mark of its permission groups
    in the header. The panel stays open from chat to chat, and each change is saved as it
    is made. Only the instructions have a Save: until then this browser keeps what was
    typed, and the panel's icon says so. What must be agreed to first is asked in the
@@ -25,7 +25,8 @@ function fitPage(){
   const covers = phone.matches && !panel.hidden;
   document.documentElement.classList.toggle("narrow", narrow);
   if (!narrow) closeDrawer();
-  for (const id of ["buffers", "topbar", "scroll", "f"]) el(id).inert = covers;
+  for (const id of ["buffers", "topbar", "sp-waiting", "scroll", "squadpage", "f"])
+    el(id).inert = covers;
 }
 phone.onchange = tight.onchange = fitPage;
 fitPage();
@@ -41,7 +42,7 @@ function closePanel(){
   panel.hidden = true; panelSeat = ""; polThread = null;  /* read again on opening */
   panelWaits = null; closePicker();
   el("pane").classList.remove("with-panel");
-  fitPage(); renderPanelIcon();
+  fitPage(); renderPanelIcon(); seePosts();
 }
 function leavePanel(){ closePanel(); panelIcon.focus(); }
 
@@ -51,11 +52,12 @@ function showLevel(level){
   el("cp-back").hidden = level === "main"; panel.classList.toggle("deeper", level !== "main");
   panelWaits = null; closePicker(); nameRename(false); titlePanel();
 }
+const panelTitle = () => state.page ? "Squad " + state.page : threadTitle(state.current);
 function titlePanel(){
-  const title = threadTitle(state.current), deeper = panelLevel !== "main";
+  const title = panelTitle(), deeper = panelLevel !== "main";
   panel.setAttribute("aria-label", `Settings for ${title}`);
   el("cp-title").textContent = deeper ? "Tools" : title; el("cp-title").title = title;
-  el("cp-rename").hidden = deeper || state.current === "web:main" || !ownView();
+  el("cp-rename").hidden = deeper || !!state.page || state.current === "web:main" || !ownView();
 }
 /* the tools level; `search` looks for one at once */
 function openTools(search = ""){
@@ -86,11 +88,11 @@ document.addEventListener("keydown", (e) => {
 
 /* ---- the header ---- */
 function renderPanelIcon(){
-  panelIcon.hidden = el("rank").hidden = covered() || !state.current;
+  panelIcon.hidden = el("rank").hidden = state.settings || !(state.page || state.current);
   if (panelIcon.hidden) return;  /* a page can open before the first chat does */
-  const unsaved = !!draftOf(state.current);
-  const label = `Settings for ${threadTitle(state.current)}`;
-  panelIcon.title = "Chat settings";
+  const unsaved = !state.page && !!draftOf(state.current);
+  const label = `Settings for ${panelTitle()}`;
+  panelIcon.title = state.page ? "Squad settings" : "Chat settings";
   panelIcon.setAttribute("aria-label", unsaved ? `${label}. Not saved` : label);
   panelIcon.setAttribute("aria-expanded", String(!panel.hidden));
   el("unsaved").hidden = !unsaved;
@@ -101,7 +103,7 @@ const dotOf = (group, cls = "swatch") => {
   const dot = span(cls); dot.dataset.color = group.color; return dot;
 };
 function renderRank(){
-  const mark = el("rank"), view = ownView();
+  const mark = el("rank"), view = !state.page && ownView();
   mark.hidden = !view;
   if (!view) return;
   const {settings: {groups, other_people: others}, page} = view;
@@ -119,7 +121,10 @@ function renderRank(){
 async function loadPanel(redraw = false){
   const thread = state.current, asked = ++panelAsked;
   panelStale ||= redraw;
-  if (covered() || !thread) return;
+  if (el("cp-squad").hidden === !!state.page){  /* from a chat to a squad, or back */
+    unsay(); panelStale = true; showLevel("main"); drawPanel();
+  }
+  if (state.page || state.settings || !thread) return;
   if (panelView?.thread !== thread){
     unsay();  /* its Undo would change the chat now in view */
     panelView = null; panelFailed = false; showLevel("main"); renderPanelIcon(); drawPanel();
@@ -163,7 +168,7 @@ async function saveSetting(path, body, {said = "Saved", undo, ...at} = {}){
   let words = "";
   const reason = await postJSON("/settings/" + path, {thread, ...body},
     (text) => { words = text; });
-  if (state.current !== thread) return !reason;
+  if (state.current !== thread || state.page) return !reason;
   panelWaits = null;
   if (words && !reason && path !== "autocompact"){
     /* the chat it is about is the one in view */
@@ -219,8 +224,14 @@ function drawPanel(){
   const view = ownView(), inside = panel.contains(document.activeElement);
   const key = document.activeElement?.dataset?.key, place = panelBody.scrollTop;
   titlePanel();
-  el("cp-none").hidden = !!view; el("cp-main").hidden = !view || panelLevel !== "main";
   el("cp-made").textContent = "";
+  el("cp-squad").hidden = !state.page;
+  if (state.page){
+    el("cp-notices").replaceChildren();
+    for (const id of ["cp-none", "cp-main", "cp-tools"]) el(id).hidden = true;
+    return;
+  }
+  el("cp-none").hidden = !!view; el("cp-main").hidden = !view || panelLevel !== "main";
   el("cp-none").textContent = sessionOf(state.current)?.draft
     ? "This chat has no settings until its first message."
     : panelFailed ? "This chat\u2019s settings can\u2019t be read now."
@@ -249,7 +260,7 @@ function drawPanel(){
    holds. policy.js sees to its own controls */
 function lockControls({finished, locked}){
   for (const c of panel.querySelectorAll("input, select, textarea, button")){
-    if (c.matches("#cp-leave, #cp-back, #cp-each, #cp-save, #cp-discard, #set-filter, .cp-look, [id^=pol-]")) continue;
+    if (c.matches("#cp-squad *, #cp-leave, #cp-back, #cp-each, #cp-save, #cp-discard, #set-filter, .cp-look, [id^=pol-]")) continue;
     const off = finished || (locked && !!c.closest("[data-file]"));
     if (c === instructionsBox) c.readOnly = off;
     else c.disabled = off || "off" in c.dataset;
