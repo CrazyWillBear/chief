@@ -62,18 +62,18 @@ async def schedules_ended(
 async def name_left_behind(
     marker: Path,
     store: MessageStore,
-    post: Callable[[str], Awaitable[None]],
+    post: Callable[[str], Awaitable[bool]],
 ) -> None:
     """Tell the owner once about schedules that still run for a chat that is gone.
 
     Nothing is deleted: the owner ends one by asking chief. ``marker`` keeps the ids
-    already told, so each schedule is named once; a notice that fails to send is
-    not recorded, so the next boot tries again.
+    already told, so each schedule is named once; a notice that could not be recorded
+    adds none, so the next boot tries again.
 
     Args:
         marker: The file listing the schedule ids the owner has been told of.
         store: Finds the schedules left behind.
-        post: Sends one message to the owner.
+        post: Records one notice for the owner; False when it could not.
     """
     try:
         told = set(marker.read_text().split())
@@ -89,10 +89,7 @@ async def name_left_behind(
         new,
         limit=None,
     )
-    try:
-        await post(text)
-    except Exception:
-        logger.exception("could not tell the owner about schedules left behind")
+    if not await post(text):
         return
     try:
         marker.write_text("\n".join(told | {str(row.id) for row in new}))

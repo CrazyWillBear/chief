@@ -185,9 +185,10 @@ delete is carded when any would end; a squad delete does the same for each chat 
 takes; and the web dialogs list them. `/clear`, compaction and renames keep them. The
 weekly cleanup of finished sessions ends them without asking, as it deletes without
 asking. A schedule that still runs for a chat that is gone (from before this rule, or a
-command made under a chat since deleted) is named to the owner once at boot, with its
-number to end it by; nothing is deleted for it (`name_left_behind`, the ids told kept in
-`left-behind-schedules-told`).
+command made under a chat since deleted) is named to the owner once, with its number to
+end it by; nothing is deleted for it. The notice is recorded in the owner's main chat
+once a boot's resumed turns are done, or at the next boot if it can't be
+(`name_left_behind`, the ids told kept in `left-behind-schedules-told`).
 
 ### Read marks
 
@@ -1297,8 +1298,9 @@ other's stops, all in one commit. A session that becomes a member while it is of
 or a leader demoted) is cleared the same way. Sends hold the squads still from the reach
 check to the save, so none slips past the switch. Turning it back on delivers nothing
 old, though `group_chat` pages back through the history again. What a session has already
-read stays in its chat. Schedules and monitors record no maker, so one a member aimed at
-another, or set on web chats, before the switch keeps firing.
+read stays in its chat. A schedule records its maker only to tell it when the
+schedule ends, and a monitor records none, so one a member aimed at another, or set on
+web chats, before the switch keeps firing.
 
 ### Temporary sessions
 

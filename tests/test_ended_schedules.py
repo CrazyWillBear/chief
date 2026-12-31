@@ -127,16 +127,17 @@ async def test_a_note_that_fails_does_not_stop_the_other_makers(
 
 
 class Told:
-    """The messages the owner was sent; a send fails while ``down`` is set."""
+    """The notices recorded for the owner; none is while ``refusing`` is set."""
 
     def __init__(self) -> None:
         self.texts: list[str] = []
-        self.down = False
+        self.refusing = False
 
-    async def post(self, text: str) -> None:
-        if self.down:
-            raise RuntimeError("the channel is down")
+    async def post(self, text: str) -> bool:
+        if self.refusing:
+            return False
         self.texts.append(text)
+        return True
 
 
 async def test_a_schedule_left_behind_is_named_to_the_owner_once(
@@ -179,7 +180,7 @@ async def test_a_schedule_of_a_chat_that_exists_is_not_named(
     assert not marker.exists()
 
 
-async def test_a_notice_that_fails_is_tried_again_at_the_next_boot(
+async def test_a_notice_not_recorded_is_tried_again_at_the_next_boot(
     engine: AsyncEngine, store: MessageStore, cron: CronService, tmp_path: Path
 ) -> None:
     await cron.create(
@@ -190,11 +191,11 @@ async def test_a_notice_that_fails_is_tried_again_at_the_next_boot(
         prompt="p",
     )
     told, marker = Told(), tmp_path / "told"
-    told.down = True
+    told.refusing = True
     await name_left_behind(marker, store, told.post)
     assert not marker.exists()
 
-    told.down = False
+    told.refusing = False
     await name_left_behind(marker, store, told.post)
     assert len(told.texts) == 1
 
