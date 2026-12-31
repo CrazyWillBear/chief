@@ -35,6 +35,7 @@ from chief.squads.roster import (
 from chief.squads.seats import Seat, Seats
 from chief.squads.task_text import open_section
 from chief.squads.text import (
+    LEADER_FIRST,
     SquadError,
     cut_text,
     leader_choices,
@@ -143,10 +144,13 @@ class SquadService(SquadCreation):
                 has left, puts it last.
 
         Raises:
-            SquadError: If there is no such squad, or the session is not a member.
+            SquadError: If there is no such squad, the session is not a member, or
+                ``before`` is the leader.
         """
         async with self.changing(squad) as (_, found):
             key = key_in(found, who)
+            if before == found.leader:
+                raise SquadError(LEADER_FIRST)
             if key == found.leader:
                 raise SquadError(
                     f"{short_name(key)} leads squad {found.name}, and a leader "

@@ -136,7 +136,9 @@ def test_only_a_squads_outer_edges_are_lines_for_a_chat_from_outside() -> None:
 def test_a_line_in_its_own_squad_reorders_a_member_below_the_leader() -> None:
     first = {"kind": "place", "squad": "1@site", "session": "web:b", "before": "web:a"}
     assert drop("b", "a", TOP) == first
-    assert drop("b", "lead", TOP) == first
+    assert drop("b", "lead", BOTTOM) == first
+    for member in ("a", "b"):
+        assert drop(member, "lead", TOP)["problem"] == "The leader stays first"
     assert drop("a", "b", BOTTOM) == {**first, "session": "web:a", "before": None}
     assert drop("a", "b", TOP) is None
     assert drop("a", "lead", BOTTOM) is None

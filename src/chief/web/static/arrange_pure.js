@@ -97,9 +97,10 @@ function placeIn(squad, session, to, at){
     ({kind: "place", problem, mark: {...to, side: "box"}});
   if (squad.leader === session)
     return refused("The leader stays first. Drag the squad's name to move the squad");
+  if (to.thread === squad.leader && at < .5) return refused("The leader stays first");
   const others = squad.members.filter((tk) => tk !== session);
   const on = squad.members.indexOf(to.thread);
-  /* the header and the leader's row: the line under the leader */
+  /* the header, and the leader's lower half: the line under the leader */
   const slot = on < 0 ? 0 : on + (at >= .5), was = squad.members.indexOf(session);
   if (!others.length || slot === was || slot === was + 1) return null;
   const before = squad.members[slot] ?? null;

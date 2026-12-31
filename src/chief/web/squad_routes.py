@@ -21,6 +21,7 @@ from chief.squads.service import SquadService
 from chief.squads.temporary import add_for_owner
 from chief.squads.text import (
     CARD_WARNING,
+    LEADER_FIRST,
     SquadError,
     kept_notice,
     short_name,
@@ -122,6 +123,9 @@ def build_squad_routes(
 
     async def add(body: Body) -> str:
         await must_exist(body, "session")
+        # Before the add: a refusal after it would leave the session in the squad.
+        if any(s.leader == text_of(body, "before") for s in await squads.all()):
+            raise SquadError(LEADER_FIRST)
         model, effort = _seat(body)
         seat, note = await add_for_owner(
             squads,

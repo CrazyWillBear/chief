@@ -608,3 +608,20 @@ async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
         page = await client.get("/squads/page", params={"squad": "squad-1"})
         assert page.json()["paused"] == []
         await wakes_done(app)
+
+
+async def test_no_member_is_placed_above_the_leader(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        await on_web(app, "/squad add site b")
+        above = {"squad": "site", "before": "web:lead"}
+        for path, who in (("/squads/place", "b"), ("/squads/add", "c")):
+            refused = await client.post(path, json={**above, "session": who})
+            assert (refused.status_code, refused.text) == (
+                409,
+                "the leader stays first",
+            )
+        assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
