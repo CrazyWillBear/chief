@@ -64,16 +64,17 @@ READS = ToolProfile(("mcp_mail_*",), (SEND,))
     ("held", "opt_in", "tool"),
     [
         # Every tool does not give an opt_in server's, connected or not.
-        ([ToolProfile(("*",)), READS], {"mail"}, SEND),
+        ([ToolProfile(("*",)), READS], ["mail"], SEND),
         # Mail's pattern does not name the other server, whichever is looked at first.
-        ([ToolProfile(("mcp_mail_*",))], {"mail", "mail_box"}, "mcp_mail_box_open"),
+        ([ToolProfile(("mcp_mail_*",))], ["mail", "mail_box"], "mcp_mail_box_open"),
+        ([ToolProfile(("mcp_mail_*",))], ["mail_box", "mail"], "mcp_mail_box_open"),
     ],
-    ids=["read-only", "overlap"],
+    ids=["read-only", "overlap", "other-order"],
 )
 def test_an_opt_in_tool_is_covered_only_by_a_group_that_names_its_server(
     tmp_path: Path,
     held: list[ToolProfile],
-    opt_in: set[str],
+    opt_in: list[str],
     tool: str,
     connected: bool,
 ) -> None:

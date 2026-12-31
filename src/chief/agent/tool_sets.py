@@ -103,7 +103,7 @@ class ToolSets:
         """
         self._files = files
         self._servers = {} if servers is None else servers
-        self._opt_in = frozenset(opt_in)
+        self._opt_in = tuple(opt_in)
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.

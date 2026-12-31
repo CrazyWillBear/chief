@@ -183,11 +183,11 @@ async def _build_agent_core(
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
         # Only a real boolean counts, as in mcpclient/config.py.
-        {
+        [
             name
             for name, spec in config.mcp_servers.items()
             if isinstance(spec, dict) and spec.get("opt_in") is True
-        },
+        ],
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
