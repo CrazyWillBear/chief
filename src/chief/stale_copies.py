@@ -20,6 +20,7 @@ from chief.classifier_defs import NOT_USED, ClassifierRegistry
 from chief.classifier_files import instance_registry, load_records
 from chief.classifier_models import JEV, ClassifierModels
 from chief.config.schema import TEXTING, Config
+from chief.persistence.private_files import STALE_COPIES
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.policy import is_address
 
@@ -28,8 +29,6 @@ if TYPE_CHECKING:  # the runtime import is lazy, as in entrypoint.report_restart
 
 logger = logging.getLogger(__name__)
 
-#: Filename, in the data dir, of the shipped hash each notice was sent at.
-MARKER_FILE = "stale-copies.json"
 #: The marker's entry for the texting notice; no instance path is named so.
 _TEXTING_TOLD = "chats-on-texting"
 #: And those for the classifier notices, each with a hash of what was told.
@@ -70,7 +69,7 @@ async def report_stale_copies(
     """
     if not kept:
         return
-    marker = data_dir / MARKER_FILE
+    marker = data_dir / STALE_COPIES
     told = _read_marker(marker)
     records = load_records(home / "classifiers")
     changed = False
@@ -147,7 +146,7 @@ async def report_texting_chats(app: "App", data_dir: Path) -> None:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
     """
-    marker = data_dir / MARKER_FILE
+    marker = data_dir / STALE_COPIES
     told = _read_marker(marker)
     if _TEXTING_TOLD in told:
         return
@@ -186,7 +185,7 @@ async def report_classifier_models(app: "App", data_dir: Path) -> None:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
     """
-    marker = data_dir / MARKER_FILE
+    marker = data_dir / STALE_COPIES
     told = _read_marker(marker)
     unused = _unused_files(app.config)
     # An unused file that is in use again, or gone, is forgotten, so it is told again

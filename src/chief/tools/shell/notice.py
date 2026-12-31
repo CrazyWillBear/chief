@@ -7,8 +7,6 @@ from pathlib import Path
 
 logger = logging.getLogger("chief.tools.shell.sandbox")
 
-#: File (next to the database) holding the last sandbox status the owner was told.
-SANDBOX_STATUS = "shell-sandbox-status"
 #: How long the status notice may take to send; a hung channel can't stall boot.
 _NOTICE_TIMEOUT_SECONDS = 10.0
 

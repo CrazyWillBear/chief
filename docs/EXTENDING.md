@@ -393,7 +393,9 @@ can't be used gets nothing, and a name that is not an MCP tool is ignored. It is
 every model call, so keep it quick. Calls still go through the gate.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
-that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
+that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `private_dir`
+(`data/state/hooks/<name>/`: the shell and file tools can't reach it, so keep there what
+only the daemon writes and reads back; make it yourself), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
 `squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
 `SquadSeat` (`key`, stable for the squad's life; `name`; `leader`; `origin`, the

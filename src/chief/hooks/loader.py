@@ -41,6 +41,7 @@ def load_hooks(
     raw_config: Mapping[str, Any],
     disabled: tuple[str, ...],
     data_root: Path,
+    private_root: Path,
     classifier: Classifier,
     squads: SquadFacts = NO_SQUADS,
     sessions: SessionFacts = NO_SESSIONS,
@@ -58,7 +59,8 @@ def load_hooks(
         budget: Spend tracker handed to each package's context.
         raw_config: Full config, sliced per package by its declared keys.
         disabled: Package names to skip.
-        data_root: Parent of each package's private data dir.
+        data_root: Parent of each package's data dir.
+        private_root: Parent of each package's folder the shell can't reach.
         classifier: Classifier handed to each package's context.
         squads: Squad facts handed to each package's context.
         sessions: Per-chat setting facts handed to each package's context.
@@ -108,6 +110,7 @@ def load_hooks(
                     models,
                     budget,
                     data_root,
+                    private_root,
                     classifier,
                     squads,
                     sessions,
@@ -153,6 +156,7 @@ def _context(
     models: Mapping[str, str],
     budget: Budget,
     data_root: Path,
+    private_root: Path,
     classifier: Classifier,
     squads: SquadFacts,
     sessions: SessionFacts,
@@ -164,6 +168,7 @@ def _context(
         models=models,
         config={k: raw_config[k] for k in config_keys if k in raw_config},
         data_dir=data_dir,
+        private_dir=private_root / name,
         logger=logging.getLogger(f"chief.hooks.{name}"),
         budget=budget,
         classifier=classifier,

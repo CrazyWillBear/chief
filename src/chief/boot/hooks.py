@@ -22,7 +22,9 @@ from chief.hooks.context import NO_SESSIONS, NO_SQUADS, SessionFacts, SquadFacts
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
-from chief.install.updatecheck import STATUS_PATH, session_start_notice
+from chief.install.updatecheck import session_start_notice
+from chief.persistence.private_files import UPDATE_STATUS
+from chief.persistence.state_dir import package_state_root, state_dir
 from chief.pkg import (
     CLONED_PACKAGES_DIR,
     PackageLibrary,
@@ -145,6 +147,7 @@ def build_hooks(
         raw_config=load_raw(),
         disabled=config.hooks_disabled,
         data_root=_DATA_ROOT,
+        private_root=package_state_root(config.db_path),
         classifier=classifier,
         squads=squads,
         sessions=sessions,
@@ -154,7 +157,7 @@ def build_hooks(
     notice = session_start_notice(
         code_dir(),
         source=config.update_source,
-        status_path=chief_home() / STATUS_PATH,
+        status_path=chief_home() / state_dir(config.db_path) / UPDATE_STATUS,
     )
     hooks.register_session_start("core", notice)
     hooks.register_post_tool(

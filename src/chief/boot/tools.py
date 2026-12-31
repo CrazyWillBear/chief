@@ -91,6 +91,8 @@ async def build_shell(
     # Absolute, because bwrap reads a relative destination from /.
     socket = root / config.socket_path
     socket.parent.mkdir(parents=True, exist_ok=True)
+    if socket.is_symlink():
+        socket.unlink()
     socket.touch()
     sandbox = await probe_sandbox(
         root / "secrets",

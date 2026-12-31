@@ -19,6 +19,7 @@ BEFORE_THE_UPDATE_CHECK = {
     "chief.instance_lock",
     "chief.jsonlog",
     "chief.persistence",
+    "chief.persistence.private_files",
     "chief.persistence.state_dir",
     "chief.private_file",
     "chief.restart",

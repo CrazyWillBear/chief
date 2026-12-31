@@ -27,7 +27,10 @@ def _skill_files(root: Path) -> list[Path]:
     # on a Mac would silently vanish in production. Match on the lowered name so
     # the filesystem's case-sensitivity never decides whether a skill exists.
     return sorted(
-        path for path in root.glob("*/*.md") if path.name.lower() == "skill.md"
+        path
+        for path in root.glob("*/*.md")
+        # Reading a pipe waits for a writer.
+        if path.name.lower() == "skill.md" and path.is_file()
     )
 
 

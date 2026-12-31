@@ -16,8 +16,6 @@ from chief.schedule_text import schedule_line, schedules_block
 
 logger = logging.getLogger(__name__)
 
-LEFT_BEHIND_TOLD = "left-behind-schedules-told"
-
 
 async def schedules_ended(
     chat: str,

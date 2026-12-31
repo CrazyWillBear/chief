@@ -78,6 +78,7 @@ def _context(
         models={"default": "d"},
         config=config,
         data_dir=data_dir,
+        private_dir=data_dir,
         logger=logging.getLogger("test.obsidian-memory"),
         budget=Budget(make_session_factory(engine), 0.0),
         classifier=_classifier(judge, data_dir),

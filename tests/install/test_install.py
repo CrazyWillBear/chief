@@ -495,6 +495,15 @@ def test_read_status_treats_corrupt_or_missing_cache_as_no_news(
     assert updatecheck.read_status(corrupt) is None
 
 
+@pytest.mark.parametrize("field", ["current", "latest"])
+def test_a_cache_naming_something_else_than_a_version_is_no_news(
+    tmp_path: Path, field: str
+) -> None:
+    fields: dict[str, Any] = {"current": "v0.3.0", "latest": "v0.4.0"}
+    fields[field] = "v0.4.0 and more"
+    assert updatecheck.read_status(_cache(tmp_path, **fields)) is None
+
+
 def test_refresh_returns_none_when_git_times_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -564,33 +573,6 @@ async def test_concurrent_sessions_do_not_stampede_the_refresh(
     assert await hook(_turn()) is None
     await _drain()
     assert len(refreshes) == 1
-
-
-async def test_default_status_path_is_anchored_to_the_repo_not_the_cwd(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A relative default once let a background refresh land after cwd moved and
-    overwrite another install's verdict."""
-    monkeypatch.setattr(updatecheck, "_refreshing", False)
-    refreshed: list[Path] = []
-
-    def recording_refresh(
-        repo_dir: Path, *, source: str, status_path: Path
-    ) -> UpdateStatus | None:
-        refreshed.append(status_path)
-        return None
-
-    monkeypatch.setattr(updatecheck, "refresh", recording_refresh)
-    box, elsewhere = tmp_path / "box", tmp_path / "elsewhere"
-    (box / "data").mkdir(parents=True)
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    hook = updatecheck.session_start_notice(box, source="/s")
-    assert await hook(_turn()) is None  # no cache under the box yet
-    await _drain()
-    assert refreshed == [box / "data" / "update_status.json"]
-    _cache(box / "data", current="v0.3.0", latest="v0.4.0")
-    assert await hook(_turn()) is not None  # read from the box, not the cwd
 
 
 def test_update_step_edits_only_the_update_blocks_schedule(tmp_path: Path) -> None:

@@ -25,6 +25,7 @@ from chief.classifier_files import (
     write,
 )
 from chief.gitrun import run_git
+from chief.tools.nofollow import real_path
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +104,7 @@ def _retire(
 ) -> None:
     """Remove an instance copy of a core file core no longer ships, if unedited."""
     target = home / target_name / relative
-    if not target.is_file():
+    if _linked(home, target) or not target.is_file():
         return
     shipped_as = f"{target_name}/{relative}"
     if not _shipped_before(code, target, f"{source_name}/{relative}", shipped_as):
@@ -132,6 +133,13 @@ def _seed_tree(
             continue
         target = home / target_name / relative
         shipped_as = f"{target_name}/{relative.as_posix()}"
+        if _linked(home, target):
+            logger.warning("%s is reached through a link; not seeded", shipped_as)
+            continue
+        # Reading a pipe waits for a writer.
+        if target.exists() and not target.is_file():
+            logger.warning("%s is not a file; not seeded", shipped_as)
+            continue
         if target.exists() and target.read_bytes() == original.read_bytes():
             continue
         # The second path is where these were tracked before the move.
@@ -141,6 +149,11 @@ def _seed_tree(
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
+
+
+def _linked(home: Path, target: Path) -> bool:
+    """Tell whether a link stands between ``home`` and ``target``, or at it."""
+    return real_path(target) != real_path(home) / target.relative_to(home)
 
 
 def _seed_classifier(

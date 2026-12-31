@@ -22,7 +22,8 @@ people (`people/<name>/`) stay too. Those chats just stop seeing and writing the
    it there, and run `uv sync --project "$CHIEF_CODE"` with the `shell` tool. Leaving it dev-only is
    fine — it just won't load in production.
 4. Delete the installed skill dir `skills/obsidian-memory/`.
-5. Optionally delete the persistent index at `data/hooks/obsidian-memory/` to
+5. Optionally delete the persistent index at `data/hooks/obsidian-memory/` (the
+   shell's; `data/state/hooks/obsidian-memory/` is chief's, for the owner to delete) to
    reclaim disk — it is one SQLite file (plus its WAL sidecars) per vault, and
    it rebuilds itself from the notes on the first search after a reinstall. The
    **vault is never touched** — do not delete the owner's notes.

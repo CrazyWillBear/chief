@@ -24,7 +24,7 @@ from chief_obsidian_memory.config import (
     MemorySettings,
     first_vault,
     index_home_for,
-    package_data_dir,
+    private_data_dir,
 )
 from chief_obsidian_memory.folders import ChatFolders, folder_problem, open_folder
 from chief_obsidian_memory.index import VaultIndex
@@ -100,7 +100,7 @@ def vault_server() -> FastMCP:
             def unseen(rel: str) -> bool:
                 return keeper(rel) not in (None, own)
 
-        home = index_home_for(package_data_dir())
+        home = index_home_for(private_data_dir(Path(".")))
         index = VaultIndex(call.vault, home, call.settings)
         hits = index.search(query, min(k, _MOST_HITS), unseen)
         shown = [_shown(hit, keeper(hit.note_path) is not None) for hit in hits]

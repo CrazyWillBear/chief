@@ -1083,7 +1083,7 @@ class HeldLabel(ImageStash):
     """A stash whose label step waits: a row is past the cursor, not yet queued."""
 
     def __init__(self, folder: Path) -> None:
-        super().__init__(folder)
+        super().__init__(folder, scratch=folder.parent)
         self.reached, self.release = asyncio.Event(), threading.Event()
         self._loop = asyncio.get_running_loop()
 

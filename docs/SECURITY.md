@@ -1433,7 +1433,14 @@ does not keep the model out, so two mechanisms do:
   database, and never reads the old paths after that, since the shell can
   write there. The one exception is the in-flight record after a failed update
   reverted to such a release: the revert leaves a note in the checkout's git
-  directory, and the next boot of a newer release takes the record in once. It also covers the
+  directory, and the next boot of a newer release takes the record in once. Every other
+  file chief alone writes and reads back is in `data/state/` too (the Messages read
+  position, pending notices, what the owner was told, the memory index; CONFIG.md lists
+  them). Boot takes a regular file of an older release in once, before anything reads it,
+  and a revert to such a release hands the files back. Where a chat needs a file of
+  chief's in the open (`data/contacts.yaml`, `data/attachments/`), and where boot writes
+  there (seeded skills and agents, `data/chief.log`, the socket's placeholder), no link
+  is followed. The wall also covers the
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
@@ -1597,7 +1604,7 @@ Limits:
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
   Boot then logs `shell is NOT sandboxed`, the web sidebar shows it in red,
   and the owner is messaged once each time that status changes
-  (`data/shell-sandbox-status`). On a web-only install that message is dropped
+  (`data/state/shell-sandbox-status`). On a web-only install that message is dropped
   if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and the blocked folders, and secret env vars
   other than the three above (a backend's `api_key_env`), are readable. So is a

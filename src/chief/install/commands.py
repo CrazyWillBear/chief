@@ -23,8 +23,10 @@ from chief.install.look import bullet, error, heading, note, ok
 from chief.install.posture import read_posture
 from chief.install.service import ServiceManager
 from chief.install.update_box import update_box
-from chief.install.updatecheck import STATUS_PATH, refresh
+from chief.install.updatecheck import refresh
 from chief.install.wizard import WizardIO, run_wizard
+from chief.persistence.private_files import UPDATE_STATUS
+from chief.persistence.state_dir import state_dir
 from chief.socket_client import command_line, refused, send_once
 from chief.startcheck import check_startable
 
@@ -303,10 +305,11 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.
+        config = load_config()
         status = refresh(
             args.repo,
-            source=load_config().update_source,
-            status_path=chief_home() / STATUS_PATH,
+            source=config.update_source,
+            status_path=chief_home() / state_dir(config.db_path) / UPDATE_STATUS,
         )
         if status is None:
             print("could not check: git did not answer (offline? auth?)")

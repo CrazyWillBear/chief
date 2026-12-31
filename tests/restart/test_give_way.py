@@ -31,7 +31,7 @@ async def test_an_answer_goes_out_before_chief_moves(
     """A turn ends before its answer is sent, and only then is its record gone."""
     _desktop_waits(tmp_path, monkeypatch)
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     inflight = InflightLog(tmp_path)
     await restart.enter_turn()
     ticket = inflight.track("t1", "web", "owner", "hi")
@@ -56,7 +56,7 @@ async def test_a_turn_that_runs_too_long_is_cut_like_in_any_restart(
     _desktop_waits(tmp_path, monkeypatch)
     monkeypatch.setattr(give_way, "DRAIN_TIMEOUT_SECONDS", 0.2)
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     await restart.enter_turn()  # an outcome's turn has no record
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update).tick()
     await asyncio.wait_for(move, 3)
@@ -70,7 +70,7 @@ async def test_chief_moves_only_after_work_nothing_resumes(
     _desktop_waits(tmp_path, monkeypatch)
     monkeypatch.setattr(give_way, "DRAIN_TIMEOUT_SECONDS", 0.1)
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
     with restart.outside_turn():
         await move.tick()
@@ -88,7 +88,7 @@ async def test_commands_back_to_back_do_not_keep_chief_from_its_desktop(
     monkeypatch.setattr(give_way, "DRAIN_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(give_way, "OUTSIDE_SECONDS", 0.1)
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
     with restart.outside_turn():
         await move.tick()
@@ -105,7 +105,7 @@ async def test_chief_moves_only_after_an_update(
     _desktop_waits(tmp_path, monkeypatch)
     updating = [True, False]
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path, lambda: updating.pop(0))
     await move.tick()
     assert not restarts
@@ -121,7 +121,7 @@ async def test_a_command_that_starts_while_turns_end_puts_the_move_off(
     _desktop_waits(tmp_path, monkeypatch)
     restarts: list[bool] = []
     restart = RestartController(
-        lambda: restarts.append(True), drain_timeout=0.1, instance_dir=tmp_path
+        lambda: restarts.append(True), drain_timeout=0.1, notice_dir=tmp_path
     )
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
     async with RestartAfter(restart):
@@ -152,7 +152,7 @@ async def test_chief_waits_for_running_subagents_before_it_moves(
     caplog.set_level("INFO")
     running = ["sub:cli:t1: researching"]
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     restart.set_subagent_wait(
         lambda: "\n".join(running),
         600,
@@ -176,7 +176,7 @@ async def test_a_handover_is_not_asked_again_while_the_config_is_broken(
     _desktop_waits(tmp_path, monkeypatch)
     startable = [False]
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
 
     async def check(asked: bool) -> bool:
         return startable[0]
@@ -204,7 +204,7 @@ async def test_a_handover_wait_ends_when_the_desktop_closes(
     _desktop_waits(tmp_path, monkeypatch)
     running = ["sub:cli:t1: researching"]
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     restart.set_subagent_wait(
         lambda: "\n".join(running),
         600,
@@ -232,7 +232,7 @@ async def test_a_closed_desktop_ends_a_handover_wait_before_it_restarts(
     _desktop_waits(tmp_path, monkeypatch)
     running = ["sub:cli:t1: researching"]
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     restart.set_subagent_wait(
         lambda: "\n".join(running),
         600,
@@ -255,7 +255,7 @@ async def test_a_restart_that_joins_a_handover_wait_keeps_it_when_the_desktop_cl
     _desktop_waits(tmp_path, monkeypatch)
     running = ["sub:cli:t1: researching"]
     restarts: list[bool] = []
-    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart = RestartController(lambda: restarts.append(True), notice_dir=tmp_path)
     restart.set_subagent_wait(
         lambda: "\n".join(running),
         600,

@@ -1059,7 +1059,7 @@ async def test_boot_tells_the_owner_once_when_the_shell_is_unsandboxed(
     config = make_config(tmp_path, sock_path, shell_sandbox=False)
     app, streams = await boot(config, FakeProvider([]))
     await shutdown(app, streams)
-    status = tmp_path / "shell-sandbox-status"
+    status = tmp_path / "state" / "shell-sandbox-status"
     assert status.read_text() == "turned off (shell.sandbox: false)"
 
 

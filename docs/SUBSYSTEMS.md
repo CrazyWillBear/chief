@@ -219,7 +219,7 @@ then tells the owner what ended. A schedule that still runs for a chat that is g
 owner once, with its number to end it by; nothing is deleted for it, and a kept command
 is never named, since the owner chose to keep it. The notice is recorded in the owner's
 main chat once a boot's resumed turns are done, or at the next boot if it can't be
-(`name_left_behind`, the ids told in `left-behind-schedules-told`).
+(`name_left_behind`, the ids told in `data/state/left-behind-schedules-told`).
 
 ### Read marks
 
@@ -622,7 +622,7 @@ people: Will (owner) = +1555…; Henry = +1555…
 ▶ 5:04 PM  Henry: "Ur an idiot chief"
 ```
 
-- **Since the last wake.** `SeenCursors` (`data/monitor_seen.json`) keeps, per
+- **Since the last wake.** `SeenCursors` (`data/state/monitor_seen.json`) keeps, per
   monitor *and watched thread* (store + thread key, since ids are per-store
   ROWIDs), the newest line its last wake showed, so lines a judge let pass and
   lines said while chief was down ride the next wake. A line a wake already
@@ -893,7 +893,7 @@ parent still covers it (`SubagentRun.ending`). A turn holds one of
 Orphans: `SessionManager.set_on_wipe` → `pool.cancel_children`, so any clear or
 delete of the parent (session tool, `/clear`, `/prune`, cockpit) silently
 cancels its runs (audited `subagent_cancelled`). Restart: the pool's
-pre-restart hook writes `data/subagent_notices.json`; the fresh boot
+pre-restart hook writes `data/state/subagent_notices.json`; the fresh boot
 (`entrypoint.deliver_subagent_notices`) tells each parent `killed by restart`
 with the task and progress. Runs are never resumed. A restart first waits for
 running subagents, up to `subagents.restart_wait_s` (600 seconds); a spawn meanwhile

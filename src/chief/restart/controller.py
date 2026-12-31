@@ -59,18 +59,18 @@ class RestartController:
         self,
         restart: Callable[[], None] | None = None,
         drain_timeout: float = DRAIN_TIMEOUT_SECONDS,
-        instance_dir: Path = Path("."),
+        notice_dir: Path = Path("data/state"),
     ) -> None:
         """Set up the controller.
 
         Args:
             restart: Performs the exec; defaults to :func:`restart_daemon`.
             drain_timeout: Seconds to let in-flight turns commit before exec'ing.
-            instance_dir: The instance, where the restart notice is written.
+            notice_dir: Where the restart notice is written.
         """
         self._restart = restart if restart is not None else restart_daemon
         self._drain_timeout = drain_timeout
-        self._instance_dir = instance_dir
+        self._notice_dir = notice_dir
         self._notice: RestartNotice | None = None
         self._requested = False
         self._can_wait = False
@@ -536,7 +536,7 @@ class RestartController:
             except Exception:
                 logger.exception("pre-restart hook failed")
         if self._notice is not None:
-            write_restart_notice(self._instance_dir, self._notice)
+            write_restart_notice(self._notice_dir, self._notice)
         self._restart()
 
 

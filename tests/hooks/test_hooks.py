@@ -943,6 +943,7 @@ def load_fixture_hooks(
         raw_config={},
         disabled=disabled,
         data_root=root / "data" / "hooks",
+        private_root=root / "data" / "state" / "hooks",
         classifier=Classifier(
             provider,
             ClassifierRegistry(classifiers or root / "classifiers"),
@@ -1099,6 +1100,7 @@ async def test_unsafe_manifest_name_is_skipped_no_traversal(
             raw_config={},
             disabled=(),
             data_root=data_root,
+            private_root=tmp_path / "state" / "hooks",
             classifier=Classifier(
                 FakeProvider([]), ClassifierRegistry(tmp_path / "cls"), "test-model"
             ),

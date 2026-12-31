@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import TextIO
 
 from chief.install import checkout
+from chief.persistence.private_files import forget_take_over, hand_back
+from chief.persistence.state_dir import state_dir
 from chief.private_file import write_private
 from chief.restart.notice import take_restart_notice, write_restart_notice
 
@@ -35,6 +37,8 @@ MARKER_NAME = "chief-update-pending.json"
 
 #: A release holding this file keeps its in-flight record in the state dir.
 STATE_DIR_MODULE = "src/chief/persistence/state_dir.py"
+#: A release holding this one keeps chief's other files there too.
+PRIVATE_FILES_MODULE = "src/chief/persistence/private_files.py"
 #: Beside the marker, walled like it: a revert went to a release without that.
 _OLD_LAYOUT_NAME = "chief-old-layout-ran"
 #: Beside the marker too: the last release this box reverted, and why.
@@ -375,10 +379,50 @@ def _note_old_layout(repo_dir: Path, commit: str) -> None:
     """Leave the note if ``commit`` predates the state dir. Never raises."""
     # Not for a newer one: it ignores the old paths, so what is there is planted.
     try:
-        if not checkout.has_file(repo_dir, commit, STATE_DIR_MODULE):
+        if _predates(repo_dir, commit, STATE_DIR_MODULE):
             checkout.git_path(repo_dir, _OLD_LAYOUT_NAME).touch()
     except (checkout.GitError, OSError):
         logger.exception("could not note the revert to %s", commit)
+
+
+def _predates(repo_dir: Path, commit: str, module: str) -> bool:
+    """Tell whether ``commit`` is from before ``module``; False when git can't say."""
+    try:
+        return not checkout.has_file(repo_dir, commit, module)
+    except (checkout.GitError, OSError):
+        logger.exception("cannot look for %s in %s", module, commit)
+        return False
+
+
+def _configured_db(instance_dir: Path) -> Path:
+    """Return ``config.db_path``, or its default when the config can't be read."""
+    try:
+        # Imported here: little loads before a boot can be reverted.
+        from chief.config import load_config
+
+        return load_config(instance_dir / "config.yaml").db_path
+    except Exception:  # this release is failing, and a revert must go on
+        logger.exception("cannot read db_path; taking the usual one")
+        return Path("data/chief.db")
+
+
+def _give_files(instance_dir: Path, db_path: Path, *, keep: bool) -> None:
+    """Hand chief's files back to an older release; never stops a revert."""
+    try:
+        hand_back(db_path, instance_dir, keep=keep)
+    except Exception:
+        logger.exception("could not hand chief's files back in %s", instance_dir)
+
+
+def _add_to_notice(folder: Path, outcome: str) -> None:
+    """Have the pending restart notice say ``outcome``; never stops a revert."""
+    try:
+        notice = take_restart_notice(folder)
+        if notice is not None:
+            reason = f"{notice.reason} — {outcome}" if notice.reason else outcome
+            write_restart_notice(folder, replace(notice, reason=reason))
+    except Exception:
+        logger.exception("could not add to the restart notice in %s", folder)
 
 
 def _find_marker(repo_dir: Path) -> Path | None:
@@ -415,6 +459,12 @@ def _revert(
 ) -> bool:
     """Return to the previous commit; False leaves this release running."""
     path = marker_path(repo_dir)
+    # All of this before the reset, while this release's code is still in place.
+    db_path = _configured_db(instance_dir)
+    older = _predates(repo_dir, pending.previous, PRIVATE_FILES_MODULE)
+    if older:
+        # A copy: a boot that is only slow goes on reading its own while this syncs.
+        _give_files(instance_dir, db_path, keep=True)
     stuck = checkout.reset_to(repo_dir, pending.previous)
     if stuck is not None:
         logger.error(
@@ -425,6 +475,9 @@ def _revert(
         )
         path.unlink(missing_ok=True)
         return False
+    if older:
+        # Now, not after the sync: chief may die there, and the older release runs.
+        forget_take_over(db_path, instance_dir)
     _note_old_layout(repo_dir, pending.previous)
     why = pending.reason or "it did not come up"
     _note_reverted(repo_dir, pending.target_commit, why)
@@ -439,9 +492,11 @@ def _revert(
             f"run `uv sync --frozen` in {repo_dir}, then restart"
         )
     logger.error(outcome)
-    notice = take_restart_notice(instance_dir)
-    if notice is not None:
-        reason = f"{notice.reason} — {outcome}" if notice.reason else outcome
-        write_restart_notice(instance_dir, replace(notice, reason=reason))
+    if older:
+        # Now for good, with what a hung boot saved while this synced.
+        _give_files(instance_dir, db_path, keep=False)
+    # Where the previous release looks for the notice.
+    folder = instance_dir / "data" if older else state_dir(instance_dir / db_path)
+    _add_to_notice(folder, outcome)
     path.unlink(missing_ok=True)
     return True

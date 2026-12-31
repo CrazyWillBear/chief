@@ -145,12 +145,17 @@ class HookContext:
     completion: it gets label validation, retries, and — the point — a prompt
     the owner can edit as a markdown file in the classifiers dir instead of a
     string constant buried in package code.
+
+    ``data_dir`` is the package's scratch folder. ``private_dir`` is one the shell
+    and the file tools can't reach, for what the daemon alone writes and reads
+    back; it may not exist yet.
     """
 
     provider: Provider
     models: Mapping[str, str]
     config: Mapping[str, Any]
     data_dir: Path
+    private_dir: Path
     logger: logging.Logger
     budget: Budget
     classifier: Classifier
