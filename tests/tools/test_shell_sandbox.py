@@ -41,6 +41,7 @@ from chief.tools.shell.sandbox import (
     Sandbox,
     blocked_dirs,
     build_sandbox,
+    probe_sandbox,
     sandbox_prefix,
 )
 from chief.tools.shell.service import ShellService, register_shell_tool
@@ -475,6 +476,40 @@ def require_sandbox(sandbox: Sandbox) -> None:
         return
     report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
     report(f"no working sandbox here: {sandbox.problem}")
+
+
+async def test_a_guest_shell_cannot_read_what_is_hidden_from_it(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "vault"
+    folder.mkdir()
+    note = folder / "note.md"
+    note.write_text("VAULT-SECRET")
+    sandbox = await probe_sandbox(
+        tmp_path / "secrets", (), (), (), True, guest_hidden=lambda: (folder,)
+    )
+    require_sandbox(sandbox)
+    assert sandbox.guest_walls is not None
+    guest = sandbox.guest_walls()
+    assert guest is not None and guest.own_argv is not None
+
+    def read(argv: tuple[str, ...]) -> str:
+        done = subprocess.run(
+            [*argv, "-c", f"cat {shlex.quote(str(note))}"],
+            capture_output=True,
+            check=False,
+        )
+        return done.stdout.decode(errors="replace")
+
+    assert "VAULT-SECRET" in read(sandbox.argv)  # the owner's shell still reads it
+    assert "VAULT-SECRET" not in read(guest.argv)
+    assert "VAULT-SECRET" not in read(guest.own_argv)
+
+
+async def test_without_guest_hidden_there_are_no_guest_walls(tmp_path: Path) -> None:
+    sandbox = await probe_sandbox(tmp_path / "secrets", (), (), (), True)
+    require_sandbox(sandbox)
+    assert sandbox.guest_walls is None
 
 
 def _service(

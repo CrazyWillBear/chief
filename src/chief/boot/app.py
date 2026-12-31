@@ -39,7 +39,7 @@ from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
 from chief.boot.chats import build_chats
-from chief.boot.hooks import build_hooks
+from chief.boot.hooks import build_hooks, package_private_folders
 from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
@@ -51,6 +51,7 @@ from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
     core_rules,
+    guest_hidden,
     prepare_hidden,
     prepare_read_only,
     private_paths,
@@ -274,7 +275,12 @@ async def _build_agent_core(
         return permissions(channel, thread_key).internet or "ask"
 
     reach = file_reach(
-        Path.cwd(), permissions, audience, lambda: manager.squads, closed
+        Path.cwd(),
+        permissions,
+        audience,
+        lambda: manager.squads,
+        closed,
+        partial(package_private_folders, config, Path.cwd()),
     )
     beyond, outside = write_rules(reach, gate.policy.rules)
 
@@ -390,7 +396,19 @@ async def _build_agent_core(
             return None
         return permissions(channel, thread_key).chats == "all"
 
+    async def has_guests(key: ShellKey) -> bool:
+        # A command's shell is its maker's, though that chat may be gone: its row
+        # still names the channel and thread.
+        if key.schedule is not None:
+            row = await cron.find(key.schedule)
+            return row is None or not audience(row.wake_channel, row.wake_thread)
+        if key.thread is None:
+            return True
+        channel = await manager.channel(key.thread)
+        return channel is None or not audience(channel, key.thread)
+
     shell_service.reads_all = reads_all_chats
+    shell_service.has_guests = has_guests
     shell_service.answer = ChatHistory(factory, reads_all_chats).answer
     dispatcher = Dispatcher(
         manager,
@@ -498,7 +516,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     sealed = prepare_hidden(config, root)
     private = private_paths(config, root)
     blocked, sandbox, shell_service = await build_shell(
-        config, root, read_only, sealed, private
+        config,
+        root,
+        read_only,
+        sealed,
+        private,
+        guest_hidden=partial(guest_hidden, config, root),
     )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's

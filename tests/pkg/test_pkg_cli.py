@@ -169,6 +169,7 @@ _SERVER = "mcp_servers: {fetch: {command: [npx, fetch-mcp]}}"
         (_KEY, {}, _NO_KEY),
         (_KEY, {"imessage": {"other": 1}}, _NO_KEY),
         (_KEY, {"imessage": "on"}, _NO_KEY),  # a scalar where a block belongs
+        (_KEY, {"imessage": {"enabled": None}}, []),  # present, though null
         (_SERVER, {"mcp_servers": {"fetch": {"command": ["npx"]}}}, []),
         (_SERVER, {}, ["mcp server 'fetch' absent from config.yaml"]),
     ],

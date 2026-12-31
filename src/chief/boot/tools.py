@@ -11,7 +11,7 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 import contextlib
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence, Set
 from functools import partial
 from pathlib import Path
 
@@ -65,6 +65,7 @@ async def build_shell(
     read_only: Sequence[Path],
     sealed: Sequence[Path],
     private: Sequence[Path] = (),
+    guest_hidden: Callable[[], Sequence[Path]] | None = None,
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
@@ -74,6 +75,8 @@ async def build_shell(
         read_only: What the shell may not change (``boot/walls.py``).
         sealed: Folders hidden from it like the blocked paths.
         private: What is hidden too from a chat that may not read the others.
+        guest_hidden: Lists what is hidden only from a chat with other people
+            (``boot/walls.py``), asked each time such a shell starts.
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -98,6 +101,7 @@ async def build_shell(
         read_only=read_only,
         instance=root,
         private=private,
+        guest_hidden=guest_hidden,
     )
     service = ShellService(
         workspace_dir=str(root),
@@ -109,6 +113,7 @@ async def build_shell(
         own_network_argv=sandbox.own_network_argv,
         internet_argv=sandbox.internet_argv,
         own_internet_argv=sandbox.own_internet_argv,
+        guest_walls=sandbox.guest_walls,
     )
     return blocked, sandbox, service
 
