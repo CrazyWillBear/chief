@@ -100,7 +100,7 @@ def build_peers(
         budget=core.budget,
         post_tool=core.post_tool,
         downgrade_model=core.manager.defaults.over_budget_model,
-        own_model=core.manager.defaults.own,
+        own_model=core.manager.defaults.configured,
         member_slots=member_slots,
         stopped=core.manager.stopped,
         charged_to=core.manager.charged_to,

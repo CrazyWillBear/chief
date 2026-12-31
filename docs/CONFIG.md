@@ -175,15 +175,18 @@ Notes on specific keys:
   the new default from their next call. The reply lists the
   threads that have their own model. Bare `/model-global` shows the default. A
   failed write changes nothing and replies `error: …`.
-- **A removed model.** A chat's `/model` choice, a subagent file's `model:` or a
-  classifier's model that was an alias and no longer is one is *missing*: the default
-  model is used in its place (for `models.downgrade`, none is: a spent budget then
-  refuses the turn), after a `reload` and after a restart alike. The choice is kept,
-  so it counts again once the alias is back. The owner is told once of each such
-  chat, in their own thread. Only names that have been aliases can be missing
-  (`data/model-aliases.json`); any other name goes to the default backend as a model
-  id. `models.default` naming a removed alias is sent as that bare id, so change it
-  too.
+- **A removed model.** A chat's `/model` choice that was an alias and no longer is one
+  is *missing*: the default model is used in its place, after a `reload` and after a
+  restart alike. The choice is kept, so it counts again once the alias is back, and
+  choosing the name again (`/model`, `/model-global`) takes it as written. The owner is
+  told once of each such chat, in their own thread. A removed alias that config or a
+  file still names (`models.*`, a classifier's or a subagent file's model) goes to the
+  default backend as a model id if it is `vendor/model`; a bare one is left out, so the
+  default model answers, except `models.downgrade`, where a spent budget then refuses
+  the turn. Only names that have been aliases can be missing
+  (`data/state/model-aliases.json`), and never `jev` or the default model; any other
+  name goes to the default backend as a model id. `models.default` naming a removed
+  alias is sent as that bare id, so change it too.
 - **`models.default_effort` changes live with `/effort-global <level>`**, owner
   only: it writes the key and counts from each chat's next turn. The level is one
   word, otherwise unchecked. Bare, it shows the value; `default` clears it, which
@@ -334,7 +337,10 @@ Notes on specific keys:
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no
-  `base_url`, fails boot. A backend must end each stream with its finish
+  `base_url`, fails boot, as does a `base_url` (or `provider_base_url`) that is not
+  `http(s)` with a host, and an `api_key_env` or `api_key_secret` naming one of
+  chief's own secrets (the web password or session secret, or a file in a folder of
+  `secrets/`). A backend must end each stream with its finish
   signal: `[DONE]` or a non-null `finish_reason` (openai), `message_stop` or a
   non-null `stop_reason` (anthropic). A stream that closes without one is
   refused as cut off and never stored. Ollama, LM Studio and vLLM are not
@@ -631,6 +637,8 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/imessage_held.json` | texts chief sent the owner while its desktop was closed on a Mac, sent when it opens; one that keeps failing is tried for a day |
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
+| `state/model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `state/missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `state/mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |
 | `state/mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `chief.db`, `inflight_turns.json` | links into `state/`, so a reverted update still finds its data. Chief never reads them; boot moves an older release's real files into `state/` once |
@@ -646,8 +654,6 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `packages/` | clone of `packages_repo`, moved forward by the `update` tool, `chief update` and `chief-pkg` |
 | `hooks/<package>/` | per-package hook scratch state |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
-| `model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
-| `missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
 

@@ -305,3 +305,52 @@ def test_a_removed_alias_names_its_chats_and_what_still_names_it() -> None:
     own = Config(provider_aliases={"a/b": AliasSpec("default", "a/b", effort="off")})
     [line] = setting_lines(own, Config(), [("cli:t", "a/b")])
     assert line.endswith("check this one")
+
+
+def test_a_downgrade_that_goes_says_turns_over_the_budget_are_refused() -> None:
+    fast = {"fast": AliasSpec("default", "m")}
+    both = {"default": "a/b", "downgrade": "fast"}
+    refused = "turns over the budget are then refused"
+    assert refused in lines({"models": both}, {"models": {"default": "a/b"}})
+    said = setting_lines(
+        Config(provider_aliases=fast, models=both), Config(models=both)
+    )
+    assert refused in "\n".join(said)
+    # One a backend takes by that name goes on.
+    named = {"a/x": AliasSpec("default", "m")}
+    models = {"default": "a/b", "downgrade": "a/x"}
+    said = setting_lines(
+        Config(provider_aliases=named, models=models), Config(models=models)
+    )
+    assert refused not in "\n".join(said)
+    assert refused not in lines(
+        {"models": both}, {"models": {**both, "downgrade": "c/d"}}
+    )
+
+
+def test_a_removed_default_backend_says_where_chats_go_and_which_key() -> None:
+    near = BackendSpec("https://near/v1", "sk-near", key_source="secrets/near")
+    old = Config(provider_backends={"default": near}, openrouter_api_key="sk-or")
+    new = Config(openrouter_api_key="sk-or")
+    [line] = setting_lines(old, new)
+    assert line.endswith(
+        'chats are sent there: "https://near/v1" -> "https://openrouter.ai/api/v1", '
+        "with the key from openrouter_api_key"
+    )
+    said = setting_lines(old, Config())
+    assert any(line.endswith(", with no key") for line in said)
+
+
+def test_a_new_or_moved_backend_names_where_its_key_comes_from() -> None:
+    def backend(url: str, key: str, source: str) -> Config:
+        spec = BackendSpec(url, key, key_source=source)
+        return Config(provider_backends={"b": spec})
+
+    keyed = backend("https://one", "sk-one", "env var ONE_KEY")
+    [line] = setting_lines(Config(), keyed)
+    assert line.endswith("chats are sent there, with the key from env var ONE_KEY")
+    moved = backend("https://two", "sk-one", "env var ONE_KEY")
+    [line] = setting_lines(keyed, moved)
+    assert line.endswith("chats are sent there, with the key from env var ONE_KEY")
+    [line] = setting_lines(Config(), backend("https://one", "", ""))
+    assert line.endswith("chats are sent there, with no key")

@@ -192,7 +192,7 @@ async def _build_agent_core(
         budget,
         gate.audit,
         default_model=lambda: manager.default_model,
-        own_model=lambda model: manager.defaults.own(model),
+        own_model=lambda model: manager.defaults.configured(model),
         squads=SquadFacts(seat, instructions),
         sessions=SessionFacts(
             auto=files.auto,
@@ -517,7 +517,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     await history.ensure()
     screened = list(config.typesafe_screen_tools)  # a reload changes it in place
     # Every name that has been an alias is kept, to tell a removed one.
-    model_names = ModelNames(ToldNames(config.db_path.parent / "model-aliases.json"))
+    model_names = ModelNames(
+        ToldNames(state_dir(config.db_path) / "model-aliases.json")
+    )
     model_names.update(config.provider_aliases)
     core = await _build_agent_core(
         config,
@@ -645,7 +647,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     missing = MissingModels(
         core.manager,
         core.dispatcher,
-        ToldNames(config.db_path.parent / "missing-model-told.json"),
+        ToldNames(state_dir(config.db_path) / "missing-model-told.json"),
         primary,
     )
     told_path = private_names(config.db_path, "mcp-start-notified.json")

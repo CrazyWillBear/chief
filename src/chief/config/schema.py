@@ -50,11 +50,13 @@ class BackendSpec:
     Anthropic's). ``api_key`` is resolved AT LOAD from ``api_key_env`` (an env
     var name) then ``api_key_secret`` (a filename under ``secrets/``) — mirroring
     how ``openrouter_api_key`` resolves. No inline keys ever live in the yaml.
+    ``key_source`` names where the key was read from, empty with none.
     """
 
     base_url: str
     api_key: str = field(repr=False)
     kind: str = "openai"
+    key_source: str = field(default="", compare=False)
 
 
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".

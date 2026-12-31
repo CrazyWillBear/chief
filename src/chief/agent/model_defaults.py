@@ -32,7 +32,7 @@ class ModelDefaults:
     _refused: set[tuple[str, str]] = field(default_factory=set)
 
     def own(self, stored: str | None) -> str | None:
-        """Return a stored model that can run.
+        """Return a stored choice that can run.
 
         Args:
             stored: The model chosen for a chat or a subagent, if one was.
@@ -40,11 +40,26 @@ class ModelDefaults:
         Returns:
             It, or None when there is none or it is missing: the default then.
         """
-        return None if stored is None or self.names.missing(stored) else stored
+        if stored is None or (stored != self.model and self.names.missing(stored)):
+            return None
+        return stored
+
+    def configured(self, name: str | None) -> str | None:
+        """Return a model that config or a file names, if it can run.
+
+        Args:
+            name: The model named, if one is.
+
+        Returns:
+            It, or None when there is none or no backend takes it.
+        """
+        if name is None or (name != self.model and self.names.lost(name)):
+            return None
+        return name
 
     def over_budget_model(self) -> str | None:
         """Return the model for a spent budget; None to refuse the turn."""
-        return self.own(self.downgrade)
+        return self.configured(self.downgrade)
 
     def effort_for(self, model: str) -> str | None:
         """Return the default effort if ``model`` is the default one, else None.

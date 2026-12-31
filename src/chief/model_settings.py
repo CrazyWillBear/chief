@@ -69,6 +69,7 @@ class ModelSettings:
             merge_config({"models": {"default": name}})
         except (UnknownModelError, ConfigError, OSError) as exc:
             return str(exc)
+        self._manager.defaults.names.forget(name)
         self._manager.set_default_model(name)
         return None
 

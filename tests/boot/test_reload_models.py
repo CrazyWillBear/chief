@@ -249,6 +249,31 @@ async def test_a_removed_model_runs_on_the_default_and_the_owner_is_told_once(
     assert backends.sent[-1].model == "small"
     await apply(box, provider_backends=NEAR)  # gone again: news again
     assert await _notices(box) == 2
+    # Both records are kept in the walled state folder.
+    for name in ("model-aliases.json", "missing-model-told.json"):
+        assert (box.instance / "data/state" / name).is_file()
+        assert not (box.instance / "data" / name).exists()
+
+
+@pytest.mark.parametrize("choose", ["/model vendor/x", "/model-global vendor/x"])
+async def test_choosing_a_name_that_was_an_alias_runs_it(
+    box: Box, backends: Backends, choose: str
+) -> None:
+    secret(box, "near", "sk-near")
+    slashed = {"vendor/x": {"backend": "near", "model": "small"}}
+    box.write({}, provider_backends=NEAR, provider_aliases=slashed)
+    await box.start(built=True)
+    await command(box, "/model vendor/x", "model set to vendor/x")
+    await apply(box, provider_backends=NEAR)
+    await ask(box)
+    assert backends.sent[-1].model == "test-model"
+    if choose.startswith("/model-global"):  # another chat's, and then moved on
+        await command(box, choose, "set to vendor/x", "t2")
+        await command(box, "/model-global a/b", "set to a/b", "t2")
+    else:
+        await command(box, choose, "set to vendor/x")
+    await ask(box)
+    assert backends.sent[-1].model == "vendor/x"
 
 
 async def test_a_model_removed_while_chief_was_down_is_told_at_boot(

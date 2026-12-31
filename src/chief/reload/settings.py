@@ -15,6 +15,7 @@ from chief.config.load import yaml_key
 from chief.cron.timing import parse_quiet_hours, validate_spec
 from chief.mcpclient.config import mask_url
 from chief.policy import StreamPolicy
+from chief.provider.model_names import ModelNames
 
 #: The Config fields among them.
 SETTINGS = (
@@ -75,6 +76,7 @@ def _quiet_minutes(raw: str) -> set[int]:
 # What a change loosens, "" for nothing, None where there is no rule for it.
 _Rule = Callable[[Any, Any], str | None]
 _CHECK = "check this one"
+_REFUSED = "turns over the budget are then refused"
 _REPLACES = "replaces the schedule there is now, also if it was changed since"
 
 
@@ -172,7 +174,7 @@ def setting_lines(
         elif name == "provider_aliases":
             lines += _alias_lines(old, new, chats)
         elif name == "provider_backends":
-            lines += _backend_lines(was, now)
+            lines += _backend_lines(old, new)
         elif isinstance(was, Mapping):
             lines += [
                 _line(
@@ -189,6 +191,8 @@ def setting_lines(
 def _line(key: str, name: str, was: Any, now: Any) -> str:
     rule = _RULES.get(name)
     why = None if rule is None else rule(was, now)
+    if key == 'models."downgrade"' and now is None:
+        why = _REFUSED
     why = _CHECK if why is None else why
     return _change(
         key, was, now, why, _address if name.endswith("_base_url") else _shown
@@ -277,6 +281,9 @@ def _alias_lines(
             ]
             if named:
                 why += f"; {', '.join(named)} still names it"
+            gone = ModelNames({name})
+            if new.models.get("downgrade") == name and gone.lost(name):
+                why += f"; {_REFUSED}"
         elif before != after:
             hosts = [
                 _address(_base_url(config, backend))
@@ -307,20 +314,33 @@ def _alias(alias: AliasSpec | None) -> str:
     return json.dumps({k: v for k, v in asdict(alias).items() if v is not None})
 
 
-def _backend_lines(
-    was: Mapping[str, BackendSpec], now: Mapping[str, BackendSpec]
-) -> list[str]:
+def _backend_lines(old: Config, new: Config) -> list[str]:
     lines = []
-    for name in sorted({*was, *now}):
-        old, new = was.get(name), now.get(name)
+    for name in sorted({*old.provider_backends, *new.provider_backends}):
+        was = old.provider_backends.get(name)
+        now = new.provider_backends.get(name)
         entry = f"{yaml_key('provider_backends')}.{json.dumps(name)}"
-        if old and new and old.api_key != new.api_key:
+        if was and now and was.api_key != now.api_key:
             lines.append(f"{entry}.api_key: changed: {_CHECK}")
         # Compared as written: two addresses may read the same once masked.
-        if (old and (old.kind, old.base_url)) != (new and (new.kind, new.base_url)):
-            why = _CHECK if new is None else "chats are sent there"
-            lines.append(f"{entry}: {_backend(old)} -> {_backend(new)}: {why}")
+        if (was and (was.kind, was.base_url)) == (now and (now.kind, now.base_url)):
+            continue
+        if now is not None:
+            why = f"chats are sent there, {_key_along(now.api_key, now.key_source)}"
+        elif was is not None and name == "default":
+            # Its chats go back to the plain address and key.
+            hosts = f"{_address(was.base_url)} -> {_address(new.provider_base_url)}"
+            key = _key_along(new.openrouter_api_key, "openrouter_api_key")
+            why = f"chats are sent there: {hosts}, {key}"
+        else:
+            why = _CHECK
+        lines.append(f"{entry}: {_backend(was)} -> {_backend(now)}: {why}")
     return lines
+
+
+def _key_along(key: str, source: str) -> str:
+    """Say whether a key is sent with the chats, naming only where it is from."""
+    return f"with the key from {source}" if key else "with no key"
 
 
 def _backend(spec: BackendSpec | None) -> str:

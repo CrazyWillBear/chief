@@ -184,3 +184,16 @@ def test_a_missing_stored_model_runs_on_the_default_until_it_is_back() -> None:
     assert defaults.own("fast") is None and defaults.own(None) is None
     assert defaults.over_budget_model() is None
     assert defaults.own("vendor/x") == "vendor/x"
+
+
+def test_a_model_configured_now_runs_though_its_name_once_was_an_alias() -> None:
+    names = ModelNames()
+    spec = AliasSpec("proxy", "m")
+    names.update({"vendor/x": spec, "local": spec})
+    names.update({})
+    defaults = ModelDefaults("sonnet", downgrade="vendor/x", names=names)
+    assert defaults.own("vendor/x") is None  # a stored choice
+    assert defaults.over_budget_model() == "vendor/x" == defaults.configured("vendor/x")
+    assert defaults.configured("local") is None
+    defaults.model = "local"
+    assert defaults.own("local") == "local" == defaults.configured("local")

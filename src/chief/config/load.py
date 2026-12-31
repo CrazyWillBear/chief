@@ -187,6 +187,7 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         # ``from None``: pydantic's own text repeats the input, and the chained
         # traceback lands in the log — a block may hold credentials.
         raise ConfigError(_describe(exc)) from None
+    coerce.http_url("provider_base_url", config.provider_base_url)
     # These pass the type check but would misfire: a NaN or negative cap reads as
     # no cap at all, and zero sessions leaves every turn waiting forever.
     if not (math.isfinite(config.budget_cap_usd) and config.budget_cap_usd >= 0):

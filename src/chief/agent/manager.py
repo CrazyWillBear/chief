@@ -488,6 +488,7 @@ class SessionManager:
             model: Model name to use from now on.
         """
         session = await self.get_or_create(thread_key, channel)
+        self.defaults.names.forget(model)
         self._files.set(thread_key, "model", model)
         session.model_override = model
 

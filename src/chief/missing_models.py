@@ -4,10 +4,13 @@ Such a chat runs on the default model (``ModelDefaults.own``) and keeps its choi
 """
 
 import json
+import logging
 
 from chief.agent.manager import SessionManager
 from chief.dispatch import Dispatcher
 from chief.told import ToldNames
+
+logger = logging.getLogger(__name__)
 
 
 class MissingModels:
@@ -44,7 +47,17 @@ class MissingModels:
         ]
 
     async def tell_owner(self) -> None:
-        """Tell the owner of the chats whose model has gone missing since last told."""
+        """Tell the owner of the chats whose model has gone missing since last told.
+
+        A chat counts as told once the notice was kept or sent. Never raises.
+        """
+        # A reload has applied everything by now, and a boot must go on.
+        try:
+            await self._tell()
+        except Exception:
+            logger.exception("could not tell the owner of chats with a missing model")
+
+    async def _tell(self) -> None:
         defaults = self._manager.defaults
         news: list[tuple[str, str, str]] = []
         for thread, model in await self.stored():
@@ -58,10 +71,13 @@ class MissingModels:
         lines = "\n".join(
             f"- {json.dumps(thread)}: {json.dumps(model)}" for _, thread, model in news
         )
-        await self._dispatcher.keep_notice(
-            *self._owner,
+        text = (
             "[chief] These chats are set to a model that is no longer set up. They "
-            f"run on the default, {defaults.model}, until it is back:\n{lines}",
+            f"run on the default, {defaults.model}, until it is back:\n{lines}"
         )
+        # Not ``keep_notice``, which can't say that a notice got nowhere.
+        kept = await self._dispatcher.post_notice(*self._owner, text)
+        if not (kept or await self._dispatcher.send_notice(*self._owner, text)):
+            return
         for key, _, _ in news:
             self._told.add(key)

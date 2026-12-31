@@ -15,6 +15,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from chief.config.schema import (
     DEFAULT_PACKAGES_REPO,
@@ -43,6 +44,8 @@ _SOURCE_PREFIXES = ("https://", "ssh://", "git@", "file://", "/")
 READONLY = "readonly"
 #: A detached subagent's only line to its parent, so no list may deny it.
 PARENT_TOOL = "send_msg"
+# Chief's own secrets, which are not model keys.
+_NOT_MODEL_KEYS = ("web_password", "chief_web_password", "web_session_secret")
 
 
 def read_secret(path: Path) -> str:
@@ -220,9 +223,9 @@ def backends(raw: Any) -> dict[str, BackendSpec]:
         base_url = spec.get("base_url") or BACKEND_KINDS[kind]
         if not base_url:
             raise ConfigError(f"provider_backends.{name} needs a base_url")
-        out[name] = BackendSpec(
-            base_url=str(base_url), api_key=_backend_key(spec), kind=kind
-        )
+        url = http_url(f"provider_backends.{name}.base_url", base_url)
+        key, source = _backend_key(name, spec)
+        out[name] = BackendSpec(base_url=url, api_key=key, kind=kind, key_source=source)
     if legacy:
         logger.warning(
             "provider_backends: %s no longer do anything — set effort / "
@@ -230,6 +233,30 @@ def backends(raw: Any) -> dict[str, BackendSpec]:
             ", ".join(legacy),
         )
     return out
+
+
+def http_url(key: str, value: Any) -> str:
+    """Accept an address only with ``http`` or ``https`` and a host.
+
+    Args:
+        key: The config key, named in the error.
+        value: The raw config value.
+
+    Returns:
+        The address.
+
+    Raises:
+        ConfigError: If it is no such address.
+    """
+    try:
+        parts = urlsplit(str(value))
+        usable = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        usable = False
+    if not usable:
+        # Not quoted: an address may hold a credential.
+        raise ConfigError(f"{key} must be an http(s) address with a host")
+    return str(value)
 
 
 def aliases(raw: Any) -> dict[str, dict[str, Any]]:
@@ -340,14 +367,20 @@ def _score(value: Any, key: str) -> float:
     return float(value)
 
 
-def _backend_key(spec: dict[str, Any]) -> str:
-    """Resolve a backend key: ``api_key_env`` var first, then a secret file."""
-    env = spec.get("api_key_env")
+def _backend_key(name: str, spec: dict[str, Any]) -> tuple[str, str]:
+    """Resolve a backend's key, ``api_key_env`` first, and say where it is from."""
+    env, secret = spec.get("api_key_env"), spec.get("api_key_secret")
+    for source in (str(env or ""), str(secret or "")):
+        # A model key is a file of ``secrets/`` itself, not one in a folder there.
+        if "/" in source or source.casefold() in _NOT_MODEL_KEYS:
+            raise ConfigError(
+                f"provider_backends.{name}: {source!r} is not a model key"
+            )
     if env and os.environ.get(env):
-        return os.environ[env]
-    if secret := spec.get("api_key_secret"):
-        return read_secret(Path("secrets") / str(secret))
-    return ""
+        return os.environ[env], f"env var {env}"
+    if secret and (key := read_secret(Path("secrets") / str(secret))):
+        return key, f"secrets/{secret}"
+    return "", ""
 
 
 def stream_channel_defaults(raw: Any) -> dict[str, StreamPolicy]:

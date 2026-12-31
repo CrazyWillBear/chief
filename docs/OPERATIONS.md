@@ -352,12 +352,15 @@ it is.
   line that loosens something (a higher spending cap or none, a longer shell timeout,
   shorter quiet hours, and the like) says so, and one chief can't judge says to check it.
   A key only ever reads as `changed`. A new address or backend says chats (or screened
-  text) are sent there, with the old and new address, their credentials masked. A
-  removed alias names the chats set to it. There is no "always" for this card.
+  text) are sent there, with the old and new address, their credentials masked; a
+  backend's also says which key goes along, by where it is read from, as does removing
+  the `default` backend. A removed alias names the chats set to it, and removing
+  `models.downgrade` or the alias it names says turns over the budget are then
+  refused. There is no "always" for this card.
   Only trying failed servers again needs none.
 - **A running model call** (a classifier's, say) finishes on the old provider.
-- **A removed alias** leaves the chats and subagents set to it on the default model
-  until it is back, as after a restart (CONFIG.md, "A removed model").
+- **A removed alias** leaves the chats set to it on the default model until it is
+  back, as after a restart (CONFIG.md, "A removed model").
 - **The update schedule** is replaced only when `update.schedule` itself changed, so
   one chief retuned or deleted stays otherwise. Emptied, it is removed; with
   `update.autonomy: off` none is made.

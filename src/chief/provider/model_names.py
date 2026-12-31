@@ -17,6 +17,7 @@ import re
 from collections.abc import Mapping, Set
 from typing import Protocol
 
+from chief.classifier_models import JEV
 from chief.config import AliasSpec
 
 
@@ -34,6 +35,9 @@ class NameStore(Protocol):
     def add(self, name: str) -> None:
         """Take ``name`` in."""
 
+    def discard(self, name: str) -> None:
+        """Forget ``name``."""
+
     def __contains__(self, name: object) -> bool:
         """Whether ``name`` is in it."""
 
@@ -41,8 +45,8 @@ class NameStore(Protocol):
 class ModelNames:
     """The aliases there are, and those there have been.
 
-    A stored model is missing once it was an alias and no longer is. Any other
-    name, a provider's own model id above all, never is.
+    A stored choice is missing once it was an alias and no longer is, until it
+    is chosen again. Any other name, ``jev`` or a provider's own model id, never is.
     """
 
     def __init__(self, known: NameStore | None = None) -> None:
@@ -69,7 +73,23 @@ class ModelNames:
 
     def missing(self, name: str) -> bool:
         """Whether ``name`` was an alias and is one no longer."""
-        return name in self._known and name not in self.aliases
+        return name != JEV and name in self._known and name not in self.aliases
+
+    def lost(self, name: str) -> bool:
+        """Whether a model that config or a file names now can't run.
+
+        One that a backend takes by that name runs there.
+        """
+        return self.missing(name) and not _BACKEND_ID.fullmatch(name)
+
+    def forget(self, name: str) -> None:
+        """Take ``name``, just chosen, as it is: no longer as a removed alias.
+
+        Args:
+            name: A model someone chose by this name.
+        """
+        if name not in self.aliases:
+            self._known.discard(name)
 
 
 def validate_model_name(model: str, *, aliases: Set[str], default_model: str) -> str:
