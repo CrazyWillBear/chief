@@ -396,3 +396,14 @@ async def test_new_servers_that_are_not_swapped_in_are_ended(box: Box) -> None:
     box.write({"mail": box.server("mail", "read")}, gate={"approved": ["*"]})
     assert "still running" in await box.reload()
     assert box.app.mcp_manager._tasks == set()
+
+
+async def test_a_card_open_at_a_shutdown_is_kept_for_the_next_start(box: Box) -> None:
+    box.write({})
+    await box.start()
+    box.write({"mail": box.server("mail", "read")})
+    box.send("/reload")
+    await box.card()
+    await box.stop()
+    await box.start()
+    assert len(await box.app.open_cards.left_open()) == 1
