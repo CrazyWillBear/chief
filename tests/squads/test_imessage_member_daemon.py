@@ -333,6 +333,9 @@ async def test_a_member_writing_after_every_text_wakes_its_leader_six_times(
         # The last two notes wait, unread, from a member at its limit.
         assert await router.wake_limit.waiting() == {LEAD: [STRANGER]}
         await status_pushed(frames, LEAD, WAITING)
+        # The squad page names the same member the leader's status does.
+        page = await page_of(client, "site")
+        assert page["mail_waiting"] == [short_name(STRANGER)]
         listed = await app.statuses.listing({LEAD: None})
         assert listed[LEAD] == (WAITING, f"mail from {short_name(STRANGER)} is waiting")
         await router.wake_limit.tick()

@@ -78,6 +78,7 @@ def build_squad_page_routes(
         working = await _answering(squad, rows, squads, manager)
         errors = {row["thread"]: row["error"] for row in await manager.list_sessions()}
         now = await statuses.listing({key: errors.get(key) for key in inside})
+        held = (await router.wake_limit.waiting()).get(squad.leader, [])
         instructions, instructions_problem = read_instructions(
             squad_instructions_file(squad.key)
         )
@@ -96,6 +97,7 @@ def build_squad_page_routes(
             "uncosted": spend.uncosted,
             "outside_spent": outside.spent,
             "outside_uncosted": outside.uncosted,
+            "mail_waiting": [short_name(author) for author in held],
             "proxy": await squads.proxy_of(squad.leader),
             "members": [
                 {

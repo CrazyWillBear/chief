@@ -38,7 +38,7 @@ function clearPage(){
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
-    el("sp-instructions-outside"), el("sp-outside-spend"), spForm.proxy])
+    el("sp-instructions-outside"), el("sp-outside-spend"), el("sp-mail-waiting"), spForm.proxy])
     box.hidden = true;
   Object.values(spForm).forEach((f) => f.reset());
   setSettings("", "", "", true, "");  /* after the reset: a draft holds its box's default */
@@ -102,6 +102,14 @@ function paintOutside(view){
   line.hidden = !(view.outside || view.outside_spent || view.outside_uncosted);
 }
 
+/* whose mail the leader's wake limit holds back, named: it is read once the limit lifts */
+function paintMailWaiting(view){
+  const line = el("sp-mail-waiting");
+  line.textContent = `Mail waiting from ${view.mail_waiting.join(", ")}, `
+    + "read once the hourly wake limit lifts";
+  line.hidden = !view.mail_waiting.length;
+}
+
 /* re-reads the open squad. A call while a read runs makes the read go once more, so
    the newest answer is always painted; a read for a squad the owner has left is dropped */
 async function refreshPage(thread){
@@ -141,6 +149,7 @@ function paintPage(view){
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
   paintWaiting(view);
   paintOutside(view);
+  paintMailWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   if (sectionChanged("direct", [view.direct, view.direct_older])) paintDirect(view);

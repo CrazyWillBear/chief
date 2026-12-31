@@ -200,6 +200,27 @@ async def test_a_chat_with_others_spend_is_on_its_own_line_outside_the_limit(
     await expect(page.locator("#model")).to_have_text("Led by beta · Spent $0.00")
 
 
+async def test_mail_waiting_on_a_leader_is_named_on_its_squad_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+
+    async def waiting_from_alpha(route: Route) -> None:
+        # The server names whose mail waits for the leader; the page only paints it.
+        view = await (await route.fetch()).json()
+        await route.fulfill(json={**view, "mail_waiting": ["alpha"]})
+
+    await page.route("**/squads/page*", waiting_from_alpha)
+    await _open_crew(page)
+
+    await expect(page.locator("#sp-mail-waiting")).to_have_text(
+        "Mail waiting from alpha, read once the hourly wake limit lifts"
+    )
+
+
 async def test_a_squad_without_a_chat_with_others_shows_no_outside_line(
     live: tuple[App, str], browser: Browser
 ) -> None:
