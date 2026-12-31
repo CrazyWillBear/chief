@@ -98,7 +98,6 @@ async def test_the_page_opens_in_the_chats_place_and_a_chat_closes_it(
         await expect(full).to_contain_text(
             "Can use every tool. Can read all chats\u2019 messages."
         )
-        await expect(full.get_by_role("button", name="Change full")).to_have_count(0)
 
         await page.locator('#buflist li[data-thread="web:Research"] .open').click()
         await expect(page.locator("#settingspage")).to_be_hidden()
@@ -239,6 +238,33 @@ async def test_a_powerful_tool_for_other_people_asks_and_a_refusal_keeps_the_dra
         problem = page.locator("#pg-problem")
         await expect(problem).to_have_text("There is already a group named texting.")
         await expect(page.locator('[data-key="tool reply"]')).to_be_checked()
+
+
+async def test_full_leaves_a_tool_out_and_goes_back_to_the_original(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _settings(tmp_path, sock_path, browser) as (_, page):
+        row = page.locator(_row(page, "full"))
+        back = page.get_by_role("button", name="Put full back to the original")
+        await expect(back).to_have_count(0)
+        await page.get_by_role("button", name="Change full").click()
+        await expect(page.locator("#pg-hand")).to_have_count(0)  # no box for its "*"
+        await page.locator('[data-key="tool shell"]').uncheck()
+        await page.click("#pg-save")
+        await expect(row).to_contain_text(
+            "Can use every tool, but not run commands. Can read all"
+        )
+        assert load_raw(Path("config.yaml"))["tool_profiles"]["full"] == {
+            "allow": ["*"],
+            "deny": ["shell"],
+            "permissions": {"chats": "all"},
+        }
+        await back.click()
+        await expect(page.locator("#pg-delete-body")).to_contain_text("Your changes")
+        await page.get_by_role("button", name="Put it back").click()
+        await expect(row).to_contain_text("Can use every tool. Can read")
+        await expect(back).to_have_count(0)
+        assert "tool_profiles" not in load_raw(Path("config.yaml"))
 
 
 async def test_a_chat_left_without_a_group_is_named_with_its_key(
