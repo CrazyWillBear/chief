@@ -13,6 +13,7 @@ from chief.audit import AuditLog
 from chief.bus import Event, EventBus
 from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.config import ClassifierSettings
 from chief.contacts import Roster
 from chief.monitors.router import UNTRUSTED_THREAD_OPEN
 from chief.monitors.service import MonitorService
@@ -64,13 +65,14 @@ class Rig:
         roster: Roster | None = None,
         models: ClassifierModels | None = None,
         audit: AuditLog | None = None,
+        classifiers: Path = REPO / "core-classifiers",
     ) -> MonitorService:
         """Wire a fresh service over the same database."""
         self._bus = EventBus()
         self.judge = judge or FakeProvider([])
         classifier = Classifier(
             self.judge,
-            ClassifierRegistry(REPO / "core-classifiers"),
+            ClassifierRegistry(classifiers),
             "judge-model",
             typesafe=typesafe,
             models=models or ClassifierModels({"screen_fallback": "haiku"}),
@@ -342,7 +344,10 @@ async def test_the_screen_and_the_judge_may_use_different_models(
 
     client, bodies = typesafe_stub(reply)
     replies = ["CLEAN"] * (screen == "haiku") + ["YES"] * (judge == "haiku")
-    own = {"injection-screen": screen, "wake-judge": judge}
+    own = {
+        "injection-screen": ClassifierSettings(model=screen),
+        "wake-judge": ClassifierSettings(model=judge),
+    }
     log = tmp_path / "audit.jsonl"
     rig.start(
         says(*replies),
@@ -410,6 +415,62 @@ async def test_the_tool_creates_lists_and_deletes(rig: Rig) -> None:
     assert await rig.tool("list") == "no monitors"
 
 
+RELEVANCE = """---
+name: relevance
+description: Whether a message is relevant.
+labels: [RELEVANT, IRRELEVANT]
+counts_as_yes: RELEVANT
+---
+Decide whether the message is relevant.
+"""
+
+
+@pytest.mark.parametrize(("reply", "woke"), [("RELEVANT", ["home"]), ("NO", [])])
+async def test_a_classifier_naming_its_yes_label_needs_no_fire_label(
+    rig: Rig, tmp_path: Path, reply: str, woke: list[str]
+) -> None:
+    (tmp_path / "relevance.md").write_text(RELEVANCE)
+    rig.start(says(reply), classifiers=tmp_path)
+    scope = {"scope_sender": STRANGER}
+    created = await rig.tool(
+        "create", description="rel", classifier="relevance", **scope
+    )
+    assert created == "monitor #1 created"
+    [monitor] = await rig.service.list_monitors()
+    assert monitor.predicate["fire_label"] == "RELEVANT"
+    assert await rig.hears("the lease is up") == woke
+
+
+async def test_a_watch_wakes_on_the_yes_label_after_it_is_renamed(
+    rig: Rig, tmp_path: Path
+) -> None:
+    path = tmp_path / "relevance.md"
+    path.write_text(RELEVANCE)
+    rig.start(says("MATTERS"), classifiers=tmp_path)
+    scope = {"scope_sender": STRANGER}
+    await rig.tool("create", description="rel", classifier="relevance", **scope)
+    renamed = RELEVANCE.replace("[RELEVANT", "[MATTERS")
+    path.write_text(renamed.replace("yes: RELEVANT", "yes: MATTERS"))
+    assert await rig.hears("the lease is up") == ["home"]
+
+
+async def test_a_fire_label_other_than_the_yes_label_is_refused(
+    rig: Rig, tmp_path: Path
+) -> None:
+    (tmp_path / "relevance.md").write_text(RELEVANCE)
+    rig.start(classifiers=tmp_path)
+    scope = {"scope_sender": STRANGER}
+    refused = await rig.tool(
+        "create",
+        description="d",
+        classifier="relevance",
+        fire_label="IRRELEVANT",
+        **scope,
+    )
+    assert refused.startswith("error:") and "RELEVANT" in refused
+    assert await rig.service.list_monitors() == []
+
+
 async def test_a_pattern_can_match_the_sender(rig: Rig) -> None:
     """#235: the sender is not in the text, so asking to wake on a contact
     silently never fired."""
@@ -433,6 +494,7 @@ INSTRUCTION = {"instruction": "is this the landlord?"}
         ({"pattern": "x", "field": "from"}, ["from", "sender"]),
         ({**INSTRUCTION, "field": "sender"}, ["field", "pattern"]),
         ({"classifier": "wake-judge"}, ["fire_label"]),
+        ({"classifier": "ghost"}, ["unknown classifier"]),
         ({"classifier": "ghost", "fire_label": "YES"}, ["unknown classifier"]),
         ({"classifier": "wake-judge", "fire_label": "yes"}, ["wake-judge", "YES"]),
         # A judge needs a scope; a blank one could never match, a dead control.

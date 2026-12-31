@@ -451,6 +451,7 @@ async def _build_agent_core(
         screen,
         tool_sets,
         spawn_groups,
+        classifier,
         reach,
         post_tool,
         ask,
@@ -668,6 +669,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         squads.statuses,
         mcp_servers,
         peers.pool,
+        gate.audit,
         sandbox.problem,
     )
 

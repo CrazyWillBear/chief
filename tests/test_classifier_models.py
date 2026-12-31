@@ -5,9 +5,14 @@ from pathlib import Path
 import pytest
 
 from chief.classifier_defs import ClassifierDef, ClassifierRegistry
-from chief.classifier_models import ClassifierModels
+from chief.classifier_models import JEV, ClassifierModels
 from chief.classifiers import Classifier
+from chief.config import ClassifierSettings
 from tests.fakes import FakeProvider, typesafe_stub
+
+
+def _own(models: dict[str, str]) -> dict[str, ClassifierSettings]:
+    return {name: ClassifierSettings(model=model) for name, model in models.items()}
 
 
 @pytest.mark.parametrize(
@@ -26,7 +31,7 @@ def test_the_most_specific_first_model_wins(
     own: dict[str, str], in_file: str | None, role: str | None, expected: str | None
 ) -> None:
     definition = ClassifierDef("x", "d", ("A",), "p", in_file)
-    models = ClassifierModels({"classifier": role} if role else {}, own)
+    models = ClassifierModels({"classifier": role} if role else {}, _own(own))
     assert models.first(definition, keyed=False) == expected
 
 
@@ -109,7 +114,7 @@ def test_who_is_asked_before_and_after_the_new_settings(
             ClassifierRegistry(tmp_path),
             "live",
             typesafe=client if keyed else None,
-            models=ClassifierModels(roles, own),
+            models=ClassifierModels(roles, _own(own)),
         )
         return list(classifier.order(ClassifierDef(name, "d", ("A",), "p", in_file)))
 
@@ -150,5 +155,20 @@ def test_the_model_a_file_keeps_from_answering(
 ) -> None:
     definition = ClassifierDef(name, "d", ("A",), "p", in_file)
     assert ClassifierModels(roles).displaced(definition, keyed=keyed) == expected
-    settled = ClassifierModels(roles, {name: "own"})
+    settled = ClassifierModels(roles, _own({name: "own"}))
     assert settled.displaced(definition, keyed=keyed) is None
+
+
+def test_settings_are_read_per_classifier() -> None:
+    kept = ClassifierSettings(threshold=0.2)
+    models = ClassifierModels(own={"x": kept})
+    assert models.settings("x") is kept
+    assert models.settings("y") == ClassifierSettings()
+
+
+def test_a_classifier_with_only_scores_keeps_its_file_model() -> None:
+    definition = ClassifierDef("x", "d", ("A",), "p", "haiku")
+    models = ClassifierModels(own={"x": ClassifierSettings(thresholds={"leak": 0.2})})
+    assert models.first(definition, keyed=False) == "haiku"
+    # The file's model still answers, so it is what displaces ``jev``.
+    assert models.displaced(definition, keyed=True) == JEV
