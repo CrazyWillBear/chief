@@ -241,6 +241,7 @@ async function eraseChat(tk){
 /* the page's copy of a chat the server has deleted: its state and its row */
 function forgetChat(tk){
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; forgetStatus(tk);
+  dropDraft(tk);
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
 }
@@ -293,7 +294,7 @@ async function fetchSessions(){
   });
   /* a chat gone from behind a page waits there: a switch would close the page */
   if (covered() || sessionOf(state.current) || finishedOf(state.current)){
-    renderHeader(); renderBuffers();
+    renderHeader(); renderBuffers(); loadPanel();
   }  /* Main for a chat that is gone; the newest web chat on first load */
   else switchTo(state.current ? "web:main"
     : (rows.find((s) => s.channel === "web") || rows[0]).thread);
@@ -325,6 +326,7 @@ el("menu").onclick = () => document.body.classList.add("drawer");
 el("scrim").onclick = closeDrawer;
 /* a dialog or menu open over the drawer takes its own Escape; a tip is neither */
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape"
-    && !document.querySelector("dialog[open], :popover-open:not(#tip)")) closeDrawer();
+  if (e.key !== "Escape" || !document.body.classList.contains("drawer")
+    || document.querySelector("dialog[open], :popover-open:not(#tip)")) return;
+  e.preventDefault(); closeDrawer();
 });

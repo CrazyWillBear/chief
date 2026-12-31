@@ -6,7 +6,6 @@ owner, then sends it again with that text as ``agreed``.
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -16,6 +15,7 @@ from starlette.routing import Route
 from chief.agent.manager import SessionManager
 from chief.policy import Audience
 from chief.web.permission_groups import GroupError, PermissionGroups
+from chief.web.request_body import Body, json_object, text_field
 
 
 def build_permission_group_routes(
@@ -45,12 +45,12 @@ def build_permission_group_routes(
     async def show(request: Request) -> Response:
         return JSONResponse(groups.read(await chats()))
 
-    async def place(body: dict[str, Any]) -> Response:
+    async def place(body: Body) -> Response:
         above = groups.place(_strings(body, "allow"), _strings(body, "deny"))
         return JSONResponse({"above": above})
 
-    async def save(body: dict[str, Any]) -> Response:
-        was = _string(body, "was")
+    async def save(body: Body) -> Response:
+        was = text_field(body, "was")
         before = body.get("before") if was else None
         if was and not isinstance(before, dict):
             raise HTTPException(400, "before must be an object")
@@ -60,27 +60,27 @@ def build_permission_group_routes(
             "permissions": before.get("permissions"),
         }
         question = groups.save(
-            _string(body, "name"),
+            text_field(body, "name"),
             was=was,
             before=shown,
             allow=_strings(body, "allow"),
             deny=_strings(body, "deny"),
-            color=_string(body, "color"),
+            color=text_field(body, "color"),
             others=await others(),
-            agreed=_string(body, "agreed"),
+            agreed=text_field(body, "agreed"),
         )
         return PlainTextResponse(question or "")
 
-    async def delete(body: dict[str, Any]) -> Response:
+    async def delete(body: Body) -> Response:
         question = groups.delete(
-            _string(body, "name"),
-            _string(body, "replacement") or None,
+            text_field(body, "name"),
+            text_field(body, "replacement") or None,
             others=await others(),
-            agreed=_string(body, "agreed"),
+            agreed=text_field(body, "agreed"),
         )
         return PlainTextResponse(question or "")
 
-    async def order(body: dict[str, Any]) -> Response:
+    async def order(body: Body) -> Response:
         groups.reorder(_strings(body, "names"))
         return PlainTextResponse("")
 
@@ -95,17 +95,12 @@ def build_permission_group_routes(
 
 
 def _answering(
-    action: Callable[[dict[str, Any]], Awaitable[Response]],
+    action: Callable[[Body], Awaitable[Response]],
 ) -> Callable[[Request], Awaitable[Response]]:
     """Turn an action on a JSON object into a route that answers its refusals."""
 
     async def route(request: Request) -> Response:
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict):
-            raise HTTPException(400, "send a JSON object")
+        body = await json_object(request)
         try:
             return await action(body)
         except GroupError as error:
@@ -114,15 +109,7 @@ def _answering(
     return route
 
 
-def _string(body: dict[str, Any], key: str) -> str:
-    """Read a text field; "" when it is absent."""
-    value = body.get(key, "")
-    if not isinstance(value, str):
-        raise HTTPException(400, f"{key} must be text")
-    return value
-
-
-def _strings(body: dict[str, Any], key: str) -> list[str]:
+def _strings(body: Body, key: str) -> list[str]:
     """Read a field that must be a list of texts."""
     value = body.get(key)
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):

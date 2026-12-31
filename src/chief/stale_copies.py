@@ -114,7 +114,7 @@ async def report_texting_chats(app: "App", data_dir: Path) -> None:
         "These iMessage chats are not a phone number, an email address or a group, "
         f"so they count as chats with other people and now start on the `{TEXTING}` "
         f"permission group, which has few tools: {names}. To change that, open the "
-        "chat on the web page and pick another group under Tools and rules."
+        "chat on the web page and add or remove groups in its settings panel."
     )
     if await _tell(app, text):
         _write_marker(marker, {**told, _TEXTING_TOLD: "told"})

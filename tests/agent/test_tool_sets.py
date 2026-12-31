@@ -111,6 +111,13 @@ def test_a_deny_counts_only_inside_its_own_list(tmp_path: Path) -> None:
     assert sets.admits("cli:t", "shell", other_people=False)
 
 
+def test_giving_names_each_list_that_offers_a_tool(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: [research, all-but-shell, bare, gone]}\n")
+    both = ["research", "all-but-shell"]
+    assert sets.giving("cli:t", "web_fetch", other_people=False) == both
+    assert sets.giving("cli:t", "shell", other_people=False) == []
+
+
 def test_off_wins_over_every_list(tmp_path: Path) -> None:
     sets = _sets(
         tmp_path, "tools: {set: [all-but-shell, terminal], off: {shell: owner}}\n"
@@ -193,6 +200,17 @@ def test_an_on_tool_counts_with_no_usable_list_only_in_an_owners_chat(
     sets = _sets(tmp_path, "tools: {set: madeup, on: [shell]}\n")
     assert _offered(sets, other_people=False) == {*REPORTING_TOOLS, "shell"}
     assert _offered(sets, other_people=True) == set()
+
+
+def test_a_chat_with_no_group_left_has_only_the_tools_switched_on_in_it(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "tools: {set: [], on: [web_fetch]}\n")
+    for other_people in (False, True):
+        assert sets.chosen("cli:t", other_people=other_people) == []
+        assert not sets.reads_all_chats("cli:t", other_people=other_people)
+    assert _offered(sets, other_people=False) == {*REPORTING_TOOLS, "web_fetch"}
+    assert _offered(sets, other_people=True) == {"web_fetch"}
 
 
 def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:

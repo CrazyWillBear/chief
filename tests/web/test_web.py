@@ -40,6 +40,7 @@ from chief.web.chat_names import ChatNames
 from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
 from chief.web.settings_routes import build_settings_routes
+from chief.web.settings_view import SettingsView
 from chief.web.view import SHORTENED_LINE, render_transcript
 from tests.adapters.test_imessage import FakeStore
 from tests.agent.test_loop import echo_registry
@@ -170,7 +171,13 @@ def build_app(
         oauth,
         settings_routes=[
             *build_settings_routes(
-                manager, tool_sets, _tool_names, _tool_servers(), audience
+                manager,
+                tool_sets,
+                SettingsView(
+                    manager, tool_sets, _tool_names, _tool_servers(), audience
+                ),
+                _tool_names,
+                frozenset({"fast"}),
             ),
             *build_permission_group_routes(groups, manager, audience),
         ],
@@ -723,8 +730,10 @@ async def test_sessions_names_imessage_chats_and_leaves_web_chats_alone(
     db.add_group("chat123456789", "Family", ["+15551234567"])
     contacts = tmp_path / "contacts.yaml"
     contacts.write_text('"+15551234567": Ana\n')
-    _, (client, _, _, store, *_) = build_app(
-        engine, chat_names=ChatNames([db.path], Roster(contacts))
+    _, (client, _, _, store, manager, *_) = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        chat_names=ChatNames([db.path], Roster(contacts)),
     )
     await login(client)
     await store.ensure_session("web:main", "web")
@@ -737,6 +746,10 @@ async def test_sessions_names_imessage_chats_and_leaves_web_chats_alone(
     assert rows["+15551234567"]["name"] == "Ana"
     assert "name" not in rows["+15559999999"]
     assert "name" not in rows["web:main"]
+
+    manager.files.set("+15551234567", "name", "Ana (work)")
+    rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
+    assert rows["+15551234567"]["name"] == "Ana (work)"  # the owner's name wins
 
 
 async def test_sessions_still_answers_when_messages_is_unreadable(
@@ -1435,7 +1448,7 @@ async def test_policy_override_survives_a_fresh_manager_lookup(
 async def test_policy_panel_and_route_wired_into_the_page(web: WebParts) -> None:
     client, *_ = web
     await login(client)
-    assert 'id="policy"' in (await client.get("/")).text
+    assert 'id="pol-guard"' in (await client.get("/")).text
     js = (await client.get("/app.js")).text
     assert "/policy" in js and "loadPolicy" in js and "savePolicy" in js
 
@@ -1567,7 +1580,7 @@ async def test_every_signed_in_post_takes_only_application_json(
         for route in app.routes
         if "POST" in (route.methods or ()) and route.path != "/login"
     ]
-    assert {"/send", "/approve", "/settings/list", "/permission-groups/save"} <= {
+    assert {"/send", "/approve", "/settings/groups", "/permission-groups/save"} <= {
         *guarded
     }
     body = b'{"thread": "web:main", "text": "hi"}'

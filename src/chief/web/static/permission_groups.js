@@ -11,7 +11,7 @@ let pgPlaceAsked = 0;   /* the newest question of where a new group goes */
 const SERVICE_CHOICES = [["none", "None"], ["some", "Some"], ["all", "All"]];
 
 function openSettings(){
-  closeDrawer();
+  closeDrawer(); closePanel();
   if (!state.settings){
     closePage();
     state.settings = true;
@@ -31,7 +31,6 @@ function settingsHeader(){
   el("title").textContent = "Settings"; el("title").title = "";
   el("model").textContent = "";
   document.title = "Settings \u2013 Chief";
-  el("policy-btn").hidden = true;
 }
 
 /* ---- the list ---- */
@@ -104,15 +103,15 @@ async function moveGroup(at, by){
   row?.querySelector(`.pg-${by < 0 ? "up" : "down"}:enabled, .pg-acts .magnet:enabled`)?.focus();
 }
 
-/* saves or deletes, first asking what the server wants agreed to. The reason it did
-   not happen, or null */
-async function sendGroup(action, body){
+/* sends a change, first asking what the server wants agreed to. The reason it did not
+   happen, or null */
+async function postAgreed(url, body){
   let question = "";
-  const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
+  const reason = await postJSON(url, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
   if (!await ask("Give other people more?", withNames(question), "Allow it"))
     return "Nothing was changed.";
-  return sendGroup(action, {...body, agreed: question});
+  return postAgreed(url, {...body, agreed: question});
 }
 function showProblem(id, reason){
   el(id).textContent = reason ?? ""; el(id).hidden = !reason;
@@ -236,7 +235,7 @@ async function sayPlace(){
 el("pg-form").onsubmit = async (e) => {
   e.preventDefault();
   const save = el("pg-save"), was = pgWas; save.disabled = true;
-  const reason = await sendGroup("save", {...pgDraft, name: pgName.value, was: was?.name ?? "",
+  const reason = await postAgreed("/permission-groups/save", {...pgDraft, name: pgName.value, was: was?.name ?? "",
     before: was && {allow: was.allow, deny: was.deny, permissions: was.permissions},
     color: pgDialog.querySelector('[name="pg-color"]:checked').value});
   save.disabled = false;
@@ -268,7 +267,7 @@ function askDelete(group){
 el("pg-delete-form").onsubmit = async (e) => {
   e.preventDefault();
   const {name} = pgWas, button = el("pg-delete-ok"); button.disabled = true;
-  const reason = await sendGroup("delete", {name, replacement: pgInstead.value});
+  const reason = await postAgreed("/permission-groups/delete", {name, replacement: pgInstead.value});
   button.disabled = false;
   showProblem("pg-delete-problem", reason);
   if (reason) return;

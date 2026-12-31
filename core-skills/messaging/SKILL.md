@@ -35,6 +35,8 @@ subagent goes to that subagent alone.
   relay across channels — ask the owner's iMessage session to text them, and it
   will confirm back to you (see "Reaching the owner" below).
 - `tell_on_stop`: true if you need to know when it next stops, for example to pick up its result; you are told once. The notice says only that it stopped and why (finished or error), not its words; `send_msg` it to ask for those. A leader hears of its members' stops anyway, so there is no need to ask. A subagent can't be asked this (its result comes back to you anyway), and a subagent can't set it.
+- From a chat with other people, a message to one of the owner's chats waits for the
+  owner's yes, unless they answered "always" for it or switched it on there.
 - You can't message yourself or a thread that doesn't exist (create it first
   with `session action=create` if it really should exist).
 

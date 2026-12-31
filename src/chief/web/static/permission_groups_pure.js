@@ -98,9 +98,9 @@ const moreTools = (n) => `${n} more tool${n === 1 ? "" : "s"}`;
 
 /* what a group's chats can do; one without an allow is for subagents, which its
    permissions don't count for */
+const ALL_CHATS = " Can read all chats\u2019 messages.";
 const groupSentence = (page, group) => toolSentence(page, group)
-  + (group.allow.length && group.permissions?.chats === "all"
-    ? " Can read all chats\u2019 messages." : "");
+  + (group.allow.length && group.permissions?.chats === "all" ? ALL_CHATS : "");
 
 /* "Can reply in the chat, and use all of Web search." */
 function toolSentence(page, group){

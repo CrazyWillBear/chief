@@ -6,12 +6,14 @@ saves to this chat; "always everywhere" saves to the config.
 """
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
 from chief.approval_answers import Approval
 from chief.card_frame import CallQuestion
 from chief.config import AlwaysScope
+from chief.gate import OwnerSend
 from chief.gate_cards import RuleNotSaved
 from chief.gate_outcomes import Outcome
 from chief.hooks.pretool import Verdict
@@ -608,4 +610,86 @@ async def test_a_broad_rule_still_clears_a_reply_in_an_owner_chat(
 ) -> None:
     gated, questions = make_gated(tmp_path, Approval.DENY, approved={"*"}, settled=[])
     assert await gated.dispatch(_REPLY) == "ran:hi"
+    assert questions == []
+
+
+def _to_owner(answer: Literal["ask", "on"] | None) -> OwnerSend:
+    async def rule(call: ToolCall, context: ToolContext) -> Literal["ask", "on"] | None:
+        return answer
+
+    return rule
+
+
+@pytest.mark.parametrize("verdict", [Verdict.ALLOW, None], ids=["allow", "abstain"])
+async def test_a_send_to_an_owners_chat_with_others_cards_whatever_a_hook_says(
+    tmp_path: Path, verdict: Verdict | None
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        approved={"*"},
+        pre_tool=fixed_decider(verdict),
+        others=True,
+        owner_send=_to_owner("ask"),
+        settled=[],
+    )
+    await gated.dispatch(_send(to="web:a"))
+    assert len(questions) == 1
+
+
+async def test_a_hook_still_refuses_a_send_to_an_owners_chat(tmp_path: Path) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        pre_tool=fixed_decider(Verdict.DENY),
+        others=True,
+        owner_send=_to_owner("ask"),
+        settled=[],
+    )
+    assert "ran:" not in await gated.dispatch(_send(to="web:a", text="hi"))
+    assert questions == []
+
+
+async def test_an_always_for_an_owners_chat_clears_the_send(tmp_path: Path) -> None:
+    here = _here(tmp_path, allow=('send_msg(to="web:a", cc=null, bcc=null)',))
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        here=here,
+        others=True,
+        owner_send=_to_owner("ask"),
+        settled=[],
+    )
+    assert await gated.dispatch(_send(to="web:a", text="hi")) == "ran:hi"
+    assert questions == []
+
+
+async def test_sending_set_to_on_clears_the_send_but_not_an_ask_rule(
+    tmp_path: Path,
+) -> None:
+    for ask, cards in (((), 0), (("send_msg",), 1)):
+        gated, questions = make_gated(
+            tmp_path,
+            Approval.DENY,
+            here=_here(tmp_path, ask=ask),
+            others=True,
+            owner_send=_to_owner("on"),
+            settled=[],
+        )
+        await gated.dispatch(_send(to="web:a", text="hi"))
+        assert len(questions) == cards
+
+
+async def test_a_send_that_reaches_no_owners_chat_is_still_left_to_the_hooks(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        pre_tool=fixed_decider(Verdict.ALLOW),
+        others=True,
+        owner_send=_to_owner(None),
+        settled=[],
+    )
+    assert await gated.dispatch(_send(to="+1555", text="hi")) == "ran:hi"
     assert questions == []

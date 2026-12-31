@@ -99,7 +99,7 @@ def build_web_app(
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
             in the sidebar's boot check.
         squad_routes: The sidebar's squad routes, behind the owner login.
-        settings_routes: The tools-and-rules panel's and the settings page's routes,
+        settings_routes: The chat panel's and the settings page's routes,
             behind the login.
         chat_names: Names the iMessage rows of ``/sessions`` (a ``name`` field
             where it has one); omitted, the rows keep their ids.
@@ -142,12 +142,14 @@ def build_web_app(
                 channel, thread, override, channel_defaults, owner_handles
             )
             row["verifiable"] = manager.verifiable(channel, thread)
+            if name := manager.files.name(thread):
+                row["name"] = name
         if chat_names is not None:
             imessage = [str(r["thread"]) for r in rows if r["channel"] == "imessage"]
             labels = await asyncio.to_thread(chat_names.names, imessage)
             for row in rows:
                 if label := labels.get(str(row["thread"])):
-                    row["name"] = label
+                    row.setdefault("name", label)  # the owner's own name wins
         return JSONResponse(rows)
 
     async def history(request: Request) -> Response:

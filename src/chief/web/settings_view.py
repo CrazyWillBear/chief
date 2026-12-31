@@ -1,0 +1,225 @@
+"""What the page's panel shows of one chat: every setting, as it counts now.
+
+Each tool is On, Ask me each time, or Off. Off is the owner's ``tools`` entry
+(``OWNER_HOLDER``); Ask is an ``ask`` rule under the tool's bare name. The reporting
+tools are always On in the owner's own chat and never change there; in a chat with
+other people the groups decide them too. A chat whose settings cannot be used, or has a
+bad tools block, shows its tools as they are, and changes none of them.
+"""
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from chief.agent.manager import SessionManager
+from chief.agent.mcp_globs import mcp_offered
+from chief.agent.tool_sets import SEND_MSG, ToolSets, always_offered
+from chief.autocompact_command import shown_setting
+from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
+from chief.policy import Audience
+
+REPORTS_BACK = "Reports back, so it stays on."
+NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+SENDS_ASK = "On lets it message your own chats without asking."
+
+
+class SettingsView:
+    """Reads one chat's settings for the panel; see the module docstring."""
+
+    def __init__(
+        self,
+        manager: SessionManager,
+        tool_sets: ToolSets,
+        tool_names: Callable[[], list[str]],
+        tool_servers: Mapping[str, str],
+        audience: Audience,
+    ) -> None:
+        """Bind the panel to what holds the settings.
+
+        Args:
+            manager: Knows the chats and their settings files.
+            tool_sets: Reads which tools a chat is offered, and by what.
+            tool_names: Every registered tool name the panel lists.
+            tool_servers: The MCP server each MCP tool belongs to, by tool name.
+            audience: Tells whether a chat's surface is the owner's alone.
+        """
+        self._manager = manager
+        self._files = manager.files
+        self._sets = tool_sets
+        self._tool_names = tool_names
+        self._servers = tool_servers
+        self._audience = audience
+
+    async def read(self, thread: str) -> dict[str, Any] | None:
+        """Return all the panel shows; None for a chat there is not.
+
+        Args:
+            thread: The chat.
+        """
+        channel = await self._manager.channel(thread)
+        if channel is None:
+            return None
+        files = self._files
+        others = self.other_people(channel, thread)
+        seat = await self._manager.squads.seat(thread)
+        text, problem = read_instructions(files.instructions_path(thread))
+        limit = files.autocompact(thread)
+        asks = files.rules(thread, "ask")
+        return {
+            "notices": self._notices(thread, others),
+            "finished": thread in await self._manager.squads.finished(),
+            "other_people": others,
+            "name": files.name(thread),
+            "made_by": await self._manager.made_by(thread),
+            "squad": seat.name if seat else None,
+            "groups": self._groups(thread, others),
+            "steer": self._steer(thread, others),
+            "tools": self.tools(thread, others),
+            "permissions": {"chats": self._chats(thread, others)},
+            "instructions": {"text": text, "problem": problem},
+            "model": files.model(thread),
+            "default_model": self._manager.default_model,
+            "effort": files.effort(thread),
+            "autocompact": None if limit is None else shown_setting(limit),
+            "always_here": list(files.rules(thread, "allow")),
+            "ask_rules": [rule for rule in asks if not _is_name(rule)],
+            "auto": files.auto(thread),
+            "locked": files.unusable(thread) is not None,
+        }
+
+    def other_people(self, channel: str, thread: str) -> bool:
+        """Tell whether a chat reaches anyone but the owner."""
+        return not self._audience(channel, thread)
+
+    def tools(self, thread: str, others: bool) -> list[dict[str, Any]]:
+        """Return each listed tool, with what the chat really does with it.
+
+        Args:
+            thread: The chat.
+            others: Whether it has other people in it.
+        """
+        frozen = self._bad(thread)
+        return [
+            self._tool(name, thread, others, frozen=frozen)
+            for name in self._listed(thread)
+        ]
+
+    def _tool(
+        self, name: str, thread: str, others: bool, *, frozen: bool
+    ) -> dict[str, Any]:
+        """One tool: its state, which groups give it, and what the chat changed."""
+        mcp = self._manager.mcp
+        fixed = always_offered(name, other_people=others)
+        offered = fixed or mcp_offered(
+            name,
+            opt_in=mcp.opt_in,
+            registered=mcp.registered,
+            shown=mcp.shown(thread),
+            hidden=mcp.hidden(thread),
+        )
+        asks = name in self._files.rules(thread, "ask")
+        holder = self._sets.off(thread).get(name)
+        added = name in self._sets.switched_on(thread)
+        groups = self._sets.giving(thread, name, other_people=others)
+        # Sending from here to the owner's own chats asks until it is set to On.
+        sends = others and name == SEND_MSG
+        note = None
+        if fixed:
+            note = REPORTS_BACK
+        elif not offered:
+            note = NOT_OFFERED
+        elif sends:
+            note = SENDS_ASK
+        if not (offered and self._sets.admits(thread, name, other_people=others)):
+            state = "off"
+        elif asks or self._files.blocked(thread) or (sends and not added):
+            state = "ask"
+        else:
+            state = "on"
+        return {
+            "name": name,
+            "group": self._servers.get(name)
+            or ("MCP tools" if name.startswith("mcp_") else "Built in"),
+            "state": state,
+            "holder": holder,
+            "editable": not (frozen or fixed or not offered),
+            "fixed": fixed,
+            "note": note,
+            "groups": groups,
+            "changed": not fixed
+            and (asks or holder is not None or (added and (sends or not groups))),
+        }
+
+    def _listed(self, thread: str) -> list[str]:
+        """The registered tools, then any the chat names that none registers now."""
+        names = self._tool_names()
+        asked = filter(_is_name, self._files.rules(thread, "ask"))
+        named = [*self._sets.off(thread), *asked]
+        return [*names, *dict.fromkeys(name for name in named if name not in names)]
+
+    def _bad(self, thread: str) -> bool:
+        """Whether what the file says of tools can't be read, so can't be changed."""
+        return (
+            self._files.blocked(thread) is not None
+            or self._files.tools(thread) is LOCKED_TOOLS
+        )
+
+    def _groups(self, thread: str, others: bool) -> list[dict[str, Any]]:
+        """The chat's permission groups; ``missing`` ones give it nothing."""
+        if self._files.tools(thread) is LOCKED_TOOLS:
+            return []
+        missing = self._sets.skipped(thread, other_people=others)
+        return [
+            {"name": name, "missing": name in missing}
+            for name in self._sets.chosen(thread, other_people=others)
+        ]
+
+    def _steer(self, thread: str, others: bool) -> list[dict[str, Any]]:
+        """Each group that lets the other people here steer something, and what."""
+        if not others:
+            return []
+        steered = [
+            {"group": group["name"], "words": self._sets.steerable([group["name"]])}
+            for group in self._groups(thread, others)
+        ]
+        return [entry for entry in steered if entry["words"]]
+
+    def _chats(self, thread: str, others: bool) -> dict[str, Any]:
+        """Whose messages the chat may read: its own setting, and what counts now."""
+        cut_off = self._manager.squads.cut_off(thread)
+        groups = self._sets.reading_all(thread, other_people=others)
+        bad = self._files.blocked(thread) or self._files.permissions_problem(thread)
+        return {
+            # A file that can't be used narrows the chat, which nobody chose.
+            "set": None if bad else self._files.permissions(thread).chats,
+            "all": self._sets.reads_all_chats(
+                thread, other_people=others, cut_off=cut_off
+            ),
+            # Where members' talk is off, a group gives no more than the own chat.
+            "from": [] if cut_off else groups,
+        }
+
+    def _notices(self, thread: str, others: bool) -> list[str]:
+        """Say what is wrong with a chat's settings and how to fix it, a line each."""
+        messages = []
+        path = self._files.settings_path(thread)
+        if (reason := self._files.blocked(thread)) is not None:
+            messages.append(
+                f"Every call asks until this chat's settings are fixed: {reason}. "
+                f"The file is {path}."
+            )
+        if self._files.tools(thread) is LOCKED_TOOLS:
+            kept = "nothing is" if others else "only the reporting tools are"
+            messages.append(
+                f"This chat's tools setting is bad, so {kept} offered. "
+                f"Fix {path} to change its tools here."
+            )
+        if (reason := self._files.permissions_problem(thread)) is not None:
+            messages.append(
+                f"{reason}, so this chat gets the narrowest. Fix {path} to change it."
+            )
+        return messages
+
+
+def _is_name(rule: str) -> bool:
+    """Whether an ask rule is a bare tool name, not one with arguments or parts."""
+    return "(" not in rule and ":" not in rule

@@ -77,8 +77,8 @@ function paintStack(icons, rest, threads){
   rest.replaceChildren(`+${more}`, span("sr", " more not idle"));
 }
 
-/* the words of the icon or check mark under the mouse, or of the icon the keyboard is
-   on: shown at once, where a title waits. A touch screen has them in the row's menu */
+/* the words of the icon or check mark under the mouse, or of the icon or header mark the
+   keyboard is on: shown at once, where a title waits. A touch screen has them in the row's menu */
 let tipFor = null;
 function showTip(){
   const tip = el("tip"), words = tipFor?.isConnected ? tipFor.dataset.words : "";
@@ -97,8 +97,8 @@ document.addEventListener("pointerout", (e) => {
   if (icon && !icon.contains(e.relatedTarget)) tipOn(null);
 });
 document.addEventListener("focusin", (e) => {
-  if (!e.target.matches("#buflist :is(.open,.icon):focus-visible")) return;
-  tipOn(e.target.matches(".icon") ? e.target : e.target.querySelector(".icon"));
+  if (!e.target.matches("#rank:focus-visible, #buflist :is(.open,.icon):focus-visible")) return;
+  tipOn(e.target.matches(".icon, #rank") ? e.target : e.target.querySelector(".icon"));
 });
 document.addEventListener("focusout", () => tipOn(null));
 document.addEventListener("scroll", () => { if (tipFor) showTip(); }, true);

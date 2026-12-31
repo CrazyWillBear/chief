@@ -559,7 +559,8 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     page = await signed_in(browser, base_url)
     await _row(page, "beta").locator(".open").click()
     await page.locator("#policy-btn").click()
-    through = page.locator("#policy").get_by_label("Reach me through")
+    await page.locator("#cp-see summary").click()
+    through = page.locator("#chat-panel").get_by_label("Reach me through")
     await expect(through).to_have_value("")
     async with page.expect_response(lambda r: r.request.method == "POST"):
         await through.select_option(label="Main")
@@ -571,7 +572,7 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await _row(page, "beta").drag_to(_row(page, "alpha"))
     await expect(page.locator("#toast")).to_contain_text("no longer has a proxy")
     await page.locator("#policy-btn").click()
-    await expect(page.locator("#policy")).to_be_visible()
+    await expect(page.locator("#pol-deltas")).to_be_visible()
     await expect(through).not_to_be_visible()
 
 
@@ -597,6 +598,7 @@ async def test_a_proxy_chosen_while_another_is_saving_is_kept(
     await page.route(lambda url: "/proxy" in url, hold)
     await _row(page, "beta").locator(".open").click()
     await page.locator("#policy-btn").click()
+    await page.locator("#cp-see summary").click()
     through = page.locator("#proxy")
     await through.select_option("web:main")
     await through.select_option("web:alpha")
@@ -631,6 +633,7 @@ async def test_a_chats_settings_show_the_servers_proxy_when_an_older_save_ends_l
     await page.route(lambda url: "/proxy" in url, hold_older)
     await _row(page, "beta").locator(".open").click()
     await page.locator("#policy-btn").click()
+    await page.locator("#cp-see summary").click()
     through = page.locator("#proxy")
     await through.select_option("web:main")
     async with page.expect_response(lambda r: r.request.method == "POST"):
@@ -655,6 +658,7 @@ async def test_a_stored_proxy_that_is_no_longer_a_choice_is_not_shown_as_none(
     page = await signed_in(browser, base_url)
     await _row(page, "beta").locator(".open").click()
     await page.locator("#policy-btn").click()
+    await page.locator("#cp-see summary").click()
     through = page.locator("#proxy")
     await expect(through).to_be_visible()
     await expect(through).to_have_js_property("selectedIndex", -1)

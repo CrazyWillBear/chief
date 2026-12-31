@@ -5,9 +5,10 @@
 call (``gate_rules``) raises a card no hook can skip, where "always" counts as once.
 What core allows outright, approved tools, read-only tools and calls a saved scoped
 rule matches run with no hook. Only the rest reaches the packages' ``pre_tool``
-hooks, and raises a card (``gate_surface``) if none decides it. A parked card (web and
-iMessage threads) returns at once and its outcome arrives later; without a parker
-the call blocks for the answer.
+hooks, and raises a card (``gate_surface``) if none decides it. A hook can refuse a
+send from a chat with other people to the owner's chats, never allow it. A
+parked card (web and iMessage threads) returns at once and its outcome arrives later;
+without a parker the call blocks for the answer.
 
 "Always" saves a rule (``gate_policy``). A tool scoped by a package's ``scope``
 hook has its value read again after the card: if it moved, the call does not
@@ -26,6 +27,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import Literal
 
 from chief.audit import AuditLog
 from chief.gate_cards import (
@@ -62,12 +64,18 @@ from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
+TO_OWNERS_CHAT = (
+    "Other people are in this chat, so its messages to your own chats always ask."
+)
 # The tools that send words out of a chat.
 _SENDS = ("send_msg", REPLY)
 
 Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
 Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
+# How a send from a chat with other people to the owner's chats is decided: "ask"
+# whatever a hook says, "on" without a card, or None when it is no such send.
+OwnerSend = Callable[[ToolCall, ToolContext], Awaitable[Literal["ask", "on"] | None]]
 # Says why a call can't succeed, whoever approves it; None when it may.
 Refusal = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
 
@@ -123,6 +131,7 @@ class GatedTools:
         lead_rule: LeadRule | None = None,
         here: SessionFiles | None = None,
         others: bool = False,
+        owner_send: OwnerSend | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -153,6 +162,8 @@ class GatedTools:
                 this chat; None means the chat has none.
             others: Whether the chat reaches other people: a send there skips no
                 card on a broad rule, and "always" saves to this chat alone.
+            owner_send: Decides a send from such a chat to the owner's chats; None
+                leaves it to the hooks.
         """
         self._registry = registry
         self._policy = policy
@@ -167,6 +178,7 @@ class GatedTools:
         self._lead_rule = lead_rule
         self._here = here
         self._others = others
+        self._owner_send = owner_send
         self._cards = CardFlow(
             here_only=others,
             policy=policy,
@@ -259,7 +271,16 @@ class GatedTools:
         # once they abstain, that rule clears it.
         if not judged and self._here_allows(rule):
             return await self._clear(call, f"here:{rule}")
+        to_owner = (
+            await self._owner_send(call, self._context) if self._owner_send else None
+        )
+        if to_owner == "on":
+            return await self._clear(call, "here:on")
         hooked = await self._ask_hooks(call)
+        if to_owner and (hooked is None or hooked[1].verdict is Verdict.ALLOW):
+            return await self._cards.raise_card(
+                Carded(call, scope=scope, reason=TO_OWNERS_CHAT)
+            )
         if hooked is None:
             if judged and broad and await self._is_outright(call):
                 return await self._clear(call, "core:allow")

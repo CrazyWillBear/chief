@@ -147,6 +147,11 @@ class ToolSets:
         self._told: set[tuple[str, str]] = set()
 
     @property
+    def servers(self) -> Mapping[str, str]:
+        """Each MCP tool's server name (live)."""
+        return self._servers
+
+    @property
     def lists(self) -> Mapping[str, ToolProfile]:
         """Every list by name, kept up to date in place."""
         return self._lists
@@ -201,8 +206,10 @@ class ToolSets:
         """Whether a ``tools`` block's lists and ``on`` offer a tool."""
         if block is LOCKED_TOOLS:
             return False
-        profiles = self._usable(_set_names(block, other_people=other_people), lists)
-        if other_people and not profiles:
+        names = _set_names(block, other_people=other_people)
+        profiles = self._usable(names, lists)
+        # Names that can't be used are a mistake; naming none is the owner's choice.
+        if other_people and names and not profiles:
             return False
         return name in _on(block) or any(self._admits(p, name) for p in profiles)
 
@@ -372,6 +379,37 @@ class ToolSets:
         """
         return _set_names(self._files.tools(thread_key), other_people=other_people)
 
+    def giving(self, thread_key: str, name: str, *, other_people: bool) -> list[str]:
+        """Name the session's lists that offer a tool, whatever is off or on in it.
+
+        Args:
+            thread_key: The session.
+            name: The tool's name.
+            other_people: As for ``chosen``.
+        """
+        if self._files.tools(thread_key) is LOCKED_TOOLS:
+            return []
+        return [
+            chosen
+            for chosen in self.chosen(thread_key, other_people=other_people)
+            if any(self._admits(profile, name) for profile in self._usable([chosen]))
+        ]
+
+    def reading_all(self, thread_key: str, *, other_people: bool) -> list[str]:
+        """Name the session's lists that let it read every chat.
+
+        Args:
+            thread_key: The session.
+            other_people: As for ``chosen``.
+        """
+        if self._files.tools(thread_key) is LOCKED_TOOLS:
+            return []
+        return [
+            name
+            for name in self.chosen(thread_key, other_people=other_people)
+            if any(p.permissions.chats == "all" for p in self._usable([name]))
+        ]
+
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
         """Return the lists a session names that are unknown or have no allow.
 
@@ -385,6 +423,14 @@ class ToolSets:
     def list_names(self) -> list[str]:
         """Return the names of the lists a chat can be given, sorted."""
         return sorted(name for name, profile in self._lists.items() if profile.allow)
+
+    def switched_on(self, thread_key: str) -> list[str]:
+        """Return the tools a session has on its own, on top of its lists.
+
+        Args:
+            thread_key: The session.
+        """
+        return _on(self._files.tools(thread_key))
 
     def off(self, thread_key: str) -> dict[str, str]:
         """Return the tools taken from a session, each with who took it.
@@ -409,11 +455,11 @@ class ToolSets:
     def set_list(self, thread_key: str, names: list[str]) -> None:
         """Choose the lists a session is offered from.
 
-        [] leaves none, and drops the tools added on top of them.
+        [] leaves none, so only the tools switched on in the session itself count.
 
         Args:
             thread_key: The session.
-            names: The list names; the owner's panel passes one.
+            names: The list names.
 
         Raises:
             OSError: The session's ``tools`` block is bad, or the write failed.

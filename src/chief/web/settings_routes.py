@@ -1,320 +1,245 @@
-"""Routes behind a chat's Tools and rules panel.
+"""Routes behind a chat's settings panel; what it shows is ``settings_view``.
 
-They read and set each tool's state, the always-here rules, the ask rules that take
-arguments, and the chat's auto mode.
-
-Each tool is On, Ask me each time, or Off. Off is the owner's ``tools`` entry
-(``OWNER_HOLDER``); Ask is an ``ask`` rule under the tool's bare name. The reporting
-tools are always On in the owner's own chat and never change there; in a chat with
-other people the list decides them too. A chat whose settings cannot be used, or has a
-bad tools block, shows its tools as they are, and changes none of them. A change the
-owner makes here is the owner typing in the chat, so it is recorded as such.
+A change is a ``POST`` that names the chat and is saved at once. A refusal is a 409
+with its reason, and so is any change to a finished chat, which can only be read. One
+that would let the other people in a chat do more answers a 200 whose text is the
+question, and has changed nothing: the page asks the owner, then sends it again with
+that text as ``agreed``. A change made here is the owner typing in the chat, so it is
+recorded as such.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
-from chief.agent.mcp_globs import mcp_offered
-from chief.agent.tool_sets import (
-    READS_ALL_CHATS,
-    ToolSets,
-    always_offered,
-    steer_words,
-)
-from chief.config.schema import FULL
+from chief.agent.tool_sets import READS_ALL_CHATS, ToolSets, steer_words
+from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
 from chief.permissions import ChatScope
-from chief.persistence.session_files import LOCKED_TOOLS
+from chief.persistence.instructions_edit import (
+    InstructionsError,
+    replace_instructions,
+)
+from chief.persistence.session_files import ToolState
 from chief.persistence.session_settings import RULE_LISTS
-from chief.policy import Audience
+from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.web.chat_names import owner_name
+from chief.web.request_body import Body, json_object, text_field
+from chief.web.settings_view import SettingsView
 
-STATES = ("on", "ask", "off")
-REPORTS_BACK = "Reports back, so it stays on."
-NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+MAIN = "web:main"
+FINISHED = "this chat is finished, so it can only be read"
+BAD_LIMIT = (
+    "write it as 100k or 1m tokens, or as 40% of the window; leave it empty for the "
+    "default"
+)
+_EFFORT_MAX = 40
+# What can go wrong with a change once it is well formed: the owner is told which.
+_REFUSALS = (OSError, InstructionsError, LimitRefused, UnknownModelError)
 
 
-def _note(fixed: bool, offered: bool) -> str | None:
-    """Say why a tool's row reads as it does, if it needs saying."""
-    if fixed:
-        return REPORTS_BACK
-    return None if offered else NOT_OFFERED
+class _Question(Exception):
+    """What the owner must agree to first; nothing has changed."""
 
 
-def _kept(other_people: bool) -> str:
-    """Name what a chat is still offered when its tools setting can't be used."""
-    return "nothing is" if other_people else "only the reporting tools are"
+@dataclass(frozen=True)
+class _Chat:
+    """The chat a change is for."""
+
+    thread: str
+    channel: str
+    other_people: bool
+
+
+# Makes one change; the text it returns, if any, tells the owner more.
+_Change = Callable[[_Chat, Body], Awaitable[str | None]]
 
 
 def build_settings_routes(
     manager: SessionManager,
     tool_sets: ToolSets,
+    view: SettingsView,
     tool_names: Callable[[], list[str]],
-    tool_servers: Mapping[str, str],
-    audience: Audience,
+    models: frozenset[str],
 ) -> list[Route]:
-    """Build the routes that read and set a chat's tools, rules and auto mode.
+    """Build the routes that read and change one chat's settings.
 
     Args:
         manager: Knows the chats, and records the owner's changes in them.
-        tool_sets: Reads which tools a chat has switched off, and by whom.
-        tool_names: Every registered tool name the panel lists.
-        tool_servers: The MCP server each MCP tool belongs to, by tool name.
-        audience: Tells whether a chat's surface is the owner's alone.
+        tool_sets: The permission groups, and which of them a chat has.
+        view: Reads what the panel shows.
+        tool_names: Every registered tool's name.
+        models: The configured model names a chat may be given.
 
     Returns:
         The ``GET /settings`` route and the ``POST`` routes that change it.
     """
     files = manager.files
 
-    def notices(thread: str, other_people: bool) -> list[str]:
-        """Say why a chat's tools cannot be changed here, one line each."""
-        messages = []
-        path = files.settings_path(thread)
-        if (reason := files.blocked(thread)) is not None:
-            messages.append(
-                f"Every call asks until this chat's settings are fixed: {reason}. "
-                f"The file is {path}."
-            )
-        block = files.tools(thread)
-        if block is LOCKED_TOOLS:
-            messages.append(
-                f"This chat's tools setting is bad, so {_kept(other_people)} offered. "
-                f"Fix {path} to change its tools here."
-            )
-        if (reason := files.permissions_problem(thread)) is not None:
-            messages.append(
-                f"{reason}, so this chat gets the narrowest. Fix {path} to change it."
-            )
-        return messages
-
-    def list_notices(thread: str, other_people: bool) -> list[str]:
-        """Say what the select can't: lists that are skipped, or several of them."""
-        skipped = tool_sets.skipped(thread, other_people=other_people)
-        chosen = tool_sets.chosen(thread, other_people=other_people)
-        effect = "it is skipped"
-        if skipped == chosen:
-            effect = (
-                "nothing is offered"
-                if other_people
-                else "only the reporting tools and any switched on here are offered"
-            )
-        messages = [
-            f"Permission group '{name}' is not defined, or has no allow, so {effect}."
-            for name in skipped
-        ]
-        if len(chosen) > 1:
-            path = files.settings_path(thread)
-            messages.append(
-                "This chat has several permission groups, which add up. "
-                f"Change them in {path}."
-            )
-            if other_people and (words := tool_sets.steerable(chosen)):
-                messages.append(
-                    f"Together they let its people steer: {', '.join(words)}."
-                )
-        return messages
-
-    def listed(thread: str) -> list[str]:
-        """The registered tools, then any the chat names that none registers now."""
-        names = tool_names()
-        named = [*tool_sets.off(thread), *filter(_is_name, files.rules(thread, "ask"))]
-        return [*names, *dict.fromkeys(name for name in named if name not in names)]
-
-    def list_options(thread: str, other_people: bool) -> dict[str, object]:
-        """The Permission group select: its options, and the one the chat is on."""
-        chosen = tool_sets.chosen(thread, other_people=other_people)
-        options: list[dict[str, object]] = []
-        if not other_people:
-            # Saved as no list, so a chat with others made from this one takes texting.
-            options.append({"value": "", "label": "Everything"})
-        for name in tool_sets.list_names():
-            if name == FULL and not other_people:
-                continue
-            words = tool_sets.steerable([name])
-            label = f"{name} (reads all chats)" if READS_ALL_CHATS in words else name
-            option: dict[str, object] = {"value": name, "label": label}
-            if other_people and words:
-                option["warn"] = words
-            options.append(option)
-        everything = chosen == [FULL] and not other_people
-        current = "" if everything else " and ".join(chosen)
-        return {"options": options, "current": current, "several": len(chosen) > 1}
-
-    def permissions(thread: str, other_people: bool) -> dict[str, object]:
-        """The chat's own entry, and what counts now, for each permission."""
-        chats: dict[str, object] = {
-            "set": files.permissions(thread).chats,
-            "all": tool_sets.reads_all_chats(
-                thread,
-                other_people=other_people,
-                cut_off=manager.squads.cut_off(thread),
-            ),
-        }
-        if other_people:
-            chats["warn"] = [READS_ALL_CHATS]  # before it is set to all
-        return {"chats": chats}
-
-    async def others(thread: str) -> bool:
-        """Whether a chat reaches anyone but the owner; unknown counts as others."""
-        channel = await manager.channel(thread)
-        return channel is None or not audience(channel, thread)
-
-    def rows(thread: str, other_people: bool) -> list[dict[str, object]]:
-        """Each listed tool, with what the chat really does with it."""
-        mcp = manager.mcp
-        blocked = files.blocked(thread) is not None
-        frozen = bool(notices(thread, other_people))
-        off = tool_sets.off(thread)
-        asked = files.rules(thread, "ask")
-        out: list[dict[str, object]] = []
-        for name in listed(thread):
-            fixed = always_offered(name, other_people=other_people)
-            offered = fixed or mcp_offered(
-                name,
-                opt_in=mcp.opt_in,
-                registered=mcp.registered,
-                shown=mcp.shown(thread),
-                hidden=mcp.hidden(thread),
-            )
-            admitted = tool_sets.admits(thread, name, other_people=other_people)
-            if not (offered and admitted):
-                state = "off"
-            elif blocked or name in asked:
-                state = "ask"
-            else:
-                state = "on"
-            out.append(
-                {
-                    "name": name,
-                    "group": tool_servers.get(name)
-                    or ("MCP tools" if name.startswith("mcp_") else "Built in"),
-                    "state": state,
-                    "holder": off.get(name),
-                    "editable": not (frozen or fixed or not offered),
-                    "fixed": fixed,
-                    "note": _note(fixed, offered),
-                }
-            )
-            if other_people and (words := steer_words(name, tool_servers)):
-                out[-1]["warn"] = [words]
-        return out
-
-    async def get_settings(request: Request) -> Response:
-        thread = request.query_params.get("thread", "")
-        if await manager.channel(thread) is None:
+    async def show(request: Request) -> Response:
+        shown = await view.read(request.query_params.get("thread", ""))
+        if shown is None:
             return PlainTextResponse("unknown chat", status_code=404)
-        other_people = await others(thread)
-        return JSONResponse(
-            {
-                "notices": notices(thread, other_people)
-                + list_notices(thread, other_people),
-                "lists": list_options(thread, other_people),
-                "tools": rows(thread, other_people),
-                "permissions": permissions(thread, other_people),
-                "always_here": list(files.rules(thread, "allow")),
-                "ask_rules": [r for r in files.rules(thread, "ask") if not _is_name(r)],
-                "auto": files.auto(thread),
-                "auto_locked": files.unusable(thread) is not None,
-            }
-        )
+        return JSONResponse(shown)
 
-    async def saved(thread: str, change: Callable[[], None]) -> Response:
-        """Make the owner's change, which counts as the owner typing in the chat."""
+    def changing(change: _Change) -> Callable[[Request], Awaitable[Response]]:
+        """Turn a change of one chat into a route; see the module docstring."""
+
+        async def route(request: Request) -> Response:
+            body = await json_object(request)
+            thread = text_field(body, "thread")
+            channel = await manager.channel(thread)
+            if channel is None:
+                return PlainTextResponse("unknown chat", status_code=404)
+            if thread in await manager.squads.finished():
+                return PlainTextResponse(FINISHED, status_code=409)
+            chat = _Chat(thread, channel, view.other_people(channel, thread))
+            try:
+                said = await change(chat, body)
+            except _Question as question:
+                return PlainTextResponse(str(question))
+            except _REFUSALS as error:
+                return PlainTextResponse(str(error), status_code=409)
+            await manager.mark_owner_typed(thread)
+            return PlainTextResponse(said or "")
+
+        return route
+
+    async def name(chat: _Chat, body: Body) -> None:
+        if chat.thread == MAIN:
+            raise HTTPException(409, "the main chat keeps its name")
         try:
-            change()
-        except OSError as error:
-            return PlainTextResponse(str(error), status_code=409)
-        await manager.mark_owner_typed(thread)
-        return PlainTextResponse("", status_code=200)
+            chosen = owner_name(text_field(body, "name"))
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        files.set(chat.thread, "name", chosen or None)
 
-    async def set_list(request: Request) -> Response:
-        body = await request.json()
-        thread = str(body.get("thread") or "")
-        name = body.get("list")
-        if await manager.channel(thread) is None:
-            return PlainTextResponse("unknown chat", status_code=404)
-        if name not in ["", *tool_sets.list_names()]:
-            return PlainTextResponse("unknown permission group", status_code=400)
-        chosen = tool_sets.chosen(thread, other_people=await others(thread))
-        if len(chosen) > 1:
-            return PlainTextResponse(
-                "this chat has several permission groups; change them in its settings "
-                "file",
-                status_code=409,
+    async def groups(chat: _Chat, body: Body) -> None:
+        add, remove = text_field(body, "add"), text_field(body, "remove")
+        if bool(add) == bool(remove):
+            raise HTTPException(400, "name one permission group to add or remove")
+        if add and add not in tool_sets.list_names():
+            raise HTTPException(400, "unknown permission group")
+        chosen = tool_sets.chosen(chat.thread, other_people=chat.other_people)
+        names = [n for n in chosen if n not in (add, remove)] + ([add] if add else [])
+        if chat.other_people:
+            _ask_first(
+                tool_sets.newly_steerable(
+                    chat.thread, names, tool_sets.lists, tool_names()
+                ),
+                body,
             )
-        names = [name] if name else []
-        return await saved(thread, lambda: tool_sets.set_list(thread, names))
+        tool_sets.set_list(chat.thread, names)
 
-    async def set_tool(request: Request) -> Response:
-        body = await request.json()
-        thread = str(body.get("thread") or "")
-        tool, state = body.get("tool"), body.get("state")
-        if await manager.channel(thread) is None:
-            return PlainTextResponse("unknown chat", status_code=404)
-        other_people = await others(thread)
-        row = next(
-            (row for row in rows(thread, other_people) if row["name"] == tool),
-            None,
-        )
+    async def tool(chat: _Chat, body: Body) -> None:
+        named, state = text_field(body, "tool"), text_field(body, "state")
+        rows = view.tools(chat.thread, chat.other_people)
+        row = next((row for row in rows if row["name"] == named), None)
         if row is None:
-            return PlainTextResponse("unknown tool", status_code=404)
-        if state not in STATES:
-            return PlainTextResponse("state must be on, ask or off", status_code=400)
+            raise HTTPException(404, "unknown tool")
+        states: dict[str, ToolState] = {
+            "on": "on",
+            "ask": "ask",
+            "off": "off",
+            "default": "default",
+        }
+        if state not in states:
+            raise HTTPException(400, "state must be on, ask, off or default")
         if row["fixed"]:
-            return PlainTextResponse(f"{tool} is always on", status_code=400)
+            raise HTTPException(400, f"{named} is always on")
         if not row["editable"]:
-            return PlainTextResponse("this tool can't be changed here", status_code=409)
-        return await saved(
-            thread, lambda: files.set_tool(thread, tool, state, extra=other_people)
+            raise HTTPException(409, "this tool can't be changed here")
+        gives = state in ("on", "ask") or (state == "default" and row["groups"])
+        if chat.other_people and gives and row["state"] == "off":
+            _ask_first([steer_words(named, tool_sets.servers)], body)
+        files.set_tool(chat.thread, named, states[state], extra=chat.other_people)
+
+    async def permissions(chat: _Chat, body: Body) -> None:
+        chats = text_field(body, "chats")
+        scopes: dict[str, ChatScope | None] = {"own": "own", "all": "all", "": None}
+        if chats not in scopes:
+            raise HTTPException(400, "chats must be own, all or empty")
+        if chat.other_people and chats != "own":
+            reads = tool_sets.reads_all_chats(
+                chat.thread,
+                other_people=True,
+                cut_off=manager.squads.cut_off(chat.thread),
+            )
+            given = tool_sets.reading_all(chat.thread, other_people=True)
+            if not reads and (chats == "all" or given):
+                _ask_first([READS_ALL_CHATS], body)
+        files.set_chats(chat.thread, scopes[chats])
+
+    async def instructions(chat: _Chat, body: Body) -> None:
+        replace_instructions(
+            files.instructions_path(chat.thread),
+            text_field(body, "text"),
+            text_field(body, "before"),
         )
 
-    async def set_permissions(request: Request) -> Response:
-        body = await request.json()
-        thread = str(body.get("thread") or "")
-        chats = body.get("chats")
-        if await manager.channel(thread) is None:
-            return PlainTextResponse("unknown chat", status_code=404)
-        # A list or a mapping can't be looked up in a dict.
-        scopes: dict[str, ChatScope | None] = {"own": "own", "all": "all", "": None}
-        if not isinstance(chats, str) or chats not in scopes:
-            return PlainTextResponse("chats must be own, all or empty", status_code=400)
-        return await saved(thread, lambda: files.set_chats(thread, scopes[chats]))
+    async def model(chat: _Chat, body: Body) -> None:
+        if not (chosen := text_field(body, "model").strip()):
+            await manager.clear_model(chat.thread, chat.channel)
+            return
+        known = validate_model_name(
+            chosen, aliases=models, default_model=manager.default_model
+        )
+        await manager.set_model(chat.thread, chat.channel, known)
 
-    async def forget(request: Request) -> Response:
-        body = await request.json()
-        thread = str(body.get("thread") or "")
-        rule, which = str(body.get("rule") or ""), body.get("list")
-        if await manager.channel(thread) is None:
-            return PlainTextResponse("unknown chat", status_code=404)
+    async def effort(chat: _Chat, body: Body) -> None:
+        level = text_field(body, "effort").strip()
+        if len(level) > _EFFORT_MAX or len(level.split()) > 1:
+            raise HTTPException(400, "write the effort as one word, such as high")
+        await manager.set_effort(chat.thread, chat.channel, level or None)
+
+    async def autocompact(chat: _Chat, body: Body) -> str:
+        text = text_field(body, "limit").strip()
+        setting = parse_limit(text)
+        if text and setting is None:
+            raise HTTPException(400, BAD_LIMIT)
+        return await set_chat_limit(manager, chat.thread, chat.channel, setting)
+
+    async def forget(chat: _Chat, body: Body) -> None:
+        which = body.get("list")
         if which not in RULE_LISTS:
-            return PlainTextResponse("list must be allow or ask", status_code=400)
-        return await saved(thread, lambda: files.remove_rule(thread, which, rule))
+            raise HTTPException(400, "list must be allow or ask")
+        files.remove_rule(chat.thread, which, text_field(body, "rule"))
 
-    async def set_auto_mode(request: Request) -> Response:
-        body = await request.json()
-        thread = str(body.get("thread") or "")
-        auto = body.get("auto")
-        if await manager.channel(thread) is None:
-            return PlainTextResponse("unknown chat", status_code=404)
-        if auto is not None and not isinstance(auto, bool):
-            return PlainTextResponse(
-                "auto must be on, off or the default", status_code=400
-            )
-        return await saved(thread, lambda: files.set_auto(thread, auto))
+    async def auto(chat: _Chat, body: Body) -> None:
+        value = body.get("auto")
+        if value is not None and not isinstance(value, bool):
+            raise HTTPException(400, "auto must be on, off or the default")
+        files.set_auto(chat.thread, value)
 
+    changes: dict[str, _Change] = {
+        "name": name,
+        "groups": groups,
+        "tool": tool,
+        "permissions": permissions,
+        "instructions": instructions,
+        "model": model,
+        "effort": effort,
+        "autocompact": autocompact,
+        "forget": forget,
+        "auto": auto,
+    }
     return [
-        Route("/settings", get_settings, methods=["GET"]),
-        Route("/settings/list", set_list, methods=["POST"]),
-        Route("/settings/tool", set_tool, methods=["POST"]),
-        Route("/settings/permissions", set_permissions, methods=["POST"]),
-        Route("/settings/forget", forget, methods=["POST"]),
-        Route("/settings/auto", set_auto_mode, methods=["POST"]),
+        Route("/settings", show, methods=["GET"]),
+        *(
+            Route(f"/settings/{path}", changing(change), methods=["POST"])
+            for path, change in changes.items()
+        ),
     ]
 
 
-def _is_name(rule: str) -> bool:
-    """Whether an ask rule is a bare tool name, not one with arguments or parts."""
-    return "(" not in rule and ":" not in rule
+def _ask_first(words: Sequence[str | None], body: Body) -> None:
+    """Raise the question about what other people could newly do, unless agreed to."""
+    if not (known := [word for word in words if word]):
+        return
+    question = f"Other people in this chat could newly steer: {', '.join(known)}."
+    if text_field(body, "agreed") != question:
+        raise _Question(question)
