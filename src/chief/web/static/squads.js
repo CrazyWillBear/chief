@@ -83,7 +83,7 @@ const MOVE_LABEL = "Move\u2026";
 /* a squad header's buttons, which a touch screen has no hover to show, and its move */
 const openSquadMenu = (name, anchor) => showMenu(anchor, [
   [`New session in ${name}`, () => newInSquad(name)],
-  [MOVE_LABEL, () => startMove({squad: name}, headOf[name])],
+  [MOVE_LABEL, () => startMove(squadAt(name), headOf[name])],
   [`Delete squad ${name}`, () => deleteSquad(name)]]);
 
 /* shows the menu at a row's button: the words, if any, then an item for each

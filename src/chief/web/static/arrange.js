@@ -170,7 +170,9 @@ function stopMoving(){
 /* ---- by mouse or finger ---- */
 let press = null;  /* a pointer down on a row, which may become a drag */
 let dragId = null;  /* the pointer that dragged, until it lifts: Escape ends only the drag */
-const rowAt = (li) => li.dataset.squad ? {squad: li.dataset.squad}
+const squadAt = (name) =>
+  ({squad: name, key: state.squads.find((g) => g.name === name)?.key});
+const rowAt = (li) => li.dataset.squad ? squadAt(li.dataset.squad)
   : {thread: li.dataset.thread};
 
 function dropPress(){ clearTimeout(press?.timer); press = null; }
@@ -208,8 +210,12 @@ function aimDrag(){
   let drop = null;
   if (li){
     const r = li.getBoundingClientRect();
-    drop = dropOn(arrangement(), moving.from, li === dragout ? {out: true} : rowAt(li),
-      (moving.y - r.top) / r.height);
+    const to = li === dragout ? {out: true} : rowAt(li);
+    /* the rows hold still, so one of these may be on screen still and gone */
+    const gone = goneWords([moving.from.thread ?? moving.from.key, to.thread]
+      .filter(Boolean));
+    drop = gone ? {problem: gone, mark: {...to, side: "box"}}
+      : dropOn(arrangement(), moving.from, to, (moving.y - r.top) / r.height);
   }
   const place = JSON.stringify(drop?.mark);
   if (place !== moving.place){

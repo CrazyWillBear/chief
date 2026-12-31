@@ -55,7 +55,8 @@ def _key(name: str) -> dict[str, Any]:
     if name == "out":
         return {"out": True}
     if name.startswith("#"):
-        return {"squad": name[1:]}
+        keys = {squad["name"]: squad["key"] for squad in (SITE, SHOP)}
+        return {"squad": name[1:], "key": keys[name[1:]]}
     return {"thread": f"web:{name}"}
 
 
@@ -234,3 +235,17 @@ def test_the_server_is_shown_a_squads_key_and_then_its_leaders() -> None:
     assert call(f"shownKeys({json.dumps(view())})") == [
         *("web:main", "web:x", "1@site", "web:lead", "web:y", "2@shop", "web:shop")
     ]
+
+
+def test_a_dragged_row_deleted_meanwhile_goes_nowhere() -> None:
+    left = [s for s in view()["sessions"] if s["thread"] != "web:y"]
+    for target in ("x", "main", "#site", "a", "shop"):
+        for at in (TOP, MIDDLE, BOTTOM):
+            assert drop("y", target, at, sessions=left) is None
+            assert drop("#shop", target, at, squads=[SITE]) is None
+
+
+def test_a_dragged_squad_is_known_by_its_key_through_a_rename() -> None:
+    renamed = {**SHOP, "name": "store"}
+    moved = drop("#shop", "x", 0.4, squads=[SITE, renamed])
+    assert moved == move("2@shop", "web:x")

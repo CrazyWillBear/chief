@@ -2,7 +2,7 @@
    and the keyboard. A `view` is {sessions, squads, order, mine, problems, folded}:
    `mine` says My order is on screen, `problems` are the server's reasons a chat can't
    lead or join, and `folded` holds the keys of folded squads. A row is {thread} or a
-   squad's header {squad: name}; {out: true} is the take-out box. */
+   squad's header {squad: name}, with its `key` as the row dragged; {out: true} is the take-out box. */
 
 const sameRow = (a, b) => a.thread === b.thread && a.squad === b.squad;
 const isDraft = (unit) => !!unit.rows[0]?.draft;
@@ -33,9 +33,11 @@ function dropOn(view, from, to, at){
   const home = from.thread && squadOf(view.squads, from.thread);
   if (to.out) return home ? takeOut(view, home, from.thread, null, to) : null;
   const unit = units.find((u) => unitRows(view, u).some((r) => sameRow(r, to)));
-  const own = units.find((u) => u.squad ? u.squad.name === from.squad
-    : u.key === from.thread);
-  if (!unit || unit === own) return null;
+  /* a squad by its key, which a rename keeps; a squad's chats have no unit of theirs */
+  const own = units.find((u) => u.key === (from.squad ? from.key : from.thread));
+  /* the row being dragged may be deleted while it is */
+  const there = from.squad ? own : view.sessions.some((s) => s.thread === from.thread);
+  if (!there || !unit || unit === own) return null;
   const rows = unitRows(view, unit), i = rows.findIndex((r) => sameRow(r, to));
   /* a squad is dropped by no box, so each half of a unit is a line */
   if (from.squad) return moveUnit(view, units, own, unit, (i + at) / rows.length >= .5);
