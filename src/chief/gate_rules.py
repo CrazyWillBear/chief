@@ -28,6 +28,8 @@ _OUTRIGHT_TOOLS = frozenset(
         "finish",
         "schedule",
         "monitor",
+        # It raises a card of its own, which says what it sets up.
+        "chat_setup",
     }
 )
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.

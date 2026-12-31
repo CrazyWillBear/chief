@@ -225,7 +225,9 @@ path the shell can write and then opens it must do the same, resolving with
    is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
    (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
+   has no network and cannot write the floor), `session`, `schedule` and `monitor`,
+   `chat_setup` (its `start` always raises an owner card of its own; a session whose chat
+   reaches anyone but the owner, or a subagent, has neither action), and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread, or a task call
    for a member whose chat has other people in it.
