@@ -21,7 +21,8 @@ auto-mode setting, true or false; absent means it follows the global switch) and
 ``tools`` (which tools the chat is offered; see ``chief.agent.tool_sets``),
 ``permissions`` (what the chat may reach; see ``chief.permissions``) and ``autocompact``
 (the chat's own compaction limit: tokens, a whole number above 0, or a share of the
-model's window, a decimal up to 1.0; set by ``/autocompact``). A settings file that
+model's window, a decimal up to 1.0; set by ``/autocompact``) and ``name`` (what the
+web page calls the chat; display only). A settings file that
 cannot be used (YAML that does not parse, over the cap, not a mapping, unreadable, or in
 a symlinked folder, which is never followed) makes every call in its chat ask the owner,
 turns auto mode off, and refuses writes until it is fixed. A bad single key is kept as
@@ -33,7 +34,7 @@ Removal unlinks a symlinked folder rather than delete through it.
 
 import logging
 import shutil
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Final, Literal, NamedTuple
 
@@ -87,6 +88,8 @@ _UNUSABLE_EFFECT = (
     "and nothing is saved until the file is fixed"
 )
 
+# The entries a tool can have in a chat's file; see ``set_tools``.
+ToolPlace = Literal["on", "ask", "off", "unasked"]
 # A file's (mtime_ns, size), or None when it is absent.
 _Stamp = tuple[int, int] | None
 
@@ -123,6 +126,10 @@ class SessionFiles:
     def model(self, thread_key: str) -> str | None:
         """Return the thread's model override, or None."""
         return self._string(thread_key, "model")
+
+    def name(self, thread_key: str) -> str | None:
+        """Return the name the owner gave the chat on the web page, or None."""
+        return self._string(thread_key, "name")
 
     def effort(self, thread_key: str) -> str | None:
         """Return the thread's ``/effort`` level, or None for the default."""
@@ -342,7 +349,7 @@ class SessionFiles:
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
         """Set the permission groups a chat is offered from.
 
-        [] clears them, and the tools added on top of them.
+        [] leaves the chat none, which is not the default: that is no ``set`` at all.
 
         Args:
             thread_key: The chat.
@@ -354,12 +361,8 @@ class SessionFiles:
         """
         self._extendable(thread_key, "tools")
         block = dict(self.tools(thread_key) or {})
-        if names:
-            block["set"] = names[0] if len(names) == 1 else list(names)
-        else:
-            block.pop("set", None)
-            block.pop("on", None)
-        self._store(thread_key, "tools", block or None)
+        block["set"] = names[0] if len(names) == 1 else list(names)
+        self._store(thread_key, "tools", block)
 
     def permissions(self, thread_key: str) -> Permissions:
         """Return the chat's own ``permissions``, bad ones as their narrowest value.
@@ -402,8 +405,9 @@ class SessionFiles:
         """Return ``source``'s limits, which a chat it makes copies from.
 
         These are the ``ask`` rules, the ``tools`` block, the hidden MCP globs and
-        ``permissions`` no wider than the default (a wider one is the owner's to give);
-        a key present but bad is refused, since a copy would lose it.
+        ``permissions`` no wider than the default. A wider one is the owner's to give,
+        as ``unasked`` is, so neither is in them. A key present but bad is refused, as a
+        copy would lose it.
 
         Raises:
             OSError: If ``source``'s file cannot be used, or holds a bad limit.
@@ -424,6 +428,8 @@ class SessionFiles:
                 )
             if key == "mcp" and isinstance(value, dict):
                 value = {"hidden": value["hidden"]} if value.get("hidden") else None
+            if key == "tools" and isinstance(value, dict):
+                value = {k: v for k, v in value.items() if k != "unasked"} or None
             if key == "permissions":
                 value = kept_by_copy(self.permissions(source)) or None
             if value is not None:
@@ -472,24 +478,20 @@ class SessionFiles:
             raise ValueError(f"unknown setting {key!r}")
         self._store(thread_key, key, value)
 
-    def set_tool(
-        self,
-        thread_key: str,
-        tool: str,
-        state: Literal["on", "ask", "off"],
-        *,
-        extra: bool = False,
+    def set_tools(
+        self, thread_key: str, places: Mapping[str, Collection[ToolPlace]]
     ) -> None:
-        """Set one tool to On, Ask me each time or Off, in one write.
+        """Say anew where each of some tools stands, all in one write.
 
-        Off is the owner's ``tools`` entry; Ask is the tool's bare name in ``ask``.
+        ``on`` adds a tool to what the chat's groups offer, ``off`` takes it away as
+        the owner's, and ``ask`` cards its every call. ``unasked`` is for ``send_msg``
+        in a chat with other people: it messages the owner's own chats with no card. A
+        tool with none of these is as the groups say.
 
         Args:
             thread_key: The chat.
-            tool: The tool's name.
-            state: ``"on"``, ``"ask"`` or ``"off"``.
-            extra: Whether "on" and "ask" add the tool on top of a list even when
-                the chat names none, as a chat with other people's default list needs.
+            places: The entries each tool is to have, by its name; ``server:<name>``
+                in ``off`` stands for every tool of an MCP server.
 
         Raises:
             OSError: The chat's ``tools`` or ``ask`` value is bad, or the write
@@ -498,31 +500,23 @@ class SessionFiles:
         self._extendable(thread_key, "tools")
         self._extendable(thread_key, "ask")
         block = dict(self.tools(thread_key) or {})
-        holders = block.get("off")
-        off = dict(holders) if isinstance(holders, dict) else {}
-        off.pop(tool, None)
-        asked = list(self.rules(thread_key, "ask"))
-        if state == "off":
-            off[tool] = OWNER_HOLDER
-        if state == "ask" and tool not in asked:
-            asked.append(tool)
-        if state != "ask":
-            asked = [rule for rule in asked if rule != tool]
-        if off:
-            block["off"] = off
-        else:
-            block.pop("off", None)
-        if extra or "set" in block:
-            on = block.get("on")
-            extras = (
-                [name for name in on if name != tool] if isinstance(on, list) else []
-            )
-            if state != "off":
-                extras.append(tool)
-            if extras:
-                block["on"] = extras
-            else:
-                block.pop("on", None)
+        off = block.pop("off", None)
+
+        def anew(names: Iterable[str], place: ToolPlace) -> list[str]:
+            kept = [name for name in names if name not in places]
+            return kept + [name for name, to in places.items() if place in to]
+
+        for place in ("on", "unasked"):
+            held = block.pop(place, None)
+            if names := anew(held if isinstance(held, list) else [], place):
+                block[place] = names
+        holders = off if isinstance(off, dict) else {}
+        if names := anew(holders, "off"):
+            block["off"] = {
+                name: OWNER_HOLDER if name in places else holders[name]
+                for name in names
+            }
+        asked = anew(self.rules(thread_key, "ask"), "ask")
         self._store_many(thread_key, {"tools": block or None, "ask": asked or None})
 
     def _store(self, thread_key: str, key: str, value: object | None) -> None:

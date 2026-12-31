@@ -80,6 +80,7 @@ from chief.web.permission_group_routes import build_permission_group_routes
 from chief.web.permission_groups import PermissionGroups
 from chief.web.server import WebServer
 from chief.web.settings_routes import build_settings_routes
+from chief.web.settings_view import SettingsView
 
 logger = logging.getLogger(__name__)
 
@@ -376,7 +377,18 @@ def build_adapters(
             squad_routes,
             settings_routes=[
                 *build_settings_routes(
-                    core.manager, core.tool_sets, tool_names, tool_servers, audience
+                    core.manager,
+                    core.tool_sets,
+                    SettingsView(
+                        core.manager,
+                        core.tool_sets,
+                        tool_names,
+                        tool_servers,
+                        audience,
+                        walled=shell_problem is None,
+                    ),
+                    tool_names,
+                    frozenset(config.provider_aliases),
                 ),
                 *build_general_routes(
                     core.manager, commands.models, AutocompactCommand(core.manager)

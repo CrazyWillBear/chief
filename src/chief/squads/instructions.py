@@ -13,7 +13,6 @@ from pathlib import Path
 from chief.home import chief_home
 from chief.persistence.session_dirs import sweep_dirs
 from chief.persistence.session_files import INSTRUCTIONS_FILE, read_instructions
-from chief.private_file import write_private
 from chief.squads.shared import folder_name
 
 SQUADS_DIR = Path("squads")
@@ -36,24 +35,6 @@ def has_instructions(squad_key: str) -> bool:
     """
     text, _ = read_instructions(squad_instructions_file(squad_key))
     return bool(text)
-
-
-def save_instructions(squad_key: str, text: str) -> None:
-    """Replace a squad's Instructions.md, never writing through a link.
-
-    Args:
-        squad_key: The squad's ``Squad.key``.
-        text: The new text, stripped; empty clears it.
-
-    Raises:
-        OSError: If its folder is a symlink, or the file cannot be written.
-    """
-    path = squad_instructions_file(squad_key)
-    if path.parent.is_symlink():
-        raise OSError(f"{path.parent} is a symlink, which is never written through")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = f"{text}\n" if text else ""
-    write_private(path, data.encode(), 0o600, follow_link=False)
 
 
 def sweep_instructions(squad_keys: Iterable[str]) -> list[Path]:

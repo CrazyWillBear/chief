@@ -4,7 +4,7 @@ const proxySelect = el("proxy"), proxyRow = el("proxy-row");
 /* reads a thread's proxy into a select and shows its row; `stillWanted` drops a read
    that has been overtaken. The default option is the one last filled or saved, so any
    other is a choice the owner has yet to save: a refill for the same thread keeps it.
-   Returns whether the select was filled. Used by the policy panel and by the squad
+   Returns whether the select was filled. Used by the chat panel and by the squad
    page. */
 async function fillProxy(tk, select, row, stillWanted){
   row.hidden = true;  /* until read: the last chat's choice isn't this one's */
@@ -25,10 +25,6 @@ function loadProxy(tk){
   return fillProxy(tk, proxySelect, proxyRow, () => tk === state.current);
 }
 
-el("policy").addEventListener("beforetoggle", (e) => {
-  if (e.newState === "open") loadProxy(state.current);
-});
-
 let proxySaves = 0;  /* under way */
 proxySelect.onchange = async () => {
   proxySaves++;
@@ -36,6 +32,7 @@ proxySelect.onchange = async () => {
   const reason = await postJSON("/proxy", {thread: state.current,
     proxy: proxySelect.value});
   if (reason) notice(`Settings not saved: ${reason}.`, "bad");
+  else say("Saved");
   /* saves may end in any order, so only after the last is the server's choice final */
   if (!--proxySaves) loadProxy(state.current);
 };
