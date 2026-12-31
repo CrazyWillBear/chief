@@ -371,3 +371,45 @@ async def test_with_auto_mode_on_the_judge_reads_the_task_text_and_nothing_is_ca
             while not (go := await mail_between(box.app, LEAD, STRANGER)):
                 await asyncio.sleep(0.01)
         assert LONG in go[0].text
+
+
+async def test_assignees_that_are_not_a_list_are_refused_before_any_mail(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        await use(box.app, LEAD, "squad_task", action="create", name="ask her")
+        reply = await use(
+            box.app,
+            LEAD,
+            "squad_task",
+            action="update",
+            number=1,
+            assignees={STRANGER: 1},
+        )
+        assert reply.startswith("error: ") and "assignees" in reply
+        await wakes_done(box.app)
+        assert cards(box.app) == []
+        assert await mail_between(box.app, LEAD, STRANGER) == []
+
+
+async def test_a_task_made_while_its_assignment_waits_is_not_sent_unseen(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with outside_squad(tmp_path, sock_path, monkeypatch) as box:
+        await on_web(box.app, OFF, LEAD)
+        parked = await use(
+            box.app, LEAD, "squad_task", action="update", number=1, assignees=[STRANGER]
+        )
+        assert "waiting for owner approval" in parked
+        assert len(cards(box.app)) == 1
+        made = {"action": "create", "name": "ask her", "description": LONG}
+        await use(box.app, LEAD, "squad_task", **made)
+        approve(box.app, LEAD, "yes 1")
+        async with asyncio.timeout(5):
+            while not any(
+                "changed after it was shown" in r for r in await results(box.app, LEAD)
+            ):
+                await asyncio.sleep(0.01)
+        await wakes_done(box.app)
+        assert await mail_between(box.app, LEAD, STRANGER) == []

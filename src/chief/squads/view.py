@@ -456,7 +456,8 @@ class SquadView(HeldSquads):
             call: The call the model made.
 
         Returns:
-            The call with the text added, or without it when it assigns no one outside.
+            The call with the text added (an empty name when the task is not there yet),
+            or without it when it assigns no one outside.
         """
         if call.name != SQUAD_TASK:
             return call
@@ -470,8 +471,9 @@ class SquadView(HeldSquads):
         task = next(
             (t for t in await self.tasks(squad) if t.number == args.get("number")), None
         )
-        if task is None:  # the tool refuses a task that is not there
-            return call
+        if task is None:
+            # No stored name is "", so a task made before approval fails its check.
+            return replace(call, arguments={**args, "task_name": ""})
         added = {
             key: text
             for key, text in shown_text(task).items()

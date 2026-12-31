@@ -574,18 +574,23 @@ async def test_a_name_in_the_call_is_left_and_only_the_description_is_added(
             "squad_task",
             {"action": "create", "name": "x", "assignees": [STRANGER]},
         ),
-        ToolCall(
-            "1",
-            "squad_task",
-            {"action": "update", "number": 9, "assignees": [STRANGER]},
-        ),
         ToolCall("1", "send_msg", {"to": STRANGER, "text": "hi"}),
     ],
 )
-async def test_an_assignment_to_another_member_a_create_or_an_unknown_task_adds_nothing(
+async def test_an_assignment_to_another_member_or_a_create_adds_nothing(
     two: SquadService, stranger_site: str, long_task: SquadTask, call: ToolCall
 ) -> None:
     assert await two.with_task_text("web:lead", call) == call
+
+
+@pytest.mark.parametrize("extra", [{}, {"name": "renamed"}])
+async def test_a_stranger_assigned_to_a_task_not_there_gets_an_empty_name_to_check(
+    two: SquadService, stranger_site: str, extra: dict[str, str]
+) -> None:
+    arguments = {"action": "update", "number": 9, "assignees": [STRANGER], **extra}
+    shown = await two.with_task_text("web:lead", ToolCall("1", "squad_task", arguments))
+    assert shown.arguments["task_name"] == ""
+    assert "task_description" not in shown.arguments
 
 
 async def test_a_task_text_the_model_sends_is_dropped(
