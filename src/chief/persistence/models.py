@@ -20,6 +20,11 @@ PEER = "peer"
 GATED_CALL = " (gated call #"
 
 
+def mail_author(sender: str) -> str:
+    """Name the session a mail's sender is: a member's notice is ``member (reason)``."""
+    return sender.partition(" (")[0]
+
+
 class Base(DeclarativeBase):
     """Declarative base for all chief tables."""
 

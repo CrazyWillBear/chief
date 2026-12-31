@@ -330,6 +330,18 @@ async def test_a_removed_strangers_unread_notice_does_not_charge_its_leader(
     assert await two.charged_to("web:lead", opened) is None
 
 
+async def test_only_a_stranger_members_plain_quiet_or_held_call_mail_limits_its_leader(
+    two: SquadService, stranger_site: str
+) -> None:
+    for sender in (STRANGER, f"{STRANGER} (quiet)", f"{STRANGER} (held call #1)"):
+        assert await two.limits_wake(sender, "web:lead")
+    for sender in (f"{STRANGER} (gated call #1)", "web:a", "chief", "web:other"):
+        assert not await two.limits_wake(sender, "web:lead")
+    assert not await two.limits_wake(STRANGER, "web:other")
+    await two.remove("site", STRANGER)
+    assert not await two.limits_wake(STRANGER, "web:lead")
+
+
 @pytest.fixture
 async def job(two: SquadService) -> SquadService:
     """``site``'s temporary ``web:job`` has finished."""

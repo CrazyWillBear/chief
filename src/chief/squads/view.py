@@ -16,7 +16,7 @@ from chief.agent.tool_sets import SQUAD_TASK
 from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
-from chief.persistence.models import PeerMessageRow
+from chief.persistence.models import GATED_CALL, PeerMessageRow, mail_author
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
 from chief.provider.base import ToolCall
@@ -130,6 +130,23 @@ class SquadView(HeldSquads):
             thread_key: The thread, in a squad or not.
         """
         return await self._seats.outside(thread_key)
+
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Tell whether mail from a sender is one whose wakes are limited.
+
+        That is mail from a squad member whose chat has others in it, to the leader
+        of its squad, except a gate's notice of a held call, which is never held.
+
+        Args:
+            sender: The sender as the mail carries it: ``member`` or ``member (…)``.
+            recipient: The receiving thread.
+        """
+        if GATED_CALL in sender:
+            return False
+        author = mail_author(sender)
+        return (await self.leaders()).get(author) == recipient and await self.outside(
+            author
+        )
 
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.

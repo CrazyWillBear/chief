@@ -180,6 +180,10 @@ class SquadLink(Protocol):
         """
         ...
 
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Tell whether mail from a sender is one whose wakes are limited."""
+        ...
+
 
 class NoSquads:
     """The link before a squad service is attached: no thread is in a squad."""
@@ -314,3 +318,7 @@ class NoSquads:
     ) -> str | None:
         """Charge no squad."""
         return None
+
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Limit no wake: there are no squads."""
+        return False
