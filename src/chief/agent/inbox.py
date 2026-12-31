@@ -49,6 +49,10 @@ AsMessages = Callable[[list[PeerMessageRow]], Awaitable[list[dict[str, Any]]]]
 OnMail = Callable[[dict[str, Any]], None]
 
 
+# What opened a turn: each piece of mail's sender, with the squad key it carries.
+WokenBy = frozenset[tuple[str, str | None]]
+
+
 async def _no_mail() -> list[PeerMessageRow]:
     return []
 
@@ -199,15 +203,17 @@ class Inbox:
         """Report whether any message is waiting."""
         return bool(self._items or self._mail)
 
-    def mail_from(self) -> frozenset[str]:
-        """The senders of the mail this turn has read so far, and its squads' keys.
+    def mail_from(self) -> WokenBy:
+        """The senders of the mail this turn has read so far, with its squad keys.
 
         Notes (``wake`` false) are left out: they start no turn, so they say
         nothing about what did.
         """
-        read = [row for row in self._mail_read.values() if row.wake is not False]
-        squads = {row.squad_key for row in read if row.squad_key is not None}
-        return frozenset({row.sender for row in read} | squads)
+        return frozenset(
+            (row.sender, row.squad_key)
+            for row in self._mail_read.values()
+            if row.wake is not False
+        )
 
     def read_ids(self) -> frozenset[str]:
         """The ids of the mail and posts this turn has read; none between turns."""

@@ -82,7 +82,7 @@ def _own_chat(
     phone: str | None,
 ) -> str:
     """Say who reads a session's own chat."""
-    if member:
+    if member and owner_only:
         return _MEMBER
     if not owner_only:
         text = f"Someone other than the owner is in this '{channel}' thread."

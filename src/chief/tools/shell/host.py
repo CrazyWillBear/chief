@@ -19,11 +19,14 @@ import os
 import secrets
 import shutil
 import signal
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from chief.handover import JOB_ENVS
+from chief.tools.shell.line import Answer, Line
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,7 @@ ENCODING = "utf-8"
 TIMEOUT_EXIT_CODE = 124
 #: Shell died mid-command (EOF before the sentinel): distinct non-zero, never a bogus 0.
 SHELL_DIED_EXIT_CODE = 137
+_DROPPED = "this shell is closed: its chat or schedule was deleted"
 #: Rejected by the pre-flight parse check (the shell's own syntax-error convention).
 SYNTAX_ERROR_EXIT_CODE = 2
 #: Per-line buffer for the stream readers; the output cap is far smaller anyway.
@@ -172,11 +176,34 @@ def _identity(folder: str) -> tuple[int, int] | None:
     return found.st_dev, found.st_ino
 
 
+def _pid_reused(proc: asyncio.subprocess.Process) -> bool:
+    """Tell whether another process has an ended one's pid, so also its group id.
+
+    The system gives neither away while the group still has a member.
+    """
+    if proc.returncode is None:
+        return False
+    try:
+        os.getpgid(proc.pid)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class _Shell:
     """One thread's persistent shell subprocess, driven over its stdin pipe."""
 
-    def __init__(self, argv: tuple[str, ...], sentinel: str, workdir: str) -> None:
+    def __init__(
+        self,
+        argv: tuple[str, ...],
+        sentinel: str,
+        workdir: str,
+        open_line: Callable[[], Line] | None = None,
+    ) -> None:
         self._argv = argv
+        self._open_line = open_line
+        self._line: Line | None = None
+        self._dropped = False
         self._sentinel = sentinel
         self._workdir = workdir
         #: The start dir a live shell was spawned in.
@@ -186,12 +213,16 @@ class _Shell:
 
     async def _ensure(self) -> asyncio.subprocess.Process:
         if self._proc is None or self._proc.returncode is not None:
+            await self._terminate()  # what a shell that ended by itself left behind
             self._started_in = _identity(self._workdir)
             # Env inheritance is deliberate (host-native, owner-accepted), minus
             # chief's own venv: a command's uv or python must not land in it. Nor is
             # another chief started there one of this one's two jobs.
             own = ("VIRTUAL_ENV", *JOB_ENVS)
             env = {k: v for k, v in os.environ.items() if k not in own}
+            if self._open_line is not None:
+                self._line = self._open_line()
+                env |= self._line.env
             self._proc = await asyncio.create_subprocess_exec(
                 *self._argv,
                 cwd=self._workdir,
@@ -201,8 +232,18 @@ class _Shell:
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,  # own group so a timeout kills the whole tree
                 limit=STREAM_LIMIT,
+                pass_fds=() if self._line is None else (self._line.fd,),
             )
+            if self._line is not None:
+                self._line.serve()
         return self._proc
+
+    async def _hang_up(self) -> None:
+        """Close the shell's line, if it has one."""
+        if self._line is not None:
+            await self._line.close()
+            # Only now: cut short, it is waited for again when the daemon stops.
+            self._line = None
 
     async def run(
         self, command: str, *, timeout: float, output_limit: int
@@ -215,16 +256,17 @@ class _Shell:
             return CommandResult("", syntax_error, SYNTAX_ERROR_EXIT_CODE, False)
         return await self._locked(command, timeout, output_limit)
 
-    async def move(self, workdir: str) -> None:
-        """Start in ``workdir`` from now on, ending a shell that started elsewhere.
+    async def move(self, workdir: str, argv: tuple[str, ...]) -> None:
+        """Start as ``argv`` in ``workdir`` from now on, ending any other shell.
 
-        A folder removed and made again at the same path counts as elsewhere: the
+        A folder removed and made again at the same path counts as another: the
         old shell would be left in the one that is gone.
         """
         async with self._lock:
-            if workdir != self._workdir or _identity(workdir) != self._started_in:
+            now = (self._argv, self._workdir, self._started_in)
+            if now != (argv, workdir, _identity(workdir)):
                 await self._terminate()
-                self._workdir = workdir
+                self._argv, self._workdir = argv, workdir
 
     async def cwd(self) -> str:
         """Where the next command would run: the start dir with no live shell."""
@@ -253,6 +295,9 @@ class _Shell:
     ) -> CommandResult:
         """Write one framed command and read its output (lock held)."""
         proc = await self._ensure()
+        if self._dropped:  # while this command waited, or its shell started
+            await self._terminate()
+            return CommandResult("", _DROPPED, SHELL_DIED_EXIT_CODE, False)
         assert proc.stdin is not None and proc.stdout is not None
         assert proc.stderr is not None
         marker = self._sentinel
@@ -315,19 +360,29 @@ class _Shell:
         """SIGINT the hung command, then hard-kill its process group; await the exit."""
         proc = self._proc
         if proc is None:
+            await self._hang_up()
             return
-        with contextlib.suppress(ProcessLookupError):
-            pgid = os.getpgid(proc.pid)
-            os.killpg(pgid, signal.SIGINT)
-            await asyncio.sleep(0.1)
-            if proc.returncode is None:
-                os.killpg(pgid, signal.SIGKILL)
+        # macOS says "not permitted" of a group that has only just ended.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            # The shell started the group, which its background jobs keep alive when it
+            # has ended. They also ignore SIGINT.
+            if not _pid_reused(proc):
+                os.killpg(proc.pid, signal.SIGINT)
+                await asyncio.sleep(0.1)
+                os.killpg(proc.pid, signal.SIGKILL)
         with contextlib.suppress(Exception):
             await proc.wait()
         self._proc = None  # forces a fresh shell on the next command
+        await self._hang_up()
 
     async def close(self) -> None:
         await self._terminate()
+
+    def drop(self) -> None:
+        """Answer and run nothing from now on; :meth:`close` ends what still runs."""
+        self._dropped = True
+        if self._line is not None:
+            self._line.cut()
 
 
 class ShellHost:
@@ -341,7 +396,7 @@ class ShellHost:
         output_limit: int,
         argv: tuple[str, ...] | None = None,
         sentinel: str | None = None,
-        network_argv: tuple[str, ...] | None = None,
+        answer: Answer | None = None,
     ) -> None:
         """Configure the host; no shell is spawned until a command runs.
 
@@ -349,26 +404,34 @@ class ShellHost:
             workdir: Directory each shell starts in; created on first use.
             timeout: Default seconds a command may run.
             output_limit: Per-stream cap on captured output.
-            argv: Shell argv to spawn; defaults to :func:`resolve_shell`.
+            argv: Shell argv to spawn where a call names none; defaults to
+                :func:`resolve_shell`.
             sentinel: Output-boundary marker; random per process by default.
-            network_argv: Shell argv for a run granted network; defaults to
-                ``argv``.
+            answer: Answers what a thread's shell asks over its line; None gives
+                no shell a line. A run granted network never has one.
         """
         self._workdir = workdir
         self._timeout = timeout
         self._output_limit = output_limit
         self._argv = argv or resolve_shell()
-        self._network_argv = network_argv
+        self._answer = answer
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
-        self._shells: dict[str, _Shell] = {}
+        self._shells: dict[Hashable, _Shell] = {}
+        self._closing: set[asyncio.Task[None]] = set()
 
-    async def cwd(self, thread_key: str, start: str | None = None) -> str:
+    async def cwd(
+        self,
+        thread_key: Hashable,
+        start: str | None = None,
+        argv: tuple[str, ...] | None = None,
+    ) -> str:
         """Where a thread's next command would run.
 
         Args:
             thread_key: The thread whose shell is asked.
             start: The thread's start dir; None for the host's.
+            argv: As in :meth:`execute`.
 
         Returns:
             Its shell's current directory, or the start dir if it has none.
@@ -376,17 +439,18 @@ class ShellHost:
         start = start or self._workdir
         if (shell := self._shells.get(thread_key)) is None:
             return start
-        await shell.move(start)
+        await shell.move(start, argv or self._argv)
         return await shell.cwd()
 
     async def execute(
         self,
-        thread_key: str,
+        thread_key: Hashable,
         command: str,
         *,
         timeout: float | None = None,
         network_cwd: str | None = None,
         start: str | None = None,
+        argv: tuple[str, ...] | None = None,
     ) -> CommandResult:
         """Run a command on a thread's persistent shell, spawning it if needed.
 
@@ -399,21 +463,24 @@ class ShellHost:
             start: Existing directory the thread's shell starts in; None for the
                 host's. A live shell that started elsewhere, or in a folder since
                 remade at that path, is replaced.
+            argv: Shell argv for this run; None for the host's. A live shell
+                spawned with another, so inside other walls, is replaced.
 
         Returns:
             The captured output and exit code.
         """
         Path(self._workdir).mkdir(parents=True, exist_ok=True)
+        argv = argv or self._argv
         if network_cwd is not None:
-            shell = _Shell(
-                self._network_argv or self._argv, self._sentinel, network_cwd
-            )
+            shell = _Shell(argv, self._sentinel, network_cwd)
         else:
             start = start or self._workdir
+            answer = self._answer
+            open_line = None if answer is None else partial(Line, thread_key, answer)
             shell = self._shells.setdefault(
-                thread_key, _Shell(self._argv, self._sentinel, start)
+                thread_key, _Shell(argv, self._sentinel, start, open_line)
             )
-            await shell.move(start)
+            await shell.move(start, argv)
         try:
             return await shell.run(
                 command,
@@ -424,8 +491,25 @@ class ShellHost:
             if network_cwd is not None:
                 await shell.close()
 
+    def drop(self, gone: Callable[[Any], bool]) -> None:
+        """Close shells without waiting, with whatever still runs in them.
+
+        They get no answer over their line from the moment this returns.
+
+        Args:
+            gone: Tells of a shell's key whether to close it.
+        """
+        for key in [key for key in self._shells if gone(key)]:
+            shell = self._shells.pop(key)
+            shell.drop()
+            # A task of its own: the program that asked for this may die of it.
+            closing = asyncio.create_task(shell.close())
+            self._closing.add(closing)
+            closing.add_done_callback(self._closing.discard)
+
     async def aclose(self) -> None:
         """Terminate every live shell."""
+        await asyncio.gather(*self._closing, return_exceptions=True)
         for shell in self._shells.values():
             await shell.close()
         self._shells.clear()

@@ -18,6 +18,10 @@ CARD_WARNING = (
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "
     "leader's chat"
 )
+SHARES_INSTRUCTIONS = (
+    "that chat gets the squad's Instructions.md, and the people in it could talk "
+    "chief into repeating it, so keep nothing private there"
+)
 
 
 def cut_text(text: str, limit: int) -> str:
@@ -33,8 +37,8 @@ class SquadFullError(SquadError):
     """A squad is at its member limit, so a new member was refused."""
 
 
-class KeepsCardsError(SquadError):
-    """A session needs the owner's approval to join: they took it out of auto mode."""
+class NeedsOwnerError(SquadError):
+    """A session joins only with the owner's approval."""
 
     def __init__(self, thread_key: str) -> None:
         """Name the session.
@@ -44,6 +48,14 @@ class KeepsCardsError(SquadError):
         """
         super().__init__(f"{short_name(thread_key)} joins only if the owner approves")
         self.thread_key = thread_key
+
+
+class KeepsCardsError(NeedsOwnerError):
+    """The owner took the session out of auto mode."""
+
+
+class OutsideError(NeedsOwnerError):
+    """Someone other than the owner is in the session's chat."""
 
 
 def limited(raw: str, limit: int, what: str) -> str:
@@ -193,14 +205,13 @@ def finished_only(thread_key: str) -> str:
 def isolated_only(squad: Squad) -> str:
     """Refuse a member of a squad with members talk off, whoever it aims at.
 
-    It names only the leader, so it says nothing about whether the target exists.
+    It names only the leader, so it says nothing about whether the target exists, nor
+    what the squad is called: other people may be in the member's chat.
 
     Args:
         squad: The member's squad.
     """
-    return (
-        f"members of squad {squad.name} reach just the leader, {listed([squad.leader])}"
-    )
+    return f"members of this squad reach just the leader, {listed([squad.leader])}"
 
 
 def inside_only(squad: Squad) -> str:

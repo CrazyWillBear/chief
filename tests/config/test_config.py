@@ -971,3 +971,26 @@ def test_a_bad_tool_profile_is_refused(
     path.write_text(f"tool_profiles: {profiles}\n")
     with pytest.raises(ConfigError, match=match):
         load_config(path)
+
+
+@pytest.mark.parametrize(
+    ("block", "chats", "warned"),
+    [
+        ("{chats: all}", "all", False),
+        ("{chats: own}", "own", False),
+        ("{chats: everything}", "own", True),
+        ("all", "own", True),
+        ("{network: true}", None, True),
+    ],
+)
+def test_a_lists_permissions_are_narrow_when_bad(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    block: str,
+    chats: str | None,
+    warned: bool,
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"tool_profiles: {{p: {{allow: [shell], permissions: {block}}}}}\n")
+    assert load_config(path).tool_profiles["p"].permissions.chats == chats
+    assert ("tool_profiles.p" in caplog.text) is warned
