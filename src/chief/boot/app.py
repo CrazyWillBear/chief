@@ -545,7 +545,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases=model_aliases,
         pool=peers.pool,
         alias_settings=alias_settings,
-        idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
+        idle=IdleCompactCommand(
+            core.idle, core.manager, store, config.compaction_idle_default_s
+        ),
     )
     commands.register("rollback", rollback_command(history, shell_service.reads_all))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))

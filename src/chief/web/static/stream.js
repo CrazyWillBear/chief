@@ -113,6 +113,9 @@ const shownRows = () => [...log.querySelectorAll(".msg:not(.eph), .shortened")]
   .map((n) => n.classList.contains("shortened") ? {role: "shortened", summary: n.raw}
     : {role: n.classList.contains("chief") ? "chief" : "owner", text: n.raw});
 
+/* a turn ended, or chief said something outside one: is it stored? */
+const needsResync = (f) => f.type === "tick" || (f.type === "final" && !isWorking());
+
 /* only the newest call may act, so a slow fetch can't overwrite a later one */
 async function resync(tk, repaint){
   const seq = ++resyncSeq; held ||= [];
@@ -137,8 +140,8 @@ async function resync(tk, repaint){
   frames.forEach((f, i) => { track(f); if (i >= from) render(f); });
   /* the history is stored now, so what has come in on screen is read */
   if (rows && onScreen(tk)) seen(tk);
-  /* a turn ended meanwhile: this history may predate it */
-  if (frames.some((f) => f.type === "tick")) resync(tk);
+  /* this history may predate what came in meanwhile */
+  if (frames.some(needsResync)) resync(tk);
 }
 
 /* subscribe first, then load history (in onopen): nothing falls between them */
@@ -217,8 +220,7 @@ function onFrame(f){
   else if (held) held.push(f);
   else {
     track(f); render(f);
-    /* a turn ended, or chief said something outside one: is it stored? */
-    if (f.type === "tick" || (f.type === "final" && !isWorking())) resync(f.thread);
+    if (needsResync(f)) resync(f.thread);
   }
 }
 
