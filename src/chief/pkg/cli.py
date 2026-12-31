@@ -22,7 +22,13 @@ from pathlib import Path
 
 from chief.config import Config, load_config, load_raw
 from chief.home import code_dir, enter_home
-from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary, dep_importable
+from chief.pkg import (
+    CLONED_PACKAGES_DIR,
+    Package,
+    PackageLibrary,
+    config_value,
+    dep_importable,
+)
 from chief.pkg.env import PACKAGE_ENVS_DIR, env_missing
 from chief.pkg.sync import PULL_TIMEOUT_SECONDS, CloneError
 from chief.pkg.update import refresh, update_packages
@@ -84,18 +90,13 @@ def _under(package: Package, root: Path) -> bool:
         return False
 
 
+_ABSENT = object()
+
+
 def _config_has(config_raw: Mapping[str, object], key: str) -> bool:
     """Check whether a dotted manifest key is present in the raw config."""
-    # Manifests declare keys the way ``config_apply`` takes them
-    # (``imessage.enabled``) but the raw config is nested, so a flat membership
-    # test would call every nested key absent. A non-mapping partway down is a
-    # misconfiguration, reported as absent rather than raised.
-    node: object = config_raw
-    for part in key.split("."):
-        if not isinstance(node, Mapping) or part not in node:
-            return False
-        node = node[part]
-    return True
+    # A sentinel, not None: a key present with a null value still counts.
+    return config_value(config_raw, key, _ABSENT) is not _ABSENT
 
 
 def verify_install(

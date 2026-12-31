@@ -883,6 +883,16 @@ elsewhere itself. Nor is this: every chat can write skills and scripts in the in
 so one held to `own` can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
+A package can name folders of its own as private: `private_folder_keys` in its manifest
+lists the config keys holding them (`obsidian-memory` names its vault), and its hook data
+dir, which holds its index, is private too. The shell of a chat with other people hides
+them whatever the chat's permissions, from the next boot on (on Linux, a folder not there
+at boot, or not checkable, is not hidden). A scheduled command takes the walls of the chat
+that made it, and keeps them once that chat is deleted: the owner's commands still see the
+vault, a guest's do not. On Linux a hidden folder looks empty, not missing, so a command
+that mirrors or prunes what it sees (`rsync --delete`) acts on that empty folder. This
+covers the shell only: a chat with `files: any` still reaches them through the file tools.
+
 In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
 registered for such chats (`other_people=True`), which run nowhere else. So nothing a
 package recalls for the owner (their notes) reaches it. `TurnContext.owner_only` says
@@ -907,6 +917,9 @@ owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds
   by its folder's tie and by the `from_chat_with_someone_else` line that every write of
   a chat's puts in its front matter, so it stays one when it is moved or the tie goes.
   Saving over it from the owner's chat keeps the line.
+- **The vault is hidden from its shell.** Its shell has the vault and its index walled off
+  (see above), so `chief-memory` there finds nothing. A chat with `files: any` can still
+  read the vault with the file tools.
 - **Nothing else in the vault reaches such a chat** unless the owner gives it a group
   with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
   chat is on already). Even then its searches leave out every other chat's folder, and
