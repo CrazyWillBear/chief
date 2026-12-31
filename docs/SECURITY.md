@@ -98,7 +98,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
   A give-back of a tool whose taker has lost its hold needs the caller to be offered
   that tool itself, and never goes to the session that made the caller. A take does not
   reach chats the session had already made: each copied its maker's holds when made.
-  Showing MCP tools in another session (`session action=mcp`) raises an owner approval
+  Showing MCP tools (`session action=mcp`), in its own session too, raises an owner approval
   card, as hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
 - **Members talk off** (the owner's switch on the squad page; SUBSYSTEMS.md, Squads) cuts
   a squad's members off from each other. In code: `send_msg` and the `session` tool reach

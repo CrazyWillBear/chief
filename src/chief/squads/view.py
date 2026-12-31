@@ -13,7 +13,7 @@ from typing import Any
 
 from chief.agent.inbox import WokenBy, one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
-from chief.agent.tool_sets import SQUAD_TASK
+from chief.agent.tool_names import SQUAD_TASK
 from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished

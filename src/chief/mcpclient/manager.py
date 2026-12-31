@@ -45,7 +45,7 @@ class McpVisibility(FilteredDispatcher):
 
     A tool is dropped when the session's hide globs match it (any MCP server,
     winning over opt-in), or when it belongs to an ``opt_in`` server and the
-    session's opt-in globs don't list it.
+    session's opt-in globs don't list it, nor its permission groups name it.
     """
 
     refusal = (
@@ -61,6 +61,7 @@ class McpVisibility(FilteredDispatcher):
         shown: Callable[[], tuple[str, ...]],
         registered: set[str],
         hidden: Callable[[], tuple[str, ...]] = tuple,
+        named: Callable[[str], bool] = lambda name: False,
     ) -> None:
         """Filter a session's dispatcher.
 
@@ -71,12 +72,14 @@ class McpVisibility(FilteredDispatcher):
             registered: Registered names of every MCP tool (live); hide globs
                 only ever drop these, so a native tool can't be hidden.
             hidden: Returns the session's current hide globs.
+            named: Whether the session's permission groups name a tool now.
         """
         super().__init__(inner)
         self._opt_in = opt_in
         self._shown = shown
         self._registered = registered
         self._hidden = hidden
+        self._named = named
 
     def allowed(self, name: str) -> bool:
         """Admit every tool except a hidden one or an unlisted opt-in one.
@@ -93,6 +96,7 @@ class McpVisibility(FilteredDispatcher):
             registered=self._registered,
             shown=self._shown(),
             hidden=self._hidden(),
+            named=self._named,
         )
 
     async def dispatch(self, call: ToolCall, context: ToolContext | None = None) -> str:

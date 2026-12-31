@@ -16,7 +16,8 @@ from typing import Any
 
 import yaml
 
-from chief.agent.tool_sets import POWERFUL, ToolSets
+from chief.agent.steering import POWERFUL
+from chief.agent.tool_sets import ToolSets
 from chief.config import ConfigError, ToolProfile, edit_tool_profiles, load_raw
 from chief.config.coerce import READONLY, mapping, tool_profile
 from chief.config.schema import TEXTING
@@ -140,6 +141,7 @@ class PermissionGroups:
                     "name": name,
                     "server": self._servers.get(name),
                     "powerful": name in POWERFUL,
+                    "opt_in": self._sets.is_opt_in(name),
                 }
                 for name in tools
             ],
