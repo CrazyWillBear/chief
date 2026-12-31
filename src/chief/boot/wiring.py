@@ -253,7 +253,8 @@ def build_classifier_settings(
         INSTALLED_REGISTRY,
         lambda: core.manager.default_model,
     )
-    page = ClassifierPage(view, core.classifier, audit)
+    audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+    page = ClassifierPage(view, core.classifier, audit, audience)
     return build_classifier_routes(view, page, audit, core.monitors)
 
 

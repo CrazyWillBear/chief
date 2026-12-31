@@ -20,6 +20,7 @@ from chief.classifiers import Classifier
 from chief.config import ClassifierSettings, Config, ConfigError, load_config
 from chief.config.write import edit_classifiers
 from chief.persistence.models import MonitorRow
+from chief.policy import Audience
 from chief.web.classifier_edits import (
     OWN_ONLY,
     effective,
@@ -89,7 +90,7 @@ class _Plan:
         unscored: The models that answer instead of Jev, and their classifiers'
             titles, for those with scores and those without.
         raised: One sentence per raised score.
-        reworded: One sentence per new wording of a classifier that guards chief.
+        reworded: One sentence per new wording.
         alone: One sentence per way a classifier loses its backup.
         weaker: All of those, in the order the page warns in.
         rows: The first model and whether it is scored, per loaded file.
@@ -114,7 +115,11 @@ class ClassifierPage:
     """Checks, audits and applies the changes the settings page asks for."""
 
     def __init__(
-        self, view: ClassifierView, classifier: Classifier, audit: AuditLog
+        self,
+        view: ClassifierView,
+        classifier: Classifier,
+        audit: AuditLog,
+        audience: Audience,
     ) -> None:
         """Set up the writer.
 
@@ -122,10 +127,12 @@ class ClassifierPage:
             view: The read side; its folder and config path are the ones written.
             classifier: The running classifier; a saved model change is set on it.
             audit: The audit log each change is recorded in.
+            audience: Tells whether a chat reaches only the owner.
         """
         self._view = view
         self._classifier = classifier
         self._audit = audit
+        self._audience = audience
 
     def preview(
         self, draft: Draft, watches: list[MonitorRow] | None = None
@@ -334,19 +341,18 @@ class ClassifierPage:
             before = self._classifier.order(current_file.base)
             later = self._classifier.order(later_def, models=after)
             plan.rows[file] = {"first": later[0], "scored": keyed and later[0] == JEV}
-            name = row["name"]
-            if len(before) == 2 and len(later) == 1:
+            guarded = self._guards(row, watches)
+            if guarded and len(before) == 2 and len(later) == 1:
                 # A change to the global pair takes the backup from all who inherit.
-                inherits = not (after.settings(name).model or later_def.model)
+                inherits = not (after.settings(row["name"]).model or later_def.model)
                 plan.alone.append(
                     NO_BACKUP
                     if plan.roles and inherits
                     else alone(row["title"], row["unanswered"])
                 )
-            scored = "screen" in row or bool(row["checks"])
-            if keyed and before[0] == JEV and later[0] != JEV:
-                if guards(name, scored=scored):
-                    plan.unscored.append((later[0], row["title"], scored))
+            if guarded and keyed and before[0] == JEV and later[0] != JEV:
+                scored = "screen" in row or bool(row["checks"])
+                plan.unscored.append((later[0], row["title"], scored))
         jev: list[str] = []
         if plan.unscored:
             models = [model for model, _, _ in plan.unscored]
@@ -400,6 +406,7 @@ class ClassifierPage:
                 raise Refusal(f"{file} doesn't read, so its wording can't change.")
             text = reword(file, text, body, change.questions, set(checks))
         wording = text != loaded.text
+        guarded = self._guards(row, watches)
         if change.model == "" and text is not None:
             rest, model_line, body = cf.split_model(text)
             if model_line:
@@ -410,14 +417,17 @@ class ClassifierPage:
             plan.texts[file] = (text, loaded.entry.shipped)
         if wording:
             plan.changes.extend(said or [f"{title}: wording changed."])
-            if guards(name, scored=bool(checks) or "screen" in row):
+            if guarded:
                 plan.reworded.append(NEW_WORDING)
 
         before = effective(name, loaded, now, cfg)
         after = effective(name, loaded, settled, cfg)
-        plan.raised.extend(
-            raised(name, k, before[k], after[k]) for k in before if after[k] > before[k]
-        )
+        if guarded:
+            plan.raised.extend(
+                raised(name, k, before[k], after[k])
+                for k in before
+                if after[k] > before[k]
+            )
         if settled != now:
             plan.own[name] = None if settled == ClassifierSettings() else settled
             plan.changes.extend(sentences(name, title, now, settled, before, after))
@@ -432,6 +442,13 @@ class ClassifierPage:
                 "wording": wording,
             }
         return settled
+
+    def _guards(self, row: dict[str, Any], watches: list[MonitorRow]) -> bool:
+        relied = any(
+            not self._audience(watch.wake_channel, watch.wake_thread)
+            for watch in watches_on(row["name"], watches)
+        )
+        return guards(row["name"], origin=row["origin"], relied=relied)
 
     def _write_config(
         self,

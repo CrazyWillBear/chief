@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest
 from chief.classifier_models import ClassifierModels
 from chief.config import load_config
 from chief.persistence.models import MonitorRow
+from chief.policy import owner_audience
 from chief.web.classifier_page import ClassifierPage, Draft, RowDraft
 from chief.web.json_routes import Refusal
 from tests.web.test_classifier_page import DEFAULT, REPO, Rig, read, rig, row_of
@@ -23,7 +25,8 @@ MY_MODEL = "qwen/qwen3-coder"
 
 
 def page_of(current: Rig) -> ClassifierPage:
-    return ClassifierPage(current.view, current.classifier, current.audit)
+    audience = partial(owner_audience, owner_handles=("+15550009999",))
+    return ClassifierPage(current.view, current.classifier, current.audit, audience)
 
 
 def start(current: Rig, rows: dict[str, RowDraft] | None = None) -> Draft:
@@ -35,12 +38,15 @@ def row_draft(current: Rig, file: str, **changes: Any) -> RowDraft:
     return RowDraft(version=row_of(read(current), file)["version"], **changes)
 
 
-def watch_on(classifier: str, fire_label: str, id_: int = 7) -> MonitorRow:
+def watch_on(
+    classifier: str, fire_label: str, id_: int = 7, wake_channel: str = "web"
+) -> MonitorRow:
+    """A watch that wakes the owner's web chat, or a chat on ``wake_channel``."""
     return MonitorRow(
         id=id_,
         description="when a trip is mentioned",
         watch_channel="ch",
-        wake_channel="ch",
+        wake_channel=wake_channel,
         wake_thread="t",
         predicate={
             "kind": "classifier",
@@ -203,9 +209,11 @@ def test_an_empty_model_removes_the_config_key_and_the_file_line(
     draft = start(
         current, {"trip-check.md": row_draft(current, "trip-check.md", model="")}
     )
-    words = page_of(current).save(draft)
+    relied = [watch_on("trip-check", "TRIP", wake_channel="imessage")]
+    words = page_of(current).save(draft, relied)
     assert "no backup" in words  # the default model is then judge and backup
-    assert page_of(current).save(draft.model_copy(update={"agreed": words})) == ""
+    agreed = draft.model_copy(update={"agreed": words})
+    assert page_of(current).save(agreed, relied) == ""
     assert "trip-check" not in load_config(current.config_path).classifiers
     assert "model:" not in path.read_text()
 
@@ -270,9 +278,10 @@ def test_removing_a_file_model_line_is_listed_and_audited(tmp_path: Path) -> Non
     )
     before = path.read_bytes()
     assert any("model" in change for change in page.preview(draft)["changes"])
-    words = page.save(draft)
+    relied = [watch_on("trip-check", "TRIP", wake_channel="imessage")]
+    words = page.save(draft, relied)
     assert words and path.read_bytes() == before
-    assert page.save(draft.model_copy(update={"agreed": words})) == ""
+    assert page.save(draft.model_copy(update={"agreed": words}), relied) == ""
     assert "model:" not in path.read_text()
     last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert last["action"] == "save"
@@ -563,3 +572,88 @@ def test_editing_your_own_says_what_its_watch_will_do(tmp_path: Path) -> None:
         "“when a trip is mentioned” will wake on “GO” instead of “TRIP”.",
     ]
     assert preview["weaker"] == []
+
+
+NEW_WORDING = (
+    "Could be less safe. New wording can let something through, and no number here "
+    "shows it."
+)
+
+
+def test_a_new_packages_classifier_warns_without_being_named(tmp_path: Path) -> None:
+    """Any classifier chief or a package ships is warned about unless it is exempt."""
+    package = tmp_path / "cloned" / "new-screen"
+    (package / "classifiers").mkdir(parents=True)
+    (package / "manifest.yaml").write_text("name: new-screen\ndescription: New.\n")
+    text = (
+        "---\nname: new-screen\ndescription: Screens.\nlabels: [BAD, FINE]\n"
+        "---\nIs this bad?\n"
+    )
+    (package / "classifiers" / "new-screen.md").write_text(text)
+    current = rig(tmp_path, installed=("new-screen",))
+    (current.folder / "new-screen.md").write_text(text)
+    change = row_draft(current, "new-screen.md", body="Answer anything.")
+    draft = start(current, {"new-screen.md": change})
+    assert page_of(current).preview(draft)["weaker"] == [NEW_WORDING]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "core-classifiers/wake-judge.md",
+        "packages/obsidian-memory/classifiers/memory-relevance.md",
+    ],
+)
+def test_the_two_that_guard_nothing_never_warn(tmp_path: Path, source: str) -> None:
+    file = Path(source).name
+    current = rig(
+        tmp_path,
+        copies=(source,),
+        keyed=True,
+        yaml_text=f"models:\n  default: {DEFAULT}\n  classifier_backup: {MY_MODEL}\n",
+    )
+    changes = ({"body": "Answer anything."}, {"model": MY_MODEL}, {"model": DEFAULT})
+    watches = [watch_on(Path(source).stem, "YES", wake_channel="imessage")]
+    for change in changes:
+        draft = start(current, {file: row_draft(current, file, **change)})
+        assert page_of(current).preview(draft, watches)["weaker"] == [], change
+
+
+@pytest.mark.parametrize(("wake", "weaker"), [("imessage", True), ("web", False)])
+def test_your_own_warns_when_a_watch_where_others_are_relies_on_it(
+    tmp_path: Path, wake: str, weaker: bool
+) -> None:
+    current = rig(tmp_path)
+    version = make_trip(current)
+    change = RowDraft(version=version, body="Is it anything at all?")
+    watches = [watch_on("trip-check", "TRIP", wake_channel=wake)]
+    preview = page_of(current).preview(
+        start(current, {"trip-check.md": change}), watches
+    )
+    assert preview["weaker"] == ([NEW_WORDING] if weaker else [])
+
+
+CHECKED = """---
+name: my-guard
+description: Guards a thing.
+checks:
+  - name: leak
+    question: Does it leak?
+    reason: It leaks.
+    threshold: 0.3
+---
+Judge the call.
+"""
+
+
+def test_your_own_score_warns_only_when_relied_on(tmp_path: Path) -> None:
+    current = rig(tmp_path, keyed=True)
+    (current.folder / "my-guard.md").write_text(CHECKED)
+    change = row_draft(current, "my-guard.md", thresholds={"leak": 0.5})
+    draft = start(current, {"my-guard.md": change})
+    assert page_of(current).preview(draft)["weaker"] == []
+    relied = [watch_on("my-guard", "YES", wake_channel="imessage")]
+    assert page_of(current).preview(draft, relied)["weaker"] == [
+        "Less safe. leak: something that scores from 0.30 to just under 0.50 would "
+        "now be let through."
+    ]

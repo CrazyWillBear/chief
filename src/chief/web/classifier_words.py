@@ -107,8 +107,9 @@ _RAISED = {
     SCREEN_CLASSIFIER: ("text", "reach chief"),
     "tool-approval": ("an action", "run without asking you"),
 }
-# The classifiers that guard chief, warned about though they may have no scores.
-_SAFETY = {SCREEN_CLASSIFIER, "tool-approval", "gmail-inbound-screen"}
+# Weakening these two warns nobody, as they guard nothing. Any other that chief or a
+# package ships is warned about, so a new one is without being named here.
+_UNGUARDING = {"wake-judge", "memory-relevance"}
 
 NEW_WORDING = (
     "Could be less safe. New wording can let something through, and no number here "
@@ -145,9 +146,18 @@ def score_words(name: str, check: str) -> tuple[str, str]:
     return _SCORES.get((name, check), (check, ""))
 
 
-def guards(name: str, *, scored: bool) -> bool:
-    """Whether weakening this classifier is worth a warning."""
-    return name in _SAFETY or scored
+def guards(name: str, *, origin: str, relied: bool) -> bool:
+    """Whether weakening this classifier is worth a warning.
+
+    Args:
+        name: The classifier's name.
+        origin: ``yours``, ``chief`` or the package that ships it.
+        relied: Whether a watch in a chat with other people asks it.
+    """
+    # The owner's own guards chief only where such a watch relies on it.
+    if origin == "yours":
+        return relied
+    return name not in _UNGUARDING
 
 
 def raised(name: str, check: str, was: float, now: float) -> str:

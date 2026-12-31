@@ -208,7 +208,7 @@ def build_app(
             *build_permission_group_routes(groups, manager, audience, squads),
             *build_classifier_routes(
                 view,
-                ClassifierPage(view, settings, audit),
+                ClassifierPage(view, settings, audit, audience),
                 audit,
                 monitors,
             ),
