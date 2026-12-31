@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.agent.squad_link import NoSquads, SquadLink
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import MonitorRow, ScheduleRow
+from chief.persistence.models import NO_COMMAND, MonitorRow, ScheduleRow
 from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
 
@@ -136,7 +136,7 @@ async def waking(
     """
     query = select(model.id).where(model.wake_thread == thread_key)
     if model is ScheduleRow:
-        query = query.where(ScheduleRow.command.is_(None))
+        query = query.where(NO_COMMAND)
     async with factory() as db:
         return list(await db.scalars(query))
 

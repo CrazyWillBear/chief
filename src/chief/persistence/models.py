@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -319,7 +319,8 @@ class ScheduleRow(_Stamped, Base):
     wake_thread: Mapped[str] = mapped_column(String)
     prompt: Mapped[str] = mapped_column(String, default="")
     # Exactly one of prompt/command is set: a command row fires unattended on
-    # its own shell and never wakes the agent, so it carries no prompt.
+    # its own shell and never wakes the agent, so it carries no prompt. A wake
+    # holds None; rows stored as "" before create wrote None count as wakes too.
     command: Mapped[str | None] = mapped_column(String, default=None)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # A fresh prompt schedule wipes its target session's transcript right
@@ -329,6 +330,13 @@ class ScheduleRow(_Stamped, Base):
     # The thread that made it, so that thread is told when it ends. Nullable so
     # the column reconcile adds it to an existing database; old rows have none.
     made_by: Mapped[str | None] = mapped_column(String, default=None)
+    # A command the owner kept when its chat was deleted: it runs on with no chat.
+    # Nullable so the column reconcile adds it to an existing database.
+    kept: Mapped[bool | None] = mapped_column(Boolean, default=None)
+
+
+# Matches the schedules that hold no command, whether stored as None or "".
+NO_COMMAND = func.coalesce(ScheduleRow.command, "") == ""
 
 
 class SpendRow(_Stamped, Base):

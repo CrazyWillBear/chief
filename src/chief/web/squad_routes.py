@@ -125,7 +125,9 @@ def build_squad_routes(
 
     async def delete(body: Body) -> str:
         gone = await squads.delete(
-            text_of(body, "squad"), sessions=body.get("sessions") is True
+            text_of(body, "squad"),
+            sessions=body.get("sessions") is True,
+            keep_commands=body.get("keep_commands") is True,
         )
         skipped = skipped_note(gone.shielded)
         if gone.kept:  # the squad is deleted; these chats stayed, as they were busy

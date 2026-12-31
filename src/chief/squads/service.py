@@ -298,6 +298,7 @@ class SquadService(SquadCreation):
         sessions: bool = False,
         keep: Collection[str] = (),
         approved: Squad | None = None,
+        keep_commands: bool = False,
     ) -> Deletion:
         """Delete a squad; its sessions stay unless asked, and a guarded one always.
 
@@ -306,6 +307,7 @@ class SquadService(SquadCreation):
             sessions: Also delete the sessions in it that were created for it.
             keep: Sessions to leave alone even if created for the squad.
             approved: The squad as the owner's card showed it, if there was one.
+            keep_commands: With ``sessions``, leave their own commands running.
 
         Returns:
             Which sessions went, which could not be deleted, and which are guarded.
@@ -326,19 +328,11 @@ class SquadService(SquadCreation):
                 # News of a kept worktree would wake the leader about to go.
                 await self._worktrees.hand_over(found.key, self._primary)
             await self._store.delete(found.id)
-        result = await self._seats.delete(made)
+        result = await self._seats.delete(made, keep_commands=keep_commands)
         result.shielded[:0] = shielded
         if found.stopped:
             await self._seats.wake(found.members)
         return result
-
-    async def ending_note(self, threads: Sequence[str]) -> str:
-        """Name the schedules that deleting these sessions would end.
-
-        Args:
-            threads: The sessions a delete would take.
-        """
-        return await self._manager.ending_note(threads)
 
     async def shielded(self, thread_key: str) -> bool:
         """Tell whether a session is guarded.

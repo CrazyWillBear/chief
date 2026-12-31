@@ -1,7 +1,7 @@
 """How schedules read to the owner: one line each, and a block that caps them."""
 
 from chief.persistence.models import ScheduleRow
-from chief.schedule_text import schedule_line, schedules_block
+from chief.schedule_text import ended_note, schedule_line, schedules_block
 
 
 def schedule(schedule_id: int, command: str | None = None) -> ScheduleRow:
@@ -72,3 +72,33 @@ def test_line_names_what_a_schedule_does() -> None:
     )
 
     assert schedule_line(fresh) == "#3 [@every 60] brief -> wakes web:other (fresh)"
+
+
+def test_an_ended_note_names_what_ended_and_is_empty_for_none() -> None:
+    assert ended_note("web:a", []) == ""
+    assert ended_note("web:a", [schedule(7)]) == (
+        "web:a's schedules that ended:\n#7 [0 9 * * *] job 7 -> wakes web:chat"
+    )
+
+
+def test_an_ended_note_lists_an_empty_command_as_a_wake() -> None:
+    assert ended_note("web:a", [schedule(7, command="")]) == (
+        "web:a's schedules that ended:\n#7 [0 9 * * *] job 7 -> wakes web:chat"
+    )
+
+
+def test_an_ended_note_caps_wakes_and_commands_apart() -> None:
+    wakes = [schedule(i) for i in range(1, 5)]
+    commands = [schedule(i, command="ls") for i in range(5, 8)]
+
+    assert ended_note("web:a", wakes + commands).splitlines() == [
+        "web:a's schedules that ended:",
+        "#1 [0 9 * * *] job 1 -> wakes web:chat",
+        "#2 [0 9 * * *] job 2 -> wakes web:chat",
+        "#3 [0 9 * * *] job 3 -> wakes web:chat",
+        "and 1 more",
+        "web:a's scheduled commands that ended:",
+        "#5 [0 9 * * *] job 5 -> runs `ls`",
+        "#6 [0 9 * * *] job 6 -> runs `ls`",
+        "#7 [0 9 * * *] job 7 -> runs `ls`",
+    ]

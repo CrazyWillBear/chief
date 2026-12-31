@@ -194,7 +194,9 @@ class CommandSet:
             words = split_words(args)
         except UsageError as error:
             return f"error: {error}"
-        return await prune(self._manager, end_schedules="--end-schedules" in words)
+        if words not in ([], ["--keep-commands"]):
+            return "error: usage: /prune [--keep-commands]"
+        return await prune(self._manager, keep_commands=words == ["--keep-commands"])
 
     async def _compact(self, args: str, message: Message) -> str:
         """Force-compact a thread now, bypassing the size threshold.

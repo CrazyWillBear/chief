@@ -721,8 +721,9 @@ holds, never by what the question says. No other shell can open that end. The qu
 are three fixed ones (list, search, read), never SQL, and the permission is read again
 for each. A chat's subagents share one shell, and a scheduled command has its own; both
 ask as that chat, and may read what it may when they ask. A delete ends that chat's
-scheduled commands with it; one that outlived its chat (from before that rule) counts
-as no chat's, and a new chat with the same name does not inherit it. Its
+scheduled commands with it, unless the delete keeps them (`keep_commands`); a kept one, or
+one that outlived its chat (from before that rule), counts as no chat's, and a new chat
+with the same name does not inherit it. Its
 shells are closed when it is deleted, with the programs still running in them (a
 schedule's shell also with the schedule), so none can ask as the next chat by that
 name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
@@ -923,8 +924,8 @@ message outside its squad only to answer a session that messaged it
 (`SquadView.reach_problem`): a member may wake only sessions in its squad, and only
 its own squad may wake or act on a member. Only a squad's leader may delete or clear
 its sessions with the `session` tool, and a delete of a session with limits its maker's
-new chats would lack, or one that would end schedules, needs the owner's card. A
-finished temporary session can neither message nor be messaged, whoever asks. Every
+new chats would lack, or one whose delete would end or keep schedules, needs the owner's
+card. A finished temporary session can neither message nor be messaged, whoever asks. Every
 `send_msg` writes a `peer_message` audit line (`id`, `sender`, `to`, `reply_to` — never
 the text).
 

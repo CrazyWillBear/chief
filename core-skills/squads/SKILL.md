@@ -167,9 +167,10 @@ Report the result and **ask the owner** before cleaning up. On a yes: make sure 
 worth keeping is committed and landed, delete the monitors aimed at squad sessions
 (`monitor action=list`) and the schedules of sessions that stay (`schedule action=list`),
 then `squad action=delete`. It asks the owner on a card, and again before deleting the
-sessions made for the squad. Only a deleted session's schedules end with it, and that
-card names them. You, guarded sessions and sessions not made for the squad stay, and so
-do all of them if the owner answers no: then delete the schedules left aimed at them. To
+sessions made for the squad. A deleted session's schedules end with it, and that card
+names them; `squad action=delete keep_commands=true` keeps their commands running. You,
+guarded sessions and sessions not made for the squad stay, and so do all of them if the
+owner answers no: then delete the schedules left aimed at them. To
 drop one member, `squad action=remove session=<name>`.
 The shared folder stays, the squad's Instructions.md goes with the squad, and a
 worktree with unmerged work is kept, as is one with files git ignores, other than

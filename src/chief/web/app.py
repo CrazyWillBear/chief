@@ -193,11 +193,14 @@ def build_web_app(
         return JSONResponse(tool_call_response(messages, call_id, running))
 
     async def delete(request: Request) -> Response:
-        thread = str((await request.json()).get("thread", ""))
+        body = await request.json()
+        thread = str(body.get("thread", ""))
         if not thread:
             return PlainTextResponse("no chat named", status_code=400)
         try:
-            deleted = await manager.delete(thread)
+            deleted = await manager.delete(
+                thread, keep_commands=body.get("keep_commands") is True
+            )
         except DeleteRefusedError as refusal:
             return PlainTextResponse(str(refusal), status_code=409)
         except ShieldedError:
@@ -207,9 +210,10 @@ def build_web_app(
         return PlainTextResponse("", status_code=200)
 
     async def ending(request: Request) -> Response:
-        """Name the schedules a delete of the chats in the query would end."""
+        """Name the schedules a delete of the chats in the query would end, by kind."""
         threads = request.query_params.getlist("thread")
-        return JSONResponse({"schedules": await manager.ending_note(threads)})
+        wakes, commands = await manager.schedule_notes(threads)
+        return JSONResponse({"wakes": wakes, "commands": commands})
 
     async def pin(request: Request) -> Response:
         body = await request.json()

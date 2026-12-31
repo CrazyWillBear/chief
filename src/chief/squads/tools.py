@@ -82,6 +82,7 @@ class SquadTool:
         path: str = "",
         landing: str = "",
         temporary: bool = False,
+        keep_commands: bool = False,
         **task_args: object,
     ) -> str:
         """Run one action; a refused one returns ``error: ...`` instead of raising.
@@ -101,6 +102,7 @@ class SquadTool:
             path: For repo: a folder in the git repo the squad works on.
             landing: For repo: how the squad's work lands.
             temporary: For add: the new session does one job, then finishes.
+            keep_commands: For delete: the deleted sessions' commands keep running.
             task_args: Task-board arguments, which this tool does not take.
 
         Returns:
@@ -124,7 +126,7 @@ class SquadTool:
             if action == "remove":
                 return await self._remove(context, name, session)
             if action == "delete":
-                return await self._delete(context, name)
+                return await self._delete(context, name, keep_commands is True)
             if action == "proxy":
                 return await squad_proxy(self._squads, self._ask, context, name, proxy)
             if action == "escalate":
@@ -208,7 +210,9 @@ class SquadTool:
                 )
         return await remove_member(self._squads, squad, key)
 
-    async def _delete(self, context: ToolContext, name: str) -> str:
+    async def _delete(
+        self, context: ToolContext, name: str, keep_commands: bool
+    ) -> str:
         squad = await self._led(context, name, "delete it")
         if not await self._approved(
             context, partial(cards.delete_question, squad), "delete a squad"
@@ -219,7 +223,7 @@ class SquadTool:
         made = [key for key in made if key not in shielded]
         sessions = False
         if made:
-            ending = await self._manager.ending_note(made)
+            ending = await self._manager.ending_note(made, keep_commands=keep_commands)
             question = partial(cards.sessions_question, squad, made, ending)
             sessions = await self._approved(
                 context, question, "delete sessions a squad made"
@@ -230,6 +234,7 @@ class SquadTool:
             sessions=sessions,
             keep=(context.thread_key, *shielded),
             approved=squad,
+            keep_commands=keep_commands,
         )
         return deletion_report(squad, deletion, shielded)
 

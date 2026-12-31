@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import Select, or_, select
 
 from chief.persistence.mail import MailStore
-from chief.persistence.models import ScheduleRow, SessionRow
+from chief.persistence.models import NO_COMMAND, ScheduleRow, SessionRow
 
 # A command schedule is its chat's only if the chat is at least as old as it: a
 # chat made later under the same name must not inherit the command.
@@ -20,7 +20,7 @@ def _owned_schedules() -> Select[tuple[ScheduleRow]]:
     return (
         select(ScheduleRow)
         .join(SessionRow, SessionRow.thread_key == ScheduleRow.wake_thread)
-        .where(or_(ScheduleRow.command.is_(None), _OWN_CHAT))
+        .where(or_(NO_COMMAND, _OWN_CHAT))
     )
 
 
@@ -52,7 +52,8 @@ class ChatScheduleStore(MailStore):
         """List the schedules whose chat is gone; a delete would have ended them.
 
         Such a schedule is left by a delete from before schedules ended with their
-        chat, or is a command made under a chat since deleted. It still runs.
+        chat, or is a command made under a chat since deleted. It still runs. A
+        command the owner kept at a delete is not left behind: it was chosen.
 
         Returns:
             Those schedules in id order.
@@ -62,7 +63,7 @@ class ChatScheduleStore(MailStore):
             return list(
                 await db.scalars(
                     select(ScheduleRow)
-                    .where(ScheduleRow.id.not_in(owned))
+                    .where(ScheduleRow.id.not_in(owned), ScheduleRow.kept.is_not(True))
                     .order_by(ScheduleRow.id)
                 )
             )

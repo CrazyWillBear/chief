@@ -82,7 +82,11 @@ async def _loses_limits(
 
 
 async def _wipe_card(
-    manager: SessionManager, caller: str, target: str, loses_limits: _LosesLimits | None
+    manager: SessionManager,
+    caller: str,
+    target: str,
+    loses_limits: _LosesLimits | None,
+    keep_commands: bool = False,
 ) -> WipeCard | None:
     """The card ``caller`` wiping ``target`` needs, or None for none.
 
@@ -90,7 +94,7 @@ async def _wipe_card(
     a guarded one, a squad's refusal, or one the caller made and the owner never
     typed into. A delete passes ``loses_limits``, and also gets a card when
     ``target`` has limits a chat the caller makes again would not get, or schedules
-    the delete would end; the card names both.
+    the delete would end or keep (``keep_commands``); the card names both.
     """
     channel = await manager.channel(target)
     if channel is None:
@@ -101,7 +105,7 @@ async def _wipe_card(
         return None
     if loses_limits is not None:
         lacks = await loses_limits(caller, target, channel)
-        ending = await manager.ending_note([target])
+        ending = await manager.ending_note([target], keep_commands=keep_commands)
         if lacks or ending:
             reason = "\n".join(filter(None, (LIMITS_REASON if lacks else "", ending)))
             return WipeCard(WIPE_RULE, reason)
@@ -163,6 +167,7 @@ def session_wipe_rule(
             context.thread_key,
             thread_key,
             loses_limits if action == "delete" else None,
+            keep_commands=call.arguments.get("keep_commands") is True,
         )
 
     return rule

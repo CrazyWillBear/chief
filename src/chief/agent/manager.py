@@ -6,7 +6,7 @@ per-thread overrides it owns); splitting it would scatter one lifecycle.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -735,11 +735,19 @@ class SessionManager:
             self.mcp.load(thread_key)
         return cleared
 
-    async def delete(self, thread_key: str) -> bool:
+    async def delete(
+        self,
+        thread_key: str,
+        *,
+        keep_commands: bool = False,
+        ended: list[ScheduleRow] | None = None,
+    ) -> bool:
         """Delete a thread entirely.
 
         Args:
             thread_key: Thread to delete.
+            keep_commands: Leave its own commands running; its wakes end either way.
+            ended: Filled with the schedules this delete ends, if given.
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
@@ -750,10 +758,12 @@ class SessionManager:
         """
         if not deletable(thread_key):
             raise DeleteRefusedError(MAIN_STAYS)
-        ended: list[ScheduleRow] = []
+        gone: list[ScheduleRow] = [] if ended is None else ended
 
         async def erase(key: str) -> None:
-            ended.extend(await self._store.delete_session(key))
+            gone.extend(
+                await self._store.delete_session(key, keep_commands=keep_commands)
+            )
 
         async with self._squads.deleting(thread_key):
             deleted = await self._wipe(thread_key, erase)
@@ -764,29 +774,57 @@ class SessionManager:
                 for callback in self._on_delete:
                     callback(thread_key)
                 for listener in self._on_schedules_ended:
-                    await listener(thread_key, ended)
+                    await listener(thread_key, gone)
             return deleted
 
-    async def ending_note(self, thread_keys: Sequence[str]) -> str:
-        """Name the schedules that deleting these chats would end.
+    async def schedule_notes(
+        self, thread_keys: Iterable[str], *, commands: str = "scheduled commands"
+    ) -> tuple[str, str]:
+        """Name the schedules that deleting these chats would end, by kind.
 
         Main and guarded chats are never deleted, so they name nothing.
 
         Args:
             thread_keys: The chats a delete would take.
+            commands: How the commands are named in their header.
 
         Returns:
-            One block per chat that has schedules, or ``""`` when none.
+            The schedules that wake the chats, and their commands: one block per chat
+            that has any, each capped by :func:`schedules_block`.
         """
-        blocks = []
+        wakes: list[str] = []
+        runs: list[str] = []
         for thread_key in thread_keys:
             if not deletable(thread_key) or await self.shielded(thread_key):
                 continue
-            if rows := await self._store.schedules_of(thread_key):
-                blocks.append(
-                    schedules_block(f"{thread_key}'s schedules end with it:", rows)
+            rows = await self._store.schedules_of(thread_key)
+            if woken := [row for row in rows if not row.command]:
+                wakes.append(
+                    schedules_block(f"{thread_key}'s schedules end with it:", woken)
                 )
-        return "\n".join(blocks)
+            if ran := [row for row in rows if row.command]:
+                runs.append(schedules_block(f"{thread_key}'s {commands}:", ran))
+        return "\n".join(wakes), "\n".join(runs)
+
+    async def ending_note(
+        self, thread_keys: Iterable[str], *, keep_commands: bool = False
+    ) -> str:
+        """Name the schedules that deleting these chats would end or keep.
+
+        Args:
+            thread_keys: The chats a delete would take.
+            keep_commands: Whether the commands stay rather than end.
+
+        Returns:
+            The text of :meth:`schedule_notes`, or ``""`` when there are none.
+        """
+        commands = (
+            "scheduled commands stay"
+            if keep_commands
+            else "scheduled commands end with it"
+        )
+        wakes, runs = await self.schedule_notes(thread_keys, commands=commands)
+        return "\n".join(part for part in (wakes, runs) if part)
 
     async def _wipe(
         self, thread_key: str, op: StoreWipe, *, despite_guard: bool = False

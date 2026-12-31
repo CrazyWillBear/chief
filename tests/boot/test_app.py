@@ -1188,6 +1188,36 @@ async def test_a_web_delete_ends_a_command_that_is_running(
                 await asyncio.sleep(0.5)
 
 
+async def test_a_web_delete_keeping_commands_ends_only_the_wake(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await app.store.ensure_session("web:a", "web")
+        wake = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+        )
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+
+        resp = await client.post(
+            "/delete", json={"thread": "web:a", "keep_commands": True}
+        )
+
+        assert resp.status_code == 200
+        assert [row.id for row in await app.cron_service.list_enabled()] == [command]
+        assert await app.store.left_behind() == []
+        assert ended_in_audit(app) == [(wake, "web:a")]
+
+
 @pytest.mark.parametrize("answer", ["no", "yes"])
 async def test_the_session_tools_delete_cards_the_schedules_it_would_end(
     tmp_path: Path, sock_path: Path, answer: str
@@ -1218,3 +1248,44 @@ async def test_the_session_tools_delete_cards_the_schedules_it_would_end(
         assert (await app.store.channel("web:a") is not None) == kept
         assert len(await app.cron_service.list_enabled()) == int(kept)
         assert ended_in_audit(app) == ([] if kept else [(schedule, "web:a")])
+
+
+@pytest.mark.parametrize("answer", ["no", "yes"])
+async def test_the_session_tools_keep_commands_ends_only_the_wake_once_approved(
+    tmp_path: Path, sock_path: Path, answer: str
+) -> None:
+    delete = {"action": "delete", "thread_key": "web:a", "keep_commands": True}
+    provider = FakeProvider(
+        [tool_turn("session", delete), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await app.store.ensure_session("web:a", "web")
+        wake = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+        )
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+        await web_send(client, "delete it")
+        [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
+        assert f"#{wake} [@every 60] brief -> wakes web:a" in card["question"]
+        assert f"#{command} [@every 60] backup -> runs `ls`" in card["question"]
+        assert "scheduled commands stay" in card["question"]
+
+        resp = await client.post("/approve", json={"id": 1, "answer": answer})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        approved = answer == "yes"
+        assert (await app.store.channel("web:a") is None) == approved
+        remaining = [row.id for row in await app.cron_service.list_enabled()]
+        assert remaining == ([command] if approved else [wake, command])
+        assert ended_in_audit(app) == ([(wake, "web:a")] if approved else [])

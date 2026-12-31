@@ -14,14 +14,14 @@ from chief.agent.seeding import create_seeded
 from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
+from chief.persistence.models import ScheduleRow
 from chief.provider.model_names import UnknownModelError
-from chief.schedule_text import ending_refusal
+from chief.schedule_text import ended_note
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
 from chief.squads.text import (
     WEB_PREFIX,
     SquadError,
-    as_argument,
     clean_name,
     short_name,
 )
@@ -81,10 +81,10 @@ class SessionCommand:
             ),
             "delete": Verb(
                 self._delete,
-                "delete <name> [--end-schedules]",
+                "delete <name> [--keep-commands]",
                 1,
                 1,
-                {"end-schedules": False},
+                {"keep-commands": False},
             ),
             "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
             "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
@@ -237,18 +237,20 @@ class SessionCommand:
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
         thread = await self._find(name)
-        # Schedules end with their chat, so the owner must say so once they are named.
-        ending = await self._manager.ending_note([thread])
-        if ending and "end-schedules" not in parsed.switches:
-            retry = f"/session delete {as_argument(short_name(thread))} --end-schedules"
-            raise SquadError(ending_refusal(ending, retry))
+        ended: list[ScheduleRow] = []
         try:
-            deleted = await self._manager.delete(thread)
+            deleted = await self._manager.delete(
+                thread,
+                keep_commands="keep-commands" in parsed.switches,
+                ended=ended,
+            )
         except ShieldedError:
             return f"error: {UNGUARD_FIRST}"
         if not deleted:
             return busy_error(thread)
-        return f"session {short_name(thread)} deleted"
+        short = short_name(thread)
+        note = ended_note(short, ended)
+        return f"session {short} deleted" + (f"\n{note}" if note else "")
 
     async def _shield(self, shielded: bool, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words

@@ -48,11 +48,22 @@ def schedules_block(
     return "\n".join(lines)
 
 
-def ending_refusal(ending: str, retry: str) -> str:
-    """The reason a delete is refused because it would end schedules.
+def ended_note(chat: str, rows: Sequence[ScheduleRow]) -> str:
+    """What a delete ended, for the one who deleted it; ``""`` when nothing did.
+
+    Wakes and commands are listed apart, each capped as :func:`schedules_block` caps.
 
     Args:
-        ending: What ``SessionManager.ending_note`` named.
-        retry: The command that deletes them too.
+        chat: The chat's short name.
+        rows: The schedules the delete ended.
     """
-    return f"not deleted; {ending}\nTo delete it and end them too: {retry}"
+    wakes = [row for row in rows if not row.command]
+    commands = [row for row in rows if row.command]
+    blocks = []
+    if wakes:
+        blocks.append(schedules_block(f"{chat}'s schedules that ended:", wakes))
+    if commands:
+        blocks.append(
+            schedules_block(f"{chat}'s scheduled commands that ended:", commands)
+        )
+    return "\n".join(blocks)

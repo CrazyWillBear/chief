@@ -657,6 +657,30 @@ async def test_the_service_itself_refuses_a_bad_spec(rig: Rig, spec: str) -> Non
     assert await rig.service.list_enabled() == []
 
 
+async def test_an_empty_command_creates_a_prompt_schedule(rig: Rig) -> None:
+    assert await rig.tool("create", **PROMPT, command="") == "schedule #1 created"
+    [row] = await rig.service.list_enabled()
+    assert (row.command, row.prompt) == (None, "p")
+
+
+async def test_a_stored_empty_command_is_a_wake_that_its_chat_ends(rig: Rig) -> None:
+    # Rows stored before create wrote None hold "" for a wake.
+    async with rig.factory() as db:
+        db.add(
+            ScheduleRow(
+                description="d",
+                spec="@every 60",
+                wake_channel="cli",
+                wake_thread="web:job",
+                prompt="p",
+                command="",
+            )
+        )
+        await db.commit()
+    await rig.service.delete_waking("web:job")
+    assert await rig.service.list_enabled() == []
+
+
 async def test_a_schedule_can_wake_another_session_on_its_own_channel(
     rig: Rig,
 ) -> None:
@@ -859,8 +883,9 @@ async def test_forget_ends_a_running_command_and_never_starts_one_not_begun(
         while started != [running]:
             await asyncio.sleep(0.001)
     rig.now += timedelta(seconds=60)
+    rows = await rig.service.list_enabled()
     await rig.service._tick()  # the second is due: its run is made, not begun
-    rig.service.forget(await rig.service.list_enabled())
+    rig.service.forget(rows)  # no await before this, so its run has not checked yet
     await asyncio.gather(*rig.service._runs, return_exceptions=True)
     assert started == [running]
     assert ended == [running]
@@ -936,3 +961,33 @@ async def test_a_command_deleted_after_it_came_due_never_runs(rig: Rig) -> None:
     assert await rig.service.delete(schedule)
     await rig.service._firing.run(due, lambda: True)
     assert ran == []
+
+
+async def test_a_kept_command_runs_on_with_no_chat_after_its_chat_is_deleted(
+    rig: Rig,
+) -> None:
+    ran: list[tuple[str | None, int]] = []
+
+    async def run_command(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
+        ran.append((thread, schedule))
+        return {}
+
+    rig.boot(run_command=run_command)
+    async with rig.factory() as db:
+        db.add(
+            SessionRow(
+                thread_key="web:a",
+                channel="web",
+                read_to=NOON,
+                created_at=NOON - timedelta(days=1),
+            )
+        )
+        await db.commit()
+    schedule = await rig.add(thread="web:a", command="ls")
+    await rig.store.delete_session("web:a", keep_commands=True)
+
+    await rig.tick(minutes=1)
+
+    assert ran == [(None, schedule)]
