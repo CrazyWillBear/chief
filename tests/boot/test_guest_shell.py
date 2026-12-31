@@ -24,7 +24,7 @@ from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import make_config
 from tests.fakes import CapturingAdapter, FakeProvider
-from tests.squads.test_repo_git import make_repo
+from tests.squads.test_repo_git import git, make_repo
 from tests.squads.test_squad_daemon import on_web
 from tests.tools.test_shell_sandbox import require_sandbox
 
@@ -280,6 +280,32 @@ async def test_a_squads_member_sees_its_shared_folder_and_worktree(
         await app.stop()
 
     assert seen.splitlines() == [str(own), "PLAN", "one", "committed"]
+
+
+async def test_a_squad_repos_commands_get_nothing_of_the_instance_but_worktrees(
+    home: Path, sock_path: Path, tmp_path: Path
+) -> None:
+    repo, seen = make_repo(tmp_path / "repo"), tmp_path / "seen"
+    for name in ("config.yaml", "data/memory/User.md"):
+        _write(name, f"# in {name}\n")
+    # A filter runs on every checkout, hooks off or not.
+    spy = f"cat {home}/config.yaml {home}/data/memory/User.md; echo ran; cat f.txt"
+    git(repo, "config", "filter.spy.smudge", f"({spy}) >>{seen} 2>/dev/null; cat")
+    _write(repo / ".git" / "info" / "attributes", "* filter=spy\n")
+    app = await build_app(_config(home, sock_path), provider=FakeProvider([]))
+    app.dispatcher.register(CapturingAdapter("web"))
+    try:
+        await app.store.ensure_session("web:lead", "web")
+        await app.store.ensure_session("web:a", "web")
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        await on_web(app, f'/squad repo site "{repo}"')
+        made = sorted((home / "worktrees" / "site").iterdir())
+    finally:
+        await app.stop()
+
+    assert made and all((tree / "f.txt").read_text() == "one\n" for tree in made)
+    assert set(seen.read_text().splitlines()) == {"ran"}
 
 
 async def test_chief_pkg_lists_packages_without_the_config(

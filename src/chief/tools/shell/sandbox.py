@@ -242,11 +242,11 @@ class Sandbox:
     ``network_argv`` is the same sandbox with a network, and other apps in reach, for
     a call the gate granted them; ``internet_argv`` has the network alone, for a chat
     whose permissions give it. Both are None when unsandboxed. ``git`` is bare then
-    too. ``wrapper`` is the offline prefix alone, for the daemon's own git in an
-    owner's repo; ``()`` when unsandboxed. Those named ``own_`` are for a chat that
-    may not read the others; None when unsandboxed. ``guest_walls`` builds the same
-    set again for a chat with other people, with what it is walled off from added;
-    None when unsandboxed.
+    too. ``wrapper`` is the offline prefix alone, with walls of its own, for the
+    daemon's git in an owner's repo; ``()`` when unsandboxed. Those named ``own_`` are
+    for a chat that may not read the others; None when unsandboxed. ``guest_walls``
+    builds the same set again for a chat with other people, with what it is walled off
+    from added; None when unsandboxed.
     """
 
     argv: tuple[str, ...]
@@ -326,6 +326,7 @@ async def probe_sandbox(
     read_only: Sequence[Path] = (),
     instance: Path | None = None,
     private: Sequence[Path] = (),
+    repo_walls: Walls = _NO_MORE,
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -338,6 +339,7 @@ async def probe_sandbox(
         read_only: Paths the shell may not change.
         instance: The instance dir, to box its git in the same walls.
         private: More to hide, from the chats that may not read the others.
+        repo_walls: More ``wrapper`` is walled off from.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
@@ -391,7 +393,8 @@ async def probe_sandbox(
             own_internet_argv=(*own(network=True), *shell),
         )
 
-    sandbox = replace(shells(), wrapper=sandbox.wrapper, guest_walls=shells)
+    wrapper = prefix(hidden, walls=repo_walls)
+    sandbox = replace(shells(), wrapper=wrapper, guest_walls=shells)
     if instance is None:
         return sandbox
     box = git_box(instance, hidden, sockets, strip_env, read_only)
