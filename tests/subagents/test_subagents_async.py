@@ -20,6 +20,7 @@ import pytest
 from chief.boot.app import App, build_app
 from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
+from chief.install.update_tool import register_update_tool
 from chief.peers.envelope import PeerMessage
 from chief.recipients import Recipients
 from chief.restart.controller import RestartController
@@ -33,7 +34,10 @@ from tests.fakes import (
     text_turn,
     tool_turn,
 )
+from tests.install.test_update import _head, _release, box, upstream
 from tests.peers.test_peers import Ticks, mail_in, owner, running, user_texts
+
+__all__ = ["box", "upstream"]  # fixtures, borrowed from the update tests
 
 SUB = "sub:cli:a:abc123"
 SUB_PROMPT = "You are a focused researcher."
@@ -848,6 +852,49 @@ async def test_a_restart_with_a_broken_config_is_dropped_and_the_owner_told(
         assert isinstance(web, CapturingAdapter)
         await until(lambda: any("Not restarted" in t for _, t in web.sent))
     assert execs == []
+
+
+async def test_an_update_waits_for_a_subagent_and_its_report_outlives_the_restart(
+    tmp_path: Path,
+    sock_path: Path,
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    before = _head(box)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        f"update:\n  source: {upstream}\npackages_repo: {tmp_path}/none\n"
+    )
+    monkeypatch.setattr("chief.boot.tools.code_dir", lambda: box)
+    monkeypatch.setattr("chief.boot.peers.code_dir", lambda: box)
+    assert register_update_tool.__kwdefaults__ is not None
+    monkeypatch.setitem(register_update_tool.__kwdefaults__, "sync", lambda repo: None)
+    execs: list[bool] = []
+    monkeypatch.setattr(
+        "chief.restart.controller.restart_daemon", lambda: execs.append(True)
+    )
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route("UPDATE-IT", [tool_turn("update", {}), text_turn("it waits")])
+    waiting_routes(provider, hold)
+    async with daemon(
+        tmp_path, sock_path, provider, **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (app, _cli, ticks):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: sub_calls(provider) != [])
+        await ticks.wait("cli:a", 1)
+        await app.dispatcher.handle(owner("cli", "cli:a", "UPDATE-IT"))
+        await ticks.wait("cli:a", 2)
+        last = parent_calls(provider, "UPDATE-IT")[-1]
+        assert "v0.4.0 is out" in tool_results(last)[-1]
+        assert _head(box) == before and execs == []
+        hold.set()
+        await until(lambda: execs == [True])
+        assert _head(box) == release
+        # Kept for the next boot, which wakes the chat with it.
+        assert ("cli:a", "cli") in await app.store.unread_threads()
 
 
 async def test_a_handover_check_on_a_broken_config_tells_the_owner_once(

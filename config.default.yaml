@@ -267,9 +267,9 @@ update:
 # Async subagents (`spawn_agent`). `max_concurrent` caps subagent turns running
 # at once, separate from max_concurrent_sessions so a fan-out can't starve your
 # chat threads; an idle subagent (waiting on its parent) holds no slot. One idle
-# longer than `idle_timeout_s` is killed and its parent told. A restart waits up
-# to `restart_wait_s` seconds for running subagents, holding new ones back meanwhile;
-# 0 restarts at once.
+# longer than `idle_timeout_s` is killed and its parent told. A restart or
+# core update waits up to `restart_wait_s` seconds for running subagents, holding new
+# ones back meanwhile; 0 waits for none.
 subagents:
   max_concurrent: 6
   idle_timeout_s: 1800

@@ -224,7 +224,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the
-  restart), `update_guard.py` (revert a release that fails to boot).
+  wait for subagents and the restart), `update_guard.py` (revert a release that fails to boot).
   `scripts/release.py` cuts the releases. Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
@@ -247,7 +247,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   never execs; the boot revert (`update_guard`) never waits. Every exec waits for an
   update still moving the code, so a restart due meanwhile holds new turns until it ends.
   A desktop handover first checks the config (`startable`), as a restart that waited does.
-  A handover's wait ends when its desktop closes (`withdraw`), unless a restart joined it.
+  A handover's wait ends when its desktop closes (`withdraw`), unless a restart or an
+  update joined it. The `update` tool looks for a newer release first; with one, it waits
+  the same way (`wait_to_update`) before anything on disk moves, then installs and
+  restarts without a second wait, so the old code hardly runs on the new files. The
+  outcome is saved as mail to the chat that asked, read after the restart.
 - `inflight.py` / `resume.py` record the messages chief holds and replay or wake
   the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports

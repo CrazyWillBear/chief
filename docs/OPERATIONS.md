@@ -453,8 +453,12 @@ this also drops the system `osxkeychain` credential helper, so a private https
 [SECURITY.md](SECURITY.md) for why.
 
 Chief does this with the `update` tool (no approval card), which then restarts;
-the **`self-update` skill** drives it. The owner's `chief update` restarts
-nothing: run `chief stop && chief start`.
+the **`self-update` skill** drives it. With subagents running, the tool stops after step
+3 and answers what it waits for: up to `subagents.restart_wait_s`, with no new subagent
+started. It then reads the config again, does the steps from the start, restarts at once
+and reports to the chat that asked. "Update now" ends the wait; stopping chief drops the
+update. The owner's `chief update` waits for nothing and restarts nothing: run
+`chief stop && chief start`.
 
 **The boot guard.** The entrypoint reads the marker before it imports the app
 and clears it once the app is up. A release that is not up within 180 seconds,
