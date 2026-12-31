@@ -720,6 +720,26 @@ async def test_a_powerful_tool_waits_for_a_yes_where_there_are_other_people(
     assert "terminal commands" in wider.text
 
 
+async def test_a_group_that_brings_back_sending_unasked_waits_for_a_yes(
+    others: WebParts,
+) -> None:
+    files, words = others[4].files, "messaging your own chats without asking"
+    files.set_tools_list(STRANGER, ["texting", "files"])
+    files.set_tools(STRANGER, {"send_msg": ["unasked"]})
+    await _change(others, "groups", STRANGER, remove="texting")
+    # What is left of it shows, so it can be undone, which asks nothing.
+    row = _rows((await _get(others, STRANGER)).json())["send_msg"]
+    assert (row["state"], row["changed"]) == ("off", True)
+    asked = (await _change(others, "groups", STRANGER, add="texting")).text
+    assert words in asked and "send_msg" in asked
+    assert files.tools(STRANGER) == {"set": "files", "unasked": ["send_msg"]}
+
+    undo = await _change(others, "tool", STRANGER, tool="send_msg", state="default")
+    assert (undo.status_code, undo.text) == (200, "")
+    assert files.tools(STRANGER) == {"set": "files"}
+    assert (await _change(others, "groups", STRANGER, add="texting")).text == ""
+
+
 async def test_undoing_an_ask_waits_for_a_yes_where_there_are_other_people(
     others: WebParts,
 ) -> None:

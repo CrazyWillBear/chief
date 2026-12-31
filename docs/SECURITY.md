@@ -493,8 +493,10 @@ it but not allow it (`peers.trust.owner_send_rule`), so an outsider can't talk i
 past the judge into a chat with more tools. An "always" for those very recipients clears
 it, and so does setting Message another chat to On there (`tools: {unasked: [send_msg]}`;
 in `on` it is only offered, as in releases before that entry), for a send that reaches only
-the owner's chats: a hook can still refuse that one, but no longer ask about it. A chat it
-makes doesn't copy that On. A thread chief doesn't know counts as the owner's.
+the owner's chats. A hook can still refuse such a send, but no longer ask about it. A
+chat it makes doesn't copy that On. The entry stays when the group with the tool goes,
+shown as changed there, and both pages ask before a group brings the tool back. A thread
+chief doesn't know counts as the owner's.
 
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise

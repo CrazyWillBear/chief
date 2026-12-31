@@ -51,6 +51,8 @@ STEERS = {
 }
 STEERS_OTHER = "running actions on this machine or in your chats"
 READS_ALL_CHATS = "reading all your chats"
+#: What ``send_msg`` lets them steer where the owner set it to On.
+SENDS_UNASKED = "messaging your own chats without asking"
 #: The value of each permission that lets a chat's people steer more, in words.
 PERMISSION_WORDS: Final = {
     "chats": ("all", READS_ALL_CHATS),

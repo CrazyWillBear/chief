@@ -14,7 +14,7 @@ from typing import Any
 from chief.agent.group_compare import is_open
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_hidden, mcp_offered
-from chief.agent.steering import steer_words
+from chief.agent.steering import SENDS_UNASKED, steer_words
 from chief.agent.tool_names import SEND_MSG
 from chief.agent.tool_sets import ToolSets, always_offered
 from chief.autocompact_command import shown_setting
@@ -25,7 +25,6 @@ from chief.policy import Audience
 REPORTS_BACK = "Reports back, so it stays on."
 NOT_OFFERED = "Not offered in this chat: its groups or its MCP settings leave it out."
 SENDS_ASK = "On lets it message your own chats without asking."
-UNASKED = "messaging your own chats without asking"
 
 
 class SettingsView:
@@ -104,7 +103,7 @@ class SettingsView:
             state: How the chat has it; ``send_msg`` steers nothing until it is On.
         """
         if tool == SEND_MSG and state == "on":
-            return UNASKED
+            return SENDS_UNASKED
         return steer_words(tool, self._servers)
 
     def newly_given(self, chat: str, others: bool, group: str) -> list[str]:
@@ -189,7 +188,7 @@ class SettingsView:
             "groups": groups,
             "sends": sends,
             "changed": not (fixed or frozen)
-            and (asks or holder is not None or state != base),
+            and (asks or unasked or holder is not None or state != base),
         }
 
     def _listed(self, thread: str) -> list[str]:
