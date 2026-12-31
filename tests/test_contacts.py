@@ -93,3 +93,60 @@ async def test_a_wake_names_the_speaker(
     assert line in text
     assert ("urgent hi" in text) is (score == 0.05)
     assert STRANGER in text, "the raw handle stays one glance away"
+
+
+def test_a_name_finds_every_handle_it_is_given_to(tmp_path: Path) -> None:
+    path = tmp_path / "contacts.yaml"
+    path.write_text('+15550001111: Mia  Lee\n"mia@example.com": mia lee\n"+1": Bo\n')
+    roster = Roster(path)
+    assert roster.handles_named(" MIA lee ") == ["+15550001111", "mia@example.com"]
+    assert roster.handles_named("nobody") == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        None,
+        "",
+        "{}\n",
+        "# people\n",
+        "# people\n+15550002222: Bo  # a friend",
+        '"+15550002222": "Bo"\n',
+    ],
+)
+def test_adding_a_contact_keeps_the_rest_and_can_be_undone(
+    tmp_path: Path, before: str | None
+) -> None:
+    path = tmp_path / "contacts.yaml"
+    if before is not None:
+        path.write_text(before)
+    roster = Roster(path)
+    known = roster.names_for(["+15550002222"])
+    roster.add("+15550001111", 'Mia "M" 🌸: #1')
+    text = path.read_text(encoding="utf-8")
+    assert roster.name_for("+15550001111") == 'Mia "M" 🌸: #1'
+    assert roster.handles_named('Mia "M" 🌸: #1') == ["+15550001111"]
+    if before and "#" in before:
+        assert before.strip() in text
+    roster.remove("+15550001111", 'Mia "M" 🌸: #1')
+    assert roster.name_for("+15550001111") is None
+    assert roster.names_for(["+15550002222"]) == known
+
+
+@pytest.mark.parametrize("bad", ["a: [", "- just\n- a list\n", "{a: b}\n"])
+def test_a_file_that_cannot_take_a_line_is_left_alone(tmp_path: Path, bad: str) -> None:
+    path = tmp_path / "contacts.yaml"
+    path.write_text(bad)
+    with pytest.raises(OSError, match="contacts.yaml"):
+        Roster(path).add("+15550001111", "Mia")
+    assert path.read_text() == bad
+
+
+def test_a_line_the_owner_changed_meanwhile_is_not_removed(tmp_path: Path) -> None:
+    path = tmp_path / "contacts.yaml"
+    roster = Roster(path)
+    roster.add("+15550001111", "Mia")
+    path.write_text('"+15550001111": "Mia Lee"\n')
+    with pytest.raises(OSError, match="changed"):
+        roster.remove("+15550001111", "Mia")
+    assert roster.name_for("+15550001111") == "Mia Lee"
