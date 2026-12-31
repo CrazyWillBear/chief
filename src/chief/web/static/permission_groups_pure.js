@@ -10,9 +10,15 @@ const hasAll = (group) => group.allow.includes("*");
 const hits = (page, entries, tool) => entries.some((entry) => entry === tool.name
   || (tool.server !== null && entry === serverEntry(tool.server))
   || !!page.patterns[entry]?.includes(tool.name));
+/* the entries that can let a tool in: one of an opt_in service needs its own name, its
+   service's entry or a pattern of that service (names_tool in chief/agent/tool_sets.py) */
+const openers = (allow, tool) => !tool.opt_in ? allow : allow.filter((entry) =>
+  entry === tool.name || entry === serverEntry(tool.server)
+  || entry.split(/[*?[]/)[0].startsWith(`mcp_${tool.server}_`));
+const letsIn = (page, allow, tool) => hits(page, openers(allow, tool), tool);
 /* as group_admits in chief/tools/registry.py: a tool named in allow stays in when deny
    leaves out the rest of its service */
-const admitted = (page, {allow, deny}, tool) => hits(page, allow, tool)
+const admitted = (page, {allow, deny}, tool) => letsIn(page, allow, tool)
   && !hits(page, allow.includes(tool.name) ? deny.filter((e) => !isService(e)) : deny, tool);
 
 /* an entry that leaves a tool out and that a tick can't take back, or null */
@@ -46,7 +52,7 @@ function serviceState(page, group, server){
   const entry = serverEntry(server), tools = toolsOf(page, server);
   if (group.allow.includes(entry)) return "all";
   const some = tools.some((t) => admitted(page, group, t));
-  if (hasAll(group) && !group.deny.includes(entry) && (some || !tools.length)) return "all";
+  if (hasAll(group) && !tools.some((t) => t.opt_in) && !group.deny.includes(entry) && (some || !tools.length)) return "all";
   return some ? "some" : "none";
 }
 
@@ -59,9 +65,10 @@ function setService(page, group, server, choice){
   const own = [entry, ...tools.map((t) => t.name)];
   const clear = {allow: group.allow.filter((e) => !own.includes(e)),
     deny: group.deny.filter((e) => !own.includes(e))};
-  if (choice === "all" && !hasAll(group)) clear.allow.push(entry);
+  const byItself = hasAll(group) && tools.length && !tools.some((t) => t.opt_in);
+  if (choice === "all" && !byItself) clear.allow.push(entry);
   /* past what else lets it in, now or later */
-  if (choice !== "all" && (hasAll(group) || tools.some((t) => hits(page, clear.allow, t))))
+  if (choice !== "all" && (hasAll(group) || tools.some((t) => letsIn(page, clear.allow, t))))
     clear.deny.push(entry);
   if (choice !== "some") return clear;
   return tools.reduce((draft, t) => tick(page, draft, t, admitted(page, group, t)), clear);

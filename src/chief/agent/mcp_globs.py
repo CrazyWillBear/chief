@@ -1,5 +1,7 @@
 """Per-thread MCP tool visibility globs: opt-in tools shown, any MCP tool hidden."""
 
+from collections.abc import Callable
+
 from chief.persistence.session_files import SessionFiles
 from chief.tools import matches
 
@@ -22,6 +24,7 @@ def mcp_offered(
     registered: set[str],
     shown: tuple[str, ...],
     hidden: tuple[str, ...],
+    named: Callable[[str], bool],
 ) -> bool:
     """Whether a session with these MCP globs is offered a tool.
 
@@ -31,10 +34,12 @@ def mcp_offered(
         registered: Registered names of every MCP tool.
         shown: The session's opt-in globs.
         hidden: The session's hide globs.
+        named: Whether the session's permission groups name a tool
+            (:meth:`chief.agent.tool_sets.ToolSets.names_tool`).
     """
     if mcp_hidden(name, registered, hidden):
         return False
-    return name not in opt_in or matches(name, shown)
+    return name not in opt_in or matches(name, shown) or named(name)
 
 
 class McpGlobs:
@@ -42,7 +47,8 @@ class McpGlobs:
 
     ``opt_in`` and ``registered`` are shared, live sets ``McpManager`` fills:
     the names of ``opt_in`` servers' tools, and of every MCP tool. A thread's
-    *shown* globs list which ``opt_in`` tools it sees (none by default); its
+    *shown* globs list which ``opt_in`` tools it sees besides those its permission
+    groups name (none by default); its
     *hidden* globs drop MCP tools from it, and win over the shown ones. A thread
     not loaded yet has the globs in its file, which its session will start with.
     """
