@@ -240,8 +240,9 @@ Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a
 bare `off` sends none); the body is its system prompt. A `spawn_agent` call's own
 `model` or `effort` overrides the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
-narrow the file's tools, and a file that names no groups leaves them to the spawn. A
-spawn that gives `tools` must name `permission_groups` for them to add to.
+narrow the file's tools, and a file that names neither groups nor `tools`
+leaves the groups to the spawn, which must then name some. A spawn that gives `tools`
+must name `permission_groups` for them to add to.
 
 A tool is the agent's when one of its groups admits it (`readonly`, or any
 permission group: built in, a package's or the owner's; see CONFIG.md), or `tools`
