@@ -336,6 +336,11 @@ The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
   `subagents.idle_timeout_s` (not the rest of `subagents`)
 - `shell.timeout_seconds`, `shell.output_limit`, `stream.channel_defaults`
 - `update.schedule`
+- `models` (every role, `temperature` and `default_effort` among them), `classifiers`,
+  `provider_base_url`, `provider_backends`, `provider_aliases`
+- the OpenRouter key, the backends' keys, and `typesafe.api_key`, `base_url`,
+  `model`, `usd_per_mtok` and `timeout_s`. A key is read from `secrets/` anew, so a
+  changed file there counts; the daemon's environment only changes with a restart.
 
 Every other key that differs from what runs is named as needing a restart, and left as
 it is.
@@ -344,8 +349,14 @@ it is.
   or reaches (the names of its `env` and `headers` entries, never their values), its
   tools, each gate entry added or removed, and each other key as `key: old -> new`. A
   line that loosens something (a higher spending cap or none, a longer shell timeout,
-  shorter quiet hours, and the like) says so, and one chief can't judge says to check it. There is no "always" for this card.
+  shorter quiet hours, and the like) says so, and one chief can't judge says to check it.
+  A key only ever reads as `changed`. A new address or backend says chats (or screened
+  text) are sent there, with the old and new address, their credentials masked. A
+  removed alias names the chats set to it. There is no "always" for this card.
   Only trying failed servers again needs none.
+- **A running model call** (a classifier's, say) finishes on the old provider.
+- **A removed alias** leaves the chats and subagents set to it on the default model
+  until it is back, as after a restart (CONFIG.md, "A removed model").
 - **The update schedule** is replaced only when `update.schedule` itself changed, so
   one chief retuned or deleted stays otherwise. Emptied, it is removed; with
   `update.autonomy: off` none is made.

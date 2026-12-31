@@ -160,7 +160,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 A relative path, default or set, is under the instance dir.
 
 `Config.default_model` is a derived property: `self.models["default"]`, as loaded
-at boot. A `/model-global` change moves the live default, which this does not track.
+at boot or by the last `reload`. A `/model-global` change moves the live default,
+which this does not track.
 
 Notes on specific keys:
 
@@ -174,6 +175,15 @@ Notes on specific keys:
   the new default from their next call. The reply lists the
   threads that have their own model. Bare `/model-global` shows the default. A
   failed write changes nothing and replies `error: …`.
+- **A removed model.** A chat's `/model` choice, a subagent file's `model:` or a
+  classifier's model that was an alias and no longer is one is *missing*: the default
+  model is used in its place (for `models.downgrade`, none is: a spent budget then
+  refuses the turn), after a `reload` and after a restart alike. The choice is kept,
+  so it counts again once the alias is back. The owner is told once of each such
+  chat, in their own thread. Only names that have been aliases can be missing
+  (`data/model-aliases.json`); any other name goes to the default backend as a model
+  id. `models.default` naming a removed alias is sent as that bare id, so change it
+  too.
 - **`models.default_effort` changes live with `/effort-global <level>`**, owner
   only: it writes the key and counts from each chat's next turn. The level is one
   word, otherwise unchecked. Bare, it shows the value; `default` clears it, which
@@ -353,8 +363,8 @@ Notes on specific keys:
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
   the same call retries at `medium`; the thread's `/effort` is cleared (a refused
-  default effort stays set but counts as `medium` on that model, until a restart or
-  the next time it is set, and the notice says that `config.yaml` still has it) and
+  default effort stays set but counts as `medium` on that model, until a restart, a
+  `reload` of the provider settings or the next time it is set, and the notice says that `config.yaml` still has it) and
   the owner told `<model> rejected <level>; using medium`. If `medium` is refused
   too, it retries without effort and `turn_off` writes `effort: off` on that model's
   alias (an unaliased model gets `{backend: default, model: <id>}`):
@@ -624,6 +634,8 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `packages/` | clone of `packages_repo`, moved forward by the `update` tool, `chief update` and `chief-pkg` |
 | `hooks/<package>/` | per-package hook scratch state |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
+| `model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
 
