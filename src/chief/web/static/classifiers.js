@@ -89,7 +89,7 @@ function clBody(row){
   pick.append("Judge for this one ", judge);
   const sliders = clSliders(row);
   body.append(pick, make("p", "meta", `Without an answer: ${row.unanswered}`),
-    ...clFiles(row), ...sliders);
+    ...clFiles(row), ...clOwn(row), ...sliders);
   if (sliders.length) body.append(make("p", "meta cl-why"));
   body.append(clAdvanced(row));
   return body;
@@ -125,32 +125,42 @@ function clQuestion(row, check, drafted){
 /* a changed copy: its difference from chief's wording, the way back to chief's, and for an
    update, keeping the owner's copy. Each one asks first. */
 function clFiles(row){
-  if (!row.edited) return [];
-  const back = row.update ? "Use chief's version" : "Back to chief's wording";
-  const buttons = make("div", "cl-files"), use = make("button", "box", back);
-  use.type = "button";
-  use.onclick = () => clAct("/classifiers/restore", row, back,
-    "Chief's wording replaces yours. Your copy is kept in classifiers/kept, which chief doesn't read.");
-  buttons.append(use);
+  const missing = !row.version && row.origin !== "yours" && !row.removed;
+  if (!row.edited && !missing) return [];
+  const buttons = make("div", "cl-files");
+  const back = row.update || missing ? "Use chief's version" : "Back to chief's wording";
+  buttons.append(clButton(back, () => clAct("/classifiers/restore", row, back, row.version
+    ? "Chief's wording replaces yours. Your copy is kept in classifiers/kept, which chief doesn't read."
+    : "Chief's wording is laid down again.")));
   if (row.update && !row.problem) {
-    const keep = make("button", "box", "Keep mine");
-    keep.type = "button";
-    keep.onclick = () => clAct("/classifiers/keep", row, "Keep mine",
-      "Chief's new wording is set aside and your copy stays as it is. Chief stops asking about this update until core ships another.");
-    buttons.append(keep);
+    buttons.append(clButton("Keep mine", () => clAct("/classifiers/keep", row, "Keep mine",
+      "Chief's new wording is set aside and your copy stays as it is. Chief stops asking about this update until core ships another.")));
   }
   return [...(row.diff ? [make("pre", "cl-diff", row.diff)] : []), buttons];
 }
 
-/* a file action the owner confirms first; when it lands, the row's draft entry goes, as its
-   version no longer holds. A refusal leaves the draft for the owner to undo. */
+/* a button that does `onclick`; a plain button, so it never submits a form */
+function clButton(text, onclick){
+  const button = make("button", "box", text);
+  button.type = "button"; button.onclick = onclick;
+  return button;
+}
+
+/* a file action the owner confirms first. A refusal is shown, and the page reloads, which
+   leaves the draft for the owner to undo. */
 async function clAct(url, row, action, body){
   if (!await ask(`${action}?`, body, action)) return;
   const failed = await postJSON(url, {file: row.file, version: row.version});
   if (failed) { notice(failed, "bad"); return loadClassifiers(); }
+  return clFileChanged(row.file);
+}
+
+/* a file changed on disk: the page reloads, and the draft's entry for that file goes, as its
+   version no longer holds */
+async function clFileChanged(file){
   await loadClassifiers();
   if (!clDraft) return;
-  delete clDraft.classifiers[row.file];
+  delete clDraft.classifiers[file];
   clChange(() => {});
 }
 

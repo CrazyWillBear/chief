@@ -365,3 +365,75 @@ async def test_a_restore_after_the_file_moved_on_is_refused_and_changes_nothing(
             "changed since you started editing"
         )
         assert "More." in _copy(Path.cwd())
+
+
+WATCH_REQUEST = (
+    "Set up a watch that uses the classifier `escalations` and wakes this chat when it "
+    "answers `yes`. Ask me whose messages it may read."
+)
+
+
+async def _new(page: Page, question: str) -> None:
+    """Makes an escalations classifier from the new-classifier dialog."""
+    await page.click("#cl-new")
+    await page.fill("#cl-name", "escalations")
+    await page.fill("#cl-ask", question)
+    await page.fill("#cl-answers", "yes\nno")
+    await page.click("#cl-own-save")
+
+
+async def test_a_new_classifier_is_made_in_the_dialog_and_nothing_uses_it_yet(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await _new(page, "Is this an escalation?")
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED) + 1)
+        row = await _open(page, "escalations")
+        await expect(row.get_by_text("Nothing uses it yet")).to_be_visible()
+        assert (Path.cwd() / "classifiers" / "escalations.md").is_file()
+
+
+async def test_edit_changes_the_question_of_an_own_classifier(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await _new(page, "Is this an escalation?")
+        row = await _open(page, "escalations")
+        await row.get_by_role("button", name="Edit").click()
+        await expect(page.locator("#cl-ask")).to_have_value("Is this an escalation?")
+        await page.fill("#cl-ask", "Is this a real escalation?")
+        await page.click("#cl-own-save")
+        await expect(page.locator("#cl-dialog")).to_be_hidden()
+        await row.get_by_role("button", name="Edit").click()
+        await expect(page.locator("#cl-ask")).to_have_value(
+            "Is this a real escalation?"
+        )
+        await page.click("#cl-cancel")
+
+
+async def test_ask_for_a_watch_writes_the_request_into_the_message_box_unsent(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await _new(page, "Is this an escalation?")
+        row = await _open(page, "escalations")
+        await row.get_by_role("button", name="Ask chief for a watch").click()
+        await expect(page.locator("#cl-list")).to_be_hidden()
+        await expect(page.locator("#input")).to_have_value(WATCH_REQUEST)
+
+
+async def test_delete_asks_first_keeps_a_copy_and_drops_the_row(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        await _new(page, "Is this an escalation?")
+        row = await _open(page, "escalations")
+        await row.get_by_role("button", name="Delete").click()
+        await expect(page.locator("#ask-body")).to_contain_text("kept")
+        await page.get_by_role("button", name="Cancel").click()
+        assert (Path.cwd() / "classifiers" / "escalations.md").is_file()
+        await row.get_by_role("button", name="Delete").click()
+        await page.click("#ask-ok")
+        await expect(page.locator("#cl-list > li")).to_have_count(len(SHIPPED))
+        assert not (Path.cwd() / "classifiers" / "escalations.md").exists()
+        assert list((Path.cwd() / "classifiers" / "kept").glob("escalations.*.md"))
