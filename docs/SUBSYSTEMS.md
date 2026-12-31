@@ -1168,7 +1168,8 @@ compaction like a typed turn's, so a member's count and a leader's do not. Spend
 keyed by the squad's id and creation time, so a squad deleted and made again starts
 from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call
 reported no cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX`
-against its limit or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the
+against its limit or `no limit`. The squad page shows its chats with others' spend on a line
+of its own, outside the limit. `/squad limit <squad> <usd|off>` is owner-only: the
 leader agent cannot set or clear it. A limit the spend already reaches holds the squad
 at once, and a charge that brings it to the limit holds it through `SquadStops.charged`:
 the leader is told as for a stop, and the owner gets one notice on the primary channel,

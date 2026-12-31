@@ -13,6 +13,7 @@ from playwright.async_api import Browser, Page, Route, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.persistence.models import SpendRow
 from chief.persistence.session_files import SESSION_INSTRUCTIONS_MAX_CHARS
 from chief.persistence.tasks import SquadTask
 from chief.squads.instructions import squad_instructions_file
@@ -178,6 +179,38 @@ async def test_the_header_names_the_leader_and_spend_with_stop_at_the_right(
     stop_box, theme_box = await stop.bounding_box(), await theme.bounding_box()
     assert stop_box and theme_box
     assert stop_box["x"] > theme_box["x"]
+
+
+async def test_a_chat_with_others_spend_is_on_its_own_line_outside_the_limit(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    squad = next(s for s in await _squads(app).all() if s.name == "crew")
+    async with app.store._factory() as db:
+        db.add(SpendRow(thread_key="web:alpha", cost=0.4, squad=squad.outside_key))
+        await db.commit()
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+
+    await expect(page.locator("#sp-outside-spend")).to_have_text(
+        "Chats with others, outside the limit: $0.40"
+    )
+    await expect(page.locator("#model")).to_have_text("Led by beta · Spent $0.00")
+
+
+async def test_a_squad_without_a_chat_with_others_shows_no_outside_line(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+
+    await expect(page.locator("#model")).to_have_text("Led by beta · Spent $0.00")
+    await expect(page.locator("#sp-outside-spend")).to_be_hidden()
 
 
 async def test_the_squad_tabs_switch_by_keyboard_and_keep_the_open_one(
