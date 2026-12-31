@@ -25,6 +25,7 @@ from chief.tools.shell.host import DROPPED, ShellHost
 from chief.tools.shell.line import Answer
 from chief.tools.shell.network import NetworkRules, names_app, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
+from chief.tools.shell.sandbox import Sandbox
 
 
 class ShellKey(NamedTuple):
@@ -69,6 +70,11 @@ class ShellService:
     own_internet_argv: tuple[str, ...] | None = None
     #: Whether a thread may read every chat, asked on every call; None = none may.
     reads_all: ReadsAll | None = None
+    #: The walls of a chat with other people, which also hide what packages name as
+    #: private; None = every chat gets the walls above.
+    guest_walls: Sandbox | None = None
+    #: Whether a thread has other people in it, asked on every call; None = each has.
+    has_guests: Callable[[str], Awaitable[bool]] | None = None
     #: Where a thread's shell starts, asked on every call; None = the workspace.
     start_dir: Callable[[str], Awaitable[Path | None]] | None = None
     #: Answers what a thread's own shell asks over its line; set before the first run.
@@ -112,10 +118,19 @@ class ShellService:
         self, key: ShellKey, *, network: bool, apps: bool = False
     ) -> tuple[str, ...] | None:
         """Pick the walls a shell runs in now."""
-        wide, own = self.argv, self.own_argv
+        walls: ShellService | Sandbox = self
+        # A shell with no chat, or one we cannot place, gets the guest walls: a wrong
+        # guess then hides a folder rather than shows one.
+        if self.guest_walls is not None and (
+            key.thread is None
+            or self.has_guests is None
+            or await self.has_guests(key.thread)
+        ):
+            walls = self.guest_walls
+        wide, own = walls.argv, walls.own_argv
         if network:
-            wide = (self.network_argv if apps else self.internet_argv) or wide
-            own = (self.own_network_argv if apps else self.own_internet_argv) or own
+            wide = (walls.network_argv if apps else walls.internet_argv) or wide
+            own = (walls.own_network_argv if apps else walls.own_internet_argv) or own
         if own is None:
             return wide
         if key.thread is None or self.reads_all is None:
