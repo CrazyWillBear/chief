@@ -108,6 +108,19 @@ def test_a_corrupt_record_file_reads_as_none(tmp_path: Path) -> None:
     assert cf.load_records(folder) == {}
 
 
+def test_an_older_or_damaged_record_without_seen_still_loads(tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    path = folder / ".chief-shipped.json"
+    older = {"digest": "d", "checks": ["a"], "wrote": "w", "added": ["a"]}
+    path.write_text(json.dumps({"x.md": older}))
+    assert cf.load_records(folder) == {
+        "x.md": Record(digest="d", checks=("a",), wrote="w", added=("a",))
+    }
+
+    path.write_text(json.dumps({"x.md": older})[:-5])
+    assert cf.load_records(folder) == {}
+
+
 def test_an_edit_is_judged_against_the_record() -> None:
     assert cf.edited(RETITLED, None)
     assert not cf.edited(WAKE, Record(digest=cf.digest(WAKE)))

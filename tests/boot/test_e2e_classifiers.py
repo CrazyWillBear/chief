@@ -205,6 +205,21 @@ async def test_the_save_bar_sits_under_the_page_of_its_own_tab(
         await expect(bar).to_be_hidden()
 
 
+async def test_one_change_reads_as_a_sentence_and_several_as_a_list(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
+        changes = page.locator("#cl-changes li")
+        await page.locator("#cl-judge").select_option("test-model")
+        await expect(changes).to_have_count(1)
+        await expect(changes).to_have_css("list-style-type", "none")
+        await expect(changes).to_have_css("color", "rgb(0, 0, 0)")
+        await expect(page.locator("#cl-changes")).to_have_css("padding-left", "0px")
+        await page.locator("#cl-backup").select_option("jev")
+        await expect(changes).to_have_count(2)
+        await expect(changes.first).to_have_css("list-style-type", "disc")
+
+
 async def test_save_writes_the_change_and_the_page_shows_it(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
@@ -481,6 +496,9 @@ async def test_the_new_classifier_screen_names_what_is_missing(
             "chief will call it delivery-late"
         )
         await expect(screen.locator(".cl-isyes")).to_have_text(["counts as yes"] * 2)
+        await expect(screen.locator(".cl-answers > .meta")).to_have_text(
+            "A watch wakes on the one that counts as yes."
+        )
         await screen.get_by_label("Answer 2 counts as yes").check()
         await expect(screen.get_by_label("Answer 2 counts as yes")).to_be_focused()
         await screen.get_by_role("button", name="Add an answer").click()

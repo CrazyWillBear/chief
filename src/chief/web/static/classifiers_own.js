@@ -21,7 +21,7 @@ function clFields(form, used, changed, bad = {}){
   const answers = make("fieldset", "cl-answers");
   const draw = (focus) => {
     answers.replaceChildren(make("legend", "", "Answers"),
-      make("p", "meta", `${used || "A watch"} wakes on the one marked yes.`),
+      make("p", "meta", `${used || "A watch"} wakes on the one that counts as yes.`),
       ...form.a.map((_, at) => clAnswer(form, at, draw, changed)),
       ...(bad.a ? [make("p", "set-notice", bad.a)] : []));
     if (form.a.length < 6) {
