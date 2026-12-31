@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from chief.gitrun import GitClosedError
 from chief.persistence.squads import Squad, SquadStore
+from chief.persistence.stopping import end_tasks
 from chief.persistence.worktrees import Worktree, WorktreeStore
 from chief.squads.repo_git import GitTimeoutError, RepoGit
 from chief.squads.text import WEB_PREFIX, SquadError, short_name, short_names
@@ -110,10 +111,8 @@ class Worktrees:
 
     async def aclose(self) -> None:
         """Stop what :meth:`start` began, and any git still running."""
-        for task in self._leftovers:
-            task.cancel()
         self._git.close()  # a cancelled task leaves its git running in a thread
-        await asyncio.gather(*self._leftovers, return_exceptions=True)
+        await end_tasks(self._leftovers)
 
     async def check(self, path: str) -> str:
         """Vet a squad's repo.
