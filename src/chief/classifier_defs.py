@@ -19,16 +19,16 @@ from chief.classifier_checks import Check, check_problems, parse_checks
 logger = logging.getLogger(__name__)
 
 
-class _LabelSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
+class LabelSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
     """Load YAML with unquoted ``YES``/``NO`` kept as label strings."""
 
 
 # Cut the bool resolver down to true/false so ``labels: [YES, NO]`` stays strings.
-_LabelSafeLoader.yaml_implicit_resolvers = {
+LabelSafeLoader.yaml_implicit_resolvers = {
     ch: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:bool"]
-    for ch, resolvers in _LabelSafeLoader.yaml_implicit_resolvers.items()
+    for ch, resolvers in LabelSafeLoader.yaml_implicit_resolvers.items()
 }
-_LabelSafeLoader.add_implicit_resolver(
+LabelSafeLoader.add_implicit_resolver(
     "tag:yaml.org,2002:bool",
     re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
     list("tTfF"),
@@ -126,7 +126,7 @@ def parse_definition(path: Path, text: str) -> ClassifierDef | None:
         The definition, or None (with a warning) when the frontmatter is unusable.
     """
     try:
-        meta, body = frontmatter.parse(text, _LabelSafeLoader)
+        meta, body = frontmatter.parse(text, LabelSafeLoader)
         raw_labels = meta.get("labels")
         # A bare string would load as one label per character, so refuse it.
         if raw_labels is not None and not isinstance(raw_labels, list):
@@ -212,7 +212,7 @@ def problems(path: Path) -> list[str]:
         One message per problem; empty when the file is a usable definition.
     """
     try:
-        meta, body = frontmatter.parse(path.read_text(), _LabelSafeLoader)
+        meta, body = frontmatter.parse(path.read_text(), LabelSafeLoader)
     except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
         return [f"{path}: {exc}"]
     found = frontmatter.common_problems(path, meta, body)

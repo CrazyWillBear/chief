@@ -89,7 +89,7 @@ def edit_tool_profiles(
         if order is not None:
             after = _next_key(document, _ORDER) if _ORDER in document else None
             below = _cut_below(document, _ORDER) if _ORDER in document else ""
-            document[_ORDER] = _pinned(list(order))
+            document[_ORDER] = pinned(list(order))
             _put_above(document, after, below)
 
     try:
@@ -236,7 +236,7 @@ def _edit_entries(
     # A hand-typed name may be a number, which is found by its text.
     names = {str(key): key for key in profiles}
     for name, spec in entries.items():
-        key = names.get(name, _pinned(name))
+        key = names.get(name, pinned(name))
         # A new entry goes last, below what the last one's comments say.
         last = key if key in profiles or not profiles else [*profiles][-1]
         below = _cut_below(profiles, last) if profiles else ""
@@ -299,9 +299,34 @@ def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
     """Round-trip config.yaml through ``change``; rewrite it once the result loads."""
     load_raw(path)  # the strict loader names a duplicated key; ruamel would not
     text = path.read_text() if path.exists() else ""
-    loaded = _round_trip().load(text)
+    data = edit_yaml(text, change).encode()
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    write_private(path, data, mode, check=load_config, in_place=True)
+
+
+def edit_yaml(
+    text: str,
+    change: Callable[[CommentedMap], None],
+    *,
+    indent: tuple[int, int, int] | None = None,
+) -> str:
+    """Round-trip YAML ``text`` through ``change``; return the new text.
+
+    Args:
+        text: The YAML, or "" for none.
+        change: Edits the mapping in place.
+        indent: ``(mapping, sequence, offset)`` indents for the dump, for a file
+            whose layout must stay; None takes ruamel's.
+
+    Returns:
+        The edited YAML, with the owner's comments kept.
+
+    Raises:
+        ConfigError: When the YAML is not a mapping, or ``change`` refuses.
+    """
+    loaded = round_trip(indent).load(text)
     if loaded is not None and not isinstance(loaded, CommentedMap):
-        raise ConfigError(f"{path} must hold a mapping")
+        raise ConfigError("the YAML must hold a mapping")
     document = CommentedMap() if loaded is None else loaded
     # A file of nothing but comments gives them no node to ride on, so they
     # are kept as text above the new keys.
@@ -311,16 +336,21 @@ def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
     ending = "".join(token.value for token in document.ca.end or [])
     document.ca.end = []
     out = io.StringIO()
-    _round_trip().dump(document, out)
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    data = (kept + out.getvalue() + ending).encode()
-    write_private(path, data, mode, check=load_config, in_place=True)
+    round_trip(indent).dump(document, out)
+    return kept + out.getvalue() + ending
 
 
-def _round_trip() -> YAML:
+def round_trip(indent: tuple[int, int, int] | None = None) -> YAML:
+    """Make the ruamel loader that keeps a file's quotes, comments and layout.
+
+    Args:
+        indent: ``(mapping, sequence, offset)`` indents, or None for ruamel's.
+    """
     loader = YAML()
     loader.preserve_quotes = True
     loader.width = 4096  # never fold a long value the owner wrote on one line
+    if indent is not None:
+        loader.indent(mapping=indent[0], sequence=indent[1], offset=indent[2])
     return loader
 
 
@@ -331,9 +361,9 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
             _merge(current, value, last=False)
         elif _extends(value, current):
             # In place, so the comments on the items already there stay.
-            current.extend(_pinned(value[len(current) :]))
+            current.extend(pinned(value[len(current) :]))
         else:
-            _add(node, _pinned(key), _pinned(value), last=last)
+            _add(node, pinned(key), pinned(value), last=last)
 
 
 def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
@@ -348,12 +378,12 @@ def _set_keys(entry: CommentedMap, spec: Mapping[str, Any]) -> None:
                 if current[index] not in value:
                     _drop(current, index)
             added = [item for item in value if item not in current]
-            current.extend(_pinned(added))
+            current.extend(pinned(added))
         elif _unset(value):
             if key in entry:
                 del entry[key]
         else:
-            entry[key] = _pinned(value)
+            entry[key] = pinned(value)
         _put_above(entry, following, below)
 
 
@@ -430,14 +460,14 @@ def _add(node: CommentedMap, key: str, value: Any, *, last: bool = False) -> Non
         node.insert(0, key, value)
 
 
-def _pinned(value: Any) -> Any:
+def pinned(value: Any) -> Any:
     """Quote any string, key or value, the strict loader would read as another type."""
     # ruamel writes YAML 1.2, where a bare off or 9:30 is still a string; the
     # strict loader reads YAML 1.1, where they are a bool and an int.
     if isinstance(value, dict):
-        return {_pinned(key): _pinned(item) for key, item in value.items()}
+        return {pinned(key): pinned(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [_pinned(item) for item in value]
+        return [pinned(item) for item in value]
     if (
         isinstance(value, str)
         and _LOADER.resolve(yaml.ScalarNode, value, (True, False)) != _STR_TAG
@@ -456,7 +486,7 @@ def _set_off(
         _add(document, "provider_aliases", aliases, last=True)
     alias = aliases.get(model_key)
     if not isinstance(alias, CommentedMap):
-        alias = CommentedMap(backend=_pinned(backend), model=_pinned(model))
+        alias = CommentedMap(backend=pinned(backend), model=pinned(model))
         alias.fa.set_flow_style()
         _add(aliases, model_key, alias)
     # A plain off, which the strict loader reads as False: the schema takes

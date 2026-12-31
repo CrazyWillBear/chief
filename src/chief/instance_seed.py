@@ -5,12 +5,12 @@ its own. Where the two directories are is :mod:`chief.home`'s.
 """
 
 import contextlib
-import re
 import shutil
 import subprocess
 from collections.abc import Collection
 from pathlib import Path
 
+from chief.classifier_files import differs_only_in_model, split_model, with_model_of
 from chief.gitrun import run_git
 
 #: Bound on the local git reads seeding makes.
@@ -125,7 +125,7 @@ def _seed_tree(
         own_model = False
         if target.exists() and not _shipped_before(code, target, *tracked):
             # A ``model:`` of its own alone is not an edit: the prompt is current.
-            if classifier and _differs_only_in_model(
+            if classifier and differs_only_in_model(
                 target, original.read_text(encoding="utf-8")
             ):
                 continue
@@ -140,8 +140,8 @@ def _seed_tree(
             held = target.read_text(encoding="utf-8")
             text = original.read_text(encoding="utf-8")
             # Where core shipped the copy as it is, a model core names now wins.
-            if own_model or not _split_model(text)[1]:
-                text = _with_model_of(held, text)
+            if own_model or not split_model(text)[1]:
+                text = with_model_of(held, text)
             if text != held:
                 target.write_text(text, encoding="utf-8")
                 seeded.append(shipped_as)
@@ -149,46 +149,6 @@ def _seed_tree(
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
-
-
-_MODEL_LINE = re.compile(r"^model:.*\n?", re.MULTILINE)
-_FRONTMATTER_END = "\n---\n"
-
-
-def _split_model(text: str) -> tuple[str, str, str]:
-    """Split a file around its frontmatter's first ``model:`` line.
-
-    Returns:
-        The rest of the frontmatter, that line ("" for none), and what follows from
-        the frontmatter's end on.
-    """
-    head, end, body = text.partition(_FRONTMATTER_END)
-    if not end:
-        return text, "", ""
-    head += "\n"
-    line = _MODEL_LINE.search(head)
-    rest = _MODEL_LINE.sub("", head, count=1)
-    return rest, line[0] if line else "", end[1:] + body
-
-
-def _with_model_of(held: str, shipped: str) -> str:
-    """Give a shipped version the held copy's ``model:`` line, or its lack of one.
-
-    The owner may have written that line, or an install for them, and changing it
-    would change who answers without a word.
-    """
-    head, _, rest = _split_model(shipped)
-    # Without frontmatter there is nowhere to put it.
-    return head + _split_model(held)[1] + rest if rest else shipped
-
-
-def _differs_only_in_model(copy: Path, shipped: str) -> bool:
-    """Tell whether a copy is a shipped text but for its ``model:`` line."""
-    try:
-        held = copy.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return False
-    return _split_model(held)[::2] == _split_model(shipped)[::2]
 
 
 def _shipped_before(
@@ -216,7 +176,7 @@ def _shipped_before(
             return True
         # A removal's blob is all zeros, which git has no text for.
         return any_model and any(
-            text is not None and _differs_only_in_model(copy, text)
+            text is not None and differs_only_in_model(copy, text)
             for text in (git("cat-file", "blob", sha) for sha in shipped)
         )
     except (OSError, subprocess.TimeoutExpired):
