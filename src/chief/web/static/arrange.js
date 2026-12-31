@@ -295,12 +295,15 @@ function stepMove(by){
   const r = node.getBoundingClientRect();
   showLabel(drop.words, false, r.left + 24, r.bottom + 4); say(drop.words);
 }
-function endMove(){
+/* a keyboard move ends where it began: on the moved row's ⋯ */
+const focusRow = ({thread, squad}) =>
+  (squad ? headOf[squad] : rowOf[thread])?.querySelector(".more").focus();
+async function endMove(){
   if (!moving.drop){ say("Choose a place first."); return; }
-  const {drop} = stopMoving();
-  say(""); doDrop(drop);
+  const {drop, from} = stopMoving();
+  say(""); await doDrop(drop); focusRow(from);
 }
-function cancelMove(){ stopMoving(); say("Not moved."); }
+function cancelMove(){ const {from} = stopMoving(); say("Not moved."); focusRow(from); }
 const MOVE_KEYS = {ArrowUp: () => stepMove(-1), ArrowDown: () => stepMove(1),
   Enter: endMove, Escape: cancelMove, Tab: cancelMove};
 /* first of all: Escape would close the drawer too, and Enter press the row's button */

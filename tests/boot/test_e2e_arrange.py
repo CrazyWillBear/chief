@@ -606,6 +606,7 @@ async def test_by_keyboard_a_chat_moves_and_makes_a_squad(
     await expect(said).to_have_text("Move below Main")
     await page.keyboard.press("Enter")
     await _shows(page, "main", "c", "d", "b", "a")
+    await expect(_chat(page, "c").locator(".more")).to_be_focused()
 
     said = await _start_move(page, "a")
     await page.keyboard.press("ArrowUp")
@@ -636,6 +637,7 @@ async def test_by_keyboard_a_squad_moves_from_its_menu(
     await page.keyboard.press("ArrowUp")
     await page.keyboard.press("Enter")
     await _shows(page, "main", "#crew", "beta", "a", "d", "c")
+    await expect(more).to_be_focused()
 
 
 async def test_escape_leaves_a_keyboard_move_and_only_that(

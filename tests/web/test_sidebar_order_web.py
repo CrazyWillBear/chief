@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from chief.boot.app import App
+from chief.web.order_routes import MAX_KEY_CHARS, MAX_KEYS
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider
 
@@ -154,3 +155,27 @@ async def test_main_can_be_moved_and_lead_before_it_has_a_message(
         assert (await _move(client, key="web:main", shown=shown)).is_success
         drop = {"leader": "web:main", "member": "web:a", "existing": True}
         assert (await client.post("/squads/create", json=drop)).is_success
+
+
+async def test_a_line_whose_row_is_gone_says_so(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _q):
+        await _seed(app)
+        refused = await _move(client, before="web:gone")
+        assert refused.status_code == 400
+        assert refused.text == "the row you dropped it by is gone, so nothing moved"
+
+
+async def test_a_list_or_a_key_past_the_cap_is_refused(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _q):
+        await _seed(app)
+        many = [*SHOWN, *(f"web:{n}" for n in range(MAX_KEYS))]
+        long = "web:" + "x" * MAX_KEY_CHARS
+        for shown in (many, [*SHOWN, long]):
+            assert (await _move(client, shown=shown)).status_code == 400
+            undo = {"key": "web:c", "was": shown, "now": []}
+            assert (await client.post("/order/undo", json=undo)).status_code == 400
+        assert await _order(client) == []

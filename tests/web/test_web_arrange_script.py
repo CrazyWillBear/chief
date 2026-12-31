@@ -140,7 +140,10 @@ def test_a_line_in_its_own_squad_reorders_a_member_below_the_leader() -> None:
     assert drop("a", "b", BOTTOM) == {**first, "session": "web:a", "before": None}
     assert drop("a", "b", TOP) is None
     assert drop("a", "lead", BOTTOM) is None
-    assert drop("lead", "a", BOTTOM) is None
+    assert drop("lead", "lead", BOTTOM) is None
+    stays = "The leader stays first. Drag the squad's name to move the squad"
+    for target in ("#site", "a", "b"):
+        assert drop("lead", target, BOTTOM)["problem"] == stays
 
 
 def _out(session: str, **more: Any) -> dict[str, Any]:

@@ -10,6 +10,10 @@ from chief.hub import Frame
 from chief.persistence.sidebar import SidebarOrder
 from chief.squads.service import SquadService
 
+# Far past any real sidebar and any thread or squad key.
+MAX_KEYS = 5000
+MAX_KEY_CHARS = 512
+
 
 def build_order_routes(
     order: SidebarOrder,
@@ -52,9 +56,13 @@ def build_order_routes(
     async def move(request: Request) -> Response:
         body = await request.json()
         key, before, shown = body.get("key"), body.get("before"), body.get("shown")
-        if not (_keys(shown) and key in shown and (before is None or before in shown)):
+        if not (_keys(shown) and key in shown):
             return PlainTextResponse(
                 "shown must list every key once, with key and before", status_code=400
+            )
+        if before is not None and before not in shown:
+            return PlainTextResponse(
+                "the row you dropped it by is gone, so nothing moved", status_code=400
             )
         leader = await leader_of(key)
         if leader is None and not await known(key):
@@ -91,9 +99,10 @@ def build_order_routes(
 
 
 def _keys(value: object) -> bool:
-    """Whether a value is a list of different strings."""
+    """Whether a value is a list of different strings, within the caps."""
     return (
         isinstance(value, list)
-        and all(isinstance(key, str) for key in value)
+        and len(value) <= MAX_KEYS
+        and all(isinstance(key, str) and len(key) <= MAX_KEY_CHARS for key in value)
         and len(set(value)) == len(value)
     )

@@ -29,12 +29,18 @@ def merged(stored: list[str], shown: Sequence[str]) -> list[str]:
         stored: The saved order, which keeps its own.
         shown: Every key as the page orders them.
     """
-    order, below = list(stored), None
+    have, below = set(stored), None
+    # The keys to add, by the stored key each run of them shows above; bottom up.
+    above: dict[str | None, list[str]] = {}
     for key in reversed(shown):
-        if key not in order:
-            order = moved(order, [key], below)
-        below = key
-    return order
+        if key in have:
+            below = key
+        else:
+            above.setdefault(below, []).append(key)
+    order: list[str] = []
+    for key in stored:
+        order += [*reversed(above.get(key, [])), key]
+    return [*order, *reversed(above.get(None, []))]
 
 
 async def save_beside(db: AsyncSession, key: str, leader: str) -> None:

@@ -94,3 +94,20 @@ async def test_a_new_squad_is_saved_beside_its_leader(
     assert await order.read() == ["b", crew.key, "a", "c"]
     other = await squads.insert("other", "unplaced", False)
     assert other.key not in await order.read()
+
+
+def test_adding_many_shown_keys_takes_time_in_proportion_to_them() -> None:
+    compared = 0
+
+    class Key(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other: object) -> bool:
+            nonlocal compared
+            compared += 1
+            return str.__eq__(self, other)
+
+    shown = [Key(n) for n in range(400)]
+    stored = [Key(n) for n in range(0, 400, 2)]
+    assert merged(stored, shown) == shown
+    assert compared < 10 * len(shown)

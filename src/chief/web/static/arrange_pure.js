@@ -92,7 +92,11 @@ function takeOut(view, squad, session, line, mark){
 
 /* a member's line among the others of its squad; the leader stays first */
 function placeIn(squad, session, to, at){
-  if (squad.leader === session) return null;
+  if (to.thread === session) return null;
+  const refused = (problem) =>
+    ({kind: "place", problem, mark: {...to, side: "box"}});
+  if (squad.leader === session)
+    return refused("The leader stays first. Drag the squad's name to move the squad");
   const others = squad.members.filter((tk) => tk !== session);
   const on = squad.members.indexOf(to.thread);
   /* the header and the leader's row: the line under the leader */
