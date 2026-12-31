@@ -6,7 +6,8 @@ the chunk, a plausible one a pointer, anything lower is dropped.
 Deliberate shapes here:
 
 - **Score, not yes/no.** Each candidate gets its own ``score`` call through the
-  core classifier primitive (0-1, TypeSafe Noul first), run concurrently. A
+  core classifier primitive, run concurrently: 0-1 from the classifier's
+  configured model, graded when that is ``jev``, else mapped from its label. A
   classifier that cannot answer drops that candidate rather than failing the
   turn: a missed nudge is recoverable, a raised recall hook is not.
 - **Bodies only above the strong threshold, and only for the owner.** At

@@ -70,6 +70,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 |---|---|---|---|---|
 | `models.<role>` | `models` | `dict[str,str]` | `{"default": "qwen/qwen3-coder"}` | — |
 | `models.temperature` | `temperature` | `float` | `0.0` | — |
+| `classifiers.<name>.model` | `classifiers` | `dict[str,str]` | `{}` | — |
 | `provider_base_url` | `provider_base_url` | `str` | OpenRouter v1 | `CHIEF_PROVIDER_BASE_URL` |
 | `provider_backends.<n>` | `provider_backends` | `dict[str,BackendSpec]` | `{}` | via `api_key_env` |
 | `provider_aliases.<n>` | `provider_aliases` | `dict[str,AliasSpec]` | `{}` | — |
@@ -153,10 +154,41 @@ Notes on specific keys:
   the name like `/model`, writes `models.default` to `config.yaml` (comments
   kept) and updates the default at once, with no restart. Threads without their
   own `/model` override, subagents whose agent file names no model, and the
-  classifiers and tool screen (unless `default_classifier` or `screen_fallback`
-  pins them) use the new default from their next call. The reply lists the
+  classifiers and tool screen (where no other model is set for them, below) use
+  the new default from their next call. The reply lists the
   threads that have their own model. Bare `/model-global` shows the default. A
   failed write changes nothing and replies `error: …`.
+- **Who answers a classifier** (`chief.classifier_models`). `jev` is a model name
+  like any other: it is TypeSafe, and needs its key. The first model is, in order:
+
+  1. `classifiers.<name>.model` in `config.yaml`
+  2. `model:` in the classifier's file
+  3. `models.classifier`
+  4. `jev` if there is a TypeSafe key, else the backup
+
+  Without a TypeSafe key, and while neither `models.classifier` nor
+  `models.classifier_backup` is set, the older roles below still beat the file's
+  `model:`, as they always did: `models.approval` for `tool-approval`, and
+  `models.screen_fallback`, else `models.default_classifier`, for `injection-screen`.
+
+  When that model errors, stalls past 40% of `hooks.timeout_seconds` (`jev`:
+  `typesafe.timeout_s` if that is shorter) or gives no usable answer, the backup is
+  asked. The backup is, in order:
+
+  1. `models.classifier_backup`
+  2. the older `models.screen_fallback`, for `injection-screen` only, or
+     `models.approval`, for `tool-approval` (auto mode) only
+  3. the older `models.default_classifier`
+  4. the live default model
+
+  This covers every classifier: the injection screen, monitor judges, auto mode's
+  checks, memory relevance and those of packages. Set the model in `config.yaml`
+  rather than in the file: an edited file gets no more updates. `jev` without a key
+  is skipped, so the backup answers, and the owner is told at start. The owner is
+  also told which files' `model:` answers instead of `models.classifier`, `jev` or an
+  older role, and which names under `classifiers:` no file has. When no
+  model can answer, a safety check withholds or asks. Read at boot, except the
+  files, which are read on each call.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
 - **`tool_profiles.<n>`** names a subagent tool profile for an agent file's or a
   spawn's `tool_profile` (`chief.subagents.tool_filter`), and a tool list a chat may
@@ -189,8 +221,7 @@ Notes on specific keys:
   A chat's prompt lists the skills only while it is offered `load_skill`.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
-  first-class: classifiers use their model turn and the injection screen runs
-  on `models.screen_fallback` (else `default_classifier`, else the live default).
+  first-class: the classifiers' backup model answers instead of `jev` (above).
   Empty `web_password` means the web UI fails closed and no listener is built.
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
@@ -456,7 +487,8 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
 and `core-agents/`, and each installed bundled package's `classifiers/`: where a
-file is missing, or is still an unedited older version of its source's. A core file
+file is missing, or is still an unedited older version of its source's. A classifier copy
+that names a `model:` keeps that line when the new version names none. A core file
 listed in `_RETIRED` in `home.py` (the `swarm` skill, now `squads`) is removed when it
 is still an unedited copy; an edited one is kept, and the owner is told once. Any other
 core file no longer shipped stays. `core-sessions/` is not boot-seeded: it is read when
@@ -475,8 +507,8 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its own `autocompact` limit, in tokens or as a share of the window (`/autocompact`), its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees; a bad `mcp` block hides them all), its gate rules (`allow`: what "Always here" saved, cleared in this chat only; `ask`: hand-written, cards every call of those tools in this chat, once only; `send_msg(to="x")` cards any send that reaches `x` in `to`, `cc` or `bcc`; a `shell: …` ask rule cards a networked command whose words include the rule's words in order, as written or with its quotes removed and ignoring case, so it catches the usual ways of writing that command (`git -C . push`, `timeout 9 git push`, `sh -c 'git push'`, `/usr/bin/git push`, `git pu''sh`, `GIT Push`), and may card more than the command runs; a script file, an alias or an encoded command can still hide what runs, so plain `shell` in `ask`, which cards every command, is the only sure catch; a command that can't be read, or that expands or globs (`$`, `{`, `*`, `?`), is carded when any `shell: …` ask rule is set, and a scoped call whose value can't be read when any of its `name(…)` ask rules is set; an `allow` rule matches its parts exactly), `auto: true|false` is the chat's own auto mode (`/auto-mode-this-session`; absent, it follows the global switch), and `pinned: true` keeps the chat at the top of the web sidebar (display only), and `tools` is the chat's tool offer (`session action=tools`; the web chat's Tools and rules panel writes the same `off` and `ask` entries, removes `allow` and `ask` rules, and sets `auto`, each change in one write and through the same checks): `off` maps each tool taken from the chat to the session that took it (`owner` for one the owner switched off, which no session can give back; a tool whose holder is deleted or can no longer change the chat can be given back; a session named `owner` cannot change any chat's tools), while `set` names the chat's tool list, or several, which add up (see "Tool lists" above; the panel shows several but changes only a single one), and `on` adds tool names on top. In a chat only the owner is in, `on` does nothing without `set`, so choosing Everything drops it and an owner's chat made from one with no `set` does not copy it; a chat with other people and no `set` takes `texting`, so its `on` always counts. The panel's On and Ask both put a tool the chat's list may lack in `on`, and Ask adds its `ask` rule; a hand-typed `on:`/`off:` key is read as that name, and a bad `tools` block is not ignored but offers only the reporting tools (nothing in a chat with other people) until it is fixed. A session made by `session create` or a squad copies its maker's `ask` rules, `tools` block and hidden `mcp` globs, except that a chat with other people made from an owner's chat gets only the block's `off` and starts on `texting` alone; a maker with a bad one of those makes no session until it is fixed; a maker whose chat has other people in it makes only chats with other people, never a web, cli or owner-handle chat, and its tool list is written into the new chat's `set`, the default `texting` included; a `session` delete of a chat with limits its maker's chats would lack, a narrower tool list included, is carded. A settings file that cannot be used (unreadable, over 8000 chars, not valid YAML, not a mapping, or in a symlinked folder, which is never followed) makes every call in its chat ask the owner, turns auto mode off, and refuses saves until it is fixed. A bad single key is kept as written and reported: a bad `ask` asks every call of the chat, a bad `auto` is off, a bad `tools` offers only the reporting tools (nothing in a chat with other people), a bad `mcp` hides every MCP tool, and any other bad key is ignored. A hand edit to `model`, `effort` or `mcp` applies when the session is next created (a restart, or `/clear`); the other keys apply once the file's mtime or size changes; the owner is told once about a bad file; a rule save that would make the file over 8000 chars is refused, and its card says the rule was not saved. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. Every new thread's `Instructions.md` is seeded when its row is created: an iMessage thread's from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread), any other thread's empty; an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder makes every call in its chat ask until the link is removed, and deleting the thread unlinks the link, leaving its target alone |
 | `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
 | `chief.sock` | unix socket for `chief cli` |
-| `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
-| `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, and named iMessage chats that now start on `texting` |
+| `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), and each MCP login step (`mcp_auth_*`: server + reason only) |
+| `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, named iMessage chats that now start on `texting`, and three notices about classifiers: `jev` named without a TypeSafe key, files whose `model:` answers instead of another model, and names under `classifiers:` that no file has. A classifier notice is sent again when what it says changes, or when it applies again after a start where it did not |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |
