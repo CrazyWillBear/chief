@@ -175,17 +175,25 @@ def _read(folder_fd: int, file: str, limit: int, *, exact: bool = False) -> str 
             ) from None
 
 
-def _create(folder_fd: int, file: str, text: str) -> None:
-    """Write a file that must not be there yet."""
+def _create(
+    folder_fd: int, file: str, text: str, like: os.stat_result | None = None
+) -> None:
+    """Write a file that must not be there yet, with ``like``'s mode and group."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     try:
-        fd = os.open(file, flags, 0o666, dir_fd=folder_fd)
+        # Nobody else's until it has the mode it keeps.
+        fd = os.open(file, flags, 0o666 if like is None else 0o600, dir_fd=folder_fd)
     except FileExistsError:
         raise NoteError(
             f"{file} is there already; add to it with mode append, or overwrite it "
             "with mode replace"
         ) from None
     with os.fdopen(fd, "w", encoding="utf-8") as note:
+        if like is not None:
+            # A group chief may not give fails the write: the old note stays.
+            if os.fstat(fd).st_gid != like.st_gid:
+                os.fchown(fd, -1, like.st_gid)
+            os.fchmod(fd, stat.S_IMODE(like.st_mode))
         note.write(text)
 
 
@@ -193,7 +201,8 @@ def _swap(folder_fd: int, file: str, text: str) -> None:
     """Replace a file whole, so a failed write leaves the old one."""
     draft = f".{file}.{os.getpid()}.tmp"
     try:
-        _create(folder_fd, draft, text)
+        held = os.stat(file, dir_fd=folder_fd, follow_symlinks=False)
+        _create(folder_fd, draft, text, held)
         os.replace(draft, file, src_dir_fd=folder_fd, dst_dir_fd=folder_fd)
     except BaseException:
         with suppress(OSError):

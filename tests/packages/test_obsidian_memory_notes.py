@@ -1,6 +1,7 @@
 """A chat's notes in its folder: what may be written there, and what it is shown."""
 
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -153,6 +154,21 @@ def test_append_refuses_a_note_it_can_not_read_as_text(vault: Path) -> None:
     assert note.read_bytes() == held
     _write(vault, "a.md", "whole", "replace")
     assert note.read_text() == "whole\n"
+
+
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_a_note_keeps_its_mode_and_group(vault: Path, mode: Mode) -> None:
+    note = vault / MIA / "a.md"
+    note.write_text("one")
+    made = note.stat().st_gid
+    group = next((g for g in os.getgroups() if g != made), made)
+    os.chown(note, -1, group)
+    # One the usual umask would narrow, and one it would widen.
+    for bits in (0o660, 0o600):
+        note.chmod(bits)
+        _write(vault, "a.md", "two", mode)
+        held = note.stat()
+        assert (stat.S_IMODE(held.st_mode), held.st_gid) == (bits, group)
 
 
 def test_append_loses_nothing_past_a_run_of_blank_space(vault: Path) -> None:
