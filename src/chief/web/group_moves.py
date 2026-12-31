@@ -46,7 +46,10 @@ def moved(names: Sequence[str], old: str, new: str | None) -> list[str]:
 
 
 def moves_from(
-    naming: Squads, old: str, new: str | None, left: Mapping[str, ToolProfile] | None
+    naming: Mapping[str, Sequence[str]],
+    old: str,
+    new: str | None,
+    left: Mapping[str, ToolProfile] | None,
 ) -> dict[str, list[str]]:
     """Say what each chat or squad naming a group has once it is renamed or deleted.
 

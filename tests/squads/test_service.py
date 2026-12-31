@@ -13,6 +13,7 @@ from chief.agent import seeding
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import ToolSets
+from chief.config.schema import ToolProfile
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
@@ -1025,6 +1026,21 @@ async def test_the_owner_cannot_save_a_group_that_is_not_defined(
     await squads.create("site", "lead")
     with pytest.raises(SquadError, match="gone"):
         await squads.set_permission_groups("site", ["basic", "gone"])
+    [stored] = await squads.all()
+    assert stored.permission_groups == ()
+
+
+async def test_a_group_that_goes_while_a_save_waits_is_not_stored(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    squads._tool_sets.set_profiles({"mine": ToolProfile(allow=("read_file",))})
+    async with squads.holding():
+        saving = asyncio.create_task(squads.set_permission_groups("site", ["mine"]))
+        await asyncio.sleep(0)  # it now waits for the lock
+        squads._tool_sets.set_profiles({})
+    with pytest.raises(SquadError, match="mine"):
+        await saving
     [stored] = await squads.all()
     assert stored.permission_groups == ()
 

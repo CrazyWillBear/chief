@@ -194,12 +194,13 @@ class SquadService(SquadCreation):
             SquadError: If a name is not a usable group, or there is no such squad.
         """
         unique = list(dict.fromkeys(names))
-        if missing := self._tool_sets.unusable(unique):
-            raise SquadError(
-                "not usable permission groups, as they are not defined or have no "
-                f"allow: {', '.join(missing)}"
-            )
         async with self.changing(squad) as (_, found):
+            # Under the lock, as a rename or delete of a group holds it too.
+            if missing := self._tool_sets.unusable(unique):
+                raise SquadError(
+                    "not usable permission groups, as they are not defined or have no "
+                    f"allow: {', '.join(missing)}"
+                )
             await self._store.set_permission_groups({found.id: unique})
 
     async def set_members_talk(self, squad: str, talk: bool) -> Squad:
