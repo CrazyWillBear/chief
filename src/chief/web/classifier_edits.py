@@ -117,20 +117,24 @@ def reword(
 
 
 def sentences(
-    title: str, now: ClassifierSettings, new: ClassifierSettings
+    title: str,
+    now: ClassifierSettings,
+    new: ClassifierSettings,
+    before: dict[str, float],
+    after: dict[str, float],
 ) -> list[str]:
-    """One sentence per model, threshold and check score that changes."""
+    """One sentence per change of model or score.
+
+    ``before`` and ``after`` are the scores in force, from :func:`effective`.
+    """
     out = []
     if new.model != now.model:
         out.append(
             f"{title} model: {now.model or 'default'} → {new.model or 'default'}."
         )
-    if new.threshold != now.threshold:
-        old, value = now.threshold or "default", new.threshold or "default"
-        out.append(f"{title} threshold: {old} → {value}.")
-    for check in sorted(set(now.thresholds) | set(new.thresholds)):
-        old = now.thresholds.get(check, "the file's")
-        value = new.thresholds.get(check, "the file's")
-        if old != value:
-            out.append(f"{title} check {check} score: {old} → {value}.")
+    out.extend(
+        f"{title}, {check}: {score} → {after[check]}."
+        for check, score in before.items()
+        if after[check] != score
+    )
     return out

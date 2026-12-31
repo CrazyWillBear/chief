@@ -198,6 +198,8 @@ async def test_sliders_are_enabled_when_the_key_is_set(
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
         row = await _open(page, "Auto mode checks")
         await expect(row.locator("input[type=range]").first).to_be_enabled()
+        ends = row.locator(".cl-ends").first.locator("span")
+        await expect(ends).to_have_text(["asks you more", "asks you less"])
 
 
 async def test_a_change_after_the_config_moved_is_refused_in_the_bar(
@@ -251,7 +253,7 @@ async def test_a_new_question_is_a_wording_change_saved_only_as_save_anyway(
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
         row = await _open(page, "Auto mode checks")
         await row.locator("details.cl-adv > summary").click()
-        question = row.locator("input.cl-question").first
+        question = row.locator(".cl-question").first
         await question.fill("Whether a tool call sends money anywhere.")
         await question.press("Tab")
         await expect(page.locator("#cl-bar-note")).to_contain_text(

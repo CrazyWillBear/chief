@@ -52,10 +52,11 @@ function clRow(row){
   li.dataset.file = row.file; box.open = clOpen.has(row.file);
   box.ontoggle = () => (box.open ? clOpen.add(row.file) : clOpen.delete(row.file));
   const sum = make("summary", "cl-sum");
-  sum.append(span("cl-title", row.title), span("meta", row.decides),
-    span("meta", row.yes_does), make("code", "set-raw", row.name),
-    span("meta", clOrigin(row.origin)), span("meta", clLast(row.last)),
-    ...clBadges(row).map((text) => span("cl-badge", text)));
+  const yes = row.yes_does && row.origin !== "yours" ? `If yes: ${row.yes_does}` : row.yes_does;
+  sum.append(span("cl-title", row.title), ...clBadges(row).map((text) => span("cl-badge", text)),
+    ...[row.decides, yes].filter(Boolean).map((text) => span("meta cl-line", text)),
+    make("code", "set-raw", row.name), span("meta", clOrigin(row.origin)),
+    span("meta", clLast(row.last)));
   box.append(sum, clBody(row));
   li.append(box); return li;
 }
@@ -83,11 +84,13 @@ function clBadges(row){
 /* what is unusual about a row, in words: why it is broken and what stops with it, the
    checks an update added, and a package that is gone */
 function clStates(row){
-  return [
-    row.problem, row.problem && `Until it is fixed: ${row.unanswered}`,
+  const bad = [row.problem, row.problem && `Until it is fixed: ${row.unanswered}`];
+  const news = [
     row.added.length > 0 && `Added by an update and in use: ${row.added.join(", ")}.`,
     row.removed && "Its package is no longer installed, so nothing uses this file.",
-  ].filter(Boolean).map((text) => make("p", "set-notice cl-state", text));
+  ];
+  return [["set-notice", bad], ["meta", news]].flatMap(([look, texts]) =>
+    texts.filter(Boolean).map((text) => make("p", `${look} cl-state`, text)));
 }
 
 /* a row's states, judge, fallback sentence, thresholds and wording. A broken row has only
@@ -124,10 +127,10 @@ function clAdvanced(row){
   return adv;
 }
 
-/* one check's question, on a single line; a change goes to the draft */
+/* one check's question; a change goes to the draft */
 function clQuestion(row, check, drafted){
-  const input = make("input", "cl-question"), line = make("label", "cl-q-line");
-  input.type = "text"; input.value = drafted ?? check.question;
+  const input = make("textarea", "cl-question"), line = make("label", "cl-q-line");
+  input.rows = 3; input.value = drafted ?? check.question;
   input.setAttribute("aria-label", `${check.name} question`);
   input.onchange = () => clChange((d) =>
     clPut(clEntry(d, row).questions ??= {}, check.name, input.value, check.question));
@@ -211,7 +214,7 @@ function clSlider(row, name, page, shipped, question, [more, less]){
     clSetThreshold(row, name, shipped, page);
   };
   const ends = make("p", "meta cl-ends");
-  ends.append(more, less);
+  ends.append(span("", more), span("", less));
   wrap.append(span("cl-name", label), span("meta cl-q", question), range, number, reset, ends,
     span("meta", `Shipped ${shipped.toFixed(2)}`));
   return wrap;

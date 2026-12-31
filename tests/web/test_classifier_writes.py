@@ -388,3 +388,16 @@ def test_a_file_name_outside_the_listed_ones_is_refused(tmp_path: Path) -> None:
         with pytest.raises(Refusal, match="isn't one the page lists"):
             attempt()
     assert current.config_path.read_bytes() == config_before
+
+
+def test_a_score_change_is_told_in_the_numbers_that_apply(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL, SCREEN))
+    rows = {
+        TOOL_FILE: row_draft(current, TOOL_FILE, thresholds={"outsider": 0.4}),
+        SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=0.3),
+    }
+    default = row_of(read(current), SCREEN_FILE)["screen"]["default"]
+    assert page_of(current).preview(start(current, rows))["changes"] == [
+        "Auto mode checks, outsider: 0.6 → 0.4.",
+        f"Injection screen, threshold: {default} → 0.3.",
+    ]

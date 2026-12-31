@@ -420,7 +420,7 @@ class ClassifierPage:
             _note(plan, "score", title)
         if settled != now:
             plan.own[name] = None if settled == ClassifierSettings() else settled
-            plan.changes.extend(sentences(title, now, settled))
+            plan.changes.extend(sentences(title, now, settled, before, after))
         if settled != now or wording or file in plan.texts:
             scores: dict[str, float] = dict(thresholds)
             if threshold is not None:
