@@ -526,9 +526,16 @@ async def test_by_keyboard_a_squad_moves_from_its_menu(
 ) -> None:
     app, base_url = live
     page = await _squad_page(app, browser, base_url)
-    await _squad(page, "crew").hover()
-    await _squad(page, "crew").locator(".more").click()
-    await page.locator("#rowmenu").get_by_role("button", name="Move…").click()
+    more = _squad(page, "crew").locator(".more")
+    await expect(more).to_have_css("opacity", "0")  # a mouse drags instead
+    await _squad(page, "crew").locator(".squad-name").focus()
+    await page.keyboard.press("Tab")
+    while not await more.evaluate("(button) => button === document.activeElement"):
+        await page.keyboard.press("Tab")
+    await expect(more).to_have_css("opacity", "0.75")
+    await page.keyboard.press("Enter")
+    await page.locator("#rowmenu").get_by_role("button", name="Move…").focus()
+    await page.keyboard.press("Enter")
     await page.keyboard.press("ArrowUp")
     await page.keyboard.press("Enter")
     await _shows(page, "main", "#crew", "beta", "a", "d", "c")

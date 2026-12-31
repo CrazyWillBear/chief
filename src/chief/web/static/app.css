@@ -195,6 +195,9 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #buflist .squad .acts{top:auto; right:.2rem;}
 @media (hover:hover){
   #buflist .squad:is(:hover,:has(:focus-visible)) .acts{position:static;}
+  /* a mouse has the other two and can drag, so ⋯ shows only when a keyboard gets to it */
+  .squad .more:not(:focus-visible){position:absolute; opacity:0 !important;
+    pointer-events:none;}
 }
 .fold[aria-expanded="false"] svg{rotate:-90deg;}
 .squad .dot{background:var(--link); margin:0; flex:none;}
