@@ -13,6 +13,11 @@ from tests.fakes import FakeProvider, text_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
 
 DEFAULT_MODEL = "sonnet"
+REFUSED_DEFAULT = (
+    "sonnet rejected xhigh; using medium\n"
+    "config.yaml still has models.default_effort: xhigh, so it is tried again "
+    "after a restart; /effort-global changes it"
+)
 
 
 def _manager(
@@ -35,8 +40,9 @@ async def _noop_delta(text: str) -> None:
     pass
 
 
-async def _turn(manager: SessionManager) -> str | None:
-    session = await manager.get_or_create("cli:t", "cli")
+async def _turn(manager: SessionManager, thread: str = "cli:t") -> str | None:
+    """Run one turn and return the owner's notice, if there is one."""
+    session = await manager.get_or_create(thread, "cli")
     return (await session.run_turn("hi", _noop_delta, sender="owner")).notice
 
 
@@ -103,18 +109,14 @@ async def test_a_refused_default_effort_becomes_medium_and_the_owner_is_told_onc
     backend = Backend(refuse_effort_except("medium"))
     manager = _manager(store, SamplingPolicy(backend, {}, lambda *_: True), "xhigh")
 
-    assert await _turn(manager) == (
-        "sonnet rejected xhigh; using medium\n"
-        "config.yaml still has models.default_effort: xhigh, so it is tried again "
-        "after a restart; /effort-global changes it"
-    )
+    assert await _turn(manager) == REFUSED_DEFAULT
     assert await _turn(manager) is None
 
     assert [s.effort for s in backend.sent] == ["xhigh", "medium", "medium"]
     assert manager.defaults.effort == "medium"
 
 
-async def test_a_chats_own_refused_level_leaves_the_default_and_its_notice_alone(
+async def test_a_chats_own_refused_level_leaves_the_same_default_to_be_told_later(
     store: MessageStore,
 ) -> None:
     backend = Backend(refuse_effort_except("medium"))
@@ -122,7 +124,16 @@ async def test_a_chats_own_refused_level_leaves_the_default_and_its_notice_alone
     await manager.set_effort("cli:t", "cli", "xhigh")
 
     assert await _turn(manager) == "sonnet rejected xhigh; using medium"
-    assert manager.defaults.effort == "xhigh"  # dropped, and said, once it is used
+    assert manager.files.effort("cli:t") is None
+    assert manager.defaults.effort == "xhigh"
+
+    # The next chat to use the default is the one that drops it, and says so.
+    assert await _turn(manager, "cli:next") == REFUSED_DEFAULT
+    assert manager.defaults.effort == "medium"
+    assert await _turn(manager, "cli:next") is None
+    assert await _turn(manager) is None
+    tried = ["xhigh", "medium"]
+    assert [s.effort for s in backend.sent] == [*tried, *tried, "medium", "medium"]
 
 
 def test_a_refusal_leaves_a_default_changed_since() -> None:
