@@ -135,6 +135,9 @@ class Config:
         default_factory=lambda: {"default": "qwen/qwen3-coder"}
     )
     temperature: float = 0.0
+    # The effort of chats on the default model without their own; None leaves it
+    # to the model's alias (chief.agent.model_defaults has the whole order).
+    default_effort: str | None = None
     # Each classifier's own model by name, read from ``classifiers.<name>.model``;
     # beats its file's ``model:`` (chief.classifier_models has the whole order).
     classifiers: dict[str, str] = field(default_factory=dict)

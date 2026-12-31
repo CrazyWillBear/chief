@@ -1,4 +1,4 @@
-/* The settings page, in place of the chat, and its first tab: the permission groups.
+/* The settings page, in place of the chat, and its permission groups tab.
    Each shows its color, one sentence and who uses it, with buttons to move, change
    and delete it. The editor holds a draft of one group; a refused save keeps it. */
 const pgDialog = el("pg-dialog"), pgTools = el("pg-tools"), pgFilter = el("pg-filter"),
@@ -20,7 +20,7 @@ function openSettings(){
     renderHeader(); renderBuffers();
     delete pageSig.default;  /* ticks left unsaved last time are not what is saved */
   }
-  loadGroups();
+  loadGeneral(); loadGroups();
 }
 function closeSettings(){
   if (!state.settings) return;

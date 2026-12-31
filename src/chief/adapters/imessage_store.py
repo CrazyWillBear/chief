@@ -12,7 +12,7 @@ The concerns living here:
 * finding a message by its guid (:func:`has_guid`), which is the same in every
   store that holds it;
 * a group chat's name and participants, for the page to name it
-  (:func:`group_chats`);
+  (:func:`group_chats`), and the groups that have a name (:func:`groups_named`);
 * extracting a row's text — which on modern macOS is NOT always in
   ``message.text``. A row, such as each of chief's own sends, can hold its
   body only in ``message.attributedBody``, an Apple ``streamtyped``
@@ -56,12 +56,19 @@ POLL_QUERY = (
 )
 # A group's name and participants, for the identifiers asked about. Same group
 # rule as POLL_QUERY; a one-to-one chat has no name to read and is left out.
+_IS_GROUP = (
+    "((chat.style IS NOT NULL AND chat.style != 45) OR chat.room_name IS NOT NULL)"
+)
+NAMED_GROUPS_QUERY = (
+    "SELECT chat_identifier, display_name FROM chat "
+    f"WHERE display_name != '' AND {_IS_GROUP} ORDER BY ROWID DESC"
+)
 GROUPS_QUERY = (
     "SELECT chat.chat_identifier, chat.display_name, handle.id "
     "FROM chat LEFT JOIN chat_handle_join ON chat_handle_join.chat_id = chat.ROWID "
     "LEFT JOIN handle ON handle.ROWID = chat_handle_join.handle_id "
     "WHERE chat.chat_identifier IN ({marks}) "
-    "AND ((chat.style IS NOT NULL AND chat.style != 45) OR chat.room_name IS NOT NULL) "
+    f"AND {_IS_GROUP} "
     "ORDER BY chat.ROWID DESC, handle.ROWID"
 )
 HEAD_QUERY = "SELECT COALESCE(MAX(ROWID), 0) FROM message"
@@ -337,6 +344,32 @@ class GroupChat:
     handles: tuple[str, ...]
 
 
+def _decoded(raw: bytes) -> str:
+    """Read a text column, whose bytes may not be UTF-8."""
+    return raw.decode("utf-8", "replace")
+
+
+def groups_named(db_path: Path, name: str) -> list[str]:
+    """Find the group chats with a display name, ignoring case and spacing.
+
+    Args:
+        db_path: The ``chat.db`` to read.
+        name: The name.
+
+    Returns:
+        Each group's chat identifier once, newest first.
+
+    Raises:
+        sqlite3.Error: As for :func:`group_chats`.
+    """
+    with open_ro(db_path, GROUPS_TIMEOUT) as conn:
+        conn.text_factory = _decoded
+        rows = conn.execute(NAMED_GROUPS_QUERY).fetchall()
+    # Compared here: sqlite ignores case in ASCII letters only.
+    wanted = name.casefold().split()
+    return list(dict.fromkeys(k for k, n in rows if n.casefold().split() == wanted))
+
+
 def group_chats(db_path: Path, identifiers: Sequence[str]) -> dict[str, GroupChat]:
     """Read the named and unnamed group chats among the identifiers given.
 
@@ -360,7 +393,7 @@ def group_chats(db_path: Path, identifiers: Sequence[str]) -> dict[str, GroupCha
         return {}
     query = GROUPS_QUERY.format(marks=",".join("?" * len(identifiers)))
     with open_ro(db_path, GROUPS_TIMEOUT) as conn:
-        conn.text_factory = lambda raw: raw.decode("utf-8", "replace")
+        conn.text_factory = _decoded
         rows = conn.execute(query, list(identifiers)).fetchall()
     names: dict[str, str] = {}
     people: dict[str, list[str]] = {}

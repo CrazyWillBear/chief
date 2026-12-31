@@ -36,13 +36,12 @@ from chief.agent.steering import (
     permission_words,
     steer_words,
 )
-from chief.config.schema import FULL, NEW_MEMBER_GROUPS, TEXTING, ToolProfile
+from chief.agent.tool_blocks import Block, added_tools, off_tools, set_names
+from chief.config.schema import FULL, NEW_MEMBER_GROUPS, ToolProfile
 from chief.permissions import Permissions, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.tools.registry import group_admits, matches
 
-# A chat's ``tools`` block, None when it has none.
-_Block = Mapping[str, object] | None
 _Lists = Mapping[str, ToolProfile]
 
 
@@ -181,7 +180,7 @@ class ToolSets:
             other_people: Whether the session's chat reaches anyone but the owner.
         """
         block = self._files.tools(thread_key)
-        return name in _on(block) or any(
+        return name in added_tools(block) or any(
             names_tool(profile, name, self._servers) and self._admits(profile, name)
             for profile in self._profiles(block, other_people=other_people)
         )
@@ -212,7 +211,7 @@ class ToolSets:
 
     def _block_lists(
         self,
-        block: _Block,
+        block: Block,
         name: str,
         *,
         other_people: bool,
@@ -227,10 +226,10 @@ class ToolSets:
         """
         if block is LOCKED_TOOLS:
             return False
-        profiles = self._usable(_set_names(block, other_people=other_people), lists)
+        profiles = self._usable(set_names(block, other_people=other_people), lists)
         if other_people and not profiles:
             return False
-        return name in _on(block) or any(
+        return name in added_tools(block) or any(
             self._admits(p, name)
             if servers is None
             else self._gives_tool(p, name, servers, shown)
@@ -260,7 +259,7 @@ class ToolSets:
         return dict(self._files.permissions(thread_key).entries())
 
     def given(
-        self, block: _Block, *, other_people: bool, lists: _Lists | None = None
+        self, block: Block, *, other_people: bool, lists: _Lists | None = None
     ) -> Permissions:
         """Say what a ``tools`` block's lists let a session reach, every entry of it.
 
@@ -286,7 +285,7 @@ class ToolSets:
                 )
 
     def offers_more(
-        self, block: _Block, target: str, tool_names: list[str], *, other_people: bool
+        self, block: Block, target: str, tool_names: list[str], *, other_people: bool
     ) -> bool:
         """Tell whether a ``tools`` block's lists give more than ``target``'s do.
 
@@ -303,7 +302,7 @@ class ToolSets:
         given = self.given(block, other_people=other_people)
         if widest([held, given], other_people=other_people) != held:
             return True
-        taken, now = _off(block), self._files.tools(target)
+        taken, now = off_tools(block), self._files.tools(target)
         lists = self._profiles(self._files.tools(target), other_people=other_people)
         known = {*tool_names, *taken}
         named = servers_named(self._lists.values(), self._opt_in)
@@ -316,13 +315,17 @@ class ToolSets:
             name not in taken
             and not always_offered(name, other_people=other_people)
             and self._adds(now, block, name, named, other_people=other_people)
-            for name in (*tool_names, *patterns(self._lists.values()), *_on(block))
+            for name in (
+                *tool_names,
+                *patterns(self._lists.values()),
+                *added_tools(block),
+            )
         )
 
     def _adds(
         self,
-        before: _Block,
-        after: _Block,
+        before: Block,
+        after: Block,
         name: str,
         named: Collection[str],
         *,
@@ -396,8 +399,8 @@ class ToolSets:
 
     def _gains(
         self,
-        before: _Block,
-        after: _Block,
+        before: Block,
+        after: Block,
         lists: _Lists,
         tool_names: list[str],
         shown: tuple[str, ...] = (),
@@ -413,14 +416,14 @@ class ToolSets:
         words = [
             steer_words(name, servers)
             for name in candidates
-            if name not in _off(before)
+            if name not in off_tools(before)
             for servers in self._adds(
                 before, after, name, named, other_people=True, lists=lists, shown=shown
             )
         ]
         held = self._profiles(before, other_people=True)
         offered = self._profiles(after, other_people=True, lists=lists)
-        known = {*tool_names, *_off(before)}
+        known = {*tool_names, *off_tools(before)}
         words += [
             word
             for p in offered
@@ -430,9 +433,17 @@ class ToolSets:
         words += permission_words(given, self.given(before, other_people=True))
         return dict.fromkeys(filter(None, words))
 
-    def steerable(self, names: list[str]) -> list[str]:
-        """Say in words what lists together would let a chat's people steer."""
-        words: list[str | None] = []
+    def steerable(
+        self, names: list[str], on: Sequence[str] = (), own: Permissions | None = None
+    ) -> list[str]:
+        """Say in words what lists together would let a chat's people steer.
+
+        Args:
+            names: The lists.
+            on: The tools the chat has on top of them.
+            own: The chat's own ``permissions``, which beat the lists'.
+        """
+        words = [steer_words(tool, self._servers) for tool in on]
         for profile in self._usable(names):
             globbed = has_glob(profile.allow)
             tools = STEERS if globbed else profile.allow
@@ -442,7 +453,9 @@ class ToolSets:
             if globbed:
                 # A pattern also offers tools that are not registered yet.
                 words.append(STEERS_OTHER)
-            words += permission_words(profile.permissions)
+        given = self.given({"set": names}, other_people=True)
+        held: dict[str, Any] = dict(own.entries()) if own else {}
+        words += permission_words(replace(given, **held))
         return list(dict.fromkeys(filter(None, words)))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str]:
@@ -453,7 +466,7 @@ class ToolSets:
             other_people: Whether the session's chat reaches anyone but the owner;
                 with no list named, such a chat takes ``texting``, another ``full``.
         """
-        return _set_names(self._files.tools(thread_key), other_people=other_people)
+        return set_names(self._files.tools(thread_key), other_people=other_people)
 
     def all_of(self, names: Sequence[str], group: str) -> bool:
         """Tell whether lists together offer every tool that another one does.
@@ -505,7 +518,7 @@ class ToolSets:
         Args:
             thread_key: The session.
         """
-        return _off(self._files.tools(thread_key))
+        return off_tools(self._files.tools(thread_key))
 
     def set_off(self, thread_key: str, off: dict[str, str]) -> None:
         """Replace the tools taken from a session; {} gives every tool back.
@@ -534,12 +547,12 @@ class ToolSets:
         self._files.set_tools_list(thread_key, names)
 
     def _profiles(
-        self, block: _Block, *, other_people: bool, lists: _Lists | None = None
+        self, block: Block, *, other_people: bool, lists: _Lists | None = None
     ) -> list[ToolProfile]:
         """Return the lists a ``tools`` block offers from; none for a bad block."""
         if block is LOCKED_TOOLS:
             return []
-        return self._usable(_set_names(block, other_people=other_people), lists)
+        return self._usable(set_names(block, other_people=other_people), lists)
 
     def _usable(
         self, names: Sequence[str], lists: _Lists | None = None
@@ -563,23 +576,3 @@ class ToolSets:
 def _gives(profile: ToolProfile) -> bool:
     """Whether a list gives a chat anything: tools, or permissions alone."""
     return not profile.for_subagents
-
-
-def _set_names(block: _Block, *, other_people: bool) -> list[str]:
-    """The list names a ``tools`` block picks, or the default one."""
-    if block is None or "set" not in block:
-        return [TEXTING if other_people else FULL]
-    value = block["set"]
-    return [str(name) for name in value] if isinstance(value, list) else [str(value)]
-
-
-def _on(block: _Block) -> list[str]:
-    """The tool names a ``tools`` block adds to its lists."""
-    on = (block or {}).get("on")
-    return list(on) if isinstance(on, list) else []
-
-
-def _off(block: _Block) -> dict[str, str]:
-    """The tools a ``tools`` block takes away, each with who took it."""
-    off = (block or {}).get("off")
-    return dict(off) if isinstance(off, dict) else {}

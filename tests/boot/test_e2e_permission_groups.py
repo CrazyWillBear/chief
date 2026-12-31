@@ -1,9 +1,11 @@
 """The settings page's permission groups, in a real browser against a live daemon."""
 
 import re
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.async_api import Browser, Page, ViewportSize, expect
@@ -42,9 +44,10 @@ async def _settings(
     browser: Browser,
     size: ViewportSize = DESKTOP,
     provider: FakeProvider | None = None,
+    **overrides: Any,
 ) -> AsyncIterator[tuple[App, Page]]:
     """A daemon with two chats, one of them a stranger's, and its settings page."""
-    config = live_config(tmp_path, sock_path)
+    config = live_config(tmp_path, sock_path, **overrides)
     (config.db_path.parent / CONTACTS_NAME).write_text("+15550001111: Ana Silva\n")
     async with serving(config, provider or FakeProvider([])) as (app, base):
         await app.store.ensure_session("web:Research", "web")
@@ -60,6 +63,7 @@ async def _open(page: Page) -> None:
     if await page.locator("#menu").is_visible():
         await page.click("#menu")
     await page.click("#settings-open")
+    await page.click("#st-tab-groups")
     await expect(page.locator("#pg-list > li").first).to_be_visible()
 
 
@@ -437,3 +441,41 @@ async def test_the_default_for_new_squad_members_is_ticked_saved_and_refused_emp
         await page.locator('#buflist li[data-thread="web:Research"] .open').click()
         await _open(page)
         await expect(basic).to_be_checked()
+
+
+# Tools enough that what is listed after them starts below the dialog's end.
+MANY_TOOLS = """
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("many")
+for n in range(30):
+    mcp.add_tool(lambda: "", name=f"tool_{n}")
+mcp.run()
+"""
+
+
+@pytest.mark.parametrize("by", ["mouse", "keyboard"])
+async def test_a_choice_far_down_leaves_the_dialog_where_it_is(
+    tmp_path: Path, sock_path: Path, browser: Browser, by: str
+) -> None:
+    (tmp_path / "server.py").write_text(MANY_TOOLS)
+    server = {"command": [sys.executable, str(tmp_path / "server.py")]}
+    servers = {"archive": server, "broker": {**server, "opt_in": True}}
+    async with _settings(tmp_path, sock_path, browser, mcp_servers=servers) as (
+        _,
+        page,
+    ):
+        await page.get_by_role("button", name="Change full").click()
+        some = page.locator('[data-key="pg-service broker some"]')
+        picked = page.locator("label.set-state", has=some)
+        if by == "mouse":
+            await picked.click()
+        else:
+            await page.locator('[data-key="pg-service broker none"]').focus()
+            await page.keyboard.press("ArrowRight")
+
+        await expect(some).to_be_checked()
+        await expect(some).to_be_focused()
+        assert await page.locator("#pg-dialog").evaluate("d => d.scrollTop") == 0
+        for shown in (page.locator("#pg-title"), picked, page.locator("#pg-save")):
+            await expect(shown).to_be_in_viewport()

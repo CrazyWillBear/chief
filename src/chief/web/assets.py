@@ -27,6 +27,7 @@ SCRIPT_PARTS = (
     "pointer.js",  # the ripple and magnet hover effects
     "tools_pure.js",
     "tools.js",  # expandable steps and approval cards
+    "tabs.js",  # a row of tabs: the squad page's and the settings page's
     "squad_page_pure.js",  # the squad page's task references and task edits
     "squad_mentions.js",  # its message box: "@" names, and whom a message will wake
     "squad_page.js",  # the squad page: one squad's members, settings and refreshes
@@ -34,6 +35,8 @@ SCRIPT_PARTS = (
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
     "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
     "permission_groups.js",  # the settings page and its permission groups
+    "general_pure.js",  # what the General tab and a chat's settings say in words
+    "general.js",  # the settings page's General tab, and what the open chat runs on
     "markdown.js",  # the markdown renderer
 )
 

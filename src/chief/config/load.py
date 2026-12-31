@@ -9,6 +9,8 @@ import dataclasses
 import logging
 import math
 import os
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,8 @@ _SECTIONS = (
     "peers",
     "squads",
 )
+# Fields read from the ``models`` block, beside its roles.
+_IN_MODELS = ("temperature", "default_effort")
 # Top-level keys a ``CHIEF_<KEY>`` env var overrides.
 _ENV_KEYS = (
     "db_path",
@@ -113,7 +117,8 @@ _SECRET_ENV = {
 SECRET_ENV_NAMES = tuple(_SECRET_ENV.values())
 # Keys whose acceptable shapes are a judgement call (see coerce.py), applied
 # whenever the key is written — even empty — before the type check.
-_JUDGED = {
+_JUDGED: dict[str, Callable[[Any], Any]] = {
+    "default_effort": partial(coerce.effort, key="models.default_effort"),
     "imessage_owner_handles": coerce.as_handles,
     "imessage_self_handles": coerce.as_handles,
     "update_autonomy": coerce.autonomy,
@@ -169,10 +174,11 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
             values[field.name] = _JUDGED[field.name](value)
         elif value not in (None, "", _MISSING):
             values[field.name] = value
-    # ``models`` holds the roles plus one non-role key, and a partial block
+    # ``models`` holds the roles plus the non-role keys, and a partial block
     # still gets the shipped ``default`` role.
     roles = dict(coerce.mapping(raw.get("models"), "models"))
-    roles.pop("temperature", None)
+    for field_name in _IN_MODELS:
+        roles.pop(field_name, None)
     # A blank role is how a role gets cleared; it reads as unset.
     roles = {name: model for name, model in roles.items() if model not in (None, "")}
     values["models"] = Config().models | roles
@@ -238,8 +244,8 @@ def _warn_missing_paths(config: Config) -> None:
 
 def _yaml_key(field: str) -> str:
     """Return the dotted config.yaml key a Config field is read from."""
-    if field == "temperature":
-        return "models.temperature"
+    if field in _IN_MODELS:
+        return f"models.{field}"
     section, _, key = field.partition("_")
     return f"{section}.{key}" if section in _SECTIONS else field
 
