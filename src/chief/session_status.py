@@ -8,7 +8,7 @@ a page never has to guess it.
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,12 +41,14 @@ class Board:
         cards: Every open approval card.
         busy: Threads with a turn in flight.
         subagents: Threads with a subagent running or finishing.
+        held: Each leader's thread to the members whose unread mail waits for it.
     """
 
     squads: list[Squad]
     cards: list[Card]
     busy: frozenset[str]
     subagents: frozenset[str]
+    held: Mapping[str, Sequence[str]]
 
 
 def cut_line(text: str, limit: int = REASON_MAX) -> str:
@@ -96,6 +98,9 @@ def status_of(thread: str, board: Board, error: str | None) -> Status:
             return WAITING, f"for your answer in {short_name(card.shown_in)}"
     if thread in board.subagents:
         return WAITING, "its subagents are running"
+    if authors := board.held.get(thread):
+        names = ", ".join(short_name(a) for a in authors)
+        return WAITING, cut_line(f"mail from {names} is waiting")
     return IDLE, ""
 
 

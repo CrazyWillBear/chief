@@ -16,9 +16,12 @@ from sqlalchemy import select
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.hub import Frame
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.models import PeerMessageRow
 from chief.provider.base import ToolCall
+from chief.session_status import IDLE, WAITING
+from chief.squads.text import short_name
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -73,6 +76,20 @@ async def stranger_wakes(app: App, text: str) -> None:
     await app.dispatcher.handle(Message("imessage", SYSTEM, STRANGER, text))
     await ticks.wait(STRANGER)
     await wakes_done(app)
+
+
+async def status_pushed(frames: asyncio.Queue[Frame], thread: str, status: str) -> None:
+    """Wait until a status frame pushes the chat to this status."""
+    seen: list[str] = []
+
+    def arrived() -> bool:
+        while not frames.empty():
+            frame = frames.get_nowait()
+            if frame.get("type") == "session_status" and frame["thread"] == thread:
+                seen.append(frame["status"])
+        return status in seen
+
+    await until(arrived)
 
 
 async def test_a_chat_with_others_gets_its_first_message_on_its_own_channel(
@@ -307,6 +324,7 @@ async def test_a_member_writing_after_every_text_wakes_its_leader_six_times(
         always_here(STRANGER, LEAD)
         await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
         await wakes_done(app)
+        frames = app.hub.listen()
         for _ in range(8):
             await stranger_wakes(app, STRANGER_IN)
         assert len(_leader_turns(provider)) == 6
@@ -314,6 +332,9 @@ async def test_a_member_writing_after_every_text_wakes_its_leader_six_times(
         router = app.peers.router
         # The last two notes wait, unread, from a member at its limit.
         assert await router.wake_limit.waiting() == {LEAD: [STRANGER]}
+        await status_pushed(frames, LEAD, WAITING)
+        listed = await app.statuses.listing({LEAD: None})
+        assert listed[LEAD] == (WAITING, f"mail from {short_name(STRANGER)} is waiting")
         await router.wake_limit.tick()
         await wakes_done(app)
         assert len(_leader_turns(provider)) == 6  # still an hour from the oldest wake
@@ -351,6 +372,8 @@ async def test_waiting_mail_is_read_together_an_hour_after_the_oldest_wake(
         assert len(_leader_turns(provider)) == 6
         assert app.peers is not None
         limit = app.peers.router.wake_limit
+        listed = await app.statuses.listing({LEAD: None})
+        assert listed[LEAD][0] == WAITING
         limit._clock = lambda: time.time() + 3601
         await limit.tick()
         await wakes_done(app)
@@ -359,6 +382,8 @@ async def test_waiting_mail_is_read_together_an_hour_after_the_oldest_wake(
         last = json.dumps(turns[-1])
         assert f"{NOTE}7" in last and f"{NOTE}8" in last
         assert await limit.waiting() == {}
+        listed = await app.statuses.listing({LEAD: None})
+        assert listed[LEAD] == (IDLE, "")
 
 
 async def test_an_owners_notice_meanwhile_is_not_held(
