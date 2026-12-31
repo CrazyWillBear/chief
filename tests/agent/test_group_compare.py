@@ -155,3 +155,13 @@ def test_an_opt_in_tool_the_chat_was_shown_counts_as_given_to_it(
     if connected or asks:  # else a tool of another server may be called that
         assert bool(sets.newly_steerable("+1555", ["most"], after, tools)) is asks
     assert not sets.newly_steerable("+1555", ["most"], sets.lists, tools)
+
+
+def test_a_group_counts_as_widened_for_a_chat_that_may_have_been_shown_a_tool(
+    tmp_path: Path,
+) -> None:
+    lists = {"most": ToolProfile(("*",), (SEND,))}
+    sets = ToolSets(SessionFiles(tmp_path), lists, {SEND: "mail"}, opt_in={"mail"})
+    after = {**sets.lists, "most": ToolProfile(("*",))}
+    assert sets.widened(after, [SEND]) == ["most"]
+    assert sets.widened(sets.lists, [SEND]) == []

@@ -1,7 +1,8 @@
 """Helpers for the session tool's MCP glob actions (mcp / mcp_hide)."""
 
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from functools import partial
 from typing import Literal
 
@@ -54,26 +55,58 @@ def unmatched_note(globs: tuple[str, ...], names: set[str], kind: str) -> str:
     )
 
 
-#: The refusal of a show list that would hide from the owner what it matches.
+#: The refusal of a show list whose card could not say plainly what it gives.
 PLAIN_GLOBS = (
-    "error: a show list can't have [ or ?, as its card could not say plainly what it "
-    "gives; use full names, or * after mcp_<server>_"
+    "error: a show list can't have [ or ?, and a pattern in it must start with one "
+    "server's mcp_<server>_, as its card could not say plainly what it gives; use "
+    "full names, or * after mcp_<server>_"
 )
-_NAMED = 10  # tools a card names before "and N more"
+_NAMED = 5  # tools a card names of one server before "and N more"
+_NAME_MAX = 60  # characters of a tool's name
 
 
-def show_note(newly: Sequence[str], globs: Sequence[str], other_people: bool) -> str:
+def is_plain(glob: str) -> bool:
+    """Whether a show card can say plainly what a glob gives.
+
+    Args:
+        glob: A tool's full name, or a pattern.
+    """
+    if "[" in glob or "?" in glob:
+        return False
+    return "*" not in glob or re.match(r"mcp_[^*]+_", glob) is not None
+
+
+def _quoted(name: str) -> str:
+    """A tool's name as its server gave it, which can't read as the card's own words."""
+    return json.dumps(name if len(name) <= _NAME_MAX else name[:_NAME_MAX] + "…")
+
+
+def show_note(
+    newly: Mapping[str, Sequence[str]],
+    absent: Sequence[str],
+    globs: Sequence[str],
+    other_people: bool,
+) -> str:
     """Say on a show card what the new list gives.
 
     Args:
-        newly: The opt-in tools the session would be offered and isn't now.
+        newly: The opt-in tools the session would be offered and isn't now, by server.
+        absent: The tools it newly names that no server has registered.
         globs: The new list.
         other_people: Whether the session's chat reaches anyone but the owner.
     """
-    names = ", ".join(json.dumps(name)[1:-1] for name in newly[:_NAMED])
-    if len(newly) > _NAMED:
-        names += f" and {len(newly) - _NAMED} more"
-    note = f"It newly offers {names or 'nothing now'}."
+    parts = []
+    for server, tools in newly.items():
+        names = ", ".join(map(_quoted, tools[:_NAMED]))
+        if len(tools) > _NAMED:
+            names += f" and {len(tools) - _NAMED} more"
+        parts.append(f"{server} ({len(tools)} tool{'s' * (len(tools) > 1)}: {names})")
+    note = f"It newly offers {', '.join(parts) or 'nothing now'}."
+    if absent:
+        note += (
+            f" Not there now, and offered once the server connects: "
+            f"{', '.join(map(_quoted, absent))}."
+        )
     if any("*" in glob for glob in globs):
         note += " Tools added later that match a pattern come too."
     if other_people:

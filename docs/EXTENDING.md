@@ -111,7 +111,8 @@ places on purpose:
   so a session can ask for itself or for another. Each change raises an owner approval
   card, and shows nothing the thread's permission groups or Off switches leave out: the
   answer names those tools. The card says which tools it newly offers and whether other
-  people are in the chat; so that it can, a new list may use `*` but not `[` or `?`.
+  people are in the chat; so that it can, a pattern in a new
+  list starts with one server's `mcp_<server>_`, and may use `*` but not `[` or `?`.
   `mcp=[]` hides them again; leaving `mcp` out reports the current list.
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.

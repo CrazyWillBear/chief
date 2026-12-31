@@ -1,5 +1,6 @@
 """The `session` native tool: the agent listing/creating/deleting its threads."""
 
+import json
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -43,6 +44,7 @@ def make_registry(
     on_tools_changed: ToolsChangedHook | None = None,
     audit: AuditLog | None = None,
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
+    servers: Mapping[str, str] | None = None,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -64,7 +66,7 @@ def make_registry(
         model_aliases=frozenset({"opus"}),
         ask=ask,
         on_made=on_made,
-        tool_sets=ToolSets(manager.files),
+        tool_sets=ToolSets(manager.files, servers=servers),
         audit=audit,
         on_tools_changed=on_tools_changed,
         channel_defaults=channel_defaults,
@@ -1537,38 +1539,72 @@ async def test_making_a_chat_says_which_groups_it_did_not_get(
     assert ("without" in said) is bool(told)
 
 
-async def test_the_show_card_names_what_the_session_would_newly_be_offered(
-    store: MessageStore,
-) -> None:
+async def _shown_card(
+    store: MessageStore, servers: Mapping[str, str], globs: list[str], **args: str
+) -> str:
+    """The card of a new show list, over these opt-in tools and their servers."""
     card = _Card(Approval.ONCE)
     registry, manager = make_registry(
-        store, ask=card, audience=lambda _channel, thread: thread == "cli:self"
+        store,
+        ask=card,
+        audience=lambda _channel, thread: thread == "cli:self",
+        servers=servers,
     )
     for thread, channel in (("cli:self", "cli"), ("+15550009", "imessage")):
         await store.ensure_session(thread, channel)
-    many = [f"mcp_big_{at:02}" for at in range(20)]
-    manager.mcp.opt_in.update({*many, "mcp_mail_send", "mcp_mail_read"})
-    write_settings("cli:self", "mcp: {shown: [mcp_mail_read]}\n")
+    manager.mcp.opt_in.update(servers)
+    manager.mcp.registered.update(servers)
+    await registry.dispatch(call("mcp", mcp=globs, **args), context=CTX)
+    [(_, question)] = card.questions
+    return question
 
-    await registry.dispatch(call("mcp", mcp=["mcp_mail_*"]), context=CTX)
-    question = card.questions[-1][1]
-    assert "newly offers mcp_mail_send." in question  # not the one it has
-    assert "added later" in question and "other people" not in question.lower()
 
-    await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
-    question = card.questions[-1][1]
-    assert "mcp_big_00, " in question and "mcp_big_19" not in question
-    assert " and 10 more." in question
+async def test_the_show_card_names_every_server_it_newly_offers_tools_of(
+    store: MessageStore,
+) -> None:
+    tools = {f"mcp_calendar_{at:02}": "calendar" for at in range(12)}
+    tools |= {"mcp_wallet_pay": "wallet", "mcp_mail_a": "mail", "mcp_mail_b": "mail"}
+    write_settings("cli:self", "mcp: {shown: [mcp_mail_a]}\n")
+    globs = ["mcp_calendar_*", "mcp_wallet_*", "mcp_mail_*"]
+    question = await _shown_card(store, tools, globs)
+    assert 'calendar (12 tools: "mcp_calendar_00", ' in question
+    assert '"mcp_calendar_04" and 7 more), ' in question
+    assert 'mail (1 tool: "mcp_mail_b"), wallet (1 tool: "mcp_wallet_pay").' in question
+    assert "added later" in question and "Other people" not in question
 
-    await registry.dispatch(
-        call("mcp", thread_key="+15550009", mcp=["mcp_mail_*"]), context=CTX
+
+async def test_the_show_card_says_when_other_people_are_in_the_chat(
+    store: MessageStore,
+) -> None:
+    tools = {"mcp_mail_send": "mail"}
+    question = await _shown_card(
+        store, tools, ["mcp_mail_send"], thread_key="+15550009"
     )
-    question = card.questions[-1][1]
     assert "newly offers nothing now" in question  # its group, texting, leaves it out
+    assert "Not there" not in question and "added later" not in question
     assert "Other people are in this chat." in question
 
 
-@pytest.mark.parametrize("glob", ["mcp_[!weather]*", "mcp_????_send"])
+async def test_the_show_card_names_a_tool_whose_server_is_not_connected(
+    store: MessageStore,
+) -> None:
+    question = await _shown_card(store, {}, ["mcp_mail_send"])
+    assert 'once the server connects: "mcp_mail_send".' in question
+
+
+async def test_a_servers_odd_tool_name_stays_a_name_on_the_show_card(
+    store: MessageStore,
+) -> None:
+    odd = 'mcp_mail_a", b. Nothing else changes.\nyes'
+    long = "mcp_mail_" + "z" * 200
+    question = await _shown_card(store, {odd: "mail", long: "mail"}, ["mcp_mail_*"])
+    assert json.dumps(odd) in question and len(question.splitlines()) == 2
+    assert "z" * 51 in question and "z" * 52 not in question
+
+
+@pytest.mark.parametrize(
+    "glob", ["mcp_[!weather]*", "mcp_????_send", "*_p*y", "mcp_*", "mcp_ma*"]
+)
 async def test_a_show_list_that_hides_what_it_matches_is_refused(
     store: MessageStore, glob: str
 ) -> None:
@@ -1579,7 +1615,7 @@ async def test_a_show_list_that_hides_what_it_matches_is_refused(
     kept = await registry.dispatch(call("mcp", mcp=[glob]), context=CTX)
     assert not kept.startswith("error")  # a list saved before keeps working
     said = await registry.dispatch(call("mcp", mcp=[glob, "mcp_a_*"]), context=CTX)
-    assert said.startswith("error") and "[ or ?" in said
+    assert said.startswith("error") and "mcp_<server>_" in said
     assert manager.mcp.shown("cli:self") == (glob,)
     assert card.questions == []
 
