@@ -69,13 +69,22 @@ def edit_tool_profiles(
         path: The config file.
 
     Raises:
-        ConfigError: When the result would not load; the file is left as it was.
+        ConfigError: When the result would not load, or an entry shares what would
+            change through a YAML anchor; the file is left as it was.
         OSError: The write failed.
     """
 
     def change(document: CommentedMap) -> None:
         if entries:
+            before = _others(document, entries)
             _edit_entries(document, entries)
+            after = _others(document, entries)
+            if shared := [key for key in before if before[key] != after.get(key)]:
+                raise ConfigError(
+                    f"{', '.join(shared)} would change too, as it shares its "
+                    "settings through a YAML anchor; write each one out in the "
+                    "file first"
+                )
         if order is not None:
             after = _next_key(document, _ORDER) if _ORDER in document else None
             below = _cut_below(document, _ORDER) if _ORDER in document else ""
@@ -86,6 +95,25 @@ def edit_tool_profiles(
         _edit(path, change)
     except (yaml.YAMLError, RoundTripError) as exc:
         raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _others(document: CommentedMap, entries: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy what an edit of these ``tool_profiles`` entries must not change."""
+    profiles = document.get("tool_profiles")
+    copied = {str(key): _plain(value) for key, value in document.items()}
+    copied.pop("tool_profiles", None)
+    if isinstance(profiles, CommentedMap):
+        for key, spec in profiles.items():
+            if str(key) not in entries:
+                copied[f"tool_profiles.{key}"] = _plain(spec)
+    return copied
+
+
+def _plain(value: Any) -> Any:
+    """Copy a value without what ties it to the file, such as a shared node."""
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    return [_plain(item) for item in value] if isinstance(value, list) else value
 
 
 def _edit_entries(
@@ -165,10 +193,13 @@ def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
     # are kept as text above the new keys.
     kept = "" if loaded is not None or not text else text.rstrip("\n") + "\n"
     change(document)
+    # ruamel leaves out most comments that end a document, so they are put back here.
+    ending = "".join(token.value for token in document.ca.end or [])
+    document.ca.end = []
     out = io.StringIO()
     _round_trip().dump(document, out)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    data = (kept + out.getvalue()).encode()
+    data = (kept + out.getvalue() + ending).encode()
     write_private(path, data, mode, check=load_config, in_place=True)
 
 

@@ -427,3 +427,34 @@ def test_a_new_order_is_saved_and_keeps_names_not_known_now(page: Page) -> None:
     assert saved[saved.index("full") + 1] == "gone"
     with pytest.raises(GroupError, match="changed"):
         page.groups.reorder(order[1:])
+
+
+def test_a_built_in_group_coming_back_with_more_power_asks_first(
+    tmp_path: Path,
+) -> None:
+    page = Page(tmp_path, "tool_profiles: {developer: {allow: [reply]}}\n")
+    page.files.set_tools_list("+1555", ["developer"])
+    page.config.write_text("tool_profiles: {developer: {allow: 1}}\n")
+
+    question = page.groups.delete("developer", None, others=["+1555"], agreed=False)
+
+    assert question is not None
+    assert "+1555" in question and "terminal commands" in question
+    assert page.group("developer")["problem"]
+    assert page.sets.lists["developer"].allow == ("reply",)
+    page.groups.delete("developer", None, others=["+1555"], agreed=True)
+    assert "shell" in page.sets.lists["developer"].allow
+
+
+def test_a_group_that_shares_its_tools_in_the_file_is_not_changed(
+    tmp_path: Path,
+) -> None:
+    config = "tool_profiles:\n  a: {allow: &c [reply]}\n  b: {allow: *c}\n"
+    page = Page(tmp_path, config)
+    page.files.set_tools_list("+1555", ["b"])
+
+    with pytest.raises(GroupError, match="b.*anchor"):
+        page.save("a", was="a", allow=["reply", "shell"], others=["+1555"])
+
+    assert page.config.read_text() == config
+    assert page.sets.lists["b"].allow == ("reply",)

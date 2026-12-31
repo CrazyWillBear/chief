@@ -296,6 +296,9 @@ class PermissionGroups:
         if name in self._shipped:
             if name not in disk.broken:
                 raise GroupError(f"{name} comes with chief, so it can't be deleted.")
+            back = {**self._lists(disk), name: self._shipped[name]}
+            if not agreed and (question := self._question({}, back, others)):
+                return question
             self._write({name: None}, order, disk)
             self._sets.set_profiles(self._disk().profiles)
             return None

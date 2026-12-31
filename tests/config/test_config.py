@@ -7,6 +7,7 @@ import re
 import traceback
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -1075,3 +1076,78 @@ def test_a_file_that_does_not_parse_is_named_and_left(tmp_path: Path) -> None:
         edit_tool_profiles({"a": {"allow": ["x"]}}, path=path)
 
     assert path.read_text() == "a: [\n"
+
+
+ENDING = "\n# later:\n#   web_port: 9\n\n# the end"
+
+
+@pytest.mark.parametrize("newline", ["", "\n"])
+@pytest.mark.parametrize(
+    "last",
+    [
+        "tool_profiles:\n  a: {allow: [x]}\n  b:\n    allow:\n      - x\n      - y\n",
+        "tool_profiles:\n  a: {allow: [x]}\n  b: {allow: [x, y]}  # why\n",
+        "tool_profiles:\n  b: {allow: [x, y]}\ntool_list_order:\n  - b\n  - a\n",
+        "tool_profiles:\n  b: {allow: [x, y]}\ntool_list_order: [b, a]\n",
+        "tool_profiles:\n  b: {allow: [x, y]}\nweb_port: 9\n",
+    ],
+)
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {"b": {"allow": ["y", "z"], "color": "teal"}},
+        {"b": {"allow": ["x"]}},
+        {"new": {"allow": ["x"]}},
+        {"b": None},
+        {},
+    ],
+)
+def test_edit_tool_profiles_keeps_the_comments_that_end_the_file(
+    tmp_path: Path, last: str, newline: str, entries: dict[str, Any]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(last + ENDING + newline)
+
+    for order in (["a", "b"], ["b", "a"], None):
+        edit_tool_profiles(entries, order, path)
+
+        text = path.read_text()
+        assert [line for line in text.splitlines() if line.startswith("#")] == [
+            "# later:",
+            "#   web_port: 9",
+            "# the end",
+        ]
+        raw = load_raw(path)
+        assert raw["tool_list_order"] == (order or ["b", "a"])
+        for name, spec in entries.items():
+            assert raw.get("tool_profiles", {}).get(name) == spec
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tool_profiles:\n  a: {allow: &c [x]}\n  b: {allow: *c}\n",
+        "tool_profiles:\n  b: {allow: &c [x]}\n  a: {allow: *c}\n",
+        "tool_profiles:\n  a: &a {allow: [x]}\n  b: *a\n",
+        "gate: {never: &c [x]}\ntool_profiles:\n  a: {allow: *c}\n",
+    ],
+)
+def test_editing_an_entry_that_shares_its_list_is_refused(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+
+    with pytest.raises(ConfigError, match="anchor"):
+        edit_tool_profiles({"a": {"allow": ["x", "shell"]}}, path=path)
+
+    assert path.read_text() == text
+
+
+def test_an_entry_others_share_can_be_removed(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("tool_profiles:\n  a: &a {allow: [x]}\n  b: *a\n")
+
+    edit_tool_profiles({"a": None}, path=path)
+
+    assert load_raw(path)["tool_profiles"] == {"b": {"allow": ["x"]}}
