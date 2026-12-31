@@ -91,6 +91,9 @@ def chat_question(
     """
     listed = parts(plan)
     said = [plan.target.note] if plan.target.note else []
+    if plan.namesakes:
+        others = ", ".join(map(quote, plan.namesakes))
+        said.append(f"the contacts have that name already: {others}")
     if steerable:
         said.append(f"people there could steer: {', '.join(steerable)}")
     said += notes

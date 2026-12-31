@@ -7,6 +7,7 @@ import pytest
 
 from chief.chats.channel import ChatError
 from chief.chats.setup import ChatRequest
+from chief.contacts import Roster
 from chief.monitors.predicate import chat_predicate
 from chief.permissions import Permissions
 from chief.persistence.session_files import SETTINGS_FILE
@@ -35,6 +36,19 @@ async def test_a_new_person_gets_a_chat_a_name_a_list_and_a_monitor(
     # Nor anyone else, nor Mia somewhere else.
     assert await rig.monitors.hears("hi", "+15550002222", "+15550002222") == []
     assert await rig.monitors.hears("hi", MIA, FAMILY) == []
+
+
+async def test_a_new_name_is_saved_without_what_nobody_can_see(rig: ChatRig) -> None:
+    plan = await rig.go(ChatRequest(MAIN, MIA, name="\u202eMi\u200ba \x07 \u3164Lee"))
+    assert plan.target.name == "Mia Lee"
+    assert Roster(rig.contacts).name_for(MIA) == "Mia Lee"
+
+
+async def test_a_name_a_contact_has_already_is_in_the_plan(rig: ChatRig) -> None:
+    plan = await rig.setup.plan(ChatRequest(MAIN, MIA, name="b\u200bo"))
+    assert plan.namesakes == ("+15550002222",)
+    assert (await rig.setup.plan(NEW_MIA)).namesakes == ()
+    assert (await rig.setup.plan(ChatRequest(MAIN, "Bo"))).namesakes == ()
 
 
 async def test_a_group_is_watched_whoever_speaks_and_its_name_stays_out_of_wakes(
@@ -129,6 +143,8 @@ async def test_the_card_hears_of_a_full_squad_and_a_chat_that_keeps_its_cards(
         (ChatRequest(MAIN, MIA), "has no name yet"),
         (ChatRequest(MAIN, MIA, name="main"), "can't be a chat's name"),
         (ChatRequest(MAIN, MIA, name="x" * 61), "can't be a chat's name"),
+        (ChatRequest(MAIN, MIA, name="ma\u200din"), "can't be a chat's name"),
+        (ChatRequest(MAIN, MIA, name="\u202e\u3164"), "can't be a chat's name"),
         (ChatRequest(MAIN, "Bo", name="Bob"), "is Bo in the contacts"),
         (ChatRequest(MAIN, "Family", name="Us"), "a group keeps the name"),
         (ChatRequest(MAIN, "Bo", tools="nope"), "no permission group 'nope'"),

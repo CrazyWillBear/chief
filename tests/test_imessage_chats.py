@@ -160,5 +160,7 @@ async def test_a_name_is_saved_and_forgotten(store: FakeStore, roster: Roster) -
     channel = chats(store, roster)
     await channel.save_name("+15550007777", "Ann")
     assert (await channel.find("Ann")).thread_key == "+15550007777"
+    assert await channel.named(" ann") == ["+15550007777"]
     await channel.forget_name("+15550007777", "Ann")
+    assert await channel.named("Ann") == []
     assert (await channel.find("+15550007777")).name == ""

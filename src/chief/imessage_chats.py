@@ -65,6 +65,10 @@ class IMessageChats:
         """See :meth:`chief.chats.channel.ChatChannel.watch`."""
         return chat_predicate(thread_key)
 
+    async def named(self, name: str) -> list[str]:
+        """See :meth:`chief.chats.channel.ChatChannel.named`."""
+        return await asyncio.to_thread(self._roster.handles_named, name)
+
     async def save_name(self, thread_key: str, name: str) -> None:
         """See :meth:`chief.chats.channel.ChatChannel.save_name`."""
         await asyncio.to_thread(self._roster.add, thread_key, name)

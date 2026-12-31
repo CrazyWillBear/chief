@@ -53,6 +53,13 @@ class ChatChannel(Protocol):
             thread_key: The chat's thread.
         """
 
+    async def named(self, name: str) -> list[str]:
+        """List the addresses of the people who have a name already.
+
+        Args:
+            name: A display name.
+        """
+
     async def save_name(self, thread_key: str, name: str) -> None:
         """Name a person who has no name yet.
 

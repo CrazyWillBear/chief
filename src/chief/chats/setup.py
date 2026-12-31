@@ -23,7 +23,7 @@ from chief.squads.instructions import has_instructions
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
-from chief.web.chat_names import NAME_MAX, RESERVED
+from chief.web.chat_names import NAME_MAX, contact_name
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,7 @@ class ChatPlan:
         stays_in: The name of the asked-for squad when it is in it already.
         on: The tools the chat has of its own, on top of its groups.
         permissions: The chat's own permissions, which beat its groups'.
+        namesakes: The addresses of the people who have the new name already.
     """
 
     target: ChatTarget
@@ -97,6 +98,7 @@ class ChatPlan:
     stays_in: str
     on: tuple[str, ...]
     permissions: Permissions
+    namesakes: tuple[str, ...]
 
 
 class _Undo:
@@ -174,7 +176,7 @@ class ChatSetup:
         channel = await self._manager.channel(key)
         if channel not in (None, self._channel.name):
             raise ChatError(f"{key} is already a chat on {channel}")
-        exists = channel is not None
+        exists, new_name = channel is not None, target != found
         had = self._lists_now(key) if exists else ()
         if request.tools and self._tool_sets.unusable([request.tools]):
             names = ", ".join(self._tool_sets.list_names())
@@ -184,7 +186,7 @@ class ChatSetup:
         squad, stays_in = await self._squad(request, key)
         return ChatPlan(
             target=target,
-            saves_name=target != found,
+            saves_name=new_name,
             exists=exists,
             had=had,
             lists=(request.tools,) if request.tools else had or (TEXTING,),
@@ -194,6 +196,9 @@ class ChatSetup:
             on=self._own_tools(key) if exists else (),
             permissions=(
                 self._manager.files.permissions(key) if exists else Permissions()
+            ),
+            namesakes=(
+                tuple(await self._channel.named(target.name)) if new_name else ()
             ),
         )
 
@@ -457,20 +462,21 @@ class ChatSetup:
 
 def _named(target: ChatTarget, name: str) -> ChatTarget:
     """Give a person with no name yet the one asked for."""
-    name = " ".join(name.split())
+    given = bool(name.strip())
+    clean = contact_name(name, len(name))
     if target.is_group:
-        if name:
+        if given:
             raise ChatError("a group keeps the name it has in the app; leave name out")
         return target
     if target.name:
-        if name and name.casefold() != target.name.casefold():
+        if given and (clean or "").casefold() != target.name.casefold():
             raise ChatError(
                 f"{target.thread_key} is {target.name} in the contacts; leave name "
                 "out, or change it there first"
             )
         return target
-    if not name:
+    if not given:
         raise ChatError(f"{target.thread_key} has no name yet: say it with name")
-    if len(name) > NAME_MAX or name.casefold() in RESERVED:
+    if clean is None or len(clean) > NAME_MAX:
         raise ChatError(f"{name!r} can't be a chat's name, or is over {NAME_MAX} long")
-    return replace(target, name=name)
+    return replace(target, name=clean)

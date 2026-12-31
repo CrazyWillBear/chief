@@ -24,6 +24,7 @@ NEW = ChatPlan(
     stays_in="",
     on=(),
     permissions=Permissions(),
+    namesakes=(),
 )
 
 
@@ -99,6 +100,13 @@ def test_what_a_chat_has_of_its_own_is_shown() -> None:
     assert 'tools: texting, as now, and its own "shell", "a\\nb"' in text
     assert "permissions: its own, as now: chats all, files own" in text
     assert "permissions:" not in ask(plan)
+
+
+def test_a_name_a_contact_has_already_is_pointed_out() -> None:
+    text = ask(replace(NEW, namesakes=("+15550002222", "bo\n@x.com")))
+    said = 'also: the contacts have that name already: "+15550002222", "bo\\n@x.com"'
+    assert said in text.splitlines()
+    assert "have that name" not in ask(NEW)
 
 
 def test_an_address_cannot_add_lines_to_the_card() -> None:
