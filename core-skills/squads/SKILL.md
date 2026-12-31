@@ -163,6 +163,10 @@ The owner can `/squad stop` and `/squad resume` a squad, cap its spend with
 `/squad limit <squad> <usd|off>` and see the total with `/squad list`. While stopped,
 don't wait on members.
 
+A member whose chat has other people in it wakes you only a few times an hour; its
+further mail waits, and you read it at your next turn. What it costs is counted apart
+from the squad's limit.
+
 ## Winding down
 
 Report the result and **ask the owner** before cleaning up. On a yes: make sure work

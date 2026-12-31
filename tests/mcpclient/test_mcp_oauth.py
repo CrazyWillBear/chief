@@ -39,6 +39,7 @@ from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from chief.web.oauth_routes import build_oauth_routes
 from tests.fake_oauth import FakeOAuth, serve_fake
+from tests.mcpclient.test_mcp import write_server
 
 SERVER = "rh"
 REDIRECT = "http://127.0.0.1:8130/oauth/callback"
@@ -1490,3 +1491,105 @@ async def test_a_link_answered_twice_connects_once(rig: Rig) -> None:
 
     assert (first.status_code, second.status_code) == (200, 400)
     assert [r["grant_type"] for r in rig.fake.token_requests] == ["authorization_code"]
+
+
+# -- servers added and removed while chief runs ------------------------------
+
+
+async def test_a_removed_server_ends_its_open_login_with_a_reason(rig: Rig) -> None:
+    await connect_parked(rig)
+    assert await rig.broker.start_login(SERVER, SURFACE) == LINK_SENT
+    callback = await rig.fake.browser_approve(link_in(rig.sent[-1][1]))
+
+    [closing] = rig.manager.swap([], [SERVER])
+    await asyncio.wait([closing], timeout=5)
+
+    assert closing.cancelled() and rig.broker.needs_auth() == []
+    result = await rig.broker.complete_login(callback, SERVER)
+    assert not result.ok and "not recognized" in result.message
+    assert "is not an OAuth MCP server" in await rig.broker.start_login(SERVER, SURFACE)
+
+
+async def test_a_login_being_asked_for_hears_that_the_server_was_removed(
+    rig: Rig,
+) -> None:
+    await connect_parked(rig)
+    asking = asyncio.create_task(rig.broker.start_login(SERVER, SURFACE))
+    await asyncio.sleep(0)  # it has asked, and waits for the login page
+    rig.manager.swap([], [SERVER])
+    said = await asyncio.wait_for(asking, 5)
+    assert "the server was removed" in said
+
+
+async def test_a_server_that_comes_back_still_has_its_login(rig: Rig) -> None:
+    await log_in(rig)
+    [closing] = rig.manager.swap([], [SERVER])
+    await asyncio.wait([closing], timeout=5)
+    assert "was removed" in await rig.registry.dispatch(PING)
+
+    rig.manager.swap([await rig.manager.prepare(rig.config)], [])
+    assert rig.broker.state(SERVER) == "connected"
+    assert await rig.registry.dispatch(PING) == "pong"
+
+
+async def test_a_server_with_a_login_is_not_prepared_beside_itself(rig: Rig) -> None:
+    await log_in(rig)
+    with pytest.raises(ValueError, match="still connected"):
+        await rig.manager.prepare(rig.config)
+    assert rig.broker.state(SERVER) == "connected"
+    assert await rig.registry.dispatch(PING) == "pong"
+
+
+async def test_a_parked_server_not_wanted_after_all_waits_for_no_login(
+    rig: Rig,
+) -> None:
+    server = await rig.manager.prepare(rig.config)
+    assert server.tools == [] and rig.broker.needs_auth() == [SERVER]
+    await rig.manager.discard(server)
+    assert rig.broker.needs_auth() == [] and server.task.done()
+
+
+def _plain(root: Path) -> ServerConfig:
+    return ServerConfig(name=SERVER, command=write_server(root))
+
+
+async def test_a_server_that_no_longer_signs_in_ends_its_open_login(rig: Rig) -> None:
+    await connect_parked(rig)
+    asking = asyncio.create_task(rig.broker.start_login(SERVER, SURFACE))
+    await asyncio.sleep(0)
+    rig.manager.swap([await rig.manager.prepare(_plain(rig.root))], [])
+    assert rig.broker.needs_auth() == []
+    assert "is not an OAuth MCP server" in await rig.broker.start_login(SERVER, SURFACE)
+    # It got its link before the swap, or hears why there is none.
+    assert await asyncio.wait_for(asking, 5) in (
+        LINK_SENT,
+        "login failed: the server was changed in chief's config",
+    )
+
+
+async def test_a_running_server_can_start_to_need_a_login(rig: Rig) -> None:
+    await rig.manager.connect(_plain(rig.root))
+    server = await rig.manager.prepare(rig.config)
+    rig.manager.swap([server], [])
+    assert rig.broker.needs_auth() == [SERVER]
+    assert await rig.broker.start_login(SERVER, SURFACE) == LINK_SENT
+
+
+async def test_removing_a_server_that_never_started_forgets_its_login(
+    rig: Rig, fake: FakeOAuth
+) -> None:
+    nowhere = dataclasses.replace(rig.config, url="http://127.0.0.1:9/mcp")
+    with pytest.raises(RuntimeError):
+        await rig.manager.connect(nowhere)
+    assert "failed to start" in await rig.broker.start_login(SERVER, SURFACE)
+    rig.manager.swap([], [SERVER])
+    assert "is not an OAuth MCP server" in await rig.broker.start_login(SERVER, SURFACE)
+
+
+async def test_a_cancelled_prepare_does_not_stay_connecting(rig: Rig) -> None:
+    preparing = asyncio.create_task(rig.manager.prepare(rig.config))
+    await asyncio.sleep(0)
+    assert rig.broker.state(SERVER) == "connecting"
+    preparing.cancel()
+    await asyncio.wait([preparing], timeout=5)
+    assert preparing.cancelled() and rig.broker.state(SERVER) == "disabled"

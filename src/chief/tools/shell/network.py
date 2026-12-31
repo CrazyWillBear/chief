@@ -66,6 +66,9 @@ APP_ERRORS = (
 # the command: comments are cut first (a trailing one only when it has no quote,
 # which could close a string).
 _COMMENT = re.compile(r"(?m)^[ \t]*#.*$|[ \t]#[^'\"\n]*$")
+# Where a here-document begins, and the word that ends it.
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1")
+_SHELL = re.compile(r"\b(?:ba|da|k|z)?sh\b")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _SEPARATORS = frozenset("();&|")
 # Shell keywords that can stand between a separator and the program it runs.
@@ -347,7 +350,35 @@ def part_names_app(words: list[str]) -> bool:
 
 
 def _starts(command: str, entries: tuple[str, ...]) -> bool:
-    return any(_matches(words, entries) for words in _segments(command) or ())
+    segments = _segments(_without_here_documents(command))
+    return any(_matches(words, entries) for words in segments or ())
+
+
+def _without_here_documents(command: str) -> str:
+    """Leave out the text a here-document feeds a program: input, not commands.
+
+    It stays where a shell runs it: one on the same line, or by a substitution when
+    the end word has no quotes. So does one with no end. A command left out wrongly
+    still meets the walls, and asks once they stop it.
+    """
+    lines = command.split("\n")
+    last = {line.strip(): number for number, line in enumerate(lines)}
+    kept: list[str] = []
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        kept.append(line)
+        at += 1
+        goes_on = line.endswith("\\")
+        found = None if goes_on or _SHELL.search(line) else _HEREDOC.search(line)
+        if found is None or last.get(found[2], 0) < at:
+            continue
+        end = next(n for n in range(at, len(lines)) if lines[n].strip() == found[2])
+        text = "\n".join(lines[at:end])
+        if not found[1] and ("$(" in text or "`" in text):
+            kept += lines[at : end + 1]
+        at = end + 1
+    return "\n".join(kept)
 
 
 def _matches(words: list[str], entries: tuple[str, ...]) -> bool:

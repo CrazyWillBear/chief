@@ -72,7 +72,7 @@ from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
 from chief.restart.controller import RestartController
 from chief.tools import NeedsNetwork, SentText, Tool, ToolContext, ToolRegistry
-from chief.tools.shell.network import command_parts, part_key
+from chief.tools.shell.network import command_parts, names_app, part_key
 from tests.fakes import FakeProvider
 
 CONTEXT = ToolContext(thread_key="cli:t", channel="cli")
@@ -1686,6 +1686,13 @@ def test_saved_rule_matches_only_the_exact_values() -> None:
 def test_a_scope_never_widens_to_a_name_or_star_entry(entry: str) -> None:
     policy = GatePolicy(approved={entry}, always_scope={"t": AlwaysScope(args=("a",))})
     assert policy.decide("t") is Decision.ASK
+
+
+def test_a_network_only_card_saves_no_rule_for_apps() -> None:
+    command = "curl https://x.dev -d @- <<'E'\nopen\nE"
+    assert not names_app(command)
+    assert GatePolicy().shell_rules(command, apps=False) == []
+    assert "shell: open" in (GatePolicy().shell_rules(command, apps=True) or [])
 
 
 def test_shell_rules_need_every_part() -> None:

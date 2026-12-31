@@ -409,6 +409,17 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 `include_tools` / `exclude_tools` globs (`ServerConfig.tool_enabled`); a filtered
 tool never reaches the registry, so neither its spec nor its dispatch exists.
 
+Servers can change while chief runs. `McpManager.prepare` connects a new or changed one
+beside those that run and shows none of its tools; `swap` then puts it in, takes others
+away and brings what is recorded of their tools along (the registry, the gate's server
+table, the opt-in sets and the groups' list of opt-in servers) in one step that never
+waits. Nothing changes if a server can't start. A tool name a server has stays with it, on
+a swap as on a reconnect; only at boot does the last one take it. Once that server is
+removed or stops listing the tool, the name can go to another that lists it, and a saved
+"always" for the name then covers that one. A call to a removed server's tool gets an error that says so. An `auth: oauth` server can be
+added or removed, but not prepared beside itself, as logins are kept by name.
+`McpManager.failed` has the reason for each one that did not start.
+
 An `opt_in: true` server's tools do register, and their names go into a shared
 set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 `SessionManager.mcp.registered`. Every session's dispatcher (`boot/app.py`
@@ -1054,6 +1065,21 @@ a turn already running may read it, but it starts no turn and is not unread for 
 quiet notice. It is saved as the owner's text enters a turn, so a restart right then can
 leave the same note twice.
 
+**A chat with others wakes its leader a limited number of times an hour.** Mail from a
+member whose chat has others in it wakes its leader at most `squads.outside_wakes_per_hour`
+times in any hour (default 6; `SquadView.limits_wake` says which mail counts, and a held
+call's notice never does). `WakeLimit` (`peers/wake_limit.py`) counts each member's wakes in
+memory. `PeerRouter._tell` asks it before a running turn is offered the mail as well as before
+a wake, since offered mail keeps that turn going. While admitted mail is unread, more from the
+same member is not counted again: one turn reads it all. Refused mail stays unread, as an
+ordinary row: a running turn reads it after its next tool batch, but does not go on for it, and nothing is stored for it: mail waits when it is unread, from a member at its limit
+now (`WakeLimit.waiting`). That names the leader's status, `mail from … is waiting` (`Board.held`),
+and the squad page's `mail_waiting` line. Once a member's oldest counted wake is an hour old,
+`WakeLimit.tick` (every minute) wakes the leader once, and its turn reads all the mail that
+waits. It does so without that hour once the member has left, or the squad has another leader
+or is deleted. A restart resets the counts. At boot, `wake_unread` wakes the leader for unread mail
+as it always did, uncounted.
+
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for
 `squads.quiet_minutes` (default 10; `0` is off). Output is any streamed text or
@@ -1212,21 +1238,22 @@ promoted to leader is woken by its summary.
 (`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadService.charged_to`
 names the squad: a member's calls always; a leader's only in a turn that mail from a
 member, from `chief` or from the owner opened, so its ordinary chat is not charged. A
-member whose chat has others in it (a stranger's) is charged to nothing, and its mail does
-not make a leader turn charged, so a stranger cannot spend the limit and halt the squad. A
-turn that other mail opened too is charged as if the stranger's were not there. The
+member whose chat has others in it (a stranger's) is charged to its squad's outside key
+(`Squad.outside_key`, `<key> outside`), which the limit never counts, so a stranger cannot
+spend the limit and halt the squad. A leader turn that only a stranger's mail opened is
+charged to that outside key too, its held and gated calls included. A turn that other mail
+opened as well is charged to the squad, as if the stranger's were not there. The
 instance budget still counts a stranger's calls. A stop notice and a finished member's result
 carry their squad's key (`peer_messages.squad_key`), so the turn they open is charged
-too, unless that squad is gone or the member is a stranger's and no other mail counts.
-A held call of such a member reaches its leader as `member (gated call #N)`, so it does
-not make the leader's turn charged either. A subagent of a member is charged to its squad
-(unless that member is a stranger's), but a leader's subagents are not.
+too, unless that squad is gone. A subagent of a member is charged to its squad
+(outside the limit if that member is a stranger's), but a leader's subagents are not.
 A compaction's calls are charged like the turn's it runs in; `/compact` and idle
 compaction like a typed turn's, so a member's count and a leader's do not. Spend is
 keyed by the squad's id and creation time, so a squad deleted and made again starts
 from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call
 reported no cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX`
-against its limit or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the
+against its limit or `no limit`. The squad page shows its chats with others' spend on a line
+of its own, outside the limit. `/squad limit <squad> <usd|off>` is owner-only: the
 leader agent cannot set or clear it. A limit the spend already reaches holds the squad
 at once, and a charge that brings it to the limit holds it through `SquadStops.charged`:
 the leader is told as for a stop, and the owner gets one notice on the primary channel,

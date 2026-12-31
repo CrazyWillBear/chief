@@ -1,5 +1,6 @@
 """Which shell commands and failures count as needing the network."""
 
+import time
 from typing import Any
 
 import pytest
@@ -67,6 +68,45 @@ from chief.tools.shell.network import (
 )
 def test_known(command: str, expected: bool) -> None:
     assert NetworkRules().known(command) is expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("python -I - <<'E'\nprint(\nopen('a.yaml').read())\nE", False),
+        ("cat > notes.md <<EOF\ncurl is a program\nEOF", False),
+        ("cat <<-'E' > a\n\tssh notes\n\tE", False),
+        ("cat > a <<'E'\nhi\nE\ncurl https://x.dev", True),
+        ("curl https://x.dev -d @- <<'E'\nhi\nE", True),
+        ("bash <<'E'\ncurl https://x.dev\nE", True),
+        ("cat <<'E' | sh\ncurl https://x.dev\nE", True),
+        ("cat <<'E'\ncurl https://x.dev", True),  # no end: read as commands
+        ("cat <<< E\ncurl https://x.dev\nE", True),
+        ("cat <<'END-X'\ncurl x\nEND-X", False),
+        ("cat <<A <<B\nssh x\nA\nssh x\nB\ncurl x", True),
+        # The shell itself runs what an unquoted one substitutes.
+        ("cat > r.md <<E\n$(curl -s https://x.dev)\nE", True),
+        ("cat > r.md <<E\n`curl https://x.dev`\nE", True),
+        ("cat > r.md <<'E'\n$(curl -s https://x.dev)\nE", False),
+        # In its text another << is text too, so the shell still runs the curl.
+        ("cat <<E\nrun: cat <<'Q'\n$(curl -s x)\nQ\nE", True),
+        # A line that goes on is joined to what follows the document.
+        ("cat <<E \\\n| tee f\nhi\nE\ncurl x", True),
+    ],
+)
+def test_text_fed_to_a_program_is_not_read_as_commands(
+    command: str, expected: bool
+) -> None:
+    assert NetworkRules().known(command) is expected
+
+
+@pytest.mark.parametrize("end", ["", "\n$(x)\na"])
+@pytest.mark.parametrize("line", ["cat <<a", "a <<a " * 100, "cout << x;"])
+def test_a_long_command_is_read_quickly(line: str, end: str) -> None:
+    command = "\n".join([line] * (100_000 // len(line))) + end
+    started = time.monotonic()
+    NetworkRules().known(command)
+    assert time.monotonic() - started < 2
 
 
 def test_known_takes_extra_commands() -> None:
