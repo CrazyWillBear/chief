@@ -59,13 +59,14 @@ alone is cosmetic while it still holds the old history.
 
 **There is no tool for this — it is config.** `edit_file` the `mcp_servers` key in
 `config.yaml` (a `url` for HTTP, or a `command` argv list for stdio), then
-`restart`.
+`reload` (or `/reload`; [OPERATIONS.md](./OPERATIONS.md) says what it applies).
 
-The next boot connects it and its tools appear as `mcp_<name>_<tool>`. A server
+It connects and its tools appear as `mcp_<name>_<tool>`. A server
 that fails to start is logged and skipped — a dead sidecar must not keep the whole
 daemon down. Reconnects re-register tools with `replace=True`.
 
-Optional per-server keys: `env` and `cwd` (stdio only; the environment is opt-in),
+Optional per-server keys: `env` and `cwd` (stdio only; the environment is opt-in, and
+[CONFIG.md](./CONFIG.md) says where a server without `cwd` starts),
 `timeout` (connect wait, seconds), and `session_context: true`, which sends each
 tool call's calling session as `_meta` `chief/thread` + `chief/channel` — for a
 server that keeps per-session state (the playwright package's one-tab-per-session
@@ -205,8 +206,8 @@ discovered endpoints (mode 0600). `auth` and `headers` are for `url` entries; on
   5xx or a 429 — the token endpoint's included — is not a login problem: the
   stored login is kept and the connection takes the ordinary reconnect/backoff (a
   call in flight answers `error: mcp server '<server>' is not connected`). At boot
-  the server fails to start, like any that is down, and is not retried until the
-  next restart.
+  the server fails to start, like any that is down, and is not retried until a
+  reload or a restart.
 - **`/logout robinhood`** forgets the login: it asks the provider to revoke it when
   the provider offers a revocation endpoint (not all do), deletes the token file,
   and ends the connection, quietly. Its tools stay listed but answer with the

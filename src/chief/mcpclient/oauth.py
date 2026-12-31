@@ -49,7 +49,7 @@ REPLACED = "replaced by a newer login request"
 _UNAVAILABLE = {
     "connected": "{} is already connected",
     "connecting": "{} is still connecting; try again in a moment",
-    "disabled": "{} failed to start; check the daemon log, then restart",
+    "disabled": "{} failed to start; check the daemon log, then reload",
 }
 
 
