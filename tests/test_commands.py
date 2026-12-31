@@ -425,14 +425,14 @@ async def test_prune_carries_on_past_a_refused_delete(
     assert threads == {"web:lead", "web:member"}
 
 
-async def test_prune_keeps_a_buffer_with_schedules_until_told_to_end_them(
+async def test_prune_ends_a_buffers_schedules_and_names_them(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     factory = make_session_factory(engine)
     commands, _, _, cron = make_commands(FakeProvider([]), store, factory)
-    for name in ("web:scratch", "web:standing"):
-        await store.ensure_session(name, "web")
-    await cron.create(
+    await store.ensure_session("web:scratch", "web")
+    await store.ensure_session("web:standing", "web")
+    wake = await cron.create(
         description="digest",
         spec="@every 60",
         wake_channel="web",
@@ -442,42 +442,62 @@ async def test_prune_keeps_a_buffer_with_schedules_until_told_to_end_them(
 
     reply = await commands.run(msg("/prune"))
 
-    assert isinstance(reply, str)
-    assert reply.startswith("pruned 1 web buffer(s), kept 1 with schedules\n")
-    assert "web:standing's schedules end with it:" in reply
-    assert reply.endswith(
-        "To delete them too, ending their schedules: /prune --end-schedules"
-    )
-    assert await store.schedules_of("web:standing")
-
-    assert await commands.run(msg("/prune --end-schedules")) == (
-        "pruned 1 web buffer(s)"
+    assert reply == (
+        "pruned 2 web buffer(s)\n"
+        "web:standing's schedules that ended:\n"
+        f"#{wake} [@every 60] digest -> wakes web:standing"
     )
     assert await store.list_sessions() == []
     assert await store.schedules_of("web:standing") == []
 
 
-async def test_prune_reads_a_phones_long_dash_and_refuses_an_unclosed_quote(
+async def test_prune_keep_commands_ends_the_wakes_and_keeps_the_commands(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     factory = make_session_factory(engine)
     commands, _, _, cron = make_commands(FakeProvider([]), store, factory)
     await store.ensure_session("web:standing", "web")
-    await cron.create(
+    wake = await cron.create(
         description="digest",
         spec="@every 60",
         wake_channel="web",
         wake_thread="web:standing",
         prompt="p",
     )
+    run_id = await cron.create(
+        description="backup",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:standing",
+        command="ls",
+    )
 
-    refused = await commands.run(msg('/prune "'))
-    assert refused == "error: a quote is missing its other half"
-    assert await store.schedules_of("web:standing")
+    reply = await commands.run(msg("/prune --keep-commands"))
 
-    reply = await commands.run(msg("/prune \N{EM DASH}end-schedules"))
+    assert reply == (
+        "pruned 1 web buffer(s)\n"
+        "web:standing's schedules that ended:\n"
+        f"#{wake} [@every 60] digest -> wakes web:standing"
+    )
+    assert [row.id for row in await cron.list_enabled()] == [run_id]
+
+
+async def test_prune_reads_a_phones_long_dash_and_refuses_a_misspelt_flag(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, _, _, _ = make_commands(FakeProvider([]), store, factory)
+    await store.ensure_session("web:scratch", "web")
+
+    assert await commands.run(msg('/prune "')) == (
+        "error: a quote is missing its other half"
+    )
+    usage = "error: usage: /prune [--keep-commands]"
+    assert await commands.run(msg("/prune --keep-command")) == usage
+    assert [row["thread"] for row in await store.list_sessions()] == ["web:scratch"]
+
+    reply = await commands.run(msg("/prune \N{EM DASH}keep-commands"))
     assert reply == "pruned 1 web buffer(s)"
-    assert await cron.list_enabled() == []
 
 
 async def test_prune_leaves_a_guarded_buffer_with_schedules_as_guarded(
