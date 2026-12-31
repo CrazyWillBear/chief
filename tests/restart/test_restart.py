@@ -13,7 +13,7 @@ from chief.agent.restart_gate import RestartAfter
 from chief.audit import AuditLog
 from chief.config import ConfigError
 from chief.provider.base import ToolCall
-from chief.restart.controller import RestartController
+from chief.restart.controller import RestartController, restart_daemon
 from chief.restart.notice import (
     NOTICE_PATH,
     NOTICE_TTL_SECONDS,
@@ -922,3 +922,8 @@ async def test_the_update_probe_runs_off_the_event_loop(
     updating[0] = False
     await asyncio.wait_for(fire, 1)
     assert not any(on_loop)
+
+
+def test_a_real_exec_fails_its_test_instead_of_replacing_the_run() -> None:
+    with pytest.raises(pytest.fail.Exception, match="exec"):
+        restart_daemon()
