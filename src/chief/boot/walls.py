@@ -62,7 +62,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         install registry, auto mode's state, the sessions dir, the state dir
         (database and in-flight record), the instance's git repo (only the
         daemon writes it), and the code the daemon runs unsandboxed, each one
-        existing. A symlink at ``squads/`` is removed, its target left as it is.
+        existing. A symlink at ``squads/`` or the "always allow" file is removed,
+        its target left as it is.
     """
     squads = root / SQUADS_DIR
     if squads.is_symlink():
@@ -91,6 +92,9 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     for directory in directories:
         directory.mkdir(parents=True, exist_ok=True)
     approved = root / config.db_path.parent / APPROVED_NAME
+    if approved.is_symlink():
+        logger.warning("%s was a symlink; removed the link", approved)
+        approved.unlink()
     if not approved.exists():
         save_approved(set(), approved)
     audit = root / config.db_path.parent / AUDIT_NAME
