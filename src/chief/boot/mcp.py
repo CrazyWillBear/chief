@@ -1,5 +1,6 @@
 """Boot phase for MCP: the server configs, the OAuth broker, and the manager."""
 
+from functools import cache, partial
 from pathlib import Path
 
 from chief.audit import AuditLog
@@ -83,6 +84,7 @@ def build_mcp(
     commands: CommandSet,
     audit: AuditLog,
     server_of: dict[str, str],
+    opt_in_servers: list[str],
 ) -> tuple[McpManager, tuple[ServerConfig, ...], OAuthBroker]:
     """Build the MCP manager, its server configs and the OAuth broker.
 
@@ -99,6 +101,8 @@ def build_mcp(
         commands: Slash-command set that gets ``/login`` and ``/logout``.
         audit: Log that records each login step.
         server_of: The manager records each tool's server in it, for the gate.
+        opt_in_servers: The ``opt_in`` servers' names, which the manager keeps up to
+            date for the permission groups.
 
     Returns:
         The manager, the parsed server configs and the broker.
@@ -110,8 +114,12 @@ def build_mcp(
             if server.needs_desktop:
                 core.registry.turn_off(f"mcp_{server.name}_", DESKTOP_CLOSED)
         mcp_configs = tuple(sc for sc in mcp_configs if not sc.needs_desktop)
+    # Once: there from the first server that needs it.
+    auth_surface = cache(
+        partial(register_auth_surface, broker, core.registry, commands, core.hooks)
+    )
     if any(sc.auth == "oauth" for sc in mcp_configs):
-        register_auth_surface(broker, core.registry, commands, core.hooks)
+        auth_surface()
     return (
         McpManager(
             core.registry,
@@ -119,6 +127,8 @@ def build_mcp(
             core.manager.mcp.opt_in,
             core.manager.mcp.registered,
             server_of,
+            opt_in_servers,
+            auth_surface,
         ),
         mcp_configs,
         broker,

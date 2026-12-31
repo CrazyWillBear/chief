@@ -287,6 +287,7 @@ subagents:
 #   max_members: 6
 #   max_concurrent: 6
 #   max_subagents: 6
+#   outside_wakes_per_hour: 6
 
 # Permission groups: lists of tools a chat may be given, or a subagent through
 # `permission_groups` in its file or a spawn_agent call. The web page's Settings makes

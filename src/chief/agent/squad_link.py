@@ -177,11 +177,17 @@ class SquadLink(Protocol):
     ) -> str | None:
         """Name the squad a model call by this thread is charged to; None for none.
 
+        A chat with others is charged to its squad's outside key, not the squad.
+
         Args:
             thread_key: The thread making the call.
             woken_by: Each sender of the mail that opened the turn, with the squad
                 key that mail carries; empty for a typed turn.
         """
+        ...
+
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Tell whether mail from a sender is one whose wakes are limited."""
         ...
 
 
@@ -322,3 +328,7 @@ class NoSquads:
     ) -> str | None:
         """Charge no squad."""
         return None
+
+    async def limits_wake(self, sender: str, recipient: str) -> bool:
+        """Limit no wake: there are no squads."""
+        return False

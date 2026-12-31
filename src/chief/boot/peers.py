@@ -88,6 +88,7 @@ def build_peers(
         counter,
         pauses,
         audience,
+        config.squads_outside_wakes_per_hour,
     )
     deps = RunDeps(
         provider=provider,

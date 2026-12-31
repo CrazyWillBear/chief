@@ -336,12 +336,15 @@ class GatePolicy:
                 unless the part itself does.
 
         Returns:
-            The rules without repeats; [] when a part can't be named, so no
-            "always" is offered; None for a command that can't be read.
+            The rules without repeats; [] when a part can't be named, or names an
+            app where ``apps`` is False, so no "always" is offered; None for a
+            command that can't be read.
         """
         parts = _shell_parts(command)
         if parts is None:
             return None
+        if not apps and any(names_app for *_, names_app in parts):
+            return []  # its rule would let that app act, which the card doesn't say
         rules = [
             _apps_rule(rule) if apps and not names_app else rule
             for rule, _, names_app in parts

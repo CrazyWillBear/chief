@@ -180,6 +180,7 @@ class Session:
         on_busy: Callable[[], None] | None = None,
         reply: Reply | None = None,
         mail_messages: AsMessages = one_each,
+        on_mail_drained: Callable[[], None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -241,7 +242,8 @@ class Session:
                 before each model call.
             charged_to: Returns the squad a model call is charged to, given
                 each sender of the mail that opened the turn, with the squad key
-                that mail carries; None charges none.
+                that mail carries: the squad's key, its outside key for a chat
+                with others, or None for none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
             on_activity: Called whenever the session starts or ends a turn or a
@@ -253,6 +255,7 @@ class Session:
                 loop reminds a silent turn; None where the turn's text does.
             mail_messages: Builds the user messages the thread's unread mail is
                 read as; one per message by default.
+            on_mail_drained: Called each time a turn has read all of its unread mail.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -304,7 +307,10 @@ class Session:
         # behind it can be told why it waits.
         self._compacting = False
         self._inbox = Inbox(
-            partial(store.unread_mail, thread_key), mail_messages, self._on_activity
+            partial(store.unread_mail, thread_key),
+            mail_messages,
+            self._on_activity,
+            on_mail_drained or (lambda: None),
         )
         # Closed approval cards' messages, each with what to call once it is stored.
         self._outcomes: list[
