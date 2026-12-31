@@ -38,7 +38,8 @@ from chief.peers.envelope import (
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
 from chief.peers.pauses import Pauses
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
-from chief.persistence.models import Base, DirectRow
+from chief.peers.wake_limit import WakeLimit
+from chief.persistence.models import Base, DirectRow, mail_author
 from chief.persistence.stopping import end_tasks
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -87,6 +88,7 @@ class PeerRouter:
         counter: PairCounter,
         pauses: Pauses,
         audience: Audience,
+        wakes_per_hour: int,
     ) -> None:
         """Wire the router to the services it routes through.
 
@@ -99,6 +101,8 @@ class PeerRouter:
                 loop warning.
             pauses: Pauses a pair of sessions that messages each other idly.
             audience: Tells whether a thread's surface reaches only the owner.
+            wakes_per_hour: Wakes a squad member whose chat has others in it may
+                make of its leader in an hour; more of its mail waits.
         """
         self._audience = audience
         self._manager = manager
@@ -107,6 +111,10 @@ class PeerRouter:
         self._wake = wake
         self._counter = counter
         self._pauses = pauses
+        self.wake_limit = WakeLimit(
+            store, manager, wakes_per_hour, self._tell, pauses.paused
+        )
+        manager.set_on_mail_drained(self.wake_limit.drained)
         self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
         self.pool: Subagents | None = None
@@ -237,6 +245,9 @@ class PeerRouter:
         rows.extend(
             direct_row(shared, sender, recipients, text, key) for key in squad_keys
         )
+        members = {
+            thread: await self._limit_member(sender, thread) for thread in targets
+        }
         # All or nothing: nothing is recorded or woken unless every row is saved.
         await self._store.save_mails(rows)
         sent: list[str] = []
@@ -245,7 +256,7 @@ class PeerRouter:
             self._record(message)
             self._pauses.sent(sender, message.to)
             if not paused:
-                self._tell(channel, message.to, message.row_id)
+                self._tell(channel, message.to, message.row_id, members[message.to])
                 sent.append(message.to)
             else:
                 kept.append(
@@ -315,7 +326,8 @@ class PeerRouter:
                     continue
             channel = await self._store.channel(thread_key)
             if channel is not None:
-                self._tell(channel, thread_key, post_id)
+                member = await self._limit_member(sender, thread_key)
+                self._tell(channel, thread_key, post_id, member)
         return kept
 
     async def send_from_subagent(
@@ -369,9 +381,10 @@ class PeerRouter:
             wake: False keeps the message for the receiver's next wake, without
                 telling or waking it now (a paused pair).
         """
+        member = await self._limit_member(message.sender, message.to)
         await self._store.save_mail(mail_row(message, rendered, sender_label))
         if wake:
-            self._tell(channel, message.to, message.row_id)
+            self._tell(channel, message.to, message.row_id, member)
 
     async def leave_note(self, note: PeerMessage) -> None:
         """Save a note for a leader: read at its next turn, waking nothing.
@@ -405,17 +418,51 @@ class PeerRouter:
         """Every pair paused now, each as its two thread keys in sorted order."""
         return self._pauses.paused_pairs()
 
-    def _tell(self, channel: str, thread_key: str, mail_id: str) -> None:
-        """Note a stored message with the receiver's running turn, or wake it."""
+    async def _limit_member(self, sender: str, thread_key: str) -> str | None:
+        """The member whose wakes of a receiver are limited, None when none are.
+
+        Callers resolve it before saving, so no yield falls between a save and a tell.
+        """
+        if not await self._manager.squads.limits_wake(sender, thread_key):
+            return None
+        return mail_author(sender)
+
+    def _tell(
+        self, channel: str, thread_key: str, mail_id: str, member: str | None = None
+    ) -> None:
+        """Note a stored message with the receiver's running turn, or wake it.
+
+        A ``member``'s mail does either only while the wake limit admits it. A running
+        turn still reads refused mail after its next tool batch.
+        """
+        session = self._manager.peek(thread_key)
+        # The running turn may have read it between its save and this call.
+        if session is not None and mail_id in session.mail_read:
+            return
+        if member is not None and not self.wake_limit.admit(member, thread_key):
+            if session is not None:
+                session.note_context()
+            return
+        run = self._wake if member is None else self._admitted_wake(member)
 
         def wake() -> None:
-            self.wake_later(channel, thread_key)
+            self.wake_later(channel, thread_key, run)
 
         # Never awaits: a turn that closes its inbox either hands the message
         # back to ``wake`` or refuses it, so one of the two runs.
-        session = self._manager.peek(thread_key)
         if session is None or not session.offer_mail(mail_id, wake):
             wake()
+
+    def _admitted_wake(self, member: str) -> WakeMail:
+        """The wake of a receiver whose limit admitted ``member``'s mail."""
+
+        async def wake(channel: str, thread_key: str) -> None:
+            try:
+                await self._wake(channel, thread_key)
+            finally:
+                self.wake_limit.ended(thread_key, member)
+
+        return wake
 
     async def wake_unread(self) -> None:
         """Wake every session with unread mail (once, at boot)."""
@@ -432,9 +479,14 @@ class PeerRouter:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    def start(self) -> None:
+        """Start the timer that releases the mail the wake limit held."""
+        self.wake_limit.start()
+
     async def aclose(self) -> None:
         """Cancel wakes still in flight and start no more (daemon shutdown)."""
         self._closed = True
+        await self.wake_limit.stop()
         await end_tasks(self._tasks)
 
     @staticmethod
