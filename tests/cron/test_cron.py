@@ -63,6 +63,12 @@ def test_next_fire(spec: str, after: datetime, quiet: str, fires: datetime) -> N
     assert next_fire(spec, after, parse_quiet_hours(quiet)) == fires
 
 
+@pytest.mark.parametrize("raw", ["nonsense", "25:00-26:00"])
+def test_bad_quiet_hours_name_their_key(raw: str) -> None:
+    with pytest.raises(ValueError, match="quiet_hours"):
+        parse_quiet_hours(raw)
+
+
 ToolCallable = Callable[..., Awaitable[str]]
 
 
