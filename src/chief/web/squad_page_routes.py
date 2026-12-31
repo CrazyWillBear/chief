@@ -71,6 +71,7 @@ def build_squad_page_routes(
         rows, older = await board.recent(squad.id, limit)
         direct, direct_older = await router.direct_log(squad.key, limit)
         spend = await stops.spend(squad)
+        outside = await stops.outside_spend(squad)
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
         inside = {squad.leader, *squad.members}
@@ -93,6 +94,8 @@ def build_squad_page_routes(
             "limit": squad.limit_usd,
             "spent": spend.spent,
             "uncosted": spend.uncosted,
+            "outside_spent": outside.spent,
+            "outside_uncosted": outside.uncosted,
             "proxy": await squads.proxy_of(squad.leader),
             "members": [
                 {

@@ -238,7 +238,8 @@ class Session:
                 before each model call.
             charged_to: Returns the squad a model call is charged to, given
                 each sender of the mail that opened the turn, with the squad key
-                that mail carries; None charges none.
+                that mail carries: the squad's key, its outside key for a chat
+                with others, or None for none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
             on_activity: Called whenever the session starts or ends a turn or a

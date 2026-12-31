@@ -173,6 +173,8 @@ class SquadLink(Protocol):
     ) -> str | None:
         """Name the squad a model call by this thread is charged to; None for none.
 
+        A chat with others is charged to its squad's outside key, not the squad.
+
         Args:
             thread_key: The thread making the call.
             woken_by: Each sender of the mail that opened the turn, with the squad

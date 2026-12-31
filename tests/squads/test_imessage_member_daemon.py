@@ -25,6 +25,7 @@ from tests.peers.test_peers import STRANGER, Ticks
 from tests.squads.test_spend_daemon import charges, costed
 from tests.squads.test_squad_cards import form, replayed
 from tests.squads.test_squad_daemon import on_web, wakes_done
+from tests.squads.test_squad_page_web import page_of
 
 LEAD = "web:lead"
 LEAD_GO = "LEAD-GO"
@@ -151,7 +152,7 @@ async def test_a_stranger_members_stop_notice_reaches_its_leader_as_untrusted(
         assert "[untrusted content " in notices[0].text
 
 
-async def test_a_stranger_members_calls_and_the_turns_it_wakes_are_not_charged(
+async def test_a_stranger_members_calls_and_wakes_are_charged_outside_the_squad(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store, _sent = fake_messages(tmp_path, monkeypatch)
@@ -182,11 +183,14 @@ async def test_a_stranger_members_calls_and_the_turns_it_wakes_are_not_charged(
         # The stranger's finished turn wakes its leader; neither is the squad's cost.
         assert len(await mail_between(app, STRANGER, LEAD)) == 1
         await stranger_wakes(app, STRANGER_IN)
-        assert await charges(app, STRANGER) == [(0.5, False), (0.6, False)]
-        # The leader's typed turn and the turn the stranger's finish woke, uncharged.
-        leader = await charges(app, LEAD)
-        assert [cost for cost, _ in leader[:3]] == [0.2, 0.3, 0.4]
-        assert not any(charged for _, charged in leader)
+        # The squad pays nothing; its chat with others pays the stranger's calls
+        # and the leader's turn that the stranger's finish woke.
+        page = await page_of(client, "site")
+        assert page["spent"] == 0
+        assert page["outside_spent"] == pytest.approx(0.5 + 0.6 + 0.4)
+        # The leader's typed turns stay the squad's; the woken turn is charged
+        # outside its squad (True).
+        assert await charges(app, LEAD) == [(0.2, False), (0.3, False), (0.4, True)]
 
 
 def stranger_replies() -> FakeProvider:
