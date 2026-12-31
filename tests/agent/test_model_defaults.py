@@ -7,6 +7,7 @@ from chief.agent.model_defaults import ModelDefaults
 from chief.config import AliasSpec
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider
+from chief.provider.model_names import ModelNames
 from chief.provider.sampling import SamplingPolicy
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, text_turn
@@ -172,3 +173,14 @@ def test_a_refusal_leaves_a_default_changed_since() -> None:
     assert not defaults.refused("sonnet", "xhigh")
     assert not defaults.refused("haiku", "high")
     assert defaults.effort == "high"
+
+
+def test_a_missing_stored_model_runs_on_the_default_until_it_is_back() -> None:
+    names = ModelNames()
+    names.update({"fast": AliasSpec("proxy", "m")})
+    defaults = ModelDefaults("sonnet", downgrade="fast", names=names)
+    assert defaults.own("fast") == "fast" == defaults.over_budget_model()
+    names.update({})
+    assert defaults.own("fast") is None and defaults.own(None) is None
+    assert defaults.over_budget_model() is None
+    assert defaults.own("vendor/x") == "vendor/x"

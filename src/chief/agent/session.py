@@ -152,7 +152,6 @@ class Session:
         history: list[dict[str, Any]],
         turn_semaphore: asyncio.Semaphore,
         budget: Budget | None = None,
-        downgrade_model: str | None = None,
         compactor: Compactor | None = None,
         limit_reader: Callable[[], int | float | None] | None = None,
         restart_gate: RestartGate | None = None,
@@ -198,8 +197,6 @@ class Session:
             turn_semaphore: Shared cap on turns running at once.
             budget: Spend budget, checked before each turn; each model call's
                 cost is recorded as it lands.
-            downgrade_model: Model used once the budget is exhausted; without
-                it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
             limit_reader: Returns the chat's own compaction limit, or
                 None to use the default; read fresh each time it is needed.
@@ -227,7 +224,8 @@ class Session:
             on_turn_end: Given the thread key after every turn, failed ones
                 included.
             defaults: The model and effort of a thread with none of its own,
-                read on each turn so a changed default applies at once.
+                and the model for an exhausted budget (without one it refuses
+                the turn), read on each turn so a change applies at once.
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
@@ -285,7 +283,6 @@ class Session:
         self._typed = False
         self._running = False
         self._budget = budget
-        self._downgrade_model = downgrade_model
         self._compactor = compactor
         self._limit_reader = limit_reader or (lambda: None)
         self._gate: RestartGate = restart_gate or NullGate()
@@ -349,11 +346,11 @@ class Session:
     @property
     def model(self) -> str:
         """The model calls use: the thread's override, else the live default."""
-        if self.model_override is not None:
-            return self.model_override
         if self._defaults is None:
-            raise RuntimeError("session has neither a model override nor a default")
-        return self._defaults.model
+            if self.model_override is None:
+                raise RuntimeError("session has neither a model override nor a default")
+            return self.model_override
+        return self._defaults.own(self.model_override) or self._defaults.model
 
     @property
     def busy(self) -> bool:
@@ -742,9 +739,10 @@ class Session:
         model = self.model
         status = await self._budget.status() if self._budget else None
         if status is not None and status.state is BudgetState.EXHAUSTED:
-            if self._downgrade_model is None:
+            over = self._defaults.over_budget_model() if self._defaults else None
+            if over is None:
                 return await refuse_over_budget(self._commit, opening, status)
-            model = self._downgrade_model
+            model = over
         spend = SpendStop(status)
         on_usage = self._on_usage(spend, woken_by)
         await self._maybe_compact(on_usage, on_compact)

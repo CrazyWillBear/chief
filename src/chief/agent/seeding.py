@@ -1,6 +1,6 @@
 """Create a session with its model and effort already chosen."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from typing import Any
 
 from chief.agent.manager import SessionManager
@@ -14,7 +14,7 @@ from chief.provider.sampling import DEFAULT
 
 async def create_seeded(
     manager: SessionManager,
-    aliases: frozenset[str],
+    aliases: Set[str],
     thread_key: str,
     channel: str,
     *,
@@ -125,7 +125,7 @@ async def copied_limits(
 
 async def create_made(
     manager: SessionManager,
-    aliases: frozenset[str],
+    aliases: Set[str],
     thread_key: str,
     channel: str,
     maker: str | None,

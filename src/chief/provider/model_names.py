@@ -14,6 +14,10 @@ message.
 """
 
 import re
+from collections.abc import Mapping, Set
+from typing import Protocol
+
+from chief.config import AliasSpec
 
 
 class UnknownModelError(ValueError):
@@ -24,9 +28,51 @@ class UnknownModelError(ValueError):
 _BACKEND_ID = re.compile(r"[^\s/]+/[^\s]*[^\s/]")
 
 
-def validate_model_name(
-    model: str, *, aliases: frozenset[str], default_model: str
-) -> str:
+class NameStore(Protocol):
+    """A set of names that is added to; a plain set, or one kept on disk."""
+
+    def add(self, name: str) -> None:
+        """Take ``name`` in."""
+
+    def __contains__(self, name: object) -> bool:
+        """Whether ``name`` is in it."""
+
+
+class ModelNames:
+    """The aliases there are, and those there have been.
+
+    A stored model is missing once it was an alias and no longer is. Any other
+    name, a provider's own model id above all, never is.
+    """
+
+    def __init__(self, known: NameStore | None = None) -> None:
+        """Start with no alias.
+
+        Args:
+            known: Keeps every name that has been an alias.
+        """
+        #: The aliases there are now; one set, shared by all who take a model name.
+        self.aliases: set[str] = set()
+        self._known: NameStore = set() if known is None else known
+
+    def update(self, table: Mapping[str, AliasSpec]) -> None:
+        """Take ``table`` as the aliases there are.
+
+        Args:
+            table: The alias settings config.yaml gives.
+        """
+        self.aliases.clear()
+        self.aliases.update(table)
+        for name, alias in table.items():
+            if alias.renames(name):
+                self._known.add(name)
+
+    def missing(self, name: str) -> bool:
+        """Whether ``name`` was an alias and is one no longer."""
+        return name in self._known and name not in self.aliases
+
+
+def validate_model_name(model: str, *, aliases: Set[str], default_model: str) -> str:
     """Check that ``model`` could route to a backend.
 
     Args:

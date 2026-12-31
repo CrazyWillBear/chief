@@ -1,6 +1,6 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Set
 from functools import partial
 from typing import Any
 
@@ -87,7 +87,7 @@ def register_session_tools(
     *,
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
-    model_aliases: frozenset[str] = frozenset(),
+    model_aliases: Set[str] = frozenset(),
     ask: AskApproval | None = None,
     on_made: SessionMadeHook | None = None,
     tool_sets: ToolSets,

@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from functools import partial
 from typing import Protocol
 
@@ -50,7 +50,7 @@ class SessionCommand:
         manager: SessionManager,
         squads: SquadService,
         turns: Turns,
-        model_aliases: frozenset[str],
+        model_aliases: Set[str],
         resume_pair: Callable[[str, str], Awaitable[str]],
     ) -> None:
         """Bind the command to the sessions.

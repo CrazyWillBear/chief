@@ -2,7 +2,12 @@
 
 import pytest
 
-from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.config import AliasSpec
+from chief.provider.model_names import (
+    ModelNames,
+    UnknownModelError,
+    validate_model_name,
+)
 
 ALIASES = frozenset({"opus", "sonnet"})
 
@@ -55,3 +60,22 @@ def test_a_slash_alone_does_not_make_a_backend_id(name: str) -> None:
 
 def test_a_nested_backend_id_passes() -> None:
     assert check("openrouter/qwen/q3") == "openrouter/qwen/q3"
+
+
+def test_only_a_name_that_was_an_alias_and_no_longer_is_goes_missing() -> None:
+    known: set[str] = set()
+    names = ModelNames(known)
+    live = names.aliases
+    names.update(
+        {
+            "fast": AliasSpec("proxy", "m"),
+            "vendor/own": AliasSpec("default", "vendor/own", effort="off"),
+        }
+    )
+    assert known == {"fast"}  # an entry that only holds settings renames nothing
+    assert live == {"fast", "vendor/own"} and not names.missing("fast")
+    names.update({})
+    assert names.aliases is live and live == set()
+    assert names.missing("fast")
+    assert not names.missing("vendor/own") and not names.missing("vendor/never")
+    assert not names.missing("bare-never-an-alias")

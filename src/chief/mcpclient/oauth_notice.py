@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from chief.mcpclient.oauth_types import Send, Surface
-from chief.mcpclient.told import ToldNames
+from chief.told import ToldNames
 
 logger = logging.getLogger(__name__)
 

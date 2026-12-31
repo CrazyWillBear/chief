@@ -1,7 +1,7 @@
 """Boot phase for squads: the service, its tool, ``/squad`` and the web routes."""
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence, Set
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -96,7 +96,7 @@ def build_squads(
     pool: SubagentPool,
     outcomes: CardOutcomes,
     primary: str,
-    model_aliases: frozenset[str],
+    model_aliases: Set[str],
     approvals: ApprovalBroker,
     root: Path,
     blocked: Sequence[Path],

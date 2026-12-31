@@ -44,6 +44,7 @@ def build_hooks(
     audit: AuditLog | None = None,
     *,
     default_model: Callable[[], str],
+    own_model: Callable[[str | None], str | None] = lambda model: model,
     squads: SquadFacts = NO_SQUADS,
     sessions: SessionFacts = NO_SESSIONS,
     screened: list[str] | None = None,
@@ -61,6 +62,7 @@ def build_hooks(
         budget: Spend tracker shared with TypeSafe and the classifier.
         audit: Log the classifier and the screen record their runs to, if any.
         default_model: Reads the live default model on each call.
+        own_model: Returns a configured model that can run, else None.
         squads: What package hooks may read about squads.
         sessions: What package hooks may read and write about each chat's own
             settings.
@@ -93,6 +95,7 @@ def build_hooks(
         typesafe=typesafe,
         models=ClassifierModels(config.models, config.classifiers),
         audit=audit,
+        own_model=own_model,
         # As for TypeSafe: a stalled first model leaves the backup its half.
         timeout_s=base_s / 2,
     )

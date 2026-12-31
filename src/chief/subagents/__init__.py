@@ -12,7 +12,7 @@ can never spawn further subagents.
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -295,7 +295,7 @@ def register_spawn_tool(
     registry: ToolRegistry,
     agents: AgentRegistry,
     pool: "SubagentPool",
-    model_aliases: frozenset[str],
+    model_aliases: Set[str],
     default_model: Callable[[], str],
     groups: "PassableGroups",
 ) -> None:

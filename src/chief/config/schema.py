@@ -78,6 +78,10 @@ class AliasSpec:
     effort: str | None = None
     temperature: bool = True
 
+    def renames(self, name: str) -> bool:
+        """Whether ``name`` stands for something else, not only its own settings."""
+        return (self.backend, self.model) != ("default", name)
+
 
 @dataclass(frozen=True)
 class AlwaysScope:

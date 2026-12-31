@@ -173,7 +173,7 @@ def compaction_settings(config: Config) -> dict[str, Any]:
         aliases=[
             name
             for name, alias in config.provider_aliases.items()
-            if (alias.backend, alias.model) != ("default", name)
+            if alias.renames(name)
         ],
         base_url=config.provider_base_url,
         api_key=config.openrouter_api_key,

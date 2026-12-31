@@ -114,6 +114,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
+from chief.provider.model_names import ModelNames
 from chief.recipients import REPLY
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
@@ -125,6 +126,7 @@ from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
+from chief.told import ToldNames
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.nofollow import real_path
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
@@ -148,6 +150,7 @@ async def _build_agent_core(
     closed: Sequence[Path],
     opt_in_servers: list[str],
     screened: list[str],
+    model_names: ModelNames,
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
 
@@ -188,6 +191,7 @@ async def _build_agent_core(
         budget,
         gate.audit,
         default_model=lambda: manager.default_model,
+        own_model=lambda model: manager.defaults.own(model),
         squads=SquadFacts(seat, instructions),
         sessions=SessionFacts(
             auto=files.auto,
@@ -360,6 +364,7 @@ async def _build_agent_core(
         max_concurrent_members=config.squads_max_concurrent,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
+        model_names=model_names,
         compactor=build_compactor(config, provider),
         restart_gate=restart,
         hooks=hooks,
@@ -508,6 +513,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     await history.ensure()
     screened = list(config.typesafe_screen_tools)  # a reload changes it in place
+    # Every name that has been an alias is kept, to tell a removed one.
+    model_names = ModelNames(ToldNames(config.db_path.parent / "model-aliases.json"))
+    model_names.update(config.provider_aliases)
     core = await _build_agent_core(
         config,
         provider,
@@ -520,6 +528,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         (root / "secrets", *blocked, *sealed),
         opt_in_servers,
         screened,
+        model_names,
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -533,7 +542,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         )
     )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
-    model_aliases = frozenset(config.provider_aliases)
+    model_aliases = model_names.aliases
     # A forward to the owner targets this row by its `(owner, primary)` tag,
     # and send_msg refuses an unknown thread — so it exists from boot. Created
     # through the manager so a new iMessage primary gets its style note seeded.
