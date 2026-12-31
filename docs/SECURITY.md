@@ -670,7 +670,11 @@ recipient. A bad `tools` block, or no usable group, offers such a chat nothing.
 
 A group may give such a chat any tool, so the panel asks once before it saves a group or a
 tool that could let the other people steer it. The Permission groups page asks too, and
-names the chats, when a change to a group would let them steer more (`newly_steerable`).
+names the chats, when a change to a group would let them steer more (`newly_steerable`):
+also by a pattern or a server no tool of which is registered now, and also in a chat made
+later, which starts on `texting`. A yes counts only for the question it answered. While a
+chat's `Settings.yaml` can't be used, so its groups can't be told, that page refuses every
+rename, delete and widening save.
 Only the owner's login reaches that page's routes. That is every tool but `reply`,
 `send_msg` and the exa server's, other MCP tools and ones added later included: a
 `schedule` or `monitor` can wake another of the owner's chats. A few have words of their

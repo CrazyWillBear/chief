@@ -86,7 +86,10 @@ async def test_a_change_that_reaches_other_people_asks_first(web: WebParts) -> N
     assert asked.status_code == 200 and STRANGER in asked.text
     assert (await _groups(web))["mine"]["allow"] == ["read_file"]
 
-    assert (await _post(web, "save", {**change, "agreed": True})).text == ""
+    assert (await _post(web, "save", {**change, "agreed": True})).status_code == 400
+    again = await _post(web, "save", {**change, "agreed": "yes"})
+    assert again.text == asked.text
+    assert (await _post(web, "save", {**change, "agreed": asked.text})).text == ""
     assert (await _groups(web))["mine"]["allow"] == ["shell"]
 
 

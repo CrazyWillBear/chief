@@ -281,15 +281,29 @@ class SessionFiles:
                 found[key] = names
         return found
 
-    def _chats(self) -> list[str]:
-        """List the chats that have a folder of their own, a finished one's too."""
+    def unread(self) -> list[str]:
+        """List the chats whose permission groups can't be told.
+
+        That is a file that can't be used, or a bad ``tools`` block.
+        """
+        return [
+            key
+            for key in self._chats(linked=True)
+            if self.unusable(key) is not None or self.tools(key) is LOCKED_TOOLS
+        ]
+
+    def _chats(self, *, linked: bool = False) -> list[str]:
+        """List the chats that have a folder of their own, a finished one's too.
+
+        A folder that is a symlink, never followed, is left out unless ``linked``.
+        """
         root = SESSIONS_DIR if self._root is None else self._root
         if root.is_symlink() or not root.is_dir():
             return []
         return [
             urllib.parse.unquote(entry.name)
             for entry in sorted(root.iterdir())
-            if entry.is_dir() and not entry.is_symlink()
+            if (linked if entry.is_symlink() else entry.is_dir())
         ]
 
     def mcp(

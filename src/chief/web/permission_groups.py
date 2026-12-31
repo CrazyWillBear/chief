@@ -19,7 +19,7 @@ import yaml
 from chief.agent.tool_sets import POWERFUL, ToolSets
 from chief.config import ConfigError, ToolProfile, edit_tool_profiles, load_raw
 from chief.config.coerce import READONLY, mapping, tool_profile
-from chief.config.schema import FULL
+from chief.config.schema import FULL, TEXTING
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.subagents import AgentRegistry
 from chief.tools.registry import matches
@@ -206,7 +206,7 @@ class PermissionGroups:
         deny: list[str],
         color: str,
         others: Sequence[str],
-        agreed: bool,
+        agreed: str,
     ) -> str | None:
         """Make, change or rename a group. Its ``permissions`` stay as they are.
 
@@ -219,7 +219,8 @@ class PermissionGroups:
             deny: What it leaves out of those.
             color: One of ``COLORS``.
             others: The chats with other people in them.
-            agreed: Whether the owner said yes to the question.
+            agreed: The question the owner said yes to, "" for none yet; one that
+                reads differently now is asked again.
 
         Returns:
             A question to put to the owner first, with nothing saved; None once
@@ -258,7 +259,8 @@ class PermissionGroups:
         if renamed:
             lists.pop(was, None)
         moves = self._moves(was, name, None) if renamed else {}
-        if not agreed and (question := self._question(moves, lists, others)):
+        self._check_files(None if renamed else lists)
+        if question := self._question(moves, lists, others, agreed):
             return question
         spec["color"] = None if color == COLORS[0] else color
         if renamed:
@@ -274,18 +276,20 @@ class PermissionGroups:
         replacement: str | None,
         *,
         others: Sequence[str],
-        agreed: bool,
+        agreed: str,
     ) -> str | None:
         """Delete a group, giving what has no other one a replacement.
 
-        A broken entry over a shipped group goes, and the shipped one is back.
+        A broken entry over a shipped group, or named ``readonly``, only goes: what
+        comes with chief by that name is back, and who names it keeps it.
 
         Args:
             name: The group.
             replacement: The group for each chat it is the only one of, and for
                 each subagent; None when there is no such chat or subagent.
             others: The chats with other people in them.
-            agreed: Whether the owner said yes to the question.
+            agreed: The question the owner said yes to, "" for none yet; one that
+                reads differently now is asked again.
 
         Returns:
             As for :meth:`save`.
@@ -296,11 +300,12 @@ class PermissionGroups:
         disk = self._disk()
         self._known(name, disk)
         order = self._order(disk)
-        if name in self._shipped:
+        if self._comes_with_chief(name):
             if name not in disk.broken:
                 raise GroupError(f"{name} comes with chief, so it can't be deleted.")
-            back = {**self._lists(disk), name: self._shipped[name]}
-            if not agreed and (question := self._question({}, back, others)):
+            back = self._lists(disk)  # without the entry, so with the shipped group
+            self._check_files(back)
+            if question := self._question({}, back, others, agreed):
                 return question
             self._write({name: None}, order, disk)
             self._sets.set_profiles(self._disk().profiles)
@@ -314,8 +319,9 @@ class PermissionGroups:
                 f"{name} is the only group of these. Pick a group to take its place:\n"
                 + "\n".join(stranded)
             )
+        self._check_files()
         moves = self._moves(name, replacement, lists)
-        if not agreed and (question := self._question(moves, lists, others)):
+        if question := self._question(moves, lists, others, agreed):
             return question
         order.remove(name)
         self._replace(name, {}, moves, replacement or "", order, disk)
@@ -340,6 +346,10 @@ class PermissionGroups:
     def _shipped(self) -> Mapping[str, ToolProfile]:
         """The groups that come with chief or a package."""
         return self._sets.with_profiles({})
+
+    def _comes_with_chief(self, name: str) -> bool:
+        """Whether a name means something with no entry in the file."""
+        return name == READONLY or name in self._shipped
 
     def _disk(self) -> _Disk:
         """Read config.yaml's groups, one entry at a time."""
@@ -403,7 +413,7 @@ class PermissionGroups:
             "allow": list(profile.allow),
             "deny": list(profile.deny),
             "permissions": asdict(profile.permissions),
-            "shipped": name in self._shipped,
+            "shipped": self._comes_with_chief(name),
             "editable": name != FULL and not problem and not disk.problem,
             "problem": problem,
             "chats": chats,
@@ -483,22 +493,46 @@ class PermissionGroups:
         ]
         return chats + [f"subagent {a}" for a in self._agents.using(name).values()]
 
+    def _check_files(self, lists: Mapping[str, ToolProfile] | None = None) -> None:
+        """Refuse a change that could pass by a chat whose groups can't be told.
+
+        Args:
+            lists: The groups as the change leaves them, which may go on when none
+                gives more; None for a rename or delete, which every chat must follow.
+        """
+        unread = self._files.unread()
+        if unread and (lists is None or self._sets.widened(lists, self._tool_names())):
+            raise GroupError(
+                "A chat's Settings.yaml can't be used, so chief can't tell what this "
+                "would change there. Fix it first, for:\n" + "\n".join(unread)
+            )
+
     def _question(
         self,
         moves: Mapping[str, list[str]],
         lists: Mapping[str, ToolProfile],
         others: Sequence[str],
+        agreed: str,
     ) -> str | None:
-        """Ask about each chat whose other people could newly steer or read more."""
+        """Ask about each chat whose other people could newly steer or read more.
+
+        A chat made later starts on the default group, so it is asked about too. None
+        when there is no such chat, or ``agreed`` is this very question.
+        """
         lines = []
-        for thread in others:
-            names = moves.get(thread) or self._sets.chosen(thread, other_people=True)
+        for thread in (*others, None):
+            if thread is None:
+                names = [TEXTING]
+            else:
+                names = moves.get(thread) or self._sets.chosen(
+                    thread, other_people=True
+                )
             words = self._sets.newly_steerable(thread, names, lists, self._tool_names())
             if words:
-                lines.append(f"{thread}: {', '.join(words)}")
-        if not lines:
-            return None
-        return "Other people in these chats could newly steer:\n" + "\n".join(lines)
+                who = thread or "New chats with other people"
+                lines.append(f"{who}: {', '.join(words)}")
+        question = "\n".join(["Other people in these chats could newly steer:", *lines])
+        return question if lines and question != agreed else None
 
     def _write(
         self,

@@ -2,7 +2,7 @@
 
 A refusal is a 409 with its reason. A save or delete that must be agreed to first
 answers a 200 whose text is the question, and has changed nothing: the page asks the
-owner, then sends it again with ``agreed``.
+owner, then sends it again with that text as ``agreed``.
 """
 
 from collections.abc import Awaitable, Callable
@@ -67,7 +67,7 @@ def build_permission_group_routes(
             deny=_strings(body, "deny"),
             color=_string(body, "color"),
             others=await others(),
-            agreed=body.get("agreed") is True,
+            agreed=_string(body, "agreed"),
         )
         return PlainTextResponse(question or "")
 
@@ -76,7 +76,7 @@ def build_permission_group_routes(
             _string(body, "name"),
             _string(body, "replacement") or None,
             others=await others(),
-            agreed=body.get("agreed") is True,
+            agreed=_string(body, "agreed"),
         )
         return PlainTextResponse(question or "")
 

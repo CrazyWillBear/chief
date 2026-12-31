@@ -67,7 +67,7 @@ class Page:
         shown = ("allow", "deny", "permissions")
         before = {key: now[key] for key in shown} if was else None
         others = changes.pop("others", [])
-        agreed = changes.pop("agreed", False)
+        agreed = changes.pop("agreed", "")
         return self.groups.save(
             name,
             was=was,
@@ -200,7 +200,7 @@ def test_a_built_in_group_can_be_changed_but_not_renamed_or_deleted(
         with pytest.raises(GroupError, match="can't be renamed"):
             page.save("other", was=name)
         with pytest.raises(GroupError, match="can't be deleted"):
-            page.groups.delete(name, None, others=[], agreed=False)
+            page.groups.delete(name, None, others=[], agreed="")
     with pytest.raises(GroupError, match="full"):
         page.save("full", was="full", color="teal")
 
@@ -244,7 +244,7 @@ def test_a_group_changed_in_the_file_meanwhile_is_not_overwritten(page: Page) ->
             deny=[],
             color="ink",
             others=[],
-            agreed=False,
+            agreed="",
         )
 
 
@@ -270,7 +270,7 @@ def test_a_broken_entry_shows_why_blocks_saves_and_can_be_deleted(page: Page) ->
     assert page.group("notes")["problem"] is None
     with pytest.raises(GroupError, match=r"tool_profiles\.odd"):
         page.save("new", allow=["shell"])
-    page.groups.delete("odd", None, others=[], agreed=False)
+    page.groups.delete("odd", None, others=[], agreed="")
     assert "odd" not in page.names()
     page.save("new", allow=["shell"])
 
@@ -278,7 +278,7 @@ def test_a_broken_entry_shows_why_blocks_saves_and_can_be_deleted(page: Page) ->
 def test_a_broken_entry_over_a_built_in_can_be_deleted(page: Page) -> None:
     page.config.write_text("tool_profiles: {basic: {allow: 1}}\n")
     assert page.group("basic")["problem"]
-    page.groups.delete("basic", None, others=[], agreed=False)
+    page.groups.delete("basic", None, others=[], agreed="")
     assert page.group("basic")["problem"] is None
 
 
@@ -327,28 +327,28 @@ def test_a_name_may_change_only_its_case(page: Page) -> None:
     assert "Notes" in page.names() and "notes" not in page.names()
 
 
-def _stuck(page: Page) -> tuple[dict[str, list[str]], str]:
+def _stuck(page: Page) -> dict[str, list[str]]:
     """Two chats on ``notes``, and an agent file that can't be rewritten."""
     page.files.set_tools_list("web:one", ["notes"])
     page.files.set_tools_list("web:two", ["basic", "notes"])
     page.agent("a", "notes")
     path = page.agent("z", "notes")
     path.write_text("---\nname: z\ntool_profile: >-\n  notes\n---\nhi\n")
-    return page.files.naming("notes"), page.config.read_text()
+    return page.files.naming("notes")
 
 
 @pytest.mark.parametrize("how", ["rename", "delete"])
 def test_a_move_that_fails_part_way_leaves_everything_as_it_was(
     page: Page, how: str
 ) -> None:
-    chats, config = _stuck(page)
+    chats = _stuck(page)
     names, lists = page.names(), dict(page.sets.lists)
 
     with pytest.raises(GroupError, match=r"z\.md"):
         if how == "rename":
             page.save("diary", was="notes")
         else:
-            page.groups.delete("notes", "basic", others=[], agreed=False)
+            page.groups.delete("notes", "basic", others=[], agreed="")
 
     assert page.files.naming("notes") == chats
     assert 'tool_profile: "notes"' in (page.agents_dir / "a.md").read_text()
@@ -358,24 +358,25 @@ def test_a_move_that_fails_part_way_leaves_everything_as_it_was(
         "notes": {"allow": ["read_file", "mcp_x_*"], "color": "teal"},
         "terminal": {"allow": ["shell"]},
     }
-    assert "web_port: 9000" in config
+    text = page.config.read_text()
+    assert text.startswith("# mine\n") and "\n# the port\nweb_port: 9000\n" in text
 
 
 def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
     page: Page,
 ) -> None:
     page.files.set_tools_list("web:two", ["basic", "notes"])
-    page.groups.delete("notes", None, others=[], agreed=False)
+    page.groups.delete("notes", None, others=[], agreed="")
     assert page.files.naming("basic") == {"web:two": ["basic"]}
 
     page.files.set_tools_list("web:one", ["terminal"])
     page.files.set_tools_list("web:two", ["basic", "terminal"])
     with pytest.raises(GroupError, match=r"take its place:\nweb:one$"):
-        page.groups.delete("terminal", None, others=[], agreed=False)
+        page.groups.delete("terminal", None, others=[], agreed="")
     for bad in ("terminal", "nosuch"):
         with pytest.raises(GroupError, match="another group"):
-            page.groups.delete("terminal", bad, others=[], agreed=False)
-    page.groups.delete("terminal", "file-ops", others=[], agreed=False)
+            page.groups.delete("terminal", bad, others=[], agreed="")
+    page.groups.delete("terminal", "file-ops", others=[], agreed="")
     assert page.files.naming("file-ops") == {"web:one": ["file-ops"]}
     assert page.files.naming("basic") == {"web:two": ["basic"]}
     assert "tool_profiles" not in load_raw(page.config)
@@ -384,11 +385,11 @@ def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
 def test_an_agent_never_loses_its_group_without_a_replacement(page: Page) -> None:
     page.files.set_tools_list("web:odd", ["notes", "gone"])
     with pytest.raises(GroupError, match="web:odd"):  # gone is no group
-        page.groups.delete("notes", None, others=[], agreed=False)
+        page.groups.delete("notes", None, others=[], agreed="")
     path = page.agent("helper", "notes")
     with pytest.raises(GroupError, match="helper"):
-        page.groups.delete("notes", None, others=[], agreed=False)
-    page.groups.delete("notes", "basic", others=[], agreed=False)
+        page.groups.delete("notes", None, others=[], agreed="")
+    page.groups.delete("notes", "basic", others=[], agreed="")
     assert 'tool_profile: "basic"' in path.read_text()
 
 
@@ -405,16 +406,16 @@ def test_giving_other_people_a_powerful_tool_asks_first_and_names_the_chat(
     assert "+1555" in question and "terminal commands" in question
     assert "+1999" not in question  # on texting, which does not change
     assert page.config.read_text() == config
-    assert page.save("notes", was="notes", **change, agreed=True) is None
+    assert page.save("notes", was="notes", **change, agreed=question) is None
     assert page.save("notes", was="notes", others=["+1555"]) is None  # nothing new
 
 
 def test_a_replacement_that_gives_other_people_more_asks_too(page: Page) -> None:
     page.files.set_tools_list("+1555", ["notes"])
-    question = page.groups.delete("notes", "terminal", others=["+1555"], agreed=False)
+    question = page.groups.delete("notes", "terminal", others=["+1555"], agreed="")
     assert question is not None and "+1555" in question
     assert "notes" in page.names()
-    page.groups.delete("notes", "terminal", others=["+1555"], agreed=True)
+    page.groups.delete("notes", "terminal", others=["+1555"], agreed=question)
     assert page.files.naming("terminal") == {"+1555": ["terminal"]}
 
 
@@ -439,13 +440,13 @@ def test_a_built_in_group_coming_back_with_more_power_asks_first(
     page.files.set_tools_list("+1555", ["developer"])
     page.config.write_text("tool_profiles: {developer: {allow: 1}}\n")
 
-    question = page.groups.delete("developer", None, others=["+1555"], agreed=False)
+    question = page.groups.delete("developer", None, others=["+1555"], agreed="")
 
     assert question is not None
     assert "+1555" in question and "terminal commands" in question
     assert page.group("developer")["problem"]
     assert page.sets.lists["developer"].allow == ("reply",)
-    page.groups.delete("developer", None, others=["+1555"], agreed=True)
+    page.groups.delete("developer", None, others=["+1555"], agreed=question)
     assert "shell" in page.sets.lists["developer"].allow
 
 
@@ -561,14 +562,14 @@ def test_a_replacement_that_reads_every_chat_asks_unless_the_chat_has_its_own_wo
     page.files.set_chats("+1555", own)
     before = page.sets.reads_all_chats("+1555", other_people=True)
 
-    question = page.groups.delete("plain", "reader", others=["+1555"], agreed=False)
+    question = page.groups.delete("plain", "reader", others=["+1555"], agreed="")
 
     assert (question is not None) is asks
     if question is not None:
         assert question.endswith("\n+1555: reading all your chats")
         assert "plain" in page.names()
         assert not page.sets.reads_all_chats("+1555", other_people=True)
-        page.groups.delete("plain", "reader", others=["+1555"], agreed=True)
+        page.groups.delete("plain", "reader", others=["+1555"], agreed=question)
         before = True
     assert page.sets.reads_all_chats("+1555", other_people=True) is before
 
@@ -608,7 +609,7 @@ def test_a_broken_entry_going_asks_about_a_group_that_now_reads_every_chat(
         "  plain: {allow: [reply], permissions: {chats: all}}\n"
     )
 
-    question = page.groups.delete("basic", None, others=["+1555"], agreed=False)
+    question = page.groups.delete("basic", None, others=["+1555"], agreed="")
 
     assert question is not None and "+1555: reading all your chats" in question
     assert page.group("basic")["problem"]
@@ -640,3 +641,111 @@ def test_a_new_group_never_reads_every_chat(page: Page) -> None:
     assert page.group("copy")["permissions"] == {"chats": None}
     page.files.set_tools_list("web:a", ["copy"])
     assert not page.sets.reads_all_chats("web:a", other_people=False)
+
+
+FUTURE = "\nNew chats with other people: "
+
+
+def test_a_wider_default_group_asks_for_the_chats_made_later(page: Page) -> None:
+    question = page.save("texting", was="texting", allow=["reply", "shell"])
+
+    assert question is not None and FUTURE + "terminal commands" in question
+    assert "shell" not in page.sets.lists["texting"].allow
+    page.save("texting", was="texting", allow=["reply", "shell"], agreed=question)
+    assert "shell" in page.sets.lists["texting"].allow
+    assert page.save("texting", was="texting", color="teal") is None
+
+
+def test_a_default_group_that_reads_every_chat_asks_for_the_chats_made_later(
+    page: Page,
+) -> None:
+    page.config.write_text(
+        "tool_profiles: {texting: {allow: [reply], permissions: {chats: all}}}\n"
+    )
+    question = page.save("new", allow=["reply"])
+    assert question is not None and question.endswith(FUTURE + "reading all your chats")
+
+
+def test_a_question_that_changed_since_it_was_agreed_to_is_asked_again(
+    page: Page,
+) -> None:
+    page.files.set_tools_list("+1555", ["notes"])
+    page.files.set_tools_list("+1666", ["notes"])
+    change = {"allow": ["shell"], "others": ["+1555"]}
+    first = page.save("notes", was="notes", **change)
+    assert first is not None
+
+    change["others"].append("+1666")
+    second = page.save("notes", was="notes", **change, agreed=first)
+
+    assert second is not None and "+1666" in second
+    assert "shell" not in page.sets.lists["notes"].allow
+    assert page.save("notes", was="notes", **change, agreed=second) is None
+
+
+@pytest.mark.parametrize("name", ["readonly", "full"])
+def test_an_entry_by_a_name_that_is_not_a_group_goes_and_moves_nobody(
+    page: Page, name: str
+) -> None:
+    path = page.agent("helper", name)
+    page.files.set_tools_list("web:a", [name])
+    text = path.read_text()
+    page.config.write_text(CONFIG.replace("\n# the", f"\n  {name}: {{}}\n# the"))
+    shown = page.group(name)
+    assert shown["problem"] and shown["shipped"]
+
+    assert page.groups.delete(name, "basic", others=[], agreed="") is None
+
+    assert name not in page.profiles()
+    assert path.read_text() == text
+    assert page.files.naming(name) == {"web:a": [name]}
+
+
+@pytest.fixture(params=["not: [yaml", "tools: {set: 7}", "link"])
+def unread(page: Page, request: pytest.FixtureRequest) -> str:
+    """A chat whose Settings.yaml doesn't say which groups it is on."""
+    page.files.set_tools_list("web:a", ["notes"])
+    folder = page.files.settings_path("+1555").parent
+    if request.param == "link":
+        folder.symlink_to(page.files.settings_path("web:a").parent)
+    else:
+        folder.mkdir(parents=True)
+        (folder / "Settings.yaml").write_text(request.param)
+    return "+1555"
+
+
+def test_what_may_widen_a_chat_whose_file_cannot_be_read_is_refused(
+    page: Page, unread: str
+) -> None:
+    before = page.config.read_text()
+    match = rf"Settings\.yaml.*:\n\{unread}$"
+
+    with pytest.raises(GroupError, match=match):
+        page.save("notes", was="notes", allow=["read_file", "shell"])
+    with pytest.raises(GroupError, match=match):
+        page.save("diary", was="notes")
+    with pytest.raises(GroupError, match=match):
+        page.groups.delete("notes", "basic", others=[], agreed="")
+
+    assert page.config.read_text() == before
+    assert page.files.naming("notes") == {"web:a": ["notes"]}
+
+
+def test_what_widens_nothing_goes_on_past_a_file_that_cannot_be_read(
+    page: Page, unread: str
+) -> None:
+    page.save("notes", was="notes", color="rust")
+    page.save("notes", was="notes", allow=["read_file"])
+    page.groups.reorder(page.names()[::-1])
+    assert page.profiles()["notes"] == {"allow": ["read_file"], "color": "rust"}
+
+
+def test_a_built_in_group_coming_back_wider_is_refused_past_such_a_file(
+    page: Page, unread: str
+) -> None:
+    page.config.write_text("tool_profiles: {file-ops: {allow: [read_file]}}\n")
+    page.save("texting", was="texting", color="teal")
+    text = page.config.read_text().replace("allow: [read_file]", "allow: 1")
+    page.config.write_text(text)
+    with pytest.raises(GroupError, match="Settings"):
+        page.groups.delete("file-ops", None, others=[], agreed="")

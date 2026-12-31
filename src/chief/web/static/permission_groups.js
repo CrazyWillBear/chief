@@ -112,7 +112,7 @@ async function sendGroup(action, body){
   if (reason || !question) return reason && withNames(reason);
   if (!await ask("Give other people more?", withNames(question), "Allow it"))
     return "Nothing was changed.";
-  return sendGroup(action, {...body, agreed: true});
+  return sendGroup(action, {...body, agreed: question});
 }
 function showProblem(id, reason){
   el(id).textContent = reason ?? ""; el(id).hidden = !reason;

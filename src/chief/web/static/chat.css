@@ -224,7 +224,7 @@ details[open]::details-content{height:auto; opacity:1;}
 .pg-tool{display:flex; align-items:baseline; gap:.6rem; padding:.3rem 0; cursor:pointer;}
 .pg-tool input{flex:none; accent-color:var(--ink);}
 #pg-hand{list-style:none; overflow-wrap:anywhere;}
-#pg-delete-body,#pg-delete-problem,#ask-body{white-space:pre-line; overflow-wrap:anywhere;}
+:is(#pg-delete-body,#pg-problem,#pg-delete-problem,#ask-body){white-space:pre-line; overflow-wrap:anywhere;}
 #pg-instead-row{display:grid; gap:.25rem; margin-top:.8rem;}
 @media (max-width:760px){
   .pg-group{grid-template-columns:auto minmax(0,1fr);}

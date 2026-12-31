@@ -1233,6 +1233,17 @@ def test_a_plain_write_replaces_a_bad_value_of_its_own_key(tmp_path: Path) -> No
     assert SessionFiles(tmp_path).model("cli:t") == "opus"
 
 
+def test_unread_lists_every_chat_whose_groups_cannot_be_told(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("web:fine", ["mine"])
+    for key, text in (("web:Broken", "a: ["), ("+1", "tools: 3"), ("+2", "ask: 3")):
+        files.settings_path(key).parent.mkdir()
+        files.settings_path(key).write_text(text)
+    files.settings_path("web:gone").parent.symlink_to(tmp_path / "nowhere")
+
+    assert sorted(files.unread()) == ["+1", "web:Broken", "web:gone"]
+
+
 def test_naming_finds_every_chat_whose_file_picks_a_list(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_list("web:One Chat", ["mine"])
