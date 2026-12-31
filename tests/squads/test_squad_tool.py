@@ -15,7 +15,7 @@ import pytest
 from chief.adapters.base import Message
 from chief.approvals import Card
 from chief.boot.app import App
-from chief.card_frame import card_frame
+from chief.card_frame import CallQuestion, card_frame
 from chief.peers.envelope import CHIEF
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
@@ -980,8 +980,11 @@ async def test_a_squad_delete_card_names_the_schedules_its_sessions_end(
         first = await next_card(app, "web:lead")
         answer(app, "web:lead", f"yes {first}")
         second = await next_card(app, "web:lead", after=first)
-        asked = str(open_card(app, "web:lead", second).question)
-        assert "web:made's schedules end with it:" in asked
+        card = open_card(app, "web:lead", second)
+        assert "web:made's schedules end with it:" in str(card.question)
+        # The web card shows its note, not its question, so the schedules go there too.
+        assert isinstance(card.shown_as, CallQuestion)
+        assert "web:made's schedules end with it:" in str(card.shown_as.parts["note"])
         answer(app, "web:lead", f"{sessions_answer} {second}")
         await pending
         assert bool(await app.store.schedules_of("web:made")) is kept

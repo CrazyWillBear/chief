@@ -187,14 +187,16 @@ def sessions_question(
         f"also delete these sessions made for squad {json.dumps(squad.name)} "
         f"(#{card_id})? {json.dumps(list(sessions))}"
     )
-    if ending:
+    note = "Answer no to keep them."
+    if ending:  # the web card shows the note, the phone the question
         question += f"\n{ending}"
+        note = f"{ending}\n{note}"
     return _card(
         question,
         card_id,
         title="Delete the sessions made for the squad?",
         args={"name": squad.name},
-        note="Answer no to keep them.",
+        note=note,
     )
 
 
