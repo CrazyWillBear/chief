@@ -11,12 +11,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 from playwright.async_api import (
     Browser,
     Locator,
     Page,
     Route,
-    async_playwright,
     expect,
 )
 
@@ -27,7 +27,11 @@ from tests.boot.browser import live_config, login, serving, wait_for
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
 
-pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.timeout(120),
+    pytest.mark.asyncio(loop_scope="module"),  # the loop its Chromium runs on
+]
 
 
 @pytest.fixture
@@ -36,7 +40,7 @@ def provider() -> FakeProvider:
     return FakeProvider([])
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(loop_scope="module")
 async def live(
     tmp_path: Path, sock_path: Path, provider: FakeProvider
 ) -> AsyncIterator[tuple[App, str]]:
@@ -45,14 +49,20 @@ async def live(
         yield served
 
 
-@pytest.fixture
-async def browser() -> AsyncIterator[Browser]:
-    async with async_playwright() as pw:
-        chromium = await pw.chromium.launch()
-        try:
-            yield chromium
-        finally:
-            await chromium.close()
+@pytest_asyncio.fixture(loop_scope="module")
+async def browser(chromium: Browser) -> AsyncIterator[Browser]:
+    """The file's Chromium, with nothing open.
+
+    ``new_page`` gives each page a context of its own, so its cookies, storage
+    and cache are new; closing the contexts leaves no page to the next test.
+    """
+    yield chromium
+    for context in chromium.contexts:
+        # A route handler cut off mid-request would raise in the next test instead.
+        await context.unroute_all(behavior="ignoreErrors")
+        for page in context.pages:
+            await page.unroute_all(behavior="ignoreErrors")
+        await context.close()
 
 
 async def signed_in(

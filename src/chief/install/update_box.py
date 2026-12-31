@@ -24,15 +24,15 @@ def update_box(
     retry_reverted: bool = False,
     packages_only: bool = False,
 ) -> int:
-    """Update core as :func:`~chief.install.update.update` does, then the packages clone.
+    """Update core, then move the packages clone.
 
     Args:
         repo_dir: The box's git checkout.
         config: Names both sources.
         say: Sink for progress and error lines.
-        sync: As in :func:`~chief.install.update.update`.
-        on_switched: As in :func:`~chief.install.update.update`.
-        retry_reverted: As in :func:`~chief.install.update.update`.
+        sync: As in :func:`chief.install.update.update`.
+        on_switched: As in :func:`chief.install.update.update`.
+        retry_reverted: As in :func:`chief.install.update.update`.
         packages_only: Leave core alone.
 
     Returns:

@@ -260,6 +260,39 @@ def aliases(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+def classifier_models(raw: Any) -> dict[str, str]:
+    """Coerce ``classifiers`` to each classifier's own model.
+
+    Args:
+        raw: The raw ``classifiers`` mapping, ``<name>: {model: <model>}``.
+
+    Returns:
+        The model by classifier name; a blank one is left out.
+
+    Raises:
+        ConfigError: If an entry is not a mapping, holds a key other than
+            ``model``, or its model is not text.
+    """
+    out: dict[str, str] = {}
+    for name, raw_spec in mapping(raw, "classifiers").items():
+        spec = mapping(raw_spec, f"classifiers.{name}")
+        # A typo here would quietly leave another model judging untrusted text.
+        if unknown := sorted(str(key) for key in spec if key != "model"):
+            raise ConfigError(
+                f"classifiers.{name}: unknown key {', '.join(unknown)} — only "
+                "model can be set"
+            )
+        model = spec.get("model")
+        if model in (None, ""):
+            continue
+        if not isinstance(model, str):
+            raise ConfigError(
+                f"classifiers.{name}.model: must be a model name, got {model!r}"
+            )
+        out[str(name)] = model
+    return out
+
+
 def _backend_key(spec: dict[str, Any]) -> str:
     """Resolve a backend key: ``api_key_env`` var first, then a secret file."""
     env = spec.get("api_key_env")

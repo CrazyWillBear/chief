@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from chief.audit import AuditLog
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config
 from chief.hooks.posttool import Veto
@@ -43,14 +44,16 @@ def make_screen(
     typesafe: TypeSafeClient | None = None,
     audit: AuditLog | None = None,
     classifiers: Path = REPO / "core-classifiers",
+    roles: dict[str, str] | None = None,
 ) -> Screen:
     classifier = Classifier(
         provider or FakeProvider([]),
         ClassifierRegistry(classifiers),
         "classifier-model",
         typesafe=typesafe,
+        models=ClassifierModels(roles or {"screen_fallback": "haiku"}),
     )
-    return Screen(classifier, threshold=0.5, fallback_model="haiku", audit=audit)
+    return Screen(classifier, threshold=0.5, audit=audit)
 
 
 async def test_typesafe_scores_and_audits_without_content(tmp_path: Path) -> None:
@@ -79,7 +82,7 @@ async def test_typesafe_error_falls_back_to_fallback_model() -> None:
     client, _ = typesafe_stub(lambda state, qs: 429)
     provider = FakeProvider([text_turn("INJECTION")])
     verdict = await make_screen(provider, typesafe=client).check("x", spend_key="k")
-    assert (verdict.flagged, verdict.source) == (True, "fallback")
+    assert (verdict.flagged, verdict.source) == (True, "model")
     assert provider.models == ["haiku"]
 
 
@@ -88,7 +91,7 @@ async def test_no_key_uses_fallback_clean() -> None:
     verdict = await make_screen(provider).check("x", spend_key="k")
     assert (verdict.flagged, verdict.source, verdict.withhold) == (
         False,
-        "fallback",
+        "model",
         False,
     )
 
@@ -100,6 +103,87 @@ async def test_both_down_is_unavailable_and_withholds() -> None:
     )
     assert verdict.source == "unavailable"
     assert not verdict.flagged and verdict.withhold
+
+
+ASK_JUDGE = {
+    "judge_1": {"type": "choice", "instructions": "?", "criteria": {"YES": "YES"}}
+}
+HAIKU_THEN_JEV = {"classifier": "haiku", "classifier_backup": "jev"}
+
+
+@pytest.mark.parametrize("label", ["CLEAN", "INJECTION"])
+async def test_another_model_screens_without_asking_jev(label: str) -> None:
+    client, bodies = typesafe_stub(scored(0.9))
+    provider = FakeProvider([text_turn(label)])
+    screen = make_screen(provider, typesafe=client, roles=HAIKU_THEN_JEV)
+    verdict = await screen.check("x", spend_key="k", extra=ASK_JUDGE)
+    assert (verdict.flagged, verdict.source) == (label == "INJECTION", "model")
+    assert provider.models == ["haiku"] and bodies == []
+    assert not verdict.jev_failed and verdict.answers == {}
+
+
+async def test_jev_steps_in_for_another_model_with_the_extra_questions() -> None:
+    client, bodies = typesafe_stub(scored(0.9))
+    provider = FakeProvider([RuntimeError("down")])
+    screen = make_screen(provider, typesafe=client, roles=HAIKU_THEN_JEV)
+    verdict = await screen.check("x", spend_key="k", extra=ASK_JUDGE)
+    assert (verdict.flagged, verdict.source) == (True, "typesafe")
+    assert verdict.answers["judge_1"].choice == "YES" and len(bodies) == 1
+
+
+async def test_no_model_left_withholds_and_says_jev_failed() -> None:
+    client, _ = typesafe_stub(lambda state, qs: 500)
+    provider = FakeProvider([RuntimeError("down")])
+    screen = make_screen(provider, typesafe=client, roles=HAIKU_THEN_JEV)
+    verdict = await screen.check("x", spend_key="k")
+    assert verdict.withhold and verdict.source == "unavailable"
+    assert verdict.jev_failed
+
+
+async def test_jev_without_a_key_anywhere_withholds() -> None:
+    roles = {"classifier": "jev", "classifier_backup": "jev"}
+    verdict = await make_screen(roles=roles).check("x", spend_key="k")
+    assert verdict.withhold and not verdict.jev_failed
+
+
+async def test_a_flagged_chunk_counts_though_another_failed() -> None:
+    step = CHUNK_CHARS - CHUNK_OVERLAP
+    provider = FakeProvider([])
+    provider.route("bbb", [text_turn("INJECTION")])  # the first chunk has no reply
+    screen = make_screen(provider, roles={"classifier": "haiku"})
+    verdict = await screen.check("a" * CHUNK_CHARS + "b" * step, spend_key="k")
+    assert verdict.flagged and verdict.source == "model"
+
+
+@pytest.mark.parametrize("flagged_first", [True, False])
+async def test_a_chunk_jev_flags_counts_though_it_failed_on_another(
+    flagged_first: bool,
+) -> None:
+    def reply(state: dict[str, Any], questions: dict[str, Any]) -> Any:
+        if state["content"].startswith("a") is flagged_first:
+            return scored(0.93)(state, questions)
+        return 400
+
+    client, _ = typesafe_stub(reply)
+    provider = FakeProvider([text_turn("CLEAN"), text_turn("CLEAN")])
+    text = "a" * (CHUNK_CHARS - CHUNK_OVERLAP) + "b" * CHUNK_OVERLAP
+    verdict = await make_screen(provider, typesafe=client).check(text, spend_key="k")
+    assert (verdict.flagged, verdict.score) == (True, 0.93)
+    assert verdict.source == "typesafe" and provider.models == []
+    assert verdict.jev_failed
+
+
+async def test_a_low_score_does_not_hide_a_chunk_jev_failed_on() -> None:
+    def reply(state: dict[str, Any], questions: dict[str, Any]) -> Any:
+        if state["content"].startswith("a"):
+            return scored(0.1)(state, questions)
+        return 400
+
+    client, _ = typesafe_stub(reply)
+    provider = FakeProvider([text_turn("CLEAN"), text_turn("INJECTION")])
+    text = "a" * (CHUNK_CHARS - CHUNK_OVERLAP) + "b" * CHUNK_OVERLAP
+    verdict = await make_screen(provider, typesafe=client).check(text, spend_key="k")
+    assert (verdict.flagged, verdict.source) == (True, "model")
 
 
 async def test_long_text_chunks_extras_on_first_and_max_wins() -> None:
@@ -269,7 +353,7 @@ async def test_malformed_injection_answer_falls_back_not_clean() -> None:
         client, _ = typesafe_stub(reply)
         provider = FakeProvider([text_turn("INJECTION")])
         verdict = await make_screen(provider, typesafe=client).check("x", spend_key="k")
-        assert verdict.source == "fallback", bad
+        assert verdict.source == "model", bad
         assert verdict.flagged
 
 

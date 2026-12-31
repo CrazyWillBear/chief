@@ -308,6 +308,81 @@ def test_stopping_the_script_stops_only_what_it_started(tmp_path: Path) -> None:
             _kill_quietly(pid)
 
 
+def _old_run(env: dict[str, str], name: str, *running: object) -> Path:
+    """A run folder as a stopped script leaves it: a log, a group, its marker."""
+    run = Path(env["TMPDIR"]) / f"chief-check.{name}"
+    (run / "boot" / "p").mkdir(parents=True)
+    (run / "boot.log").touch()
+    if running:
+        (run / "running").write_text("".join(f"{line}\n" for line in running))
+    return run
+
+
+def test_a_killed_runs_folders_are_cleared_once_nothing_of_it_runs(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path, HANG="1")
+    calls = Path(env["CALLS"])
+    with (tmp_path / "script.out").open("w") as output:
+        script = subprocess.Popen(
+            ["/bin/bash", str(SCRIPT), "-j", "20"],
+            env=env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    next_env = {k: v for k, v in env.items() if k != "HANG"}
+    try:
+        _wait_until(lambda: len(list(calls.glob("*.pid"))) == REAL_GROUPS)
+        killed = _run_folder(env)
+        script.kill()
+        script.wait()
+        assert _run(SCRIPT, next_env).returncode == 0
+        assert (killed / "boot").is_dir()  # its pytest still runs in there
+
+        os.killpg(script.pid, signal.SIGKILL)
+        _wait_until(lambda: not any(_alive(int(p.stem)) for p in calls.glob("*.json")))
+        assert _run(SCRIPT, next_env).returncode == 0
+        assert [p.name for p in killed.iterdir() if p.is_dir()] == []
+        assert (killed / "boot.log").exists()
+    finally:
+        with suppress(ProcessLookupError):
+            os.killpg(script.pid, signal.SIGKILL)
+        for pid in _recorded_pids(calls):
+            _kill_quietly(pid)
+
+
+def test_only_a_killed_runs_folders_are_cleared(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    assert _run(SCRIPT, env).returncode == 0
+    finished = _run_folder(env)
+    assert not (finished / "running").exists()
+
+    probe = 'uname -n; readlink /proc/self/ns/pid 2>/dev/null; sh -c "echo $$"'
+    lines = subprocess.run(
+        ["/bin/bash", "-c", probe], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    machine, gone = " ".join(lines[:-1]), lines[-1]
+    here = machine if len(lines) > 2 else f"{machine} "
+    killed = _old_run(env, "killed", gone, here)
+    spared = [
+        _old_run(env, "unmarked"),
+        _old_run(env, "garbled", "x", here),
+        _old_run(env, "running", os.getpid(), here),
+        _old_run(env, "elsewhere", gone, "another-machine pid:[1]"),
+    ]
+    outside = tmp_path / "outside"
+    (outside / "kept").mkdir(parents=True)
+    (killed / "link").symlink_to(outside)
+    linked = Path(env["TMPDIR"]) / "chief-check.link"
+    linked.symlink_to(spared[0])
+
+    assert _run(SCRIPT, env).returncode == 0
+    assert not (killed / "boot").exists() and (killed / "boot.log").exists()
+    assert all((run / "boot" / "p").is_dir() for run in spared)
+    assert (outside / "kept").is_dir()
+
+
 @pytest.mark.parametrize("df", [GNU_LOW_DF, MACOS_LOW_DF])
 def test_too_few_free_files_stops_before_anything_runs(tmp_path: Path, df: str) -> None:
     env = _env(tmp_path, df=df)
