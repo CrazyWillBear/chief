@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -358,3 +359,205 @@ async def test_a_turn_stops_waiting_for_a_restart_that_was_put_off(
     await asyncio.sleep(0)
     with restart.outside_turn():
         await asyncio.wait_for(over, 1)
+
+
+# --- waiting for running subagents ------------------------------------------
+
+
+class Running:
+    """Stands in for the pool's listing: empty once no subagent runs."""
+
+    def __init__(self, text: str = "") -> None:
+        self.text = text
+
+    def __call__(self) -> str:
+        return self.text
+
+
+async def always_ready() -> bool:
+    return True
+
+
+async def until(predicate: Callable[[], bool]) -> None:
+    async def loop() -> None:
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(loop(), timeout=5)
+
+
+def waiting_on(
+    controller: RestartController,
+    running: Running,
+    limit: float = 600.0,
+    *,
+    updating: Callable[[], bool] = lambda: False,
+    ready: Callable[[], Awaitable[bool]] = always_ready,
+) -> RestartController:
+    controller.set_subagent_wait(
+        running, limit, answering=lambda: False, updating=updating, ready=ready
+    )
+    return controller
+
+
+async def test_a_restart_waits_for_running_subagents_and_admits_turns(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: researching")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+    )
+    notice = controller.request(RestartNotice("cli", "cli:t", "reload"))
+    assert "once these subagents finish" in notice
+    assert "sub:cli:t1: researching" in notice
+    assert not controller.requested()
+    assert controller.holds_spawns()
+    await asyncio.wait_for(controller.enter_turn(), 1)  # turns still admitted
+    controller.leave_turn()
+    await asyncio.sleep(0.2)
+    assert fired == []
+    running.text = ""
+    await until(lambda: fired == [True])
+    assert not controller.holds_spawns()
+
+
+async def test_a_wait_gives_up_after_its_limit(tmp_path: Path) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: stuck")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        running,
+        limit=0.05,
+    )
+    assert controller.request() != ""
+    await until(lambda: fired == [True])
+
+
+async def test_a_second_request_joins_the_wait(tmp_path: Path) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: slow")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        running,
+        limit=0.5,
+    )
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    first = controller.request(RestartNotice("cli", "cli:a", "first"))
+    await asyncio.sleep(0.4)
+    second = controller.request(RestartNotice("web", "web:b", "second"))
+    assert second == first
+    await until(lambda: fired == [True])
+    # Its own 0.5 s from the first request, not from the second's 0.4 s.
+    assert loop.time() - started < 0.75
+    notice = take_restart_notice(tmp_path)
+    assert notice is not None and notice.reason == "first"
+
+
+async def test_now_ends_the_wait_and_the_restart_fires_at_the_next_boundary(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        Running("sub:cli:t1: busy"),
+    )
+    controller.request()
+    assert controller.request(now=True) == ""
+    assert controller.requested()
+    await asyncio.sleep(0.2)
+    assert fired == []  # no turn ends in this test: the boundary is the call below
+    await controller.fire_if_requested()
+    assert fired == [True]
+
+
+async def test_close_during_the_wait_means_no_restart(tmp_path: Path) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+    )
+    controller.request()
+    controller.close()
+    running.text = ""
+    await asyncio.sleep(0.3)
+    assert controller.request() == ""
+    await controller.fire_if_requested()
+    assert fired == []
+    assert not controller.requested()
+    assert not controller.holds_spawns()
+
+
+async def test_the_exec_is_held_while_an_update_moves_the_code(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    updating = [True]
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        running,
+        updating=lambda: updating[0],
+    )
+    controller.request()
+    running.text = ""
+    await asyncio.sleep(0.3)
+    assert fired == [] and not controller.requested()
+    updating[0] = False
+    await until(lambda: fired == [True])
+
+
+async def test_a_failing_config_check_abandons_the_restart(tmp_path: Path) -> None:
+    fired: list[bool] = []
+
+    async def broken() -> bool:
+        return False
+
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        running,
+        ready=broken,
+    )
+    controller.request(RestartNotice("cli", "cli:t", "reload"))
+    running.text = ""
+    await until(lambda: not controller.waiting())
+    assert fired == [] and not controller.requested()
+    assert not controller.holds_spawns()
+    # The abandoned notice must not be reported by a later restart.
+    controller.request()
+    await controller.fire_if_requested()
+    assert fired == [True]
+    assert take_restart_notice(tmp_path) is None
+
+
+@pytest.mark.parametrize(("listing", "limit"), [("sub:cli:t1: busy", 0.0), ("", 600.0)])
+async def test_no_limit_or_no_subagents_restarts_as_before(
+    tmp_path: Path, listing: str, limit: float
+) -> None:
+    fired: list[bool] = []
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        Running(listing),
+        limit=limit,
+    )
+    assert controller.request() == ""
+    assert controller.requested()
+    await controller.fire_if_requested()
+    assert fired == [True]
+
+
+async def test_a_wait_that_ends_during_outside_work_is_dropped(tmp_path: Path) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+    )
+    assert controller.request(can_wait=True) != ""
+    with controller.outside_turn():
+        running.text = ""
+        await asyncio.sleep(0.3)
+        assert not controller.waiting()
+    await asyncio.sleep(0.2)
+    assert fired == [] and not controller.requested()

@@ -56,20 +56,17 @@ class GiveWay(Periodic):
             return
         now = time.monotonic()
         self._due_since = self._due_since or now
+        if self._restart.waiting():
+            return  # the wait for subagents makes the restart due itself
         late = now - self._due_since > OUTSIDE_SECONDS
         if self._restart.works_outside() and not late:
             return
         logger.info("chief's desktop is open: handing over to the chief there")
-        self._restart.request(can_wait=not late)
-        cut = now + DRAIN_TIMEOUT_SECONDS
-        # A turn is over before its answer is sent.
-        while (
-            self._restart.requested()
-            and (self._restart.busy() or self._inflight.answering())
-            and time.monotonic() < cut
-        ):
-            await asyncio.sleep(0.1)
-        await self._restart.fire_if_requested(drain=0)
+        if self._restart.request(can_wait=not late):
+            return  # waits for running subagents first
+        await self._restart.fire_once_answered(
+            self._inflight.answering, within=DRAIN_TIMEOUT_SECONDS
+        )
 
     def _due(self) -> bool:
         return desktop_wants_chief(self._instance) and not self._updating()

@@ -138,3 +138,32 @@ async def test_a_command_that_starts_while_turns_end_puts_the_move_off(
     command.__exit__(None, None, None)
     await move.tick()
     assert restarts == [True]
+
+
+async def _ready() -> bool:
+    return True
+
+
+async def test_chief_waits_for_running_subagents_before_it_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _desktop_waits(tmp_path, monkeypatch)
+    caplog.set_level("INFO")
+    running = ["sub:cli:t1: researching"]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    restart.set_subagent_wait(
+        lambda: "\n".join(running),
+        600,
+        answering=lambda: False,
+        updating=_no_update,
+        ready=_ready,
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    await move.tick()
+    assert restart.waiting() and not restarts
+    assert caplog.text.count("chief's desktop is open") == 1  # asked once
+    running.clear()
+    await asyncio.sleep(0.3)
+    assert restarts == [True]
