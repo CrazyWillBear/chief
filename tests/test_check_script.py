@@ -4,8 +4,9 @@ CI's jobs, which each call it with some of the groups, run every file once too.
 
 Nothing real runs here. A fake ``uv`` and ``df`` sit first on PATH and record each
 call the script makes. Knobs make the fake misbehave on purpose: ``FAIL`` fails a
-call, ``HANG`` blocks it on a child process, ``TRACK`` records how many calls run at
-once, and ``PROBE_EXIT`` is the browser probe's answer.
+call, ``DIE`` kills one with a signal, ``HANG`` blocks it on a child process,
+``TRACK`` records how many calls run at once, and ``PROBE_EXIT`` is the browser
+probe's answer.
 """
 
 import json
@@ -46,7 +47,7 @@ MACOS_LOW_DF = (
 NO_INODE_COUNTS_DF = "Filesystem Inodes IUsed IFree IUse% Mounted on\nbtrfs 0 0 0 - /"
 
 FAKE_UV = """
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 from pathlib import Path
 
 argv = sys.argv[1:]
@@ -76,6 +77,10 @@ fail = os.environ.get("FAIL")
 if fail and fail in argv:
     print("FAILED tests/x.py::test_y - boom")
     status = 1
+    print("1 failed, 2 passed in 0.03s")
+if os.environ.get("DIE") in argv:
+    print(*(f"line {n}" for n in range(1, 31)), sep="\\n", end="", flush=True)
+    os.kill(os.getpid(), signal.SIGALRM)
 if tracking:
     time.sleep(0.2)
     (running / str(os.getpid())).unlink()
@@ -302,6 +307,22 @@ def test_a_failing_group_fails_the_check(tmp_path: Path) -> None:
     run = _run_folder(env)
     assert (run / "mypy.log").exists()
     assert [p.name for p in run.iterdir() if p.is_dir()] == []
+
+
+def test_a_pytest_that_dies_without_a_summary_shows_the_end_of_its_log(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path, DIE="tests/web/test_web.py", FAIL="tests/test_dispatch.py")
+    result = _run(SCRIPT, env, "web", "top")
+
+    assert result.returncode == 1
+    lines = result.stdout.splitlines()
+    assert "web exit 142: line 30" in lines
+    said = lines.index("web died without a test summary; the end of its log:")
+    assert lines[said + 1 : said + 21] == [f"line {n}" for n in range(11, 31)]
+    # The other failed too, but its summary and FAILED line already say how.
+    assert "top died" not in result.stdout
+    assert lines[-1] == "check FAILED: web top"
 
 
 def test_skipped_browser_tests_are_named(tmp_path: Path) -> None:
