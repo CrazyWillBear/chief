@@ -42,7 +42,8 @@ _SPEC = ToolSpec(
         "live) — labels only, so scope and match on `sender`. "
         "action=list takes nothing. action=delete needs `monitor_id`. "
         "action=retarget needs `monitor_id` and re-points the wake to "
-        "`target_session` (default this thread)."
+        "`target_session` (default this thread). Aiming at another session asks "
+        "the owner first if other people are in either chat."
     ),
     parameters={
         "type": "object",

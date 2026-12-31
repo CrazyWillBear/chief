@@ -207,7 +207,7 @@ path the shell can write and then opens it must do the same, resolving with
    write the chat may not make (`boot/reach.py`, "Files a chat can reach" below) is
    refused here for the same reasons.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
-   runs that one call and saves no rule; the card says so. Two sources:
+   runs that one call and saves no rule; the card says so. The sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
      the code checkout, `config.yaml` (all of it: gate rules, sandbox, blocked
      paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
@@ -224,12 +224,18 @@ path the shell can write and then opens it must do the same, resolving with
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
      settings file cannot be used: a matching call cards before the lists and hooks,
      once only, and no hook clears it.
+   - **A `schedule` or `monitor` aimed at another chat** (`cross_chat_timer+card:<answer>`,
+     `agent/cross_chat_card.py`): creating one, or retargeting one, when people other than
+     the owner are in the calling chat or the chat it would wake. The card is never held
+     for a squad's leader. Aimed at its own chat, or between two chats of the owner's
+     alone, it needs none.
 
    Then, where other people write in the chat, a file write **outside its own folders**
    is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
    (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
+   has no network and cannot write the floor), `session`, `schedule` and `monitor` (once past
+   the card for another chat, above), and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread, or a task call
    for a member whose chat has other people in it.

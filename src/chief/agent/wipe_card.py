@@ -4,12 +4,15 @@ An agent may wipe a session it made itself, unless the owner has since typed int
 it. Any other unguarded session's wipe needs the owner's card. So does a delete of
 a session with limits a chat the agent makes would not get back, and a fresh
 schedule aimed at such a session, since it clears that session before every run.
+The rule also names the card of ``cross_chat_card``.
 """
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
+from chief.agent.cross_chat_card import cross_chat_card
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import copied_limits
 from chief.agent.session_spec import SESSION_SPEC
@@ -133,6 +136,8 @@ def session_wipe_rule(
 ) -> WipeRule:
     """Build the gate's rule for calls that wipe a session the agent did not make.
 
+    It names the calls that aim a schedule or monitor at another chat too.
+
     Args:
         manager: The session manager that knows each session's maker and guard.
         is_fresh: Whether an enabled schedule id wipes its target before each fire.
@@ -141,7 +146,7 @@ def session_wipe_rule(
     """
     loses_limits = partial(_loses_limits, manager, tool_sets, tool_names)
 
-    async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
+    async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
         if call.name == SCHEDULE_TOOL:
             return await _schedule_card(manager, is_fresh, call, context.thread_key)
         if call.name != SESSION_SPEC.name:
@@ -158,5 +163,12 @@ def session_wipe_rule(
             thread_key,
             loses_limits if action == "delete" else None,
         )
+
+    async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        wipe = await wipes(call, context)
+        crossing = await cross_chat_card(manager, call, context)
+        if wipe is None or crossing is None:
+            return wipe or crossing
+        return replace(crossing, reason=f"{wipe.reason}; {crossing.reason}")
 
     return rule
