@@ -121,6 +121,10 @@ class SquadLink(Protocol):
         """Report whether a leader's ``squad_task`` call gives a stranger new words."""
         ...
 
+    async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
+        """Add the task text a leader's assignment to a stranger shows, if any."""
+        ...
+
     async def outside_notes(
         self,
         sender: str,
@@ -265,6 +269,10 @@ class NoSquads:
     async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
         """Return False: there are no tasks."""
         return False
+
+    async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
+        """Return the call as it is: there are no tasks."""
+        return call
 
     async def outside_notes(
         self,
