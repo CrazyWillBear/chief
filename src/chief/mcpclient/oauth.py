@@ -212,6 +212,23 @@ class OAuthBroker:
         """
         self._servers[server].state = "disabled"
 
+    def forget(self, server: str, why: str) -> None:
+        """Stop tracking a server that is gone; an open login ends with a reason.
+
+        Its stored tokens stay, for a server that comes back.
+
+        Args:
+            server: Name of the server.
+            why: The reason, for whoever is logging in.
+        """
+        record = self._servers.pop(server, None)
+        if record is None:
+            return
+        self._notices.clear(server)
+        if record.attempt is not None:
+            record.attempt.finish(LoginResult(False, f"login failed: {why}"))
+        record.reject_flow(why)
+
     def login_failed(self, attempt: LoginAttempt, exc: BaseException) -> None:
         """End ``attempt`` with the reason; the server stays parked.
 

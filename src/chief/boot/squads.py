@@ -167,13 +167,26 @@ def build_squads(
 
     squads = SquadStore(factory, squads_moved)
     statuses = build_statuses(
-        core.manager, pool, approvals, squads, store, core.hub.broadcast
+        core.manager,
+        pool,
+        approvals,
+        squads,
+        store,
+        router.wake_limit,
+        core.hub.broadcast,
     )
 
     def seen(thread_key: str, frame: dict[str, str]) -> None:
         # Only a squad's own sessions move its page; any other would flood every client.
         if thread_key in squads.inside:
             core.hub.broadcast(frame)
+
+    def held(reader: str) -> None:
+        # A refused wake leaves its leader's mail waiting: re-check its status and page.
+        statuses.changed(reader)
+        seen(reader, {"type": "activity", "thread": reader})
+
+    router.wake_limit.set_on_held(held)
 
     def wake(channel: str, thread_key: str) -> None:
         router.wake_later(channel, thread_key, core.dispatcher.wake_owed)

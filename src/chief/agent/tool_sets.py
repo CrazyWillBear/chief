@@ -99,11 +99,12 @@ class ToolSets:
             servers: Each MCP tool's server name (live), for ``server:`` entries.
             package_lists: The lists packages registered; one named like a
                 built-in or configured list is not used.
-            opt_in: The MCP servers whose tools only a list that names them gives.
+            opt_in: The MCP servers whose tools only a list that names them gives
+                (live).
         """
         self._files = files
         self._servers = {} if servers is None else servers
-        self._opt_in = tuple(opt_in)
+        self._opt_in = opt_in
         self._shipped = {**(package_lists or {}), **BUILT_IN_LISTS}
         self._lists = {**self._shipped, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.
