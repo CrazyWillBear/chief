@@ -6,6 +6,7 @@ resumable across a restart. The lifecycle loop is ``chief.subagents.drive.drive`
 
 import asyncio
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,6 +41,9 @@ class SubagentRun:
     agent: AgentDef
     task: str
     messages: list[dict[str, Any]]
+    # The permission groups its tool filters read at each call: its file's, then its
+    # spawn's. A group's rename changes them in place.
+    groups: Sequence[list[str]] = ()
     started: float = field(default_factory=time.monotonic)
     # Stamped user messages (see ``SubagentPool.deliver``), not bare text: a
     # message is stamped as it arrives, whenever the run gets to it.

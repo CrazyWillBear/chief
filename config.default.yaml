@@ -285,11 +285,11 @@ subagents:
 #   max_subagents: 6
 
 # Permission groups: lists of tools a chat may be given, or a subagent through
-# `tool_profile` in its file or a spawn_agent call. The web page's Settings makes and
-# changes them here. Globs match tool names; for a subagent an empty `allow` means
-# every tool, then `deny` subtracts. `color` is only for that page. `readonly` is built in (every tool flagged read-only;
-# MCP tools are not) and can't be redefined. A pattern in both lists, or a deny
-# of send_msg (a subagent's line to its parent), fails boot.
+# `permission_groups` in its file or a spawn_agent call. The web page's Settings makes
+# and changes them here. Globs match tool names; for a subagent an empty `allow` means
+# every tool, then `deny` subtracts. `color` is only for that page. `readonly` is built
+# in (every tool flagged read-only; MCP tools are not) and can't be redefined. A pattern
+# in both lists, or a deny of send_msg (a subagent's line to its parent), fails boot.
 # tool_profiles:
 #   researcher:
 #     allow: [read_file, load_skill, "mcp_docs_*"]

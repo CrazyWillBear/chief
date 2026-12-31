@@ -11,6 +11,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from chief.agent.mcp_globs import mcp_hidden, mcp_offered
 from chief.mcpclient.config import (
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
     ServerConfig,
@@ -24,7 +25,6 @@ from chief.tools import (
     ToolContext,
     ToolDispatcher,
     ToolRegistry,
-    matches,
 )
 
 if TYPE_CHECKING:
@@ -38,39 +38,6 @@ __all__ = [
     "ServerConfig",
     "server_config_from_entry",
 ]
-
-
-def mcp_hidden(name: str, registered: set[str], hidden: tuple[str, ...]) -> bool:
-    """Whether a session's hide globs drop this tool; a native tool never is.
-
-    Args:
-        name: The tool's name.
-        registered: Registered names of every MCP tool.
-        hidden: The session's hide globs, which win over opt-in ones.
-    """
-    return name in registered and matches(name, hidden)
-
-
-def mcp_offered(
-    name: str,
-    *,
-    opt_in: set[str],
-    registered: set[str],
-    shown: tuple[str, ...],
-    hidden: tuple[str, ...],
-) -> bool:
-    """Whether a session with these MCP globs is offered a tool.
-
-    Args:
-        name: The tool's name.
-        opt_in: Registered names of ``opt_in`` servers' tools.
-        registered: Registered names of every MCP tool.
-        shown: The session's opt-in globs.
-        hidden: The session's hide globs.
-    """
-    if mcp_hidden(name, registered, hidden):
-        return False
-    return name not in opt_in or matches(name, shown)
 
 
 class McpVisibility(FilteredDispatcher):

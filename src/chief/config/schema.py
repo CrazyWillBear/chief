@@ -258,8 +258,9 @@ class Config:
     squads_max_subagents: PositiveInt = 6
     # Minutes a member may go without output before its leader is told; 0 is off.
     squads_quiet_minutes: NonNegativeInt = 10
-    # The owner's permission groups, for chats and subagents (``tool_profile``);
-    # ``readonly`` is built in (chief.subagents.tool_filter).
+    # The owner's permission groups, for chats and subagents (``permission_groups``
+    # in an agent file or a spawn); ``readonly`` is built in
+    # (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
     # Peer messaging loop guard: past this many messages between one pair of
     # sessions inside the rolling window, both sides get a warning (never refused).
