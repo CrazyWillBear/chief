@@ -845,7 +845,8 @@ class _Parked:
         self.delivered: list[tuple[str, str, list[dict[str, Any]]]] = []
         self.outcomes = CardOutcomes()
         self.restart = RestartController(lambda: None)
-        self.counted: list[bool] = []  # whether a restart waits for the call
+        # Whether a restart waits for the call, then for its outcome.
+        self.counted: list[bool] = []
         self.wake_seen = asyncio.Event()
         hub = ObserverHub()
         dispatcher = _dispatcher(hub, self.approvals, store)
@@ -862,9 +863,14 @@ class _Parked:
         registry.register(Tool(spec=spec, handler=gray))
 
         async def deliver(
-            channel: str, thread_key: str, pair: list[dict[str, Any]]
+            channel: str,
+            thread_key: str,
+            pair: list[dict[str, Any]],
+            stored: Callable[[], None],
         ) -> None:
             self.delivered.append((channel, thread_key, pair))
+            self.counted.append(self.restart.works_outside())
+            stored()
             self.wake_seen.set()
 
         self.gated = GatedTools(
@@ -903,7 +909,7 @@ async def test_approved_parked_card_runs_original_args_and_delivers_the_result(
     assert parked.approvals.answer(1, "yes") is True
     assert parked.approvals.answer(1, "yes") is False  # two taps run it once
     channel, thread_key, text = await parked.wake()
-    assert parked.counted == [True] and not parked.restart.works_outside()
+    assert parked.counted == [True, True] and not parked.restart.works_outside()
 
     assert (channel, thread_key) == ("cli", "cli:t")
     assert text.startswith("approved #1: gray") and "ran:hi" in text
