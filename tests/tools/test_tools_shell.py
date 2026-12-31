@@ -26,6 +26,7 @@ from chief.tools.shell.host import (
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.prompt import host_label, shell_prompt_line
 from chief.tools.shell.service import (
+    ShellKey,
     ShellService,
     _format_shell_result,
     register_shell_tool,
@@ -523,18 +524,22 @@ async def test_a_folder_remade_at_the_same_path_gets_a_new_shell(
         await service.aclose()
 
 
-async def test_subagents_get_a_shell_per_parent_with_a_folder(tmp_path: Path) -> None:
+async def test_subagents_and_schedules_get_a_shell_per_thread(tmp_path: Path) -> None:
     async def start_dir(thread_key: str) -> Path | None:
-        return tmp_path if thread_key == "a" else None
+        return own
 
+    own = tmp_path.resolve() / "own"
+    own.mkdir()
     service = ShellService(str(tmp_path), 5.0, 10_000, start_dir=start_dir)
-    keys = [
-        await service.key_for(context)
-        for context in (
-            None,
-            ToolContext("a", "web"),
-            ToolContext("a", "web", subagent="sub:a:1"),
-            ToolContext("b", "web", subagent="sub:b:1"),
-        )
-    ]
-    assert keys == ["default", "a", "subagents of a", "default"]
+    mine = service.key_for(ToolContext("a", "web"))
+    theirs = service.key_for(ToolContext("a", "web", subagent="sub:a:1"))
+    assert service.key_for(ToolContext("a", "web", subagent="sub:a:2")) == theirs
+    assert len({mine, theirs, service.key_for(None), ShellKey("a", schedule=1)}) == 4
+    try:
+        assert await service.cwd(theirs) == await service.cwd("a") == str(own)
+        # A schedule is written for the workspace, whatever its chat's folder.
+        home = str(tmp_path)
+        assert await service.cwd(ShellKey("a", schedule=1)) == home
+        assert await service.cwd(service.key_for(None)) == home
+    finally:
+        await service.aclose()

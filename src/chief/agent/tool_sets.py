@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
+from chief.permissions import Permissions
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.skills import LOAD_SKILL
@@ -54,6 +55,7 @@ _STEERS = {
     LOAD_SKILL: "reading your skills",
 }
 STEERS_OTHER = "running actions on this machine or in your chats"
+READS_ALL_CHATS = "reading all your chats"
 
 _BASIC = (
     _EXA,
@@ -70,7 +72,7 @@ BUILT_IN_LISTS = {
     "basic": ToolProfile(allow=_BASIC),
     "file-ops": ToolProfile(allow=_FILE_OPS),
     "developer": ToolProfile(allow=(*_BASIC, *_FILE_OPS, "shell", "spawn_agent")),
-    FULL: ToolProfile(allow=("*",)),
+    FULL: ToolProfile(allow=("*",), permissions=Permissions(chats="all")),
 }
 
 
@@ -156,6 +158,32 @@ class ToolSets:
             return False
         return name in _on(block) or any(self._admits(p, name) for p in profiles)
 
+    def reads_all_chats(
+        self, thread_key: str, *, other_people: bool, cut_off: bool = False
+    ) -> bool:
+        """Tell whether a session's shell may read every chat now, not only its own.
+
+        Its own ``permissions`` entry decides, else the widest of its lists.
+
+        Args:
+            thread_key: The session.
+            other_people: Whether the session's chat reaches anyone but the owner.
+            cut_off: Whether it is in a squad with members' talk off, where its
+                lists alone give it no more than its own chat.
+        """
+        chats = self._files.permissions(thread_key).chats
+        if chats is not None:
+            return chats == "all"
+        block = self._files.tools(thread_key)
+        return not cut_off and self._lists_read_all(block, other_people=other_people)
+
+    def _lists_read_all(self, block: _Block, *, other_people: bool) -> bool:
+        """Whether any of a ``tools`` block's lists may read every chat."""
+        if block is LOCKED_TOOLS:
+            return False
+        profiles = self._usable(_set_names(block, other_people=other_people))
+        return any(profile.permissions.chats == "all" for profile in profiles)
+
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
         """Tell the owner once of each list a session names that can't be used."""
         for name in self.skipped(thread_key, other_people=other_people):
@@ -170,9 +198,10 @@ class ToolSets:
     def offers_more(
         self, block: _Block, target: str, tool_names: list[str], *, other_people: bool
     ) -> bool:
-        """Tell whether a ``tools`` block offers a tool ``target``'s lists leave out.
+        """Tell whether a ``tools`` block's lists give more than ``target``'s do.
 
-        A tool only switched off in ``target`` does not count.
+        That is a tool, or reading every chat. A tool only switched off in ``target``
+        does not count.
 
         Args:
             block: The block a new chat would get, None for none.
@@ -180,6 +209,12 @@ class ToolSets:
             tool_names: Every registered tool's name.
             other_people: Whether ``target``'s chat reaches anyone but the owner.
         """
+        if self._lists_read_all(
+            block, other_people=other_people
+        ) and not self._lists_read_all(
+            self._files.tools(target), other_people=other_people
+        ):
+            return True
         # Patterns and `on` names stand for tools no server registers now but may later.
         patterns = [
             pattern
@@ -207,6 +242,8 @@ class ToolSets:
             if globbed:
                 # A pattern also offers tools that are not registered yet.
                 words.append(STEERS_OTHER)
+            if profile.permissions.chats == "all":
+                words.append(READS_ALL_CHATS)
         return list(dict.fromkeys(filter(None, words)))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str]:

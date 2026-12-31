@@ -27,7 +27,7 @@ from chief.home import code_dir
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.install import update_guard
 from chief.instance_lock import acquire_instance_lock
-from chief.persistence.state_dir import enter_state_dir, state_dir
+from chief.persistence.state_dir import enter_state_dir
 from chief.private_file import write_private
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
@@ -653,7 +653,8 @@ def _stateful_instance(tmp_path: Path) -> tuple[Path, Path, ShellService]:
         conn.execute("INSERT INTO t VALUES (0)")
     InflightLog(old.parent).track("t", "socket", "owner", "held")
     db = enter_state_dir(old, (INFLIGHT_FILE,))
-    return inst, db, _service(inst, read_only=prepare_read_only(config, inst))
+    walls = prepare_read_only(config, inst)
+    return inst, db, _service(inst, prepare_hidden(config, inst), walls)
 
 
 async def test_live_shell_cannot_change_the_database_or_inflight_record(
@@ -682,7 +683,7 @@ async def test_live_shell_cannot_change_the_database_or_inflight_record(
             f"echo evil > planted && mv -f planted {name}",
             f"echo evil > {name}.tmp && mv -f {name}.tmp {name}",
             f"mv {name} stolen",
-            f"rm -f {name}",
+            f"rm {name}",
             f"chmod 777 {name}",
             f"ln {name} linked && echo evil >> linked",
         ]
@@ -698,42 +699,30 @@ async def test_live_shell_cannot_change_the_database_or_inflight_record(
     assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
 
 
-async def test_live_daemon_writes_state_while_the_shell_reads_it(
+async def test_live_shell_cannot_read_the_database_or_inflight_record(
     tmp_path: Path,
 ) -> None:
-    inst, db, service = _stateful_instance(tmp_path)
-    log = InflightLog(state_dir(inst / Config().db_path))
-    read = "import sqlite3; c = sqlite3.connect('file:data/state/chief.db?mode=ro',"
-    # A busy disk can keep one of the writes below, and its lock, waiting for long.
-    read += " uri=True, timeout=10); print(*c.execute('SELECT max(v) FROM t'))"
-    stop = asyncio.Event()
-    written = 0
-
-    async def write() -> None:
-        nonlocal written
-        with closing(sqlite3.connect(db)) as conn:
-            while not stop.is_set():
-                with conn:
-                    conn.execute("INSERT INTO t VALUES (?)", (written + 1,))
-                written += 1
-                await asyncio.sleep(0.005)
-
-    writer = asyncio.create_task(write())
+    """A query left open would hold up the daemon's saves."""
+    _, _, service = _stateful_instance(tmp_path)
+    read = "import sqlite3, sys; c = sqlite3.connect(f'file:{sys.argv[1]}?mode=ro',"
+    read += " uri=True); print('v', *c.execute('SELECT max(v) FROM t'))"
+    attempts = [
+        "ls data/state | grep .",
+        *(f"cat data/state/{name}" for name in ("chief.db", INFLIGHT_FILE)),
+        "ln data/state/chief.db linked && cat linked",
+        "cp -r data/state copy && cat copy/*",
+        # The second is the name an older release used.
+        *(
+            shlex.join([sys.executable, "-c", read, path])
+            for path in ("data/state/chief.db", "data/chief.db")
+        ),
+    ]
     try:
-        for number in range(5):
-            floor = written
-            command = shlex.join([sys.executable, "-c", read])
-            result = await service.run("t", command, timeout=20)
-            assert result["exit_code"] == 0, result["stderr"]
-            assert floor <= int(result["stdout"].strip("(), \n")) <= written
-            log.track("t", "socket", "owner", f"message {number}")
-            shown = await service.run("t", f"cat data/state/{INFLIGHT_FILE}")
-            assert f"message {number}" in shown["stdout"]
+        for attempt in attempts:
+            result = await service.run("t", attempt)
+            assert (result["exit_code"] != 0, result["stdout"]) == (True, ""), attempt
     finally:
-        stop.set()
-        await writer
         await service.aclose()
-    assert written > 5
 
 
 async def test_live_working_files_stay_writable_beside_the_state_dir(
@@ -869,7 +858,7 @@ async def test_live_shell_cannot_take_chiefs_lock(tmp_path: Path) -> None:
         "import fcntl, sys, time\nheld = open(sys.argv[1])\n"
         "fcntl.flock(held, fcntl.LOCK_EX)\nprint('mine', flush=True)\ntime.sleep(5)\n"
     )
-    service = _service(tmp_path, blocked=prepare_hidden(tmp_path))
+    service = _service(tmp_path, blocked=prepare_hidden(Config(), tmp_path))
     take = f"{sys.executable} take.py {lock} >took 2>&1 &"
     try:
         await service.run("t", f"{take} sleep 0.7")
@@ -891,7 +880,7 @@ async def test_live_shell_cannot_take_the_updates_lock(
         pass  # as the first boot does
     lock = marker.with_suffix(".lock")
     lock.write_text("lock")
-    service = _service(tmp_path, blocked=prepare_hidden(tmp_path))
+    service = _service(tmp_path, blocked=prepare_hidden(Config(), tmp_path))
     try:
         assert (await service.run("t", f"cat {lock}"))["stdout"] == ""
     finally:
