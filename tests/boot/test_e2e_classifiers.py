@@ -212,3 +212,37 @@ async def test_a_save_after_the_config_moved_shows_the_reason_and_keeps_the_draf
         await expect(page.locator("#cl-bar-note")).to_contain_text("Press Undo")
         await expect(page.locator("#cl-changes")).to_contain_text("Judge model")
         await expect(page.locator("#cl-save")).to_be_disabled()
+
+
+async def test_a_new_question_is_a_wording_change_saved_only_as_save_anyway(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        row = await _open(page, "Auto mode checks")
+        await row.locator("details.cl-adv > summary").click()
+        question = row.locator("input.cl-question").first
+        await question.fill("Whether a tool call sends money anywhere.")
+        await question.press("Tab")
+        await expect(page.locator("#cl-bar-note")).to_contain_text(
+            "Changes the wording of Auto mode checks."
+        )
+        await expect(page.locator("#cl-save")).to_have_text("Save anyway")
+
+
+async def test_advanced_warns_that_the_version_is_kept_and_risky_wording_can_miss(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _classifiers(tmp_path, sock_path, browser) as (_, page):
+        checks = await _open(page, "Auto mode checks")
+        await checks.locator("details.cl-adv > summary").click()
+        warning = checks.locator(".cl-adv-warn")
+        await expect(warning).to_contain_text("keeps your version through updates")
+        await expect(warning).to_contain_text("New wording can miss things.")
+        watch = await _open(page, "Watch conditions")
+        await watch.locator("details.cl-adv > summary").click()
+        await expect(watch.locator(".cl-adv-warn")).to_contain_text(
+            "keeps your version through updates"
+        )
+        await expect(watch.locator(".cl-adv-warn")).not_to_contain_text(
+            "can miss things"
+        )

@@ -80,7 +80,7 @@ function clBadges(row){
   ].filter(Boolean);
 }
 
-/* a row's judge, its fallback sentence, and its thresholds */
+/* a row's judge, its fallback sentence, its thresholds, and its wording */
 function clBody(row){
   const body = make("div", "cl-body"), judge = make("select"), pick = make("label");
   clModels(judge, clPage.models, clDraft?.classifiers[row.file]?.model ?? row.model,
@@ -90,7 +90,35 @@ function clBody(row){
   const sliders = clSliders(row);
   body.append(pick, make("p", "meta", `Without an answer: ${row.unanswered}`), ...sliders);
   if (sliders.length) body.append(make("p", "meta cl-why"));
+  body.append(clAdvanced(row));
   return body;
+}
+
+/* the wording: a warning first, then the body and one question per check. Nothing is
+   added, removed or renamed here. */
+function clAdvanced(row){
+  const adv = make("details", "cl-adv"), drafted = clDraft?.classifiers[row.file];
+  const risky = row.screen || row.checks.length > 0;
+  const text = make("textarea");
+  text.value = drafted?.body ?? row.body; text.rows = 6;
+  text.setAttribute("aria-label", "Wording");
+  text.onchange = () => clChange((d) => clPut(clEntry(d, row), "body", text.value, row.body));
+  adv.append(make("summary", "", "Advanced"), make("p", "meta cl-adv-warn",
+    "Once you change its wording, this classifier keeps your version through updates."
+      + (risky ? " New wording can miss things." : "")), text);
+  for (const check of row.checks) adv.append(clQuestion(row, check, drafted?.questions?.[check.name]));
+  return adv;
+}
+
+/* one check's question, on a single line; a change goes to the draft */
+function clQuestion(row, check, drafted){
+  const input = make("input", "cl-question"), line = make("label", "cl-q-line");
+  input.type = "text"; input.value = drafted ?? check.question;
+  input.setAttribute("aria-label", `${check.name} question`);
+  input.onchange = () => clChange((d) =>
+    clPut(clEntry(d, row).questions ??= {}, check.name, input.value, check.question));
+  line.append(span("cl-name", check.name), input);
+  return line;
 }
 
 /* the screen's one threshold, or one per check */
@@ -174,7 +202,9 @@ function clEntry(d, row){
 /* an entry with nothing left in it goes, and so does the draft when nothing is left */
 function clTidy(){
   for (const [file, entry] of Object.entries(clDraft.classifiers)) {
-    if (entry.thresholds && !Object.keys(entry.thresholds).length) delete entry.thresholds;
+    for (const key of ["thresholds", "questions"]) {
+      if (entry[key] && !Object.keys(entry[key]).length) delete entry[key];
+    }
     if (Object.keys(entry).length === 1) delete clDraft.classifiers[file];
   }
   const changed = "judge" in clDraft || "backup" in clDraft

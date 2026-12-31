@@ -253,3 +253,6 @@ details[open]::details-content{height:auto; opacity:1;}
   .pg-group{grid-template-columns:auto minmax(0,1fr);}
   .pg-acts{grid-column:2; margin-left:-.4rem;}
 }
+.cl-adv{margin-top:.2rem;}
+.cl-adv > :is(textarea,.cl-q-line){display:grid; gap:.2rem; width:100%; margin-top:.5rem;}
+.cl-adv textarea, .cl-question{font:inherit; width:100%;}
