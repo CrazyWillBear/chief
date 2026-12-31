@@ -1,11 +1,11 @@
 """The card that asks the owner to set a chat up, and the same list once it is done."""
 
-import json
 from collections.abc import Sequence
 
 from chief.card_frame import CallQuestion
 from chief.chats.setup import ChatPlan
 from chief.gate_text import NO, YES, numbered_answers
+from chief.monitors.transcript import quote
 
 CHAT_SETUP = "chat_setup"
 
@@ -19,7 +19,7 @@ def called(plan: ChatPlan) -> str:
         plan: The chat's plan.
     """
     kind = "the group " if plan.target.is_group else ""
-    return f"{kind}{json.dumps(plan.target.name)} ({plan.target.thread_key})"
+    return f"{kind}{quote(plan.target.name)} ({plan.target.thread_key})"
 
 
 def parts(plan: ChatPlan) -> dict[str, str]:
@@ -65,8 +65,8 @@ def _monitor(plan: ChatPlan) -> str:
 
 def _squad(plan: ChatPlan) -> str:
     if plan.squad is not None:
-        return f"joins {json.dumps(plan.squad.name)}"
-    return f"stays in {json.dumps(plan.stays_in)}" if plan.stays_in else ""
+        return f"joins {quote(plan.squad.name)}"
+    return f"stays in {quote(plan.stays_in)}" if plan.stays_in else ""
 
 
 def chat_question(
