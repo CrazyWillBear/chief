@@ -558,6 +558,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
             if desktop_closed() and core.inflight
             else None
         ),
+        restart=core.restart,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
