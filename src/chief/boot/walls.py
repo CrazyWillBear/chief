@@ -20,6 +20,7 @@ from typing import Any
 
 from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
+from chief.boot.hooks import package_private_folders
 from chief.boot.monitors import PHOTOS_DIR
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
@@ -171,6 +172,23 @@ def private_paths(config: Config, root: Path) -> tuple[Path, ...]:
         paths += [Path("/var/log/journal"), Path("/run/log/journal")]
     # A Mac hides by name, so also what is made later; Linux needs it to be there.
     return tuple(p for p in paths if p.exists() or sys.platform == "darwin")
+
+
+def guest_hidden(config: Config, root: Path) -> tuple[Path, ...]:
+    """List what the shell of a chat with other people must not reach, as of now.
+
+    Args:
+        config: Supplies the packages dir.
+        root: The instance dir.
+
+    Returns:
+        The instance's git repo, whose history holds what a private folder inside
+        the instance held, and the packages' private folders.
+    """
+    git = root / ".git"
+    # Linux can't hide what isn't there: bwrap would make it.
+    history = (git,) if git.exists() or sys.platform == "darwin" else ()
+    return (*history, *package_private_folders(config, root))
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

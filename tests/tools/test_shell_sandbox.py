@@ -486,10 +486,11 @@ async def test_a_guest_shell_cannot_read_what_is_hidden_from_it(
     note = folder / "note.md"
     note.write_text("VAULT-SECRET")
     sandbox = await probe_sandbox(
-        tmp_path / "secrets", (), (), (), True, guest_hidden=(folder,)
+        tmp_path / "secrets", (), (), (), True, guest_hidden=lambda: (folder,)
     )
     require_sandbox(sandbox)
-    guest = sandbox.guest_walls
+    assert sandbox.guest_walls is not None
+    guest = sandbox.guest_walls()
     assert guest is not None and guest.own_argv is not None
 
     def read(argv: tuple[str, ...]) -> str:

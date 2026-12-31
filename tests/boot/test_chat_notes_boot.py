@@ -14,6 +14,7 @@ import yaml
 from chief.boot.app import build_app
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
+from chief.provider.base import ToolCall
 from chief.tools.shell.service import ShellKey, ShellService
 from tests.boot.test_app import make_config, web_cockpit
 from tests.boot.test_chat_setup_boot import MAIN, MIA, offered
@@ -241,6 +242,60 @@ async def test_a_kept_command_keeps_the_walls_of_the_chat_that_made_it(
         guest_shell = ShellKey(None, schedule=guests)
         assert await _shown(app.shell_service, owner_shell, notes) == [*SECRETS, *NAMES]
         assert await _shown(app.shell_service, guest_shell, notes) == []
+    finally:
+        await app.stop()
+
+
+async def test_a_vault_made_after_boot_is_hidden_from_the_next_shell(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    vault = tmp_path / "made-later"
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    note = vault / "private.md"
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        # A shell that is already running when the folder appears.
+        assert await _shown(app.shell_service, MIA, [note]) == []
+        vault.mkdir()
+        note.write_text("SECRET-PLAN")
+        assert await _shown(app.shell_service, MIA, [note]) == []
+        shown = await _shown(app.shell_service, MAIN, [note])
+        assert shown == ["SECRET-PLAN", "private.md"]
+    finally:
+        await app.stop()
+
+
+async def test_a_chat_with_other_people_cannot_open_the_vault_with_the_file_tools(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    notes = _plant_notes(tmp_path, vault)
+
+    async def said(thread: str, channel: str, name: str, **args: str) -> str:
+        session = await app.dispatcher._manager.get_or_create(thread, channel)
+        return await session._tools.dispatch(ToolCall("1", name, args))
+
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        path = session_dir(MIA) / SETTINGS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("tools: {set: full}\npermissions: {files: any}\n")
+        for note in notes:
+            read = await said(MIA, "imessage", "read_file", path=str(note))
+            assert read.startswith("error:") and "private folder" in read, read
+            owners = await said(MAIN, "web", "read_file", path=str(note))
+            assert not owners.startswith("error:"), owners
+        wrote = await said(
+            MIA, "imessage", "write_file", path=str(notes[0]), content="x"
+        )
+        assert wrote.startswith("error:") and "private folder" in wrote, wrote
+        assert notes[0].read_text() == "SECRET-PLAN"
     finally:
         await app.stop()
 

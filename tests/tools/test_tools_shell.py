@@ -550,7 +550,7 @@ def _guest_service(
         own_network_argv=walls("own apps"),
         own_internet_argv=walls("own internet"),
         reads_all=reads_all,
-        guest_walls=guest,
+        guest_walls=lambda: guest,
         has_guests=has_guests,
     )
 

@@ -51,6 +51,7 @@ from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
     core_rules,
+    guest_hidden,
     prepare_hidden,
     prepare_read_only,
     private_paths,
@@ -262,7 +263,12 @@ async def _build_agent_core(
         return permissions(channel, thread_key).internet or "ask"
 
     reach = file_reach(
-        Path.cwd(), permissions, audience, lambda: manager.squads, closed
+        Path.cwd(),
+        permissions,
+        audience,
+        lambda: manager.squads,
+        closed,
+        partial(package_private_folders, config, Path.cwd()),
     )
     beyond, outside = write_rules(reach, gate.policy.rules)
 
@@ -500,7 +506,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         read_only,
         sealed,
         private,
-        guest_hidden=package_private_folders(config, root),
+        guest_hidden=partial(guest_hidden, config, root),
     )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's

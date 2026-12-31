@@ -119,8 +119,8 @@ class Package:
         skills: Package-relative skill paths the install copies.
         config_keys: Dotted config keys the package needs.
         private_folder_keys: Dotted config keys whose values are private folders
-            (a string or a list of them), hidden from the sandboxed shell of a
-            chat with other people.
+            (a string or a list of them), hidden from the sandboxed shell and
+            the file tools of a chat with other people.
         secrets: Secret file names the package needs.
         python_deps: Import names the package needs importable.
         hooks: Where its agent-loop hooks live, if it has any.

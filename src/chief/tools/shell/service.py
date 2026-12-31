@@ -12,6 +12,7 @@ by the daemon at shutdown; the prompt-side labels live in
 :mod:`chief.tools.shell.prompt`.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -70,9 +71,9 @@ class ShellService:
     own_internet_argv: tuple[str, ...] | None = None
     #: Whether a thread may read every chat, asked on every call; None = none may.
     reads_all: ReadsAll | None = None
-    #: The walls of a chat with other people, which also hide what packages name as
-    #: private; None = every chat gets the walls above.
-    guest_walls: Sandbox | None = None
+    #: Builds the walls of a chat with other people, which also hide what is private
+    #: from it now; asked on every call. None = every chat gets the walls above.
+    guest_walls: Callable[[], Sandbox] | None = None
     #: Whether a shell has other people behind it, asked with its key on every call;
     #: None = every shell gets the guest walls.
     has_guests: Callable[[ShellKey], Awaitable[bool]] | None = None
@@ -125,7 +126,7 @@ class ShellService:
         if self.guest_walls is not None and (
             self.has_guests is None or await self.has_guests(key)
         ):
-            walls = self.guest_walls
+            walls = await asyncio.to_thread(self.guest_walls)  # it reads the disk
         wide, own = walls.argv, walls.own_argv
         if network:
             wide = (walls.network_argv if apps else walls.internet_argv) or wide

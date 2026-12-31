@@ -156,37 +156,39 @@ def build_hooks(
 
 
 def package_private_folders(config: Config, root: Path) -> tuple[Path, ...]:
-    """List what the sandboxed shell of a chat with other people must not reach.
+    """List the package folders a chat with other people must not reach.
 
-    For each installed package that declares ``private_folder_keys``: the folders its
-    config names, and its own hook data dir, which holds what it derives from them
-    (an index, say, that holds their text). Disabling its hooks does not unhide them.
+    For each package found that declares ``private_folder_keys``, installed or not:
+    the folders its config names, and its own hook data dir, which holds what it
+    derives from them (an index, say, that holds their text). Disabling its hooks
+    does not unhide them.
 
     Args:
         config: Supplies the packages dir.
         root: The instance dir.
 
     Returns:
-        The folders to hide, each existing, or all of them on a Mac, which hides by
-        name. A folder left out now stays visible until a restart finds it.
+        The folders to hide as they are now, each existing, or all of them on a Mac,
+        which hides by name.
     """
     # Scanned whether or not the clone is whole: only config keys are read here, and
     # a clone left half-moved can only add folders to hide, never remove them.
     recover_clone(CLONED_PACKAGES_DIR)
     library = PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR))
-    installed = load_installed(INSTALLED_REGISTRY)
     raw = load_raw()
     found: list[Path] = []
+    # Not the install registry: a broken one, or an uninstall that leaves the config
+    # behind, must not unhide anything.
     for package in library.scan():
-        if package.name not in installed or not is_safe_package_name(package.name):
+        if not package.private_folder_keys or not is_safe_package_name(package.name):
             continue
-        if not package.private_folder_keys:
-            continue
-        data = _hook_data_dir(root, package.name)
-        if data is not None:
-            found.append(data)
-        for key in package.private_folder_keys:
-            value = config_value(raw, key)
+        named = [(key, config_value(raw, key)) for key in package.private_folder_keys]
+        kept = (root / _DATA_ROOT / package.name).is_dir()
+        if kept or any(value for _, value in named):
+            data = _hook_data_dir(root, package.name)
+            if data is not None:
+                found.append(data)
+        for key, value in named:
             found += _private_folders(root, key, value)
     return tuple(found)
 

@@ -5,6 +5,7 @@ import logging
 import os
 import shlex
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import yaml
 
 from chief.adapters.base import Message
 from chief.adapters.socket import SocketAdapter
+from chief.boot.app import build_app
 from chief.boot.hooks import package_private_folders
 from chief.boot.tools import build_shell
 from chief.boot.walls import (
@@ -26,7 +28,8 @@ from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
 from chief.handover import STATE
 from chief.home import code_dir
-from chief.persistence.session_dirs import SESSIONS_DIR
+from chief.persistence.session_dirs import SESSIONS_DIR, session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.squads.instructions import SQUADS_DIR
 from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
@@ -85,6 +88,50 @@ async def test_a_booted_daemon_walls_its_socket_from_the_shell(
     finally:
         await shutdown(app, streams)
     assert result["exit_code"] not in (0, TIMEOUT_EXIT_CODE), result["stderr"]
+
+
+def _git(folder: Path, *args: str) -> None:
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    subprocess.run(["git", "-C", str(folder), *who, *args], check=True)
+
+
+async def test_a_chat_with_other_people_cannot_read_the_instance_history(
+    tmp_path: Path,
+    sock_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    repo = tmp_path_factory.mktemp("owners-repo")
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    # As a squad's member has one: under the instance, its git in the owner's repo.
+    tree = tmp_path / "worktrees/team/member"
+    _git(repo, "worktree", "add", "-q", "-b", "squad/team/member", str(tree))
+    canary = tmp_path / ".git" / "canary"
+    canary.write_text("HISTORY-CANARY")
+    work = (
+        f"cd {shlex.quote(str(tree))} && echo x > f && git add f && "
+        "git -c user.name=t -c user.email=t@example.invalid commit -qm work && "
+        "git log -1 --format=%s"
+    )
+    try:
+        await app.store.ensure_session("web:main", "web")
+        await app.store.ensure_session("+15550003333", "imessage")
+        # A chat that may read the others: what its own walls hide does not count.
+        settings = session_dir("+15550003333") / SETTINGS_FILE
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("permissions: {chats: all}\n")
+        read = f"cat {shlex.quote(str(canary))}"
+        owners = await app.shell_service.run("web:main", read)
+        guests = await app.shell_service.run("+15550003333", read)
+        worked = await app.shell_service.run("+15550003333", work)
+    finally:
+        await app.stop()
+    assert "HISTORY-CANARY" in owners["stdout"]
+    assert "HISTORY-CANARY" not in guests["stdout"]
+    assert (worked["exit_code"], worked["stdout"]) == (0, "work"), worked["stderr"]
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -376,12 +423,33 @@ def test_a_list_of_private_folders_is_hidden_in_full(
     )
 
 
-def test_a_package_that_is_not_installed_hides_nothing(
+def test_an_uninstall_that_leaves_the_key_does_not_unhide_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = _demo(tmp_path, monkeypatch, installed=False)
     (tmp_path / "vault").mkdir()
     _set_folder("vault")
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / _DEMO_DATA,
+        tmp_path / "vault",
+    )
+
+
+@pytest.mark.parametrize("registry", ["{not yaml", "- a list\n"])
+def test_a_broken_install_registry_does_not_unhide_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: str
+) -> None:
+    config = _demo(tmp_path, monkeypatch)
+    (tmp_path / "installed.yaml").write_text(registry)
+    (tmp_path / "vault").mkdir()
+    _set_folder("vault")
+    assert tmp_path / "vault" in package_private_folders(config, tmp_path)
+
+
+def test_a_package_with_no_key_and_no_data_dir_hides_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _demo(tmp_path, monkeypatch, installed=False)
     assert package_private_folders(config, tmp_path) == ()
     assert not (tmp_path / _DEMO_DATA).exists()
 
@@ -408,6 +476,7 @@ def test_a_blank_value_hides_no_folder_and_never_the_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: object
 ) -> None:
     config = _demo(tmp_path, monkeypatch)
+    (tmp_path / _DEMO_DATA).mkdir(parents=True)  # an index may be left in it
     _set_folder(value)
     assert package_private_folders(config, tmp_path) == (tmp_path / _DEMO_DATA,)
 

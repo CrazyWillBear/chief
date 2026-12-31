@@ -9,7 +9,8 @@ inherits, whatever the gate has been told to allow. The walls:
   that may not read the others, nor can what else holds their messages
   (macOS keeps names listable; Linux shows an empty read-only dir);
 - for a chat with other people, the folders packages name as private (a vault, say,
-  and its index) are walled off too; the owner's own chats still reach them;
+  and its index) are walled off too, and so is the instance's git history; the
+  owner's own chats still reach them;
 - no network, DNS included (a call the gate grants one runs in a second argv
   that drops only this wall);
 - the code, installed packages and safety files are read-only, and the
@@ -204,9 +205,9 @@ class Sandbox:
     whose permissions give it. Both are None when unsandboxed. ``git`` is bare then
     too. ``wrapper`` is the offline prefix alone, for the daemon's own git in an
     owner's repo; ``()`` when unsandboxed. Those named ``own_`` are for a chat that
-    may not read the others; None when unsandboxed. ``guest_walls`` is the same set
-    again for a chat with other people, which also hides what the packages name as
-    private; None when nothing is hidden from them, or when unsandboxed.
+    may not read the others; None when unsandboxed. ``guest_walls`` builds the same
+    set again for a chat with other people, hiding what is private from it at the
+    time of the call; None when nothing is, or when unsandboxed.
     """
 
     argv: tuple[str, ...]
@@ -218,7 +219,7 @@ class Sandbox:
     own_network_argv: tuple[str, ...] | None = None
     internet_argv: tuple[str, ...] | None = None
     own_internet_argv: tuple[str, ...] | None = None
-    guest_walls: "Sandbox | None" = None
+    guest_walls: "Callable[[], Sandbox] | None" = None
 
 
 def build_sandbox(
@@ -286,7 +287,7 @@ async def probe_sandbox(
     read_only: Sequence[Path] = (),
     instance: Path | None = None,
     private: Sequence[Path] = (),
-    guest_hidden: Sequence[Path] = (),
+    guest_hidden: Callable[[], Sequence[Path]] | None = None,
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -299,8 +300,9 @@ async def probe_sandbox(
         read_only: Paths the shell may not change.
         instance: The instance dir, to box its git in the same walls.
         private: More to hide, from the chats that may not read the others.
-        guest_hidden: More to hide from a chat with other people only, such as a
-            package's private folders; the result's ``guest_walls`` hides them.
+        guest_hidden: Lists more to hide from a chat with other people only, such
+            as a package's private folders; each call of the result's
+            ``guest_walls`` asks it again.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
@@ -339,10 +341,13 @@ async def probe_sandbox(
             own_internet_argv=(*prefix(more, network=True), *shell),
         )
 
+    def guests(more: Callable[[], Sequence[Path]]) -> Sandbox:
+        return shells((*hidden, *more()))
+
     sandbox = replace(
         shells(hidden),
         wrapper=sandbox.wrapper,
-        guest_walls=shells((*hidden, *guest_hidden)) if guest_hidden else None,
+        guest_walls=None if guest_hidden is None else partial(guests, guest_hidden),
     )
     if instance is None:
         return sandbox
