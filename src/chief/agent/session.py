@@ -24,6 +24,7 @@ from chief.agent.compaction import (
     Compactor,
     CompactResult,
     Limit,
+    Shortened,
     announce,
     estimate_tokens,
 )
@@ -986,8 +987,16 @@ class Session:
             logger.warning("compaction of %s failed: %s", self.thread_key, error)
             return
         if compacted is not None:
-            self._messages = compacted
-            await self._store.replace(self.thread_key, compacted)
+            await self._adopt(compacted)
+
+    async def _adopt(self, shortened: Shortened) -> None:
+        """Make a shortened transcript the thread's, in the store first, then in memory.
+
+        A failed write leaves memory as it was, so the next shortening still counts
+        its tail from the same end as the database.
+        """
+        await self._store.shorten(self.thread_key, shortened.messages, shortened.tail)
+        self._messages = shortened.messages
 
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
@@ -1085,10 +1094,9 @@ class Session:
             return CompactResult("failed", f"compaction failed: {error}")
         if compacted is None:
             return CompactResult("nothing", "nothing to compact")
-        self._messages = compacted
-        await self._store.replace(self.thread_key, compacted)
+        await self._adopt(compacted)
         return CompactResult(
-            "compacted", f"compacted {before} messages into {len(compacted)}"
+            "compacted", f"compacted {before} messages into {len(compacted.messages)}"
         )
 
     async def _commit(self, new_messages: list[dict[str, Any]]) -> None:

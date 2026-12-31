@@ -12,7 +12,8 @@ from chief.agent.tool_sets import (
 )
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 
 ALL_TOOLS = (
     "shell",
@@ -125,6 +126,12 @@ def test_a_list_that_cannot_be_used_is_skipped_and_the_rest_count(
     offered = _offered(sets, other_people=False)
     assert offered == REPORTING_TOOLS | {"web_fetch", "write_file"}
     assert sets.skipped("cli:t", other_people=False) == [bad]
+
+
+def test_unusable_names_the_unknown_and_allowless_lists_only(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    names = ["research", "nosuch", "bare", "hollow", "full", "basic"]
+    assert sets.unusable(names) == ["nosuch", "bare", "hollow"]
 
 
 def test_the_owner_is_told_once_of_a_list_that_is_skipped(tmp_path: Path) -> None:

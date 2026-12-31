@@ -29,7 +29,7 @@ from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
-from chief.persistence.session_files import SESSIONS_DIR
+from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
 from chief.pkg.sync import lock_of

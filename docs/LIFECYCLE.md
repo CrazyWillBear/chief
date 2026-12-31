@@ -260,9 +260,10 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
 1. Checks `budget.status()`. `EXHAUSTED` with no `downgrade_model` →
    `refuse_over_budget` commits the user message and a refusal to the transcript
    and **never reaches the provider**. Otherwise the downgrade model is swapped in.
-2. `_maybe_compact()` → `Compactor.compact`, replacing both in-memory history and
-   the stored copy. The thread's own model writes the note from the whole
-   transcript (`agent/compaction_note.py`); a `CompactionError` is logged and
+2. `_maybe_compact()` → `Compactor.compact`, then `MessageStore.shorten` in one
+   commit (the folded rows stay for the page only), then in-memory history. The
+   thread's own model writes the note from the whole transcript
+   (`agent/compaction_note.py`); a `CompactionError` is logged and
    the turn goes ahead on the full history — a compaction that fails changes
    nothing.
 3. `_assemble_system(turn)`, then commits the user message to the
@@ -468,8 +469,10 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    iMessage worker after the cursor is durable — never inside `Session.run_turn`
    where the reply is still unsent. `enter_turn` holds new turns while
    `fire_if_requested` waits on idle, bounded by `DRAIN_TIMEOUT_SECONDS`, then
-   `os.execv`. An approved call, until its outcome is stored, and a scheduled command
-   run outside a turn and count as one there (`outside_turn`). See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
+   ends the MCP servers and shells, then `os.execv`. An approved call, until its
+   outcome is stored, and a scheduled command run outside a turn and count as one
+   there (`outside_turn`), so an outcome is stored before any child process is ended.
+   See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already

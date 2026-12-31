@@ -22,63 +22,26 @@ from chief.config.coerce import READONLY, mapping, tool_profile
 from chief.config.schema import FULL, TEXTING
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.subagents import AgentRegistry
+from chief.subagents.pool import SubagentPool
 from chief.tools.registry import matches
+from chief.web.group_moves import (
+    NO_SQUADS,
+    Squads,
+    SquadsFirstError,
+    moved,
+    moves_from,
+)
+from chief.web.group_order import Weight, ordered, starting_place
 
 logger = logging.getLogger(__name__)
 
 #: What an entry's ``color`` may be; the values are in ``static/chat.css``.
 COLORS = ("ink", "purple", "blue", "teal", "green", "gold", "rust", "berry")
-#: Where the shipped groups start, from most to least permissions.
-STARTING_ORDER = ("full", "developer", "file-ops", "memory", "basic", "texting")
 _NAME_MAX = 40
-# How many powerful tools a group offers, then how many tools.
-_Weight = tuple[int, int]
 
 
 class GroupError(ValueError):
     """Why a change to a group was refused, in words for the owner."""
-
-
-def starting_place(
-    order: Sequence[str], weights: Mapping[str, _Weight], new: _Weight
-) -> int:
-    """Return where a new group goes: above the first one with fewer tools.
-
-    Powerful tools count first; between groups with as many, all tools do.
-
-    Args:
-        order: The groups from top to bottom.
-        weights: Each one's (powerful tools, all tools).
-        new: The new group's.
-    """
-    lower = (at for at, name in enumerate(order) if weights[name] < new)
-    return next(lower, len(order))
-
-
-def ordered(
-    saved: object, names: Sequence[str], weights: Mapping[str, _Weight]
-) -> list[str]:
-    """Return every group from top to bottom.
-
-    Args:
-        saved: The file's ``tool_list_order``, whatever it holds.
-        names: The groups there are.
-        weights: Each one's (powerful tools, all tools).
-
-    Returns:
-        The saved names that exist, with each group they leave out at its
-        starting place.
-    """
-    listed = saved if isinstance(saved, list) else []
-    order = list(dict.fromkeys(name for name in listed if name in names))
-    for at, name in reversed([*enumerate(STARTING_ORDER)]):
-        if name in names and name not in order:
-            below = [n for n in STARTING_ORDER[at + 1 :] if n in order]
-            order.insert(order.index(below[0]) if below else len(order), name)
-    for name in names:
-        if name not in order:
-            order.insert(starting_place(order, weights, weights[name]), name)
-    return order
 
 
 def _without(lists: Mapping[str, ToolProfile], gone: str) -> dict[str, ToolProfile]:
@@ -116,6 +79,7 @@ class PermissionGroups:
         tool_sets: ToolSets,
         files: SessionFiles,
         agents: AgentRegistry,
+        runs: SubagentPool,
         tool_names: Callable[[], list[str]],
         tool_servers: Mapping[str, str],
         config_path: Path = Path("config.yaml"),
@@ -125,7 +89,8 @@ class PermissionGroups:
         Args:
             tool_sets: The groups as chief runs them now.
             files: Each chat's settings, which name its groups.
-            agents: The subagent files, which may name one.
+            agents: The subagent files, which may name some.
+            runs: The running subagents, which may have some.
             tool_names: Every registered tool's name.
             tool_servers: The MCP server each MCP tool belongs to, by tool name.
             config_path: The file the owner's groups are saved in.
@@ -133,15 +98,19 @@ class PermissionGroups:
         self._sets = tool_sets
         self._files = files
         self._agents = agents
+        self._runs = runs
         self._tool_names = tool_names
         self._servers = tool_servers
         self._path = config_path
 
-    def read(self, chats: Mapping[str, bool]) -> dict[str, Any]:
+    def read(
+        self, chats: Mapping[str, bool], squads: Squads = NO_SQUADS
+    ) -> dict[str, Any]:
         """Return the page: every group from top to bottom, and every tool.
 
         Args:
             chats: Each chat there is, and whether it has other people in it.
+            squads: The groups each squad starts its new members on.
         """
         disk = self._disk()
         lists = self._lists(disk)
@@ -163,7 +132,7 @@ class PermissionGroups:
         by_hand = {e for e in entries - {*tools} if not e.startswith("server:")}
         return {
             "groups": [
-                self._group(name, disk, lists, used.get(name, []))
+                self._group(name, disk, lists, used.get(name, []), squads)
                 for name in self._order(disk)
             ],
             "tools": [
@@ -207,6 +176,7 @@ class PermissionGroups:
         color: str,
         others: Sequence[str],
         agreed: str,
+        squads: Squads = NO_SQUADS,
     ) -> str | None:
         """Make, change or rename a group. Its ``permissions`` stay as they are.
 
@@ -221,6 +191,7 @@ class PermissionGroups:
             others: The chats with other people in them.
             agreed: The question the owner said yes to, "" for none yet; one that
                 reads differently now is asked again.
+            squads: As for :meth:`read`.
 
         Returns:
             A question to put to the owner first, with nothing saved; None once
@@ -228,6 +199,7 @@ class PermissionGroups:
 
         Raises:
             GroupError: It can't be saved, and nothing changed.
+            SquadsFirstError: It can be once these squads moved, and nothing changed.
         """
         disk = self._disk()
         name = " ".join(name.split())
@@ -258,12 +230,14 @@ class PermissionGroups:
         renamed = bool(was) and name != was
         if renamed:
             lists.pop(was, None)
-        moves = self._moves(was, name, None) if renamed else {}
+        moves = moves_from(self._files.naming(was), was, name, None) if renamed else {}
         self._check_files(None if renamed else lists)
         if question := self._question(moves, lists, others, agreed):
             return question
         spec["color"] = None if color == COLORS[0] else color
         if renamed:
+            if first := moves_from(squads, was, name, None):
+                raise SquadsFirstError(first)
             self._replace(was, {name: spec}, moves, name, order, disk)
         else:
             self._write({name: spec}, order, disk)
@@ -277,6 +251,7 @@ class PermissionGroups:
         *,
         others: Sequence[str],
         agreed: str,
+        squads: Squads = NO_SQUADS,
     ) -> str | None:
         """Delete a group, giving what has no other one a replacement.
 
@@ -285,17 +260,19 @@ class PermissionGroups:
 
         Args:
             name: The group.
-            replacement: The group for each chat it is the only one of, and for
-                each subagent; None when there is no such chat or subagent.
+            replacement: The group for each chat and squad it is the only one of,
+                and for each subagent; None when there is none of these.
             others: The chats with other people in them.
             agreed: The question the owner said yes to, "" for none yet; one that
                 reads differently now is asked again.
+            squads: As for :meth:`read`.
 
         Returns:
             As for :meth:`save`.
 
         Raises:
             GroupError: It can't be deleted, and nothing changed.
+            SquadsFirstError: As for :meth:`save`.
         """
         disk = self._disk()
         self._known(name, disk)
@@ -313,16 +290,18 @@ class PermissionGroups:
         lists = _without(self._lists(disk), name)
         if replacement and replacement not in lists:
             raise GroupError(f"Pick another group to take the place of {name}.")
-        if not replacement and (stranded := self._stranded(name, lists)):
+        if not replacement and (stranded := self._stranded(name, lists, squads)):
             # One a line, where the page puts each chat's name beside its key.
             raise GroupError(
                 f"{name} is the only group of these. Pick a group to take its place:\n"
                 + "\n".join(stranded)
             )
         self._check_files()
-        moves = self._moves(name, replacement, lists)
+        moves = moves_from(self._files.naming(name), name, replacement, lists)
         if question := self._question(moves, lists, others, agreed):
             return question
+        if first := moves_from(squads, name, replacement, lists):
+            raise SquadsFirstError(first)
         order.remove(name)
         self._replace(name, {}, moves, replacement or "", order, disk)
         return None
@@ -382,13 +361,13 @@ class PermissionGroups:
         weights = self._weights(disk)
         return ordered(disk.order, list(weights), weights)
 
-    def _weights(self, disk: _Disk) -> dict[str, _Weight]:
+    def _weights(self, disk: _Disk) -> dict[str, Weight]:
         """Each group's (powerful tools, all tools); a broken one weighs nothing."""
         lists = self._lists(disk)
         weights = {name: self._weight(profile) for name, profile in lists.items()}
         return {**weights, **{name: (0, 0) for name in disk.broken}}
 
-    def _weight(self, profile: ToolProfile) -> _Weight:
+    def _weight(self, profile: ToolProfile) -> Weight:
         allow = profile.allow or ("*",)  # as a subagent takes it
         offered = [
             name
@@ -404,6 +383,7 @@ class PermissionGroups:
         disk: _Disk,
         lists: Mapping[str, ToolProfile],
         chats: list[str],
+        squads: Squads,
     ) -> dict[str, Any]:
         problem = disk.broken.get(name)
         profile = ToolProfile() if problem else lists[name]
@@ -417,8 +397,12 @@ class PermissionGroups:
             "editable": name != FULL and not problem and not disk.problem,
             "problem": problem,
             "chats": chats,
-            "agents": list(self._agents.using(name).values()),
-            "stranded": self._stranded(name, _without(lists, name)),
+            "agents": [
+                *(agent.name for agent in self._agents.using(name).values()),
+                *self._runs.using(name),
+            ],
+            "squads": [squad for squad, names in squads.items() if name in names],
+            "stranded": self._stranded(name, _without(lists, name), squads),
         }
 
     def _known(self, name: str, disk: _Disk) -> None:
@@ -464,34 +448,25 @@ class PermissionGroups:
             if taken != was and taken.casefold() == name.casefold():
                 raise GroupError(f"There is already a group named {taken}.")
 
-    def _moves(
-        self, old: str, new: str | None, left: Mapping[str, ToolProfile] | None
-    ) -> dict[str, list[str]]:
-        """The groups each chat naming ``old`` has once it is renamed or deleted.
-
-        Args:
-            old: The group's name now.
-            new: Its new name, or the group that replaces it.
-            left: On a delete, the groups there still are: a chat that has one of
-                them does without ``new``. None on a rename.
-        """
-        moved = {}
-        for thread, names in self._files.naming(old).items():
-            replace = left is None or not any(name in left for name in names)
-            kept = [new if name == old and replace else name for name in names]
-            moved[thread] = [
-                name for name in dict.fromkeys(kept) if name and name != old
+    def _stranded(
+        self, name: str, left: Mapping[str, ToolProfile], squads: Squads
+    ) -> list[str]:
+        """Name each chat, squad and subagent that would have no group ``left``."""
+        chats, crews = (
+            [
+                who
+                for who, names in naming.items()
+                if name in names and not any(n in left for n in names)
             ]
-        return moved
-
-    def _stranded(self, name: str, left: Mapping[str, ToolProfile]) -> list[str]:
-        """Name each chat and subagent that would have none of the groups ``left``."""
-        chats = [
-            thread
-            for thread, names in self._moves(name, None, left).items()
-            if not any(n in left for n in names)
+            for naming in (self._files.naming(name), squads)
+        )
+        agents = self._agents.using(name).values()
+        only = [a.name for a in agents if {*a.permission_groups} == {name}]
+        return [
+            *chats,
+            *(f"squad {squad}" for squad in crews),
+            *(f"subagent {agent}" for agent in only),
         ]
-        return chats + [f"subagent {a}" for a in self._agents.using(name).values()]
 
     def _check_files(self, lists: Mapping[str, ToolProfile] | None = None) -> None:
         """Refuse a change that could pass by a chat whose groups can't be told.
@@ -585,9 +560,12 @@ class PermissionGroups:
                 had = self._files.naming(old)[thread]
                 self._files.set_tools_list(thread, names)
                 undo.append(partial(self._files.set_tools_list, thread, had))
-            for path in self._agents.using(old):
-                self._agents.set_profile(path, agents_get)
-                undo.append(partial(self._agents.set_profile, path, old))
+            for path, agent in self._agents.using(old).items():
+                had = [*agent.permission_groups]
+                # On a delete, one that has another group does without a new one.
+                kept = moved(had, old, agents_get if new else None)
+                self._agents.set_groups(path, kept or [agents_get])
+                undo.append(partial(self._agents.set_groups, path, had))
             self._write({old: None}, order, disk)
         except (GroupError, OSError) as error:
             for step in reversed(undo):
@@ -598,3 +576,5 @@ class PermissionGroups:
             self._sets.set_profiles(lists)
             raise GroupError(f"Nothing was changed: {error}") from error
         self._sets.set_profiles(self._disk().profiles)
+        if new:
+            self._runs.rename_group(old, agents_get)

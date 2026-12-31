@@ -55,7 +55,10 @@ from chief.restart.inflight import InflightLog
 from chief.screen_outage import ScreenOutage
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
+from chief.squads.changes import HeldSquads
 from chief.subagents import AgentRegistry
+from chief.subagents.passable import PassableGroups
+from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
@@ -103,6 +106,8 @@ class Core:
     outage: ScreenOutage
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
+    # What a spawn may be given; reads the same live state as tool_sets.
+    spawn_groups: PassableGroups
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.
@@ -218,9 +223,11 @@ def build_adapters(
     commands: CommandSet,
     approvals: ApprovalBroker,
     broker: OAuthBroker,
+    squads: HeldSquads,
     squad_routes: list[Route],
     statuses: SessionStatuses,
     tool_servers: Mapping[str, str],
+    pool: SubagentPool,
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -232,9 +239,11 @@ def build_adapters(
         commands: Command set whose palette feeds the web UI.
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
+        squads: The squads, which follow a renamed or deleted permission group.
         squad_routes: The web sidebar's squad routes.
         statuses: Each chat's status, for the sidebar.
         tool_servers: The MCP server each MCP tool belongs to, by tool name.
+        pool: The running subagents.
         shell_problem: Why the shell is unsandboxed (None = sandboxed).
 
     Returns:
@@ -314,11 +323,13 @@ def build_adapters(
                         core.tool_sets,
                         core.manager.files,
                         AgentRegistry(config.agents_dir),
+                        pool,
                         tool_names,
                         tool_servers,
                     ),
                     core.manager,
                     audience,
+                    squads,
                 ),
             ],
             chat_names=chat_names,

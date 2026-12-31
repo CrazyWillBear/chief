@@ -12,6 +12,7 @@ from chief.boot.app import App
 from chief.config import load_raw
 from chief.contacts import CONTACTS_NAME
 from chief.persistence.session_files import SessionFiles
+from chief.persistence.squads import SquadStore
 from tests.boot.browser import live_config, login, serving, wait_for
 from tests.boot.test_e2e_squads import browser
 from tests.boot.test_settings_panel import PHONE
@@ -157,12 +158,22 @@ async def test_a_group_is_made_moved_by_keyboard_renamed_and_deleted(
         assert (await _names(page)).index("diary") == at - 1
         assert SessionFiles().naming("diary") == {"web:Research": ["diary"]}
 
+        squads = SquadStore(app.store._factory)
+        crew = await squads.insert("crew", "web:Research", made=False)
+        await squads.set_permission_groups({crew.id: ["diary"]})
+        await _open(page)
+        users = page.locator(_row(page, "diary"))
+        await expect(users).to_contain_text("new members of squad crew")
+
         await page.get_by_role("button", name="Delete diary").click()
         await expect(page.locator("#pg-delete-body")).to_contain_text("Research")
+        await expect(page.locator("#pg-delete-body")).to_contain_text("squad crew")
         await page.select_option("#pg-instead", "basic")
         await page.click("#pg-delete-ok")
         await expect(page.locator(_row(page, "diary"))).to_have_count(0)
         assert SessionFiles().naming("basic") == {"web:Research": ["basic"]}
+        [crew] = await squads.all()
+        assert crew.permission_groups == ("basic",)
 
 
 async def test_a_save_changes_what_a_running_chat_is_offered(

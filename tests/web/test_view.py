@@ -84,6 +84,29 @@ def test_find_tool_call_none_when_call_id_unknown() -> None:
     assert find_tool_call(messages, "nope") is None
 
 
+def test_find_tool_call_pairs_a_reused_id_with_its_own_result() -> None:
+    messages: list[dict[str, Any]] = [
+        _assistant_call("c1", "shell", {"cmd": "old"}),
+        {"role": "tool", "tool_call_id": "c1", "content": "old result"},
+        _assistant_call("c1", "read_file", {"path": "/tmp/new"}),
+        {"role": "tool", "tool_call_id": "c1", "content": "new result"},
+    ]
+    assert find_tool_call(messages, "c1") == (
+        "read_file",
+        {"path": "/tmp/new"},
+        "new result",
+    )
+
+
+def test_find_tool_call_has_no_result_when_a_reused_id_has_none_yet() -> None:
+    messages: list[dict[str, Any]] = [
+        _assistant_call("c1", "shell", {"cmd": "old"}),
+        {"role": "tool", "tool_call_id": "c1", "content": "old result"},
+        _assistant_call("c1", "read_file", {"path": "/tmp/new"}),
+    ]
+    assert find_tool_call(messages, "c1") == ("read_file", {"path": "/tmp/new"}, None)
+
+
 def test_a_reply_that_was_sent_nowhere_is_marked() -> None:
     sent = {"role": "assistant", "content": "before"}
     unsent = {"role": "assistant", "content": "after", "unsent": True}

@@ -45,6 +45,7 @@ SUB_PROMPT = "You are a focused researcher."
 AGENT_MD = f"""---
 name: researcher
 description: Reads things and summarizes.
+permission_groups: [full]
 ---
 {SUB_PROMPT}
 """
@@ -216,7 +217,7 @@ async def test_a_spawn_takes_a_group_as_it_is_now_built_in_ones_too(
     provider = FakeProvider([])
     provider.route(SUB_PROMPT, [text_turn("findings: 42")])
     provider.route("from subagent", [text_turn("the answer is 42")])
-    provider.route("SPAWN", [spawn(tool_profile=group), text_turn("spawned it")])
+    provider.route("SPAWN", [spawn(permission_groups=[group]), text_turn("spawned it")])
     lean = {"lean": ToolProfile(allow=("shell",))}
     built: list[ToolSets] = []
 
@@ -242,7 +243,7 @@ async def test_a_spawn_takes_a_group_as_it_is_now_built_in_ones_too(
     assert offered == [files | {"send_msg", "finish"}]
 
 
-async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_boot(
+async def test_a_spawn_group_and_deny_shape_the_subagent_tools_through_boot(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -252,7 +253,7 @@ async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_bo
     provider.route(
         "SPAWN-LEAN",
         [
-            spawn(tool_profile="lean", deny_tools=["read_file"]),
+            spawn(permission_groups=["lean"], deny_tools=["read_file"]),
             text_turn("spawned it"),
         ],
     )

@@ -19,7 +19,8 @@ from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
-from chief.persistence.session_files import OWNER_HOLDER, tidy_key
+from chief.persistence.session_dirs import tidy_key
+from chief.persistence.session_files import OWNER_HOLDER
 from chief.policy import (
     DEFAULT_CHANNEL_DEFAULTS,
     INTERNAL_CHANNELS,

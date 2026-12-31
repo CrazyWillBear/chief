@@ -29,18 +29,22 @@ const liveEphemeral = (list, owners) => list.filter((e) => e.after <= owners);
 
 /* whether the rows on screen say what is stored. Tool and thinking rows don't
    count (a stream policy may hide them), nor how chief's text splits into rows
-   between two owner messages. */
+   between two owner messages. A shortened line counts by its summary. */
 function sameTranscript(shown, stored){
   const flat = (rows) => {
     const out = [""];
     rows.forEach((r) => {
       if (r.role === "owner") out.push(squash(r.text), "");
+      else if (r.role === "shortened") out.push(squash(r.summary), "");
       else if (r.role === "chief") out[out.length - 1] += squash(r.text);
     });
     return out.join("\n");
   };
   return flat(shown) === flat(stored);
 }
+
+/* the id a history opens its shortened line with: the rows above it load from there */
+const cursorOf = (rows) => rows.find((r) => r.role === "shortened")?.id ?? null;
 
 /* frames held back while history loaded -> index of the first one that history
    does not already show. Storage is in order, so everything before a stored

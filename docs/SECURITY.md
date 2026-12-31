@@ -709,7 +709,11 @@ sends none of it there is a rule in a prompt and the card or judge on its messag
 chat with other people starts on `texting`, so on `own`. Only the owner changes it, by
 the chat's groups or in the files: no tool does, and an agent's write to them is always
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
-`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+`all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
+the ones its maker also has, all of them only if the maker has `full`, and an add that has
+none of them is refused. So a group with `all` reaches such a member only from a maker
+that names it or has `full`. A member made this way is always a web chat, never one with
+other people in it. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question
 as for tools, when a save, rename or delete there would newly give such a chat `all`,
@@ -980,9 +984,22 @@ notice does not.
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
-is. A spawn's tool filters are a second filter on the definition's, so a parent can only
-narrow a subagent's tools, never hand a `readonly` agent a shell. A subagent's own
-`finish` never reaches the gate (it only ends the run).
+is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
+so a parent can narrow a subagent's tools but never widen them past its agent file, and
+a file that names no groups leaves the choice to the parent, capped at what the parent's
+own chat is offered. An agent whose file names only `readonly`, and no `tools`, never gets
+a shell. An older file with `tool_profile` and `tools` runs nothing: its `tools` narrowed
+the profile and would now add to it. A spawn's `tools` with no groups named is refused
+too, since the caller meant to limit the run. In a chat with other people, the
+description and errors of `spawn_agent` name no groups but the chat's own, `readonly` and
+`full`, and in every chat a group's line leaves out the tools the chat isn't offered, so
+it gives no hint of a hidden MCP tool. The chat's groups and Off
+switches, and the groups the run was given, are read at each of its tool calls, and a
+tool it did not have at its start never appears. So a change to either while it runs, on
+the Settings page too, only takes tools away; a deleted group admits nothing. A group's
+`permissions` count only for chats, so naming one with `chats: all` lets a subagent read
+no more than its chat may. A subagent's own `finish` never reaches the gate (it only
+ends the run).
 
 ## Audit — `audit.py`
 
@@ -1068,6 +1085,17 @@ Ordering: acquired before the update check, `load_config()`, `build_app` and
 `app.start()`. Nothing that touches the DB or polls a channel may
 run before it. `AlreadyRunning` exits with a plain message rather than a
 traceback.
+
+## Shortened chats — `persistence/store.py`
+
+Shortening a chat (at its limit, `/compact`, or once idle) does not delete the
+older messages. They stay in `chief.db` marked `only_for = 'page'`, and the
+signed-in owner's web page loads them above a line that opens to the summary
+chief works from. A kept message whose long tool output or arguments chief now
+reads trimmed stays in full the same way, below the line. They stay until the chat is cleared (`/clear`), pruned
+(`/prune`) or deleted. The model, packages, other sessions and the `chat-history` skill
+are never given them. Anything that can read the database file can read them, so the full
+older text sits on disk until one of those removes it.
 
 ## Web auth — `web/auth.py`
 

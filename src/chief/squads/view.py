@@ -58,10 +58,6 @@ class SquadView(HeldSquads):
         super().__init__(store, lock)
         self._seats = seats
 
-    async def all(self) -> list[Squad]:
-        """List every squad, oldest first."""
-        return await self._store.all()
-
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
         squads = await self._store.all()

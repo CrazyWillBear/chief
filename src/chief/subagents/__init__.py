@@ -1,9 +1,9 @@
 """Subagents: named agent definitions, their tool filter, and the spawn tool.
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
-description, optional tool_profile, tools and deny_tools globs, model and
-effort; body: its system prompt). A spawn's own lists only narrow the
-file's (``chief.subagents.tool_filter``).
+description, optional permission_groups, tools and deny_tools globs, model and
+effort; body: its system prompt). What the file grants caps the run, and a
+spawn's own groups and tools only narrow it (``chief.subagents.tool_filter``).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
@@ -12,15 +12,17 @@ can never spawn further subagents.
 
 import json
 import logging
-import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
+
+import yaml
 
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
-from chief.config import OFF, ToolProfile
+from chief.config import OFF
 from chief.private_file import write_private
 from chief.provider.base import ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
@@ -31,7 +33,6 @@ from chief.subagents.tool_filter import (
     SubagentScope,
     ToolFilter,
     ToolFilterError,
-    resolve_tool_filter,
 )
 from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.tools.nofollow import read_no_link
@@ -48,6 +49,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:  # the pool imports this module's AgentDef
+    from chief.subagents.passable import PassableGroups
     from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -85,9 +87,10 @@ class AgentDef:
     tools: tuple[str, ...]  # allow globs; empty = every tool (minus spawn)
     model: str | None
     effort: str | None = None
-    tool_profile: str | None = None
+    permission_groups: tuple[str, ...] = ()  # the run's groups, added up
     deny_tools: tuple[str, ...] = ()
-    #: Why the file can't run (a bad list of tools); spawn_agent reports it.
+    #: Why the file can't run (a bad permission group, tool or deny entry);
+    #: spawn_agent reports it.
     invalid: str | None = None
 
 
@@ -122,59 +125,65 @@ class AgentRegistry:
         """
         return next((d for d in self.scan() if d.name == name), None)
 
-    def using(self, group: str) -> dict[Path, str]:
-        """Return the files whose ``tool_profile`` is a permission group.
+    def using(self, group: str) -> dict[Path, AgentDef]:
+        """Return the files that name a permission group, each with its definition.
 
         Args:
             group: The group's name.
-
-        Returns:
-            Each file, with its agent's name.
         """
         parsed = {path: _parse(path) for path in sorted(self._root.glob("*.md"))}
-        return {p: d.name for p, d in parsed.items() if d and d.tool_profile == group}
+        return {p: d for p, d in parsed.items() if d and group in d.permission_groups}
 
-    def set_profile(self, path: Path, group: str) -> None:
-        """Change the ``tool_profile`` line of one definition file, and only that.
+    def set_groups(self, path: Path, groups: Sequence[str]) -> None:
+        """Change the permission groups one definition file names, and only that.
+
+        A list written over several lines becomes one line, without the comments
+        between its items.
 
         Args:
             path: A file from :meth:`using`.
-            group: The permission group it is to name.
+            groups: The groups it is to name, at least one; exactly one for a file
+                with the older ``tool_profile``.
 
         Raises:
-            OSError: The file is a symlink, or it or the line can't be rewritten;
+            OSError: The file is a symlink, or it or its groups can't be rewritten;
                 it is left as it was.
         """
         try:
             text = read_no_link(path).decode()
-        except (OSError, UnicodeDecodeError) as error:
+            new = _with_groups(text, list(groups))
+        except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as error:
             raise OSError(f"{path} could not be changed: {error}") from error
-        # JSON's quoting is YAML's too, and keeps a name like `yes` a string.
-        new = _PROFILE_LINE.sub(
-            lambda found: found[1] + json.dumps(group, ensure_ascii=False), text, 1
-        )
-        if not _only_profile_differs(text, new, group):
-            raise OSError(f"{path}: chief can't change its tool_profile line")
+        if new is None:
+            raise OSError(f"{path}: chief can't change its permission groups")
         mode = path.stat().st_mode & 0o777
         write_private(path, new.encode(), mode, follow_link=False)
 
 
-# A one-line ``tool_profile``, up to its value's end; a comment after it is kept.
-_PROFILE_LINE = re.compile(
-    r"""^(tool_profile[ \t]*:[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s"'#>|][^\n#]*?)"""
-    r"(?=[ \t]*(?:[ \t]#[^\n]*)?\r?$)",
-    re.MULTILINE,
-)
-
-
-def _only_profile_differs(before: str, after: str, group: str) -> bool:
-    """Whether a rewritten definition reads as it did, but for its group."""
+def _with_groups(text: str, groups: list[str]) -> str | None:
+    """The definition with other groups, or None if anything else would change."""
+    meta, body = frontmatter.parse(text)
+    several = bool(meta.get("permission_groups"))
+    key = "permission_groups" if several else "tool_profile"
+    value = groups if several else groups[0]
+    _, head, rest = text.split("---", 2)
+    entries = yaml.compose(head, Loader=yaml.SafeLoader).value
+    found = next(((name, old) for name, old in entries if name.value == key), None)
+    if found is None:
+        return None
+    name, old = found
+    # A list with a line for each item ends where its last item does.
+    by_line = isinstance(old, yaml.SequenceNode) and not old.flow_style
+    last = old.value[-1] if by_line else old
+    end = len(head[: last.end_mark.index].rstrip())
+    # JSON is YAML too, and keeps a name like `yes` a string.
+    line = f"{head[: name.end_mark.index]}: {json.dumps(value, ensure_ascii=False)}"
+    new = f"---{line}{head[end:]}---{rest}"
     try:
-        old, old_body = frontmatter.parse(before)
-        new, new_body = frontmatter.parse(after)
+        same = frontmatter.parse(new) == ({**meta, key: value}, body)
     except frontmatter.FrontmatterError:
-        return False
-    return (new, new_body) == ({**old, "tool_profile": group}, old_body)
+        return None
+    return new if same else None
 
 
 def _parse(path: Path) -> AgentDef | None:
@@ -185,9 +194,25 @@ def _parse(path: Path) -> AgentDef | None:
         # this one as unknown.
         logger.warning("subagent %s: skipped: %s", path, exc)
         return None
-    lists = {key: meta.get(key) or [] for key in ("tools", "deny_tools")}
+    lists = {
+        "permission_groups": _groups(meta),
+        "tools": meta.get("tools") or [],
+        "deny_tools": meta.get("deny_tools") or [],
+    }
     bad = [key for key, value in lists.items() if not _names(value)]
-    profile = meta.get("tool_profile")
+    problem = f"{bad[0]} must be a list of names or globs" if bad else None
+    if not problem and meta.get("tool_profile"):
+        if meta.get("permission_groups"):
+            problem = (
+                "names both tool_profile and permission_groups; keep permission_groups"
+            )
+        elif lists["tools"]:
+            # They used to narrow the profile; read as today's they would widen it.
+            problem = (
+                "names both tool_profile and tools, and tools now adds to the groups; "
+                "write permission_groups instead of tool_profile, plus tools or "
+                "deny_tools"
+            )
     return AgentDef(
         name=str(meta.get("name") or path.stem),
         description=str(meta.get("description") or "").strip(),
@@ -195,10 +220,21 @@ def _parse(path: Path) -> AgentDef | None:
         tools=tuple(lists["tools"]) if not bad else (),
         model=meta.get("model"),
         effort=_effort(meta.get("effort")),
-        tool_profile=str(profile) if profile else None,
+        # Kept beside another mistake, so that a renamed group is renamed here too.
+        permission_groups=(
+            tuple(lists["permission_groups"]) if "permission_groups" not in bad else ()
+        ),
         deny_tools=tuple(lists["deny_tools"]) if not bad else (),
-        invalid=f"{bad[0]} must be a list of tool names or globs" if bad else None,
+        invalid=problem,
     )
+
+
+def _groups(meta: Mapping[str, object]) -> Any:
+    """The file's groups; the older single ``tool_profile`` is a list of one."""
+    if meta.get("permission_groups"):
+        return meta["permission_groups"]
+    profile = meta.get("tool_profile")
+    return [str(profile)] if profile else []
 
 
 def _names(value: object) -> TypeGuard[list[str]]:
@@ -226,8 +262,12 @@ _SPAWN_SPEC = ToolSpec(
         "question, after which it runs on async. action=list shows your "
         "running subagents; action=cancel needs `id` and stops one of them. "
         "`model` and `effort` override the agent file's values for this spawn. "
-        "`tool_profile` (`readonly` or a permission group's name), `tools` (allow) and "
-        "`deny_tools` take globs and only narrow the agent's tools."
+        "`permission_groups` (required unless the agent file sets them) name what "
+        "the subagent may use, added up; `tools` adds single tools and `deny_tools` "
+        "takes them away (both take globs). `tools` needs `permission_groups` named "
+        "with it, as it never limits them. It never gets more than this chat or "
+        "its agent file allows, and a change to this chat while it runs only takes "
+        "tools away."
     ),
     parameters={
         "type": "object",
@@ -238,7 +278,10 @@ _SPAWN_SPEC = ToolSpec(
             "wait": {"type": "boolean"},
             "model": {"type": "string", "description": "spawn: validated like /model"},
             "effort": {"type": "string", "description": "spawn: reasoning effort"},
-            "tool_profile": {"type": "string", "description": "spawn: e.g. readonly"},
+            "permission_groups": {
+                **_GLOBS,
+                "description": 'spawn: the groups to pass on, e.g. ["readonly"]',
+            },
             "tools": _GLOBS,
             "deny_tools": _GLOBS,
             "id": {"type": "string", "description": "cancel: the subagent id"},
@@ -253,8 +296,7 @@ def register_spawn_tool(
     pool: "SubagentPool",
     model_aliases: frozenset[str],
     default_model: Callable[[], str],
-    tool_profiles: Mapping[str, ToolProfile],
-    mcp_servers: Mapping[str, str] | None = None,
+    groups: "PassableGroups",
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
 
@@ -265,9 +307,8 @@ def register_spawn_tool(
         model_aliases: Configured aliases a spawn's ``model`` may name.
         default_model: The live default model, read at each spawn to validate
             a ``model`` against.
-        tool_profiles: The permission groups (live) a ``tool_profile`` may name
-            besides ``readonly``.
-        mcp_servers: Each MCP tool's server name (live), for ``server:`` entries.
+        groups: The permission groups a chat can pass on, and the checks on a
+            spawn's groups and lists.
     """
 
     async def spawn_agent(
@@ -278,7 +319,7 @@ def register_spawn_tool(
         wait: bool = False,
         model: str = "",
         effort: str = "",
-        tool_profile: str = "",
+        permission_groups: list[str] | None = None,
         tools: list[str] | None = None,
         deny_tools: list[str] | None = None,
         id: str = "",  # noqa: A002 - tool arg
@@ -301,8 +342,11 @@ def register_spawn_tool(
         if definition is None:
             known = ", ".join(d.name for d in agents.scan()) or "none"
             return f"error: no agent named '{name}' (known: {known})"
-        spawn = (tool_profile, tools or [], deny_tools or [])
-        admits = _layers(definition, spawn, tool_profiles, mcp_servers)
+        # Copies: the filters read these at each call, and a group's rename on the
+        # Settings page changes them.
+        own, asked = [*definition.permission_groups], copy(permission_groups or [])
+        spawn = (asked, tools or [], deny_tools or [])
+        admits = _layers(definition, own, spawn, groups, context)
         if isinstance(admits, str):
             return admits
         if model:
@@ -317,34 +361,36 @@ def register_spawn_tool(
             model=model or definition.model,
             effort=effort or definition.effort,
         )
-        return await pool.spawn(parent, context.channel, definition, task, wait, admits)
+        return await pool.spawn(
+            parent, context.channel, definition, task, wait, admits, (own, asked)
+        )
 
     registry.register(Tool(_SPAWN_SPEC, spawn_agent, wants_context=True))
 
 
 def _layers(
     definition: AgentDef,
-    spawn: tuple[str, object, object],
-    profiles: Mapping[str, ToolProfile],
-    servers: Mapping[str, str] | None,
+    own: list[str],
+    spawn: tuple[object, object, object],
+    groups: "PassableGroups",
+    context: ToolContext,
 ) -> list[ToolFilter] | str:
     """The agent file's tool filter, then the spawn's, or the error to return."""
     try:
         if definition.invalid:
             raise ToolFilterError(definition.invalid)
-        own = resolve_tool_filter(
-            definition.tool_profile,
-            definition.tools,
-            definition.deny_tools,
-            profiles,
-            servers,
-        )
+        first = groups.layer(context, own, definition.tools, definition.deny_tools)
     except ToolFilterError as exc:
         return f"error: agent '{definition.name}' is invalid: {exc}"
-    profile, allow, deny = spawn
-    if not (_names(allow) and _names(deny)):
-        return "error: tools and deny_tools must be lists of tool names or globs"
+    asked, allow, deny = spawn
+    if not (_names(asked) and _names(allow) and _names(deny)):
+        return (
+            "error: permission_groups, tools and deny_tools must be lists of names "
+            "or globs"
+        )
+    if problem := groups.problem(context, asked, allow, bool(own)):
+        return f"error: {problem}"
     try:
-        return [own, resolve_tool_filter(profile, allow, deny, profiles, servers)]
+        return [first, groups.layer(context, asked, allow, deny)]
     except ToolFilterError as exc:
         return f"error: {exc}"

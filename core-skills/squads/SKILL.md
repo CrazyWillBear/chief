@@ -38,6 +38,8 @@ effort for mechanical work, a stronger one for design, debugging and review. Lef
 it gets the default model. Going past 6 members asks the owner, and so does adding a
 chat with other people in it, or an existing one in which the owner turned auto mode off.
 
+The owner may give a squad starting permission groups on its page, for new members only: a chat that already exists keeps its own. A new member you add gets only the groups you have too, or all of them if you have full. If you have none of them, or one no longer exists, the add is refused and makes nothing, so tell the owner.
+
 ## The squad's Instructions.md
 
 The owner can keep a standing brief for the squad in its Settings tab. Chief gives it
@@ -141,7 +143,7 @@ worktree on branch `squad/<squad>/<name>`, made from the last commit, so uncommi
 changes are not in it. Members commit on their own branch.
 
 Before calling code work finished, a member has a review subagent check it
-(`spawn_agent wait=true tool_profile=readonly`) and fixes what it finds.
+(`spawn_agent wait=true permission_groups=["readonly"]`) and fixes what it finds.
 
 Nothing is merged or pushed for you. If how work lands is not decided, ask the owner
 first (`messaging` says how to reach them) and only then record the answer with

@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 from chief.budget import SquadSpend
 from chief.peers.envelope import CHIEF
-from chief.persistence.session_files import nameable
+from chief.persistence.session_dirs import nameable
 from chief.persistence.squads import Squad
 
 WEB_PREFIX = "web:"

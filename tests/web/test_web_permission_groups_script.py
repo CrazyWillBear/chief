@@ -120,7 +120,11 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
         {"name": "Crew", "leader": "web:lead", "members": ["web:b"]},
         {"name": "Idle", "leader": "web:z", "members": []},
     ]
-    used = {"chats": ["web:b", "web:main", "web:lead"], "agents": ["helper"]}
+    used = {
+        "chats": ["web:b", "web:main", "web:lead"],
+        "squads": ["Idle"],
+        "agents": ["helper"],
+    }
     main, b, lead = (
         {"name": name, "key": key}
         for name, key in (("Main", "web:main"), ("b", "web:b"), ("lead", "web:lead"))
@@ -128,6 +132,7 @@ def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
     assert call("usersOf", used, page=squads) == [
         [main],
         ["squad Crew (", b, ", ", lead, ")"],
+        ["new members of squad Idle"],
         ["subagent helper"],
     ]
 

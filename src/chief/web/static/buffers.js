@@ -271,7 +271,7 @@ async function fetchSessions(){
     }
     /* a squad deleted under the open page: its page goes, and the chat shows */
     if (state.page && !open){
-      notice(`${state.page} was deleted.`); closePage();
+      notice(`${state.page} was deleted.`); closePage(); fillOlder();
       if (onScreen(state.current) && isCurrent()) seen(state.current);
     }
   }

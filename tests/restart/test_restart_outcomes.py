@@ -39,6 +39,8 @@ from tests.restart.test_inflight import boot
 from tests.test_gate import _no_blocking_card
 
 THREAD = "cli:t"
+# What a restart does, in order: every outcome is stored before the children end.
+IN_ORDER = ["children end, 0 outcomes unstored", "exec"]
 SOON = 5.0  # far less than the drain, which gives up and restarts anyway
 
 
@@ -66,7 +68,9 @@ class _Daemon:
         self._database = str(engine.url.database)
         self._state = state
         self._crashed = crashed
+        self.steps: list[str] = []
         self.restart = RestartController(self._exec)
+        self.restart.add_closer(self._end_children)
         audit = AuditLog(state / "audit.jsonl")
 
         def tools(thread: str, channel: str) -> GatedTools:
@@ -122,8 +126,14 @@ class _Daemon:
             registry.register(Tool(spec=spec, handler=handler))
         return registry
 
+    async def _end_children(self) -> None:
+        # Storing an outcome is what forgets its card.
+        unstored = len(await self.ledger.left_open())
+        self.steps.append(f"children end, {unstored} outcomes unstored")
+
     def _exec(self) -> None:
         """Copy the disk as an exec would leave it; this process goes on."""
+        self.steps.append("exec")
         self._crashed.mkdir()
         with (
             contextlib.closing(sqlite3.connect(self._database)) as live,
@@ -242,10 +252,11 @@ async def test_a_restart_waits_for_the_outcomes_of_calls_that_ran_in_its_turn(
         while not daemon.adapter.sent:  # the turn is over, its reply sent
             await asyncio.sleep(0.005)
     await asyncio.sleep(0.2)
-    assert not daemon.execed.is_set(), "an outcome is not stored yet"
+    assert daemon.steps == [], "an outcome is not stored yet"
 
     go_on.set()
     await asyncio.wait_for(daemon.execed.wait(), SOON)
+    assert daemon.steps == IN_ORDER
     await asyncio.wait_for(turn, SOON)
     ran, turns = await _told_after_the_exec(tmp_path)
     assert ran == {"ran:a", "ran:b"}
@@ -281,12 +292,13 @@ async def test_an_outcome_is_stored_though_a_held_turn_is_ahead_of_it(
         while not session.busy:
             await asyncio.sleep(0.005)
     await asyncio.sleep(0.05)
-    assert not daemon.execed.is_set(), "a call still runs"
+    assert daemon.steps == [], "a call still runs"
     assert ahead != "a message" or not held.done()
 
     for finished in daemon.slow.values():
         finished.set()
     await asyncio.wait_for(daemon.execed.wait(), SOON)
+    assert daemon.steps == IN_ORDER
     await asyncio.wait_for(turn, SOON)
     assert await _told_after_the_exec(tmp_path) == ({"ran:a", "ran:b"}, 1)
 
@@ -315,5 +327,6 @@ async def test_an_outcome_is_stored_though_its_chat_is_still_resuming(
     resuming = await boot(daemon.dispatcher, daemon.inflight)
 
     await asyncio.wait_for(daemon.execed.wait(), SOON)
+    assert daemon.steps == IN_ORDER
     await asyncio.wait_for(asyncio.gather(*resuming), SOON)
     assert await _told_after_the_exec(tmp_path) == ({"ran:a"}, 1)

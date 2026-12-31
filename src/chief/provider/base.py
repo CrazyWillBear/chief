@@ -82,6 +82,16 @@ def is_context_overflow(error: ProviderError) -> bool:
 #: would otherwise fail every later turn of its thread.
 EMPTY_TURN = "(no reply)"
 
+#: Starts a compaction summary note, a system message the model reads as history.
+NOTE_PREFIX = "[compacted history summary]\n"
+
+
+def is_note(message: dict[str, Any]) -> bool:
+    """Report whether ``message`` is a compaction summary note."""
+    return message.get("role") == "system" and str(
+        message.get("content", "")
+    ).startswith(NOTE_PREFIX)
+
 
 @dataclass(frozen=True)
 class ToolSpec:

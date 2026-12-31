@@ -1,5 +1,6 @@
 const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input");
+let rowBox = log;  /* where new rows land: the log, or a fragment of older rows */
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
   commands: [],
   page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
@@ -98,7 +99,7 @@ function switchTo(tk){
   if (open && onScreen(tk) && isCurrent()) seen(tk);
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
-  if (open) toBottom(); else openThread(tk);
+  if (open){ toBottom(); fillOlder(); } else openThread(tk);
   if (!sessionOf(tk)?.draft) loadPolicy(tk);
   if (!input.disabled) input.focus();
 }
@@ -131,7 +132,7 @@ function addMsg(role, text, unsent){
   const row = make("div", "msg " + role + (unsent ? " unsent" : ""));
   row.append(span("sr", role === "owner" ? "You: " : "Chief: "),
     make("div", role === "chief" ? "body md" : "body"));
-  setBody(row, text); log.appendChild(row); follow(); return row;
+  setBody(row, text); rowBox.appendChild(row); follow(); return row;
 }
 
 const GROUP_LINES = {new: "Message from the group chat",
@@ -149,7 +150,7 @@ function addOwner({text, group, mail, notice}){
     : details("msg group", GROUP_LINES[group]);
   row.raw = text;
   row.append(make("div", "group-text", mail ? text : groupText(text)));
-  log.appendChild(row); follow();
+  rowBox.appendChild(row); follow();
 }
 
 /* ---- completion ---- */

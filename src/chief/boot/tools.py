@@ -40,16 +40,14 @@ from chief.monitors.tools import register_monitor_tools
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.persistence.session_files import (
-    INSTRUCTIONS_FILE,
-    SETTINGS_FILE,
-    session_dir,
-)
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SETTINGS_FILE
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
 from chief.restart.controller import RestartController
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
+from chief.subagents.passable import PassableGroups
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
@@ -152,7 +150,7 @@ def register_native_tools(
     agents_dir: Path,
     root: Path,
     tool_sets: ToolSets,
-    mcp_servers: Mapping[str, str],
+    spawn_groups: PassableGroups,
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
@@ -181,9 +179,8 @@ def register_native_tools(
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
-        tool_sets: Answers which tools each session is offered, and holds the
-            permission groups ``spawn_agent`` takes.
-        mcp_servers: Each MCP tool's server name (live), for ``spawn_agent``.
+        tool_sets: Answers which tools each session is offered.
+        spawn_groups: The permission groups ``spawn_agent`` offers and checks.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
         private: What they keep from a chat that may not read the others.
@@ -275,6 +272,5 @@ def register_native_tools(
             pool,
             model_aliases=model_aliases,
             default_model=lambda: manager.default_model,
-            tool_profiles=tool_sets.lists,
-            mcp_servers=mcp_servers,
+            groups=spawn_groups,
         )

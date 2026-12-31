@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
+from chief.agent.mcp_globs import mcp_offered
 from chief.agent.tool_sets import (
     READS_ALL_CHATS,
     ToolSets,
@@ -25,7 +26,6 @@ from chief.agent.tool_sets import (
     steer_words,
 )
 from chief.config.schema import FULL
-from chief.mcpclient.manager import mcp_offered
 from chief.permissions import ChatScope
 from chief.persistence.session_files import LOCKED_TOOLS
 from chief.persistence.session_settings import RULE_LISTS

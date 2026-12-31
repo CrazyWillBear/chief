@@ -134,7 +134,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   compaction** is `src/chief/agent/idle_compact.py` — a loop started beside
   cron that compacts a thread once after it sits idle; the timer is three
   columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
-  sets it.
+  sets it. A shortening keeps the folded rows as `only_for = 'page'` in the store
+  instead of deleting them; the page loads them a step at a time through
+  `web/static/older.js`, above a line that opens to the note. A kept message that was
+  trimmed is stored twice: in full for the page, then the copy the model reads
+  (`only_for = 'model'`).
 - **Agent-loop hooks** — `src/chief/hooks/`: `registry.py` (the store),
   `runner.py` (timeout-bounded execution, `<hook>` rendering),
   `context.py` (`HookContext` and the per-turn `TurnContext`), `loader.py` (the
@@ -273,7 +277,9 @@ it has waited `subagents.restart_wait_s` for them.
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`
 where the reply is still unsent. New turns are held while in-flight ones drain,
-bounded by a timeout, then `os.execv`.
+bounded by a timeout, then the MCP servers and shells are ended (with what runs in
+them), then `os.execv`. The exec keeps the process and so any child still running;
+the new chief collects each of those as it ends (`collect_leftovers`).
 
 Nothing is rolled back. A boot that fails stays failed under the service manager
 until someone fixes it; `data/config-history/` holds healthy-boot copies of

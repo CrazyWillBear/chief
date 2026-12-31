@@ -13,10 +13,12 @@ from chief.agent import seeding
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import ToolSets
+from chief.config.schema import ToolProfile
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
@@ -108,10 +110,18 @@ def make_service(
         on_change,
         lambda channel, thread_key: woken.append((channel, thread_key)),
         worktrees,
+        ToolSets(manager.files),
         on_made=on_made,
     )
     manager.set_squads(service)
     return service
+
+
+async def store_groups(engine: AsyncEngine, squad: str, names: list[str]) -> None:
+    """Store permission group names as the database has them, unchecked."""
+    store = SquadStore(make_session_factory(engine))
+    [found] = [s for s in await store.all() if s.name == squad]
+    await store.set_permission_groups({found.id: names})
 
 
 @pytest.fixture
@@ -932,3 +942,111 @@ async def test_only_the_members_of_a_stopped_squad_are_held(
     assert not await squads.stop_text("web:other")
     await squads.remove("site", "a")
     assert not await squads.stop_text("web:a")
+
+
+async def test_an_owner_add_gives_the_new_session_the_squads_groups(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic", "file-ops"])
+    await squads.add("site", "api")
+    assert disk_settings("web:api") == {"tools": {"set": ["basic", "file-ops"]}}
+
+
+async def test_an_existing_chat_that_joins_keeps_its_own_tools(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic"])
+    await squads.add("site", "a")
+    assert disk_settings("web:a") == {}
+
+
+async def test_an_agent_add_gets_only_the_groups_its_maker_has(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic", "file-ops", "developer"])
+    session_dir("web:chat").mkdir(parents=True)
+    (session_dir("web:chat") / SETTINGS_FILE).write_text(
+        "tools:\n  set: [basic, file-ops]\n"
+    )
+    await squads.add("site", "newa", origin="web:chat")
+    assert disk_settings("web:newa") == {"tools": {"set": ["basic", "file-ops"]}}
+
+
+async def test_an_agent_with_other_people_in_its_chat_makes_no_member(
+    squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A made member is a web chat, so starting groups never reach other people.
+    owner_only = partial(owner_audience, owner_handles=(HANDLE,))
+    monkeypatch.setattr(manager, "owner_only", owner_only)
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["texting"])
+    with pytest.raises(SquadError, match="other people"):
+        await squads.add("site", "newa", origin=STRANGER)
+    assert await manager.channel("web:newa") is None
+
+
+async def test_a_new_member_is_refused_while_a_stored_group_is_gone(
+    engine: AsyncEngine, squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    await store_groups(engine, "site", ["basic", "gone"])
+    with pytest.raises(SquadError, match="gone"):
+        await squads.add("site", "api")
+    assert await manager.channel("web:api") is None
+    assert await state(squads) == {"site": ("web:lead", [])}
+
+
+async def test_an_existing_chat_can_still_join_while_a_group_is_gone(
+    engine: AsyncEngine, squads: SquadService
+) -> None:
+    await squads.create("site", "lead")
+    await store_groups(engine, "site", ["gone"])
+    await squads.add("site", "a")
+    assert await state(squads) == {"site": ("web:lead", ["web:a"])}
+
+
+async def test_an_agent_refused_for_a_gone_group_is_told_in_its_own_chat(
+    engine: AsyncEngine, squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    await store_groups(engine, "site", ["gone"])
+    with pytest.raises(SquadError, match="gone"):
+        await squads.add("site", "newa", origin="web:chat")
+    problem = manager.files.take_problem("web:chat")
+    assert problem is not None
+    assert "gone" in problem
+
+
+async def test_the_owner_cannot_save_a_group_that_is_not_defined(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    with pytest.raises(SquadError, match="gone"):
+        await squads.set_permission_groups("site", ["basic", "gone"])
+    [stored] = await squads.all()
+    assert stored.permission_groups == ()
+
+
+async def test_a_group_that_goes_while_a_save_waits_is_not_stored(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    squads._tool_sets.set_profiles({"mine": ToolProfile(allow=("read_file",))})
+    async with squads.holding():
+        saving = asyncio.create_task(squads.set_permission_groups("site", ["mine"]))
+        await asyncio.sleep(0)  # it now waits for the lock
+        squads._tool_sets.set_profiles({})
+    with pytest.raises(SquadError, match="mine"):
+        await saving
+    [stored] = await squads.all()
+    assert stored.permission_groups == ()
+
+
+async def test_saving_permission_groups_drops_repeats(squads: SquadService) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic", "basic", "file-ops"])
+    [stored] = await squads.all()
+    assert stored.permission_groups == ("basic", "file-ops")

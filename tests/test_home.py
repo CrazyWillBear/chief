@@ -129,20 +129,22 @@ def test_seeding_replaces_an_unedited_older_copy(tmp_path: Path) -> None:
     assert (home / "skills/self-edit/SKILL.md").read_text() == "current\n"
 
 
-_OLDER, _CURRENT = "model: a\nolder\n", "model: a\ncurrent\n"
+_UNPINNED, _PINNED, _OTHER = (
+    f"---\nname: j\n{line}---\n" for line in ("", "model: a\n", "model: b\n")
+)
+_OLDER, _CURRENT = f"{_PINNED}older\n", f"{_PINNED}current\n"
 
 
 @pytest.mark.parametrize(
     ("held", "ends_as", "reported"),
     [
         (_OLDER, _CURRENT, False),
-        ("model: a\nedited\n", None, True),
+        (f"{_PINNED}edited\n", None, True),
         # A ``model:`` of its own, or none, is not an edit of the prompt.
-        ("current\n", None, False),
-        ("model: openai/gpt-4.1-nano\ncurrent\n", None, False),
-        ("model: openai/gpt-4.1-nano\nolder\n", None, True),
+        (f"{_UNPINNED}current\n", None, False),
+        (f"{_OTHER}current\n", None, False),
     ],
-    ids=["older", "edited", "current-no-model", "current-pinned", "older-pinned"],
+    ids=["older", "edited", "current-no-model", "current-pinned"],
 )
 @pytest.mark.parametrize(
     ("source", "copy"),
@@ -211,6 +213,66 @@ def test_an_unedited_copy_keeps_the_model_the_new_version_no_longer_names(
     assert seed_instance(code, home, ("p",), kept) == []
     assert copy.read_text() == f"{pinned}current\n---\nmore\n"
     assert kept == []
+
+
+@pytest.mark.parametrize("source", ["core-classifiers", "packages/p/classifiers"])
+@pytest.mark.parametrize(
+    ("own", "shipped"),
+    [
+        (_PINNED, (_PINNED, _UNPINNED, _UNPINNED)),
+        (_PINNED, (_PINNED, _UNPINNED, _OTHER)),
+        (_OTHER, (_UNPINNED, _UNPINNED, _UNPINNED)),
+        (_UNPINNED, (_PINNED, _PINNED, _PINNED)),
+    ],
+    ids=["line-dropped", "line-changed", "line-added-here", "line-removed-here"],
+)
+def test_a_copy_that_differs_in_its_model_alone_takes_two_updates_in_a_row(
+    tmp_path: Path, source: str, own: str, shipped: tuple[str, str, str]
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    copy = home / "classifiers/j.md"
+    _commit(code, f"{source}/j.md", f"{shipped[0]}first\n")
+    _write(copy, f"{own}first\n")
+    kept: list[tuple[str, Path | None]] = []
+
+    for head, prompt in zip(shipped[1:], ("second\n", "third\n"), strict=True):
+        _commit(code, f"{source}/j.md", f"{head}{prompt}")
+
+        assert seed_instance(code, home, ("p",), kept) == ["classifiers/j.md"]
+        assert copy.read_text() == f"{own}{prompt}"
+        assert seed_instance(code, home, ("p",), kept) == []
+        assert kept == []
+
+
+@pytest.mark.parametrize(
+    ("source", "copy", "held"),
+    [
+        ("packages/p/classifiers", "classifiers", f"{_OTHER}older, edited\n"),
+        ("packages/p/classifiers", "classifiers", f"{_UNPINNED}model: b\nolder\n"),
+        ("packages/p/classifiers", "classifiers", ""),
+        ("core-agents", "agents", f"{_OTHER}older\n"),
+    ],
+    ids=["prompt", "model-in-the-prompt", "emptied", "agent"],
+)
+def test_a_copy_with_any_other_change_stays(
+    tmp_path: Path, source: str, copy: str, held: str
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    # Moved from where it was first tracked, so its history holds a removal.
+    _commit(code, f"{copy}/j.md", f"{_UNPINNED}older\n")
+    subprocess.run(["git", "rm", "-q", f"{copy}/j.md"], cwd=code, check=True)
+    _commit(code, f"{source}/j.md", f"{_UNPINNED}current\n")
+    _write(home / copy / "j.md", held)
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, ("p",), kept) == []
+    assert (home / copy / "j.md").read_text() == held
+    judge = copy == "classifiers"
+    assert kept == ([(f"{copy}/j.md", code / source / "j.md")] if judge else [])
 
 
 def test_the_recommended_gate_model_survives_the_update(tmp_path: Path) -> None:
@@ -376,6 +438,8 @@ def test_a_dropped_core_file_that_is_not_retired_stays(tmp_path: Path) -> None:
 def test_the_checkout_seeds_the_general_agent() -> None:
     general = AgentRegistry(code_dir() / "core-agents").get("general")
     assert general is not None
+    assert general.invalid is None
+    assert general.permission_groups == ("full",)
     assert general.tools == ()
     assert general.model is None
     assert general.system_prompt
