@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 
 from chief.boot.app import App
+from chief.persistence.session_files import SessionFiles
 from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -143,6 +144,30 @@ async def test_a_member_writes_unasked_only_in_its_own_worktree(
         await next_card(app, "web:lead")
         await pending
         assert (trees / "b" / "f.txt").read_text() == "one\n"
+
+
+async def test_a_member_held_to_its_own_folder_keeps_its_worktree(
+    instance: Path, repo: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    async with daemon(instance, sock_path, provider) as app:
+        await make_site(app, repo)
+        SessionFiles().set_permission("web:a", "files", "own")
+
+        async def write(path: Path) -> str:
+            return await use(
+                app, provider, "web:a", "write_file", path=str(path), content="v2"
+            )
+
+        own = instance / "worktrees" / "site" / "a" / "f.txt"
+        shared = instance / "data" / "squads"
+        [folder] = shared.iterdir()
+        for path in (own, folder / "note.md"):
+            assert "wrote" in await write(path)
+            assert path.read_text() == "v2"
+        for path in (repo / "f.txt", instance / "worktrees" / "site" / "b" / "f.txt"):
+            assert "file tools only reach" in await write(path)
+            assert path.read_text() == "one\n"
 
 
 async def test_a_subagent_shares_its_parents_worktree(

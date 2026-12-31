@@ -7,7 +7,8 @@ import pytest
 
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry, files
-from chief.tools.files import is_within, register_file_tools
+from chief.tools.files import Reach, is_within, register_file_tools
+from chief.tools.nofollow import real_path
 
 
 def make_registry(root: Path) -> ToolRegistry:
@@ -238,10 +239,11 @@ async def test_read_file_refuses_a_link_swapped_in_after_the_check(
 
 
 async def held(root: Path, folder: Path, name: str, **args: str) -> str:
+    async def reach(_context: ToolContext | None) -> Reach:
+        return Reach((real_path(folder.parent) / folder.name,), False, True)
+
     registry = ToolRegistry()
-    register_file_tools(
-        registry, root, confine=lambda _: folder, kept=("Settings.yaml",)
-    )
+    register_file_tools(registry, root, confine=reach, kept=("Settings.yaml",))
     call = ToolCall(id="1", name=name, arguments=args)
     return await registry.dispatch(call, ToolContext("+1999", "imessage"))
 

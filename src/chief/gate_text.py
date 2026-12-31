@@ -18,6 +18,7 @@ config itself, which the self-edit skill otherwise teaches it to do.
 import json
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 
 from chief.card_frame import CallQuestion
 from chief.provider.base import ToolCall
@@ -198,8 +199,7 @@ def card_question(
         card_id: The card's number; None leaves it and the answers unnumbered.
         once_only: Whether the call is owner-only, so no answer saves a rule.
         saves: The rule "always" records; shown when narrower than the tool.
-        covers: For a send, the sessions "always" covers, in words; shown instead
-            of the rule.
+        covers: What "always" covers, in words; shown instead of the rule.
         no_scope: Whether the call is scoped by a hook that gave no value, so
             "always" records nothing.
         unnamed_copy: Whether a send's scoped rule would leave out its copies,
@@ -227,9 +227,9 @@ def card_question(
         here = HERE
         everywhere = EVERYWHERE
         if narrower and covers:
-            here = ("always", f" (only in the chat that asked; only sends to {covers})")
-            everywhere = ("always everywhere", f" (only sends to {covers})")
-            note = f"{_covering(here_only)} only sends to {covers}."
+            here = ("always", f" (only in the chat that asked; {covers})")
+            everywhere = ("always everywhere", f" ({covers})")
+            note = f"{_covering(here_only)} {covers}."
         elif narrower:
             here = ("always", f" (only in the chat that asked; saves {saves!r})")
             everywhere = ("always everywhere", f" (saves {saves!r})")
@@ -255,6 +255,28 @@ def card_question(
         here_only=here_only,
         to=to,
     )
+
+
+def outside_text(target: Path) -> str:
+    """Say why a write outside a chat's own folders is carded.
+
+    Args:
+        target: The file it writes.
+    """
+    does = "changes" if target.exists() else "creates"
+    return (
+        f"This {does} a file outside this chat's own folder, and other people write "
+        "in this chat."
+    )
+
+
+def folder_words(folder: Path) -> str:
+    """Say what "always" covers on the card of such a write.
+
+    Args:
+        folder: The folder the file is in.
+    """
+    return f"files right in {folder}, not in its subfolders"
 
 
 #: What a command that needs the network gets in a chat that may have none.

@@ -610,4 +610,4 @@ def test_a_group_that_only_leaves_tools_out_gives_a_chat_no_permission(
     files.set_tools_list("web:a", ["basic", "most"])
     assert sets.skipped("web:a", other_people=False) == ["most"]
     held = sets.permissions("web:a", other_people=False, cut_off=False)
-    assert held == Permissions("own", "ask")
+    assert held == Permissions("own", "ask", "any")
