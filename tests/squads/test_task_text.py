@@ -97,6 +97,15 @@ def test_go_text_carries_the_task_and_no_results() -> None:
     assert "SECRET" not in text
 
 
+def test_go_text_lets_a_member_without_squad_task_report_by_message() -> None:
+    text = go_text(task(7, status="todo", assignees=(A,)), temporary=False)
+
+    fallback = (
+        "without squad_task, send your leader one send_msg saying what it ended with"
+    )
+    assert fallback in text
+
+
 def test_go_text_tells_a_temporary_member_when_to_finish_and_when_to_set_done() -> None:
     text = go_text(task(7, status="todo", assignees=(A,)), temporary=True)
 

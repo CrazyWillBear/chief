@@ -78,7 +78,7 @@ def make_service(
     on_change: Callable[[set[str]], Awaitable[None]] = no_change,
     on_made: SessionMadeHook | None = None,
 ) -> SquadService:
-    async def tell(channel: str, thread_key: str, text: str) -> None:
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
         told.append((channel, thread_key, text))
 
     async def to_owner(text: str) -> None:
@@ -214,6 +214,70 @@ async def test_the_owners_imessage_thread_leads_but_never_joins(
         await squads.add("shop", HANDLE)
     await squads.create("site", HANDLE)
     assert (await state(squads))["site"] == (HANDLE, [])
+
+
+@pytest.mark.parametrize("thread", [STRANGER, GROUP])
+async def test_a_chat_with_others_joins_only_once_members_cannot_talk(
+    squads: SquadService, thread: str
+) -> None:
+    await squads.create("site", "lead")
+    with pytest.raises(SquadError, match="can't be a member while"):
+        await squads.add("site", thread)
+    await squads.set_members_talk("site", False)
+    await squads.add("site", thread)
+    assert (await state(squads))["site"] == ("web:lead", [thread])
+
+
+@pytest.mark.parametrize("thread", [STRANGER, GROUP])
+async def test_members_talk_stays_off_while_a_chat_with_others_is_a_member(
+    squads: SquadService, thread: str
+) -> None:
+    await squads.create("site", "lead", member="a")
+    await squads.set_members_talk("site", False)
+    await squads.add("site", thread)
+    with pytest.raises(SquadError) as caught:
+        await squads.set_members_talk("site", True)
+    assert f"take {thread} out of squad site first" in str(caught.value)
+    assert [s.members_talk for s in await squads.all()] == [False]
+    await squads.remove("site", thread)
+    await squads.set_members_talk("site", True)
+    assert [s.members_talk for s in await squads.all()] == [True]
+
+
+async def test_a_new_squad_talks_so_it_takes_no_chat_with_others(
+    squads: SquadService,
+) -> None:
+    with pytest.raises(SquadError, match="can't be a member while"):
+        await squads.create("site", "lead", member=STRANGER)
+    assert await state(squads) == {}
+
+
+@pytest.mark.parametrize("thread", [HANDLE, "cli:t"])
+async def test_the_owners_thread_and_a_terminal_never_join_even_unisolated(
+    squads: SquadService, thread: str
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_members_talk("site", False)
+    with pytest.raises(SquadError, match="can't be a member"):
+        await squads.add("site", thread)
+    assert (await state(squads))["site"] == ("web:lead", [])
+
+
+async def test_a_chat_with_others_leaves_a_squad_as_it_was(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead", member="a")  # a leftover member keeps it
+    await squads.set_members_talk("site", False)
+    await squads.add("site", STRANGER)
+    await squads.remove("site", STRANGER)
+    assert await manager.channel(STRANGER) == "imessage"
+    assert await squads.block(STRANGER) == ""
+    await squads.add("site", STRANGER)
+    deletion = await squads.delete("site", sessions=True)
+    assert (deletion.sessions, deletion.kept) == ([], [])
+    assert await state(squads) == {}
+    assert await manager.channel(STRANGER) == "imessage"
+    assert await squads.block(STRANGER) == ""
 
 
 async def test_the_primary_thread_leads_but_never_joins(squads: SquadService) -> None:
@@ -587,6 +651,8 @@ async def test_only_a_member_is_told_when_and_how_to_report(
         assert ("Progress goes in a note on your task" in block) == member
         assert ("Report each result once" in block) == member
     assert "its completion note is the report" in blocks["a"]
+    # A member without squad_task, such as a chat with others, reports by send_msg.
+    assert "without squad_task, send one send_msg instead" in blocks["a"]
     assert "one send_msg" in blocks["a"] and "finish" not in blocks["a"]
     # A temporary one that also sent its result would wake the leader twice.
     assert "your finish is the report" in blocks["job"]

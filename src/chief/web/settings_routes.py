@@ -19,12 +19,14 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import (
+    READS_ALL_CHATS,
     ToolSets,
     always_offered,
     steer_words,
 )
 from chief.config.schema import FULL
 from chief.mcpclient.manager import mcp_offered
+from chief.permissions import ChatScope
 from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
 from chief.policy import Audience
 
@@ -81,6 +83,10 @@ def build_settings_routes(
                 f"This chat's tools setting is bad, so {_kept(other_people)} offered. "
                 f"Fix {path} to change its tools here."
             )
+        if (reason := files.permissions_problem(thread)) is not None:
+            messages.append(
+                f"{reason}, so this chat gets the narrowest. Fix {path} to change it."
+            )
         return messages
 
     def list_notices(thread: str, other_people: bool) -> list[str]:
@@ -126,13 +132,29 @@ def build_settings_routes(
         for name in tool_sets.list_names():
             if name == FULL and not other_people:
                 continue
-            option: dict[str, object] = {"value": name, "label": name}
-            if other_people and (words := tool_sets.steerable([name])):
+            words = tool_sets.steerable([name])
+            label = f"{name} (reads all chats)" if READS_ALL_CHATS in words else name
+            option: dict[str, object] = {"value": name, "label": label}
+            if other_people and words:
                 option["warn"] = words
             options.append(option)
         everything = chosen == [FULL] and not other_people
         current = "" if everything else " and ".join(chosen)
         return {"options": options, "current": current, "several": len(chosen) > 1}
+
+    def permissions(thread: str, other_people: bool) -> dict[str, object]:
+        """The chat's own entry, and what counts now, for each permission."""
+        chats: dict[str, object] = {
+            "set": files.permissions(thread).chats,
+            "all": tool_sets.reads_all_chats(
+                thread,
+                other_people=other_people,
+                cut_off=manager.squads.cut_off(thread),
+            ),
+        }
+        if other_people:
+            chats["warn"] = [READS_ALL_CHATS]  # before it is set to all
+        return {"chats": chats}
 
     async def others(thread: str) -> bool:
         """Whether a chat reaches anyone but the owner; unknown counts as others."""
@@ -190,6 +212,7 @@ def build_settings_routes(
                 + list_notices(thread, other_people),
                 "lists": list_options(thread, other_people),
                 "tools": rows(thread, other_people),
+                "permissions": permissions(thread, other_people),
                 "always_here": list(files.rules(thread, "allow")),
                 "ask_rules": [r for r in files.rules(thread, "ask") if not _is_name(r)],
                 "auto": files.auto(thread),
@@ -246,6 +269,18 @@ def build_settings_routes(
             thread, lambda: files.set_tool(thread, tool, state, extra=other_people)
         )
 
+    async def set_permissions(request: Request) -> Response:
+        body = await request.json()
+        thread = str(body.get("thread") or "")
+        chats = body.get("chats")
+        if await manager.channel(thread) is None:
+            return PlainTextResponse("unknown chat", status_code=404)
+        # A list or a mapping can't be looked up in a dict.
+        scopes: dict[str, ChatScope | None] = {"own": "own", "all": "all", "": None}
+        if not isinstance(chats, str) or chats not in scopes:
+            return PlainTextResponse("chats must be own, all or empty", status_code=400)
+        return await saved(thread, lambda: files.set_chats(thread, scopes[chats]))
+
     async def forget(request: Request) -> Response:
         body = await request.json()
         thread = str(body.get("thread") or "")
@@ -272,6 +307,7 @@ def build_settings_routes(
         Route("/settings", get_settings, methods=["GET"]),
         Route("/settings/list", set_list, methods=["POST"]),
         Route("/settings/tool", set_tool, methods=["POST"]),
+        Route("/settings/permissions", set_permissions, methods=["POST"]),
         Route("/settings/forget", forget, methods=["POST"]),
         Route("/settings/auto", set_auto_mode, methods=["POST"]),
     ]

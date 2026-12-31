@@ -66,7 +66,8 @@ def go_text(task: SquadTask, *, temporary: bool) -> str:
         "task done and reports it. If you have other open tasks, mark only this one "
         f"done instead, with {mark_done}; finish closes all your open tasks."
         if temporary
-        else f"When it's finished, report it with {mark_done}."
+        else f"When it's finished, report it with {mark_done}; without squad_task, "
+        "send your leader one send_msg saying what it ended with instead."
     )
     return "\n".join(lines)
 

@@ -4,13 +4,14 @@ The daemon reads its keys itself; the shells it spawns for the agent run inside
 an OS sandbox (``sandbox-exec`` on macOS, ``bwrap`` on Linux) that every child
 inherits, whatever the gate has been told to allow. The walls:
 
-- ``secrets/``, the blocked paths and auto mode's decision records can't be
-  read, written or moved out
+- ``secrets/``, the blocked paths, the database with the in-flight record, and
+  auto mode's decision records can't be read, written or moved out; for a chat
+  that may not read the others, nor can what else holds their messages
   (macOS keeps names listable; Linux shows an empty read-only dir);
 - no network, DNS included (a call the gate grants one runs in a second argv
   that drops only this wall);
-- the code, installed packages, safety files, database and in-flight record
-  are read-only, and the directories above them can't be renamed;
+- the code, installed packages and safety files are read-only, and the
+  directories above them can't be renamed;
 - the core secret env vars are stripped and chief's owner socket is blocked;
   macOS denies signals to other processes, Linux gives the shell its own pid
   space and hides the user's D-Bus and systemd sockets (sudo stops working,
@@ -195,7 +196,8 @@ class Sandbox:
     ``network_argv`` is the same sandbox with a network, for a call the gate
     granted one; None when unsandboxed. ``git`` is bare then too. ``wrapper`` is
     the offline prefix alone, for the daemon's own git in an owner's repo; ``()``
-    when unsandboxed.
+    when unsandboxed. ``own_argv`` and ``own_network_argv`` are for a chat that may
+    not read the others; None when unsandboxed.
     """
 
     argv: tuple[str, ...]
@@ -203,6 +205,8 @@ class Sandbox:
     network_argv: tuple[str, ...] | None = None
     git: GitBox = GitBox()
     wrapper: tuple[str, ...] = ()
+    own_argv: tuple[str, ...] | None = None
+    own_network_argv: tuple[str, ...] | None = None
 
 
 def build_sandbox(
@@ -269,6 +273,7 @@ async def probe_sandbox(
     enabled: bool,
     read_only: Sequence[Path] = (),
     instance: Path | None = None,
+    private: Sequence[Path] = (),
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -280,6 +285,7 @@ async def probe_sandbox(
         enabled: ``shell.sandbox``.
         read_only: Paths the shell may not change.
         instance: The instance dir, to box its git in the same walls.
+        private: More to hide, from the chats that may not read the others.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
@@ -299,8 +305,16 @@ async def probe_sandbox(
         prefix=prefix,
         network_prefix=partial(prefix, network=True),
     )
-    if instance is None or sandbox.problem is not None:
+    if sandbox.problem is not None:
         return sandbox
     hidden = (secrets_dir, *blocked)
+    shell, more = resolve_shell(), (*hidden, *private)
+    sandbox = replace(
+        sandbox,
+        own_argv=(*prefix(more), *shell),
+        own_network_argv=(*prefix(more, network=True), *shell),
+    )
+    if instance is None:
+        return sandbox
     box = git_box(instance, hidden, sockets, strip_env, read_only)
     return replace(sandbox, git=box)

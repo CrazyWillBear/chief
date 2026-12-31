@@ -58,6 +58,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
   `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
+  Agents read old messages through `src/chief/chat_history.py`, asked by the
+  `chat-history` skill's script over the shell's line (`tools/shell/line.py`).
   Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); every new thread's file is seeded at creation (from the template in `core-sessions/imessage/` for an iMessage thread, empty otherwise; only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default. The directory follows its thread: `/clear` keeps it,

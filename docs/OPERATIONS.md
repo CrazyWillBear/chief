@@ -303,14 +303,16 @@ told.
 ## Instance history and `/rollback`
 
 The instance dir is its own git repo, created at boot. Every turn that changes
-it gets one commit, `<thread>: <first line of the message>`; a boot commits
+it gets one commit, named after the thread and what changed; a boot commits
 anything left outstanding as `boot: instance baseline`. Never tracked (listed in
 its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases,
-sockets, logs, `data/audit.jsonl`, the lock, caches, squad worktrees (`worktrees/`) and
+sockets, logs, `data/audit.jsonl`, `data/state/`, the lock, caches, squad worktrees (`worktrees/`) and
 the iMessage read cursor. Rollback never restores the cursor, even from an older commit
 that tracked it: that would replay messages already handled. Nested git repos are
 skipped too. The code checkout is never committed to this way. Only the daemon writes
-the instance's `.git`: the shell can read its history but not commit there.
+the instance's `.git`: the shell can read its history but not commit there, and in a
+chat that may read only its own messages not even that, since commits made before this
+release quote some. Such a chat is listed only its own turns.
 
 ```
 /rollback                  # list recent turns and their commits
@@ -399,9 +401,9 @@ detached HEAD or a failed done-check, bumps the version in `pyproject.toml` and
 `vX.Y.Z`, pushes branch and tag, and publishes a GitHub Release. Its notes are `FILE`,
 or else the subject lines since the previous tag.
 
-The done-check isn't run twice. When HEAD is what origin's branch has, CI's check run on
-that commit decides: the script waits for one still running and refuses one that didn't
-pass. With no check run, or when GitHub can't be asked, it runs `scripts/check.sh`.
+The done-check isn't run twice. When HEAD is what origin's branch has, CI's run on that
+commit decides: the script waits for one queued or still running, and refuses one that
+didn't pass. If CI never ran on it, or GitHub can't be asked, it runs `scripts/check.sh`.
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,

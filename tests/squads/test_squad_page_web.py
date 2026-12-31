@@ -18,8 +18,10 @@ from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import TaskNote
 from chief.recipients import Recipients
+from chief.squads.text import SHARES_INSTRUCTIONS
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.peers.test_peers import STRANGER
 from tests.squads.test_board_daemon import at_call, let_through
 from tests.squads.test_repo_git import make_repo
 from tests.squads.test_squad_daemon import on_web, wakes_done
@@ -473,6 +475,34 @@ async def test_the_owner_turns_members_talk_off_and_on(
         on = {"squad": "squad-1", "talk": True}
         await client.post("/squads/members-talk", json=on)
         assert (await page_of(client))["members_talk"] is True
+
+
+async def test_a_chat_with_others_joins_from_the_page_only_with_members_talk_off(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        await app.store.ensure_session(STRANGER, "imessage")
+        add = {"squad": "squad-1", "session": STRANGER}
+        refused = await client.post("/squads/add", json=add)
+        assert refused.status_code == 409
+        assert "can't be a member while" in refused.text
+
+        await client.post(
+            "/squads/members-talk", json={"squad": "squad-1", "talk": False}
+        )
+        assert (await page_of(client))["outside"] is False
+        text = {"squad": "squad-1", "text": "Ship on Fridays.", "before": ""}
+        await client.post("/squads/instructions", json=text)
+        added = await client.post("/squads/add", json=add)
+        assert added.status_code == 200 and added.text == SHARES_INSTRUCTIONS
+        assert (await page_of(client))["outside"] is True
+
+        on = {"squad": "squad-1", "talk": True}
+        blocked = await client.post("/squads/members-talk", json=on)
+        assert blocked.status_code == 409
+        assert f"take {STRANGER} out of squad squad-1 first" in blocked.text
+        assert (await page_of(client))["members_talk"] is False
 
 
 async def test_the_owner_stops_and_resumes_a_squad_from_the_page(

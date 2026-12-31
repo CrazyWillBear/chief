@@ -26,6 +26,7 @@ from chief.config.schema import (
     ConfigError,
     ToolProfile,
 )
+from chief.permissions import read_permissions
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 logger = logging.getLogger(__name__)
@@ -329,6 +330,8 @@ def list_problem(allow: Sequence[str], deny: Sequence[str]) -> str | None:
 def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
     """Coerce ``tool_profiles``: per name, ``allow`` and ``deny`` glob lists.
 
+    A bad ``permissions`` block is logged and read as its narrowest value.
+
     Args:
         raw: The raw ``tool_profiles`` mapping.
 
@@ -337,9 +340,9 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
 
     Raises:
         ConfigError: If a profile is not a mapping, has a key other than
-            ``allow``/``deny``, a list that is not a list of names, a pattern
-            in both lists, a deny of ``send_msg``, or is named ``readonly`` or
-            ``full``.
+            ``allow``/``deny``/``permissions``, a list that is not a list of
+            names, a pattern in both lists, a deny of ``send_msg``, or is named
+            ``readonly`` or ``full``.
     """
     out: dict[str, ToolProfile] = {}
     for name, spec in mapping(raw, "tool_profiles").items():
@@ -347,7 +350,7 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
         if name in (READONLY, FULL):
             raise ConfigError(f"{key}: {name} is built in and can't be redefined")
         spec = mapping(spec, key)
-        if unknown := sorted(set(spec) - {"allow", "deny"}):
+        if unknown := sorted(set(spec) - {"allow", "deny", "permissions"}):
             raise ConfigError(f"{key}: unknown key {', '.join(map(str, unknown))}")
         allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
         if problem := list_problem(allow, deny):
@@ -357,7 +360,10 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
                 f"{key}: texting is the list chats with others use, "
                 "so it needs an allow"
             )
-        out[str(name)] = ToolProfile(allow=allow, deny=deny)
+        permissions, problem = read_permissions(spec.get("permissions", {}))
+        if problem:
+            logger.warning("%s: %s", key, problem)
+        out[str(name)] = ToolProfile(allow, deny, permissions)
     return out
 
 

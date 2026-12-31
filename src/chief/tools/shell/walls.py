@@ -82,6 +82,11 @@ def macos_args(
         # programs may still be debugged.
         "(deny mach-priv-task-port (target others))"
         "(allow mach-priv-task-port (target same-sandbox))"
+        # The arguments and environment of other processes. macOS refuses the read
+        # only when both are denied, and a (target others) here does nothing.
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
+        "(deny process-info-pidinfo)"
+        "(allow process-info-pidinfo (target same-sandbox))"
         # launchd runs a job outside the walls (launchctl submit/bootstrap), as
         # systemd-run does on Linux; no grant reopens it.
         "(deny job-creation)"

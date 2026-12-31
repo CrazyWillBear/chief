@@ -8,6 +8,7 @@ import pytest
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.card_surface import CardSurface, Elsewhere, card_pointer
 from chief.hub import Frame, ObserverHub
+from chief.peers.envelope import CHIEF
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.tools import ToolContext
@@ -55,14 +56,16 @@ class Rig:
         )
         self.place: Elsewhere | None = None
         self.told: list[tuple[str, str, str]] = []
+        self.senders: list[str] = []
         self.changed: list[str] = []
         self.cards.set_placer(self.placer, self.tell, self.changed.append)
 
     async def placer(self, thread_key: str) -> Elsewhere | None:
         return self.place
 
-    async def tell(self, channel: str, thread_key: str, text: str) -> None:
+    async def tell(self, channel: str, thread_key: str, text: str, sender: str) -> None:
         self.told.append((channel, thread_key, text))
+        self.senders.append(sender)
 
     async def park(self, question: str = "ok?", notice: str = "") -> Card:
         return await self.approvals.park(
@@ -161,6 +164,15 @@ async def test_a_card_placed_with_a_stranger_sends_the_owner_a_pointer(
     assert STRANGER in text and "ok?" not in text
 
 
+async def test_a_stranger_members_held_call_is_framed_for_its_leader(rig: Rig) -> None:
+    rig.place = LEAD._replace(outside=True)
+    await rig.park(notice="call: gray\nwhy: leak")
+    [(_, _, text)] = rig.told
+    assert "[untrusted content" in text and "why: leak" in text
+    # Sent as the member, so the leader's turn over it is not charged to the squad.
+    assert rig.senders == ["web:a (gated call #1)"]
+
+
 async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) -> None:
     rig.place = LEAD
     lead, own = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
@@ -170,6 +182,7 @@ async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) 
     [(channel, thread, text)] = rig.told
     assert (channel, thread) == ("web", "web:lead")
     assert "#1" in text and "web:a" in text and "why: leak" in text
+    assert rig.senders == [CHIEF]
     assert card.told_leader == "web:lead"
 
     await rig.cards.refresh()
@@ -291,7 +304,7 @@ async def test_the_leader_is_told_when_a_held_call_lapses(
     await rig.cards.lapsed(card)
     assert "#1" in rig.told[1][2] and "expired" in rig.told[1][2]
 
-    async def broken(channel: str, thread_key: str, text: str) -> None:
+    async def broken(channel: str, thread_key: str, text: str, sender: str) -> None:
         raise RuntimeError("database is gone")
 
     rig.cards.set_placer(rig.placer, broken, rig.changed.append)
