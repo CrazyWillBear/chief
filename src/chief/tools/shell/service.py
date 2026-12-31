@@ -200,8 +200,9 @@ class ShellService:
     def forget_chat(self, thread: str) -> None:
         """Close the shells of a chat that is gone, its subagents' too.
 
-        A command schedule's shell stays, as the delete may have kept it: one that
-        ended is closed by :meth:`forget_schedule`. It gets no more answers.
+        A command schedule's shell that is running a command stays until that ends,
+        as the delete may have kept it; :meth:`forget_schedule` closes one that
+        ended. It gets no more answers.
 
         Args:
             thread: The chat; a later one by its name must not be asked for by a

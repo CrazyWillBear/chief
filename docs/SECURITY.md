@@ -824,7 +824,7 @@ one that outlived its chat (from before that rule), counts as no chat's, and a n
 with the same name does not inherit it. Its
 shells are closed when it is deleted, with the programs still running in them (a
 schedule's shell with the schedule). A kept command that is running then runs on, but
-gets no more answers. So none can ask as the next chat by that name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
+gets no more answers, and its shell is closed when it ends. So none can ask as the next chat by that name. Only outside bubblewrap (on a Mac, or with no sandbox) does a program that left
 its shell's process group with `setsid` run on; it gets no answers. Which chat a shell
 belongs to is never read from a name (`ShellKey`): an agent can name a chat anything. A
 granted network run gets no answers. The line is no wall between a chat and what it

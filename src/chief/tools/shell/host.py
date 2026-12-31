@@ -212,6 +212,10 @@ class _Shell:
         self._open_line = open_line
         self._line: Line | None = None
         self._dropped = False
+        #: Set by :meth:`mute`.
+        self.muted = False
+        #: How many of the host's commands are on this shell or waiting for it.
+        self.running = 0
         self._sentinel = sentinel
         self._workdir = workdir
         #: The start dir a live shell was spawned in.
@@ -393,6 +397,7 @@ class _Shell:
 
     def mute(self) -> None:
         """Answer nothing from now on, while what runs goes on."""
+        self.muted = True
         self._open_line = None
         if self._line is not None:
             self._line.cut()
@@ -484,25 +489,32 @@ class ShellHost:
         """
         Path(self._workdir).mkdir(parents=True, exist_ok=True)
         argv = argv or self._argv
+        start = start or self._workdir
         if network_cwd is not None:
             shell = _Shell(argv, self._sentinel, network_cwd)
         else:
-            start = start or self._workdir
             answer = self._answer
             open_line = None if answer is None else partial(Line, thread_key, answer)
             shell = self._shells.setdefault(
                 thread_key, _Shell(argv, self._sentinel, start, open_line)
             )
-            await shell.move(start, argv)
+        shell.running += 1
         try:
+            if network_cwd is None:
+                await shell.move(start, argv)
             return await shell.run(
                 command,
                 timeout=self._timeout if timeout is None else timeout,
                 output_limit=self._output_limit,
             )
         finally:
+            shell.running -= 1
             if network_cwd is not None:
                 await shell.close()
+            elif shell.muted and not shell.running:
+                # It was left only for what ran on it. A dropped one is gone already.
+                if self._shells.get(thread_key) is shell:
+                    self.drop(lambda key: key == thread_key)
 
     def drop(self, gone: Callable[[Any], bool]) -> None:
         """Close shells without waiting, with whatever still runs in them.
@@ -521,11 +533,14 @@ class ShellHost:
             closing.add_done_callback(self._closing.discard)
 
     def mute(self, unheard: Callable[[Any], bool]) -> None:
-        """Answer nothing more over shells' lines, while what runs in them goes on.
+        """Answer nothing more over shells' lines, letting only what runs go on.
+
+        An idle shell is closed at once, and a busy one when its command ends.
 
         Args:
             unheard: Tells of a shell's key whether to mute it.
         """
+        self.drop(lambda key: unheard(key) and not self._shells[key].running)
         for key, shell in self._shells.items():
             if unheard(key):
                 shell.mute()

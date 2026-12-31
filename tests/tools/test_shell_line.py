@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from chief.home import code_dir
 from chief.tools import ToolContext
 from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.line import ASK_LIMIT
@@ -190,6 +191,8 @@ async def lines_of(file: Path) -> list[str]:
     [
         ShellKey("web:a"),
         ShellKey("web:a", subagents=True),
+        # Idle: a kept command goes on only while it runs.
+        ShellKey("web:a", schedule=3),
     ],
 )
 async def test_a_program_left_in_a_gone_chats_shell_ends_and_hears_nothing_more(
@@ -319,9 +322,13 @@ async def test_a_command_still_picking_its_walls_never_runs_once_it_is_gone(
 async def test_a_kept_commands_run_goes_on_unheard_when_its_chat_goes(
     shells: ShellService, tmp_path: Path
 ) -> None:
-    heard, go = tmp_path / "heard", tmp_path / "go"
+    heard, go, beat = tmp_path / "heard", tmp_path / "go", tmp_path / "beat"
+    history = code_dir() / "core-skills/chat-history/scripts/history.py"
+    chats = shlex.join([sys.executable, str(history), "chats"])
     command = (
-        f"{ask('{}')} > {heard}; while [ ! -e {go} ]; do sleep 0.05; done; {ask('{}')}"
+        f"(while :; do echo x >> {beat}; sleep 0.05; done) > /dev/null 2>&1 & "
+        f"{ask('{}')} > {heard}; while [ ! -e {go} ]; do sleep 0.05; done; "
+        f"{chats}; {chats}; true"
     )
     kept = asyncio.create_task(shells.run(ShellKey("web:a", schedule=3), command))
     assert '"you": "web:a"' in (await lines_of(heard))[0]
@@ -333,6 +340,14 @@ async def test_a_kept_commands_run_goes_on_unheard_when_its_chat_goes(
     assert result["exit_code"] == 0
     # A new chat by that name must not be asked for through the old one's command.
     assert "you" not in result["stdout"]
+    # The first is cut off while it waits, the second finds the line already closed.
+    assert result["stderr"].count("chief closed the line") == 2
+    assert "Traceback" not in result["stderr"]
+    # Once it has run, what it left running is ended with its shell.
+    await asyncio.sleep(0.4)
+    left = await lines_of(beat)
+    await asyncio.sleep(0.3)
+    assert await lines_of(beat) == left
 
 
 async def test_a_kept_command_still_picking_its_walls_runs_as_no_chat(
