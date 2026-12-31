@@ -325,21 +325,15 @@ class ChatSetup:
         return tuple(tool for tool in on if tool not in off)
 
     async def _new_permissions(self, caller: str, key: str) -> Permissions:
-        """The permissions a new chat gets of its own: its maker's, else a left file's.
-
-        A chat that is gone can leave its file, which a new one then goes by where
-        nothing is copied over it.
-        """
-        files = self._manager.files
+        """The permissions a new chat gets of its own: those copied from its maker."""
         try:
+            limits = self._manager.files.limits_of(caller)
             copied = await copied_limits(
-                self._manager, files.limits_of(caller), caller, key, self._channel.name
+                self._manager, limits, caller, key, self._channel.name
             )
         except OSError as error:
             raise ChatError(f"{key} can't get a chat: {error}") from error
-        if "permissions" in copied:
-            return read_permissions(copied["permissions"])[0]
-        return files.permissions(key)
+        return read_permissions(copied.get("permissions", {}))[0]
 
     async def _squad(self, request: ChatRequest, key: str) -> tuple[Squad | None, str]:
         """The squad to join, or the name of the one it is in already."""

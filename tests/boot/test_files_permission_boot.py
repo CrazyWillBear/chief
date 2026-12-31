@@ -95,6 +95,10 @@ async def box(tmp_path: Path, sock_path: Path) -> AsyncIterator[Box]:
     app.dispatcher.register(CapturingAdapter("imessage"))
     app.dispatcher.register(CapturingAdapter("web"))
     try:
+        # Made up front: a chat being made starts with no settings file.
+        manager = app.dispatcher._manager
+        await manager.create(PERSON, "imessage")
+        await manager.create("web:a", "web")
         yield Box(app, provider, home, outside.resolve())
     finally:
         await app.stop()
@@ -127,7 +131,6 @@ async def test_a_write_elsewhere_waits_for_the_owner_whatever_allows_the_call(
     # Everything is approved, and this folder needs no card in the owner's chats.
     old, new = box.outside / "old.txt", box.home / "data" / "memory" / "new.md"
     new.parent.mkdir(parents=True, exist_ok=True)
-    await box.app.store.ensure_session(PERSON, "imessage")
     box.settings(PERSON, ANY + "allow: ['*', write_file, edit_file]\n")
     assert WAITING in await box.write(PERSON, old, subagent=subagent)
     card, _ = await box.answer("no")
@@ -161,13 +164,13 @@ async def test_always_covers_that_folder_in_that_chat_and_no_subfolder(
         assert "wrote" in said
     assert WAITING in await box.write(PERSON, box.outside / "sub" / "c.txt")
     other = "+15550000010"
+    await box.app.store.ensure_session(other, "imessage")
     box.settings(other, ANY)
     assert WAITING in await box.write(other, box.outside / "b.txt")
 
 
 async def test_a_rule_that_asks_beats_the_folders_rule(box: Box) -> None:
     rule = f"allow: ['change files in \"{box.outside}\"']\n"
-    await box.app.store.ensure_session(PERSON, "imessage")
     box.settings(PERSON, ANY + rule)
     assert "wrote" in await box.write(PERSON, box.outside / "a.txt")
     box.settings(PERSON, ANY + rule + "ask: [write_file]\n")
