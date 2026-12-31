@@ -142,6 +142,7 @@ def test_core_approved_tools_need_no_list_entry() -> None:
         "withdraw_approval",
         "rollback",
         "update",
+        "reload",
     }
     policy = GatePolicy()
     for name in CORE_APPROVED:

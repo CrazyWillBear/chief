@@ -25,6 +25,7 @@ const TOOL_TITLES = {
   load_skill: "Load a skill",
   monitor: "Run monitors",
   read_file: "Read files",
+  reload: "Apply config changes",
   reply: "Reply in this chat",
   restart: "Restart chief",
   rollback: "Roll back a change",

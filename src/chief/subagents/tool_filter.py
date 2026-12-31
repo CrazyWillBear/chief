@@ -32,6 +32,7 @@ SUBAGENT_NEVER = frozenset(
     {
         "spawn_agent",
         "restart",
+        "reload",
         "update",
         "squad",
         "group_chat",

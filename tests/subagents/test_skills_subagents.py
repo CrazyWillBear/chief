@@ -427,13 +427,13 @@ async def test_a_subagent_can_never_restart_the_daemon_or_act_for_a_squad() -> N
     # would close turn admission and nothing would ever exec — a wedge.
     # A member speaks for its own work, so its subagents get no squad tool.
     registry = echo_registry()
-    for name in ("restart", "update", "squad"):
+    for name in ("restart", "reload", "update", "squad"):
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
     filtered = FilteredTools(registry, (), subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "hidden"]
-    for name in ("restart", "update", "squad"):
+    for name in ("restart", "reload", "update", "squad"):
         refused = await filtered.dispatch(ToolCall(id="1", name=name, arguments={}))
         assert refused == f"error: tool '{name}' not allowed for this agent"
     allowlisted = FilteredTools(registry, (only("restart", "squad"),), subagent=True)
