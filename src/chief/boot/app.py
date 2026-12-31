@@ -20,6 +20,7 @@ from typing import Any
 from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
 from chief.agent.chat_reply import register_reply_tool
+from chief.agent.cross_chat_card import argument_refusal, moved_row
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -33,7 +34,7 @@ from chief.agent.text_owner import (
 )
 from chief.agent.tool_names import FINISH, SQUAD_TASK
 from chief.agent.tool_sets import ToolSets
-from chief.agent.wipe_card import session_wipe_rule
+from chief.agent.wipe_card import SCHEDULE_TOOL, session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
@@ -104,6 +105,7 @@ from chief.peers.trust import (
 )
 from chief.permissions import Internet, Permissions
 from chief.persistence.db import SessionFactory
+from chief.persistence.models import Stored, WakeRow, stored_words
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_dirs import sweep_orphans
 from chief.persistence.session_files import SessionFiles
@@ -160,13 +162,19 @@ async def _build_agent_core(
     hub = ObserverHub()
     registry = ToolRegistry()
 
-    # ``manager`` and ``cron`` are assigned below in this scope; these read them
+    # ``manager``, ``cron`` and ``monitors`` are assigned below; these read them
     # per call.
     async def seat(thread_key: str) -> SquadSeat | None:
         return await manager.squads.seat(thread_key)
 
-    async def fresh_schedule(schedule_id: Any) -> bool:
-        return await cron.is_fresh(schedule_id)
+    async def stored_timer(tool: str, row_id: int) -> WakeRow | None:
+        if tool == SCHEDULE_TOOL:
+            return await cron.find(row_id)
+        return await monitors.find(row_id)
+
+    async def stored(call: ToolCall) -> Stored | None:
+        row = await moved_row(stored_timer, call)
+        return None if row is None else stored_words(row)
 
     async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
         rows = await store.read_mail(thread_key, LEAD, limit)
@@ -217,8 +225,10 @@ async def _build_agent_core(
         return None
 
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
-        return await beyond(call, context) or await send_refusal(
-            store, manager.squads, call, context
+        return (
+            argument_refusal(call)
+            or await beyond(call, context)
+            or await send_refusal(store, manager.squads, call, context)
         )
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
@@ -310,10 +320,11 @@ async def _build_agent_core(
             refusal=refusal,
             wipe_rule=session_wipe_rule(
                 manager,
-                fresh_schedule,
+                stored_timer,
                 tool_sets,
                 lambda: [spec.name for spec in registry.specs()],
             ),
+            stored=stored,
             lead_rule=judged_lead,
             internet=partial(internet, channel, thread_key),
             outside=outside,

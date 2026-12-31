@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
+from chief.agent.cross_chat_card import FindRow
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_made
 from chief.agent.tool_sets import ToolSets
@@ -17,7 +18,6 @@ from chief.agent.wipe_card import (
     EVERY_RUN_RULE,
     LIMITS_REASON,
     WIPE_RULE,
-    IsFresh,
     session_wipe_rule,
 )
 from chief.approvals import Answer, Approval
@@ -32,6 +32,7 @@ from chief.gate_rules import CoreRules
 from chief.gate_text import pending_text
 from chief.permissions import Permissions
 from chief.persistence.db import make_session_factory
+from chief.persistence.models import ScheduleRow, WakeRow
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.persistence.store import MessageStore
@@ -66,20 +67,26 @@ def make_manager(
     )
 
 
-async def no_fresh_schedules(schedule_id: object) -> bool:
-    return False
+async def no_rows(tool: str, row_id: int) -> WakeRow | None:
+    return None
 
 
-async def schedule_one_is_fresh(schedule_id: object) -> bool:
-    return schedule_id == 1
+async def schedule_one_is_fresh(tool: str, row_id: int) -> WakeRow | None:
+    return ScheduleRow(
+        id=row_id,
+        description="d",
+        spec="@every 60",
+        prompt="p",
+        wake_channel="web",
+        wake_thread="web:agent",
+        fresh=row_id == 1,
+    )
 
 
-def wipe_rule(
-    manager: SessionManager, is_fresh: IsFresh = no_fresh_schedules
-) -> WipeRule:
+def wipe_rule(manager: SessionManager, find_row: FindRow = no_rows) -> WipeRule:
     """The rule over the real lists, as boot wires it."""
     return session_wipe_rule(
-        manager, is_fresh, ToolSets(manager.files, LISTS), lambda: list(TOOLS)
+        manager, find_row, ToolSets(manager.files, LISTS), lambda: list(TOOLS)
     )
 
 
@@ -520,7 +527,7 @@ async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
         context=AGENT,
         ask=ask,
         park=park,
-        wipe_rule=wipe_rule(manager, cron.is_fresh),
+        wipe_rule=wipe_rule(manager, lambda _tool, row_id: cron.find(row_id)),
     )
     call = schedule_call(
         "create",
@@ -566,7 +573,7 @@ async def test_deleting_a_session_that_reads_fewer_chats_is_carded(
     }
     rule = session_wipe_rule(
         manager,
-        no_fresh_schedules,
+        no_rows,
         ToolSets(manager.files, lists),
         lambda: list(TOOLS),
     )

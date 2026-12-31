@@ -4,19 +4,23 @@ An agent may wipe a session it made itself, unless the owner has since typed int
 it. Any other unguarded session's wipe needs the owner's card. So does a delete of
 a session with limits a chat the agent makes would not get back, or with schedules
 that the delete would end, and a fresh schedule aimed at such a session, since it
-clears that session before every run.
+clears that session before every run. The rule also names the card of
+``cross_chat_card``.
 """
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
+from chief.agent.cross_chat_card import FindRow, cross_chat_card, moved_row
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import copied_limits
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.tool_sets import ToolSets
 from chief.gate import WipeCard, WipeRule
 from chief.owner import deletable
+from chief.persistence.models import ScheduleRow, WakeRow
 from chief.persistence.session_files import OWNER_HOLDER
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -30,7 +34,6 @@ LIMITS_REASON = (
     "owner took, or whose messages it may read"
 )
 
-IsFresh = Callable[[Any], Awaitable[bool]]
 # ``_loses_limits`` bound to a daemon's sessions and lists.
 _LosesLimits = Callable[[str, str, str], Awaitable[bool]]
 
@@ -117,7 +120,7 @@ async def _wipe_card(
 
 
 async def _schedule_card(
-    manager: SessionManager, is_fresh: IsFresh, call: ToolCall, caller: str
+    manager: SessionManager, row: WakeRow | None, call: ToolCall, caller: str
 ) -> WipeCard | None:
     """The card a ``schedule`` call that clears its target needs, if any."""
     target = call.arguments.get("target_session") or caller
@@ -129,7 +132,7 @@ async def _schedule_card(
         command = call.arguments.get("command")
         clears = call.arguments.get("fresh") is True and not command
     elif action == "retarget":
-        clears = await is_fresh(call.arguments.get("schedule_id"))
+        clears = isinstance(row, ScheduleRow) and bool(row.fresh)
     else:
         clears = False
     if clears and await _wipe_card(manager, caller, target, None):
@@ -139,23 +142,27 @@ async def _schedule_card(
 
 def session_wipe_rule(
     manager: SessionManager,
-    is_fresh: IsFresh,
+    find_row: FindRow,
     tool_sets: ToolSets,
     tool_names: Callable[[], list[str]],
 ) -> WipeRule:
     """Build the gate's rule for calls that wipe a session the agent did not make.
 
+    It names the calls that aim a schedule or monitor at another chat too.
+
     Args:
         manager: The session manager that knows each session's maker and guard.
-        is_fresh: Whether an enabled schedule id wipes its target before each fire.
+        find_row: Loads the schedule or monitor a call would move.
         tool_sets: Answers which tools each session is offered, from the real lists.
         tool_names: Every registered tool's name.
     """
     loses_limits = partial(_loses_limits, manager, tool_sets, tool_names)
 
-    async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
+    async def wipes(
+        call: ToolCall, context: ToolContext, row: WakeRow | None
+    ) -> WipeCard | None:
         if call.name == SCHEDULE_TOOL:
-            return await _schedule_card(manager, is_fresh, call, context.thread_key)
+            return await _schedule_card(manager, row, call, context.thread_key)
         if call.name != SESSION_SPEC.name:
             return None
         action = call.arguments.get("action")
@@ -171,5 +178,13 @@ def session_wipe_rule(
             loses_limits if action == "delete" else None,
             keep_commands=call.arguments.get("keep_commands") is True,
         )
+
+    async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        row = await moved_row(find_row, call)
+        wipe = await wipes(call, context, row)
+        crossing = await cross_chat_card(manager, call, context, row)
+        if wipe is None or crossing is None:
+            return wipe or crossing
+        return replace(crossing, reason=f"{wipe.reason}; {crossing.reason}")
 
     return rule

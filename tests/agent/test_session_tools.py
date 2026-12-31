@@ -330,11 +330,47 @@ async def test_an_address_made_from_the_owners_texts_stays_on_imessage(
 async def test_a_named_channel_wins_over_the_default_one(store: MessageStore) -> None:
     registry, _ = await make_owner_maker(store, "")
     maker = ToolContext(OWNER, "imessage")
-    for key, channel in (("research", "imessage"), ("+15558888", "web")):
-        await registry.dispatch(
-            call("create", thread_key=key, channel=channel), context=maker
-        )
-        assert await store.channel(key) == channel
+    await registry.dispatch(
+        call("create", thread_key="research", channel="imessage"), context=maker
+    )
+    assert await store.channel("research") == "imessage"
+
+
+@pytest.mark.parametrize(
+    "key", ["+15558888", "someone@example.com", "0123456789abcdef" * 2]
+)
+@pytest.mark.parametrize("channel", ["web", "cli", None])
+async def test_a_key_that_names_a_person_gets_no_chat_on_the_owners_channels(
+    store: MessageStore, key: str, channel: str | None
+) -> None:
+    await store.ensure_session("web:agent", "web")
+    registry, _ = await make_owner_maker(store, "")
+    maker = ToolContext("web:agent", "web")  # what a chat takes when none is named
+    named = {} if channel is None else {"channel": channel}
+    refused = await registry.dispatch(
+        call("create", thread_key=key, **named), context=maker
+    )
+    assert refused.startswith("error: ") and "channel" in refused
+    assert await store.channel(key) is None
+    made = await registry.dispatch(
+        call("create", thread_key=key, channel="imessage"), context=maker
+    )
+    assert "registered" in made and await store.channel(key) == "imessage"
+
+
+@pytest.mark.parametrize("channel", ["web", "cli", "imessage"])
+async def test_the_owners_own_handle_may_have_a_chat_on_any_channel(
+    store: MessageStore, channel: str
+) -> None:
+    await store.ensure_session("web:agent", "web")
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    registry, manager = make_registry(store, owner_handles=(OWNER,), audience=audience)
+    made = await registry.dispatch(
+        call("create", thread_key=OWNER, channel=channel),
+        context=ToolContext("web:agent", "web"),
+    )
+    assert "registered" in made
+    assert manager.owner_only(channel, OWNER)
 
 
 async def test_a_partial_policy_on_a_known_thread_fills_from_its_own_channel(

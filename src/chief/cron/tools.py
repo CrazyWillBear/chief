@@ -42,7 +42,9 @@ _SPEC = ToolSpec(
         "schedule's wake to `target_session` (default this thread). "
         "A `prompt` schedule may set `fresh`=true to wipe its target session's "
         "transcript before every fire (a clean slate each run); fresh needs an "
-        "explicit `target_session` other than this thread, and not a guarded one."
+        "explicit `target_session` other than this thread, and not a guarded one. "
+        "Aiming at another session asks the owner first if other people are in "
+        "either chat, or in the one a retargeted schedule wakes now."
     ),
     parameters={
         "type": "object",

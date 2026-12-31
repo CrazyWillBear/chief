@@ -35,6 +35,7 @@ from chief.gate_cards import (
     Carded,
     CardFlow,
     ParkApproval,
+    ReadStored,
     Settle,
 )
 from chief.gate_policy import (
@@ -137,6 +138,7 @@ class GatedTools:
         outright: Outright | None = None,
         refusal: Refusal | None = None,
         wipe_rule: WipeRule | None = None,
+        stored: ReadStored | None = None,
         lead_rule: LeadRule | None = None,
         reveal: Reveal | None = None,
         here: SessionFiles | None = None,
@@ -167,6 +169,7 @@ class GatedTools:
                 refuses none.
             wipe_rule: Names a call that always needs the owner's card, as an
                 owner-only call does; None names none.
+            stored: Reads what the stored row a call moves holds, for any card it gets.
             lead_rule: Names a call whose hook-asked card counts "always" as
                 once and saves nothing; None names none.
             reveal: Adds to a call the text it would send, shown on its card and
@@ -207,6 +210,8 @@ class GatedTools:
             run=self._run_carded,
             run_networked=self._run_granted,
             scope_value=self._scope_value,
+            named=self._named,
+            stored=stored,
             here=here,
         )
 
@@ -249,16 +254,11 @@ class GatedTools:
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if self._reveal is not None:
             call = await self._reveal(call, self._context)
-        wipe = None
-        if self._wipe_rule is not None:
-            wipe = await self._wipe_rule(call, self._context)
+        # Before the other owner-only rules, whose cards give no reason.
+        if named := await self._named(call):
+            return await self._cards.raise_card(named)
         if rule := rules.owner_only(call):
-            wipe = replace(wipe or WipeCard(rule), rule=rule)
-        if wipe is not None:
-            carded = Carded(
-                call, rule=wipe.rule, reason=wipe.reason, schedules=wipe.schedules
-            )
-            return await self._cards.raise_card(carded)
+            return await self._cards.raise_card(Carded(call, rule=rule))
         if reason := self._blocked_here():
             return await self._cards.raise_card(
                 Carded(call, rule=ASK_HERE, reason=unusable_text(reason))
@@ -320,6 +320,17 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call)
+
+    async def _named(self, call: ToolCall) -> Carded | None:
+        """The card the wipe rule names for a call, as things are now."""
+        if self._wipe_rule is None:
+            return None
+        card = await self._wipe_rule(call, self._context)
+        if card is None:
+            return None
+        return Carded(
+            call, rule=card.rule, reason=card.reason, schedules=card.schedules
+        )
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:
         """Card a write outside the chat's own folders, where other people write.
@@ -402,10 +413,13 @@ class GatedTools:
         """Run the very call the owner approved on its card.
 
         That covers the network too, and other apps if the command shows it
-        (``says_apps``), but no schedule the card did not name.
+        (``says_apps``), but no schedule the card did not name, and no row that
+        no longer holds what the card showed.
         """
         call = carded.call
-        context = replace(self._context, schedules=carded.schedules)
+        context = replace(
+            self._context, schedules=carded.schedules, stored=carded.stored
+        )
         result = await self._registry.dispatch(call, context)
         if not isinstance(result, NeedsNetwork):
             return result
