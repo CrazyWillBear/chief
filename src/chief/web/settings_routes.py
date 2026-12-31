@@ -17,7 +17,8 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_sets import PERMISSION_WORDS, ToolSets, steer_words
+from chief.agent.steering import PERMISSION_WORDS
+from chief.agent.tool_sets import ToolSets
 from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
 from chief.config.schema import FULL
 from chief.permissions import CHOICES
@@ -134,7 +135,7 @@ def build_settings_routes(
                 ),
                 body,
             )
-        tool_sets.set_list(chat.thread, names)
+        files.set_tools_list(chat.thread, names)
 
     async def tool(chat: _Chat, body: Body) -> None:
         named, state = text_field(body, "tool"), text_field(body, "state")
@@ -156,7 +157,7 @@ def build_settings_routes(
             raise HTTPException(409, "this tool can't be changed here")
         gives = state in ("on", "ask") or (state == "default" and row["groups"])
         if chat.other_people and gives and row["state"] == "off":
-            _ask_first([steer_words(named, tool_sets.servers)], body)
+            _ask_first([view.steers(named)], body)
         files.set_tool(
             chat.thread,
             named,

@@ -72,6 +72,9 @@ def build_permission_group_routes(
             "deny": _strings(before, "deny"),
             "permissions": before.get("permissions"),
         }
+        given = body.get("permissions")
+        if given is not None and not isinstance(given, dict):
+            raise HTTPException(400, "permissions must be an object")
         change = partial(
             groups.save,
             text_field(body, "name"),
@@ -81,6 +84,7 @@ def build_permission_group_routes(
             deny=_strings(body, "deny"),
             color=text_field(body, "color"),
             agreed=text_field(body, "agreed"),
+            permissions=given,
         )
         return PlainTextResponse(await _with_squads(squads, others, change) or "")
 

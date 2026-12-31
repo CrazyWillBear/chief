@@ -98,7 +98,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
   A give-back of a tool whose taker has lost its hold needs the caller to be offered
   that tool itself, and never goes to the session that made the caller. A take does not
   reach chats the session had already made: each copied its maker's holds when made.
-  Showing MCP tools in another session (`session action=mcp`) raises an owner approval
+  Showing MCP tools (`session action=mcp`), in its own session too, raises an owner approval
   card, as hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
 - **Members talk off** (the owner's switch on the squad page; SUBSYSTEMS.md, Squads) cuts
   a squad's members off from each other. In code: `send_msg` and the `session` tool reach
@@ -788,8 +788,9 @@ nothing restarts when it changes; a run that has begun isn't stopped.
   internet as before, and a scheduled command stays offline.
 - With `shell.sandbox: false` there are no walls to open or close, so it counts as `ask`.
 
-The panel asks before a chat with other people gets `yes`, by its own setting or through
-a group, and the Permission groups page before a group gives it, as for `all` below.
+The Permission groups page asks before any group gives `yes`, the owner's own chats
+included. The panel and that page ask before a chat with other people gets `yes`, by its
+own setting or through a group, as for `all` below.
 
 ### Reading chats — `permissions.py`, `chat_history.py`
 
@@ -811,7 +812,8 @@ other people in it. A bad `permissions` block counts as `own`. The panel warns b
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question
 as for tools, when a save, rename or delete there would newly give such a chat `all`,
-unless the chat's own setting decides. It never gives a group `all` itself.
+unless the chat's own setting decides. Only the owner's login reaches the switch there that
+gives a group `all`.
 
 The messages are asked for over a private line (`tools/shell/line.py`): each chat's
 shell starts with one end of a socket pair, so chief knows who asks by the end it

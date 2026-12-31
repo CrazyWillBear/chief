@@ -7,12 +7,11 @@
    service it takes whole that is not connected now, and each permission it widens */
 function grantsOf(page, group){
   if (forSubagents(group)) return [];
-  const {chats, internet} = group.permissions ?? {};
   const away = group.allow.filter((entry) => entry.startsWith("server:")
     && !page.tools.some((t) => serverEntry(t.server) === entry));
   return [...page.tools.filter((t) => admitted(page, group, t)).map((t) => t.name),
-    ...away, ...(chats === "all" ? ["all chats"] : []),
-    ...(internet === "yes" ? ["the internet"] : [])];
+    ...away, ...GIVES.filter((give) => gives(group.permissions, give))
+      .map((give) => `the ${give.name} permission`)];
 }
 
 /* the chat's groups that are there, highest first, each with whether it adds something
@@ -48,18 +47,18 @@ function rankWords(page, groups){
 function inTotal(page, settings){
   const on = new Set(settings.tools.filter((t) => t.state !== "off").map((t) => t.name));
   const has = page.tools.filter((t) => on.has(t.name));
-  const chats = {chats: settings.permissions.chats.now};
-  if (!has.length)
-    return "Can\u2019t use any tool." + (chats.chats === "all" ? ALL_CHATS : "");
+  if (!has.length) return "Can\u2019t use any tool.";  /* so no permission does anything */
+  const permissions = Object.fromEntries(
+    Object.entries(settings.permissions).map(([name, {now}]) => [name, now]));
   const names = settings.groups.map((g) => g.name);
   const whole = page.groups.some((g) => names.includes(g.name) && g.allow.includes("*"));
   const out = page.tools.filter((t) => !on.has(t.name)).map((t) => t.name);
   if (whole || !out.length)
-    return groupSentence(page, {allow: ["*"], deny: out, permissions: chats});
+    return groupSentence(page, {allow: ["*", ...on], deny: out, permissions});
   const full = [...new Set(has.map((t) => t.server))].filter((server) =>
     server !== null && toolsOf(page, server).every((t) => on.has(t.name)));
   return groupSentence(page, {allow: [...on, ...full.map(serverEntry)], deny: [],
-    permissions: chats});
+    permissions});
 }
 
 /* where one of a chat's permissions comes from: {words, changed} */

@@ -8,18 +8,21 @@ bad tools block, shows its tools as they are, and changes none of them.
 """
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Any
 
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_globs import mcp_offered
-from chief.agent.tool_sets import SEND_MSG, ToolSets, always_offered
+from chief.agent.steering import steer_words
+from chief.agent.tool_names import SEND_MSG
+from chief.agent.tool_sets import ToolSets, always_offered
 from chief.autocompact_command import shown_setting
 from chief.permissions import defaults
 from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
 from chief.policy import Audience
 
 REPORTS_BACK = "Reports back, so it stays on."
-NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
+NOT_OFFERED = "Not offered in this chat: its groups or its MCP settings leave it out."
 SENDS_ASK = "On lets it message your own chats without asking."
 
 
@@ -91,6 +94,10 @@ class SettingsView:
         """Tell whether a chat reaches anyone but the owner."""
         return not self._audience(channel, thread)
 
+    def steers(self, tool: str) -> str | None:
+        """Say what a tool lets a chat's people steer; None for one that is safe."""
+        return steer_words(tool, self._servers)
+
     def tools(self, thread: str, others: bool) -> list[dict[str, Any]]:
         """Return each listed tool, with what the chat really does with it.
 
@@ -117,6 +124,7 @@ class SettingsView:
             registered=mcp.registered,
             shown=mcp.shown(thread),
             hidden=mcp.hidden(thread),
+            named=partial(self._sets.names_tool, thread, other_people=others),
         )
         asks = name in self._files.rules(thread, "ask")
         holder = self._sets.off(thread).get(name)

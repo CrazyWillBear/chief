@@ -58,8 +58,9 @@ value, `auth` on a `command` entry, a server name outside letters/digits/`-`/`_`
 or malformed `scopes` skips that one server with a warning. The redirect URI the
 login registers is `http://127.0.0.1:<web_port>/oauth/callback`. Any entry may
 set `opt_in: true` (only a real boolean counts) to hide that server's tools from
-every session until a session enables them with `session action=mcp`. Which
-sessions see them is stored in each thread's `Settings.yaml`, not in `config.yaml`;
+every session but those with a permission group that names it (`server:<name>`), or
+that enabled its tools with `session action=mcp` (owner-approved), which is stored in
+each thread's `Settings.yaml`, not in `config.yaml`;
 so is the opposite, a thread hiding any server's tools from itself with
 `session action=mcp_hide` (owner-approved); see [EXTENDING.md](./EXTENDING.md).
 
@@ -256,6 +257,12 @@ Notes on specific keys:
     mail: {allow: ["server:mail"]}  # for the one chat
   ```
 
+  A server marked `opt_in: true` is off without any `deny`: a group gives its tools only by
+  a tool's exact name, `server:<name>` or a pattern of that server (`mcp_mail_*`). `"*"` and
+  `mcp_*` don't, and a tool in a chat's own `on` is given there. `texting`, `basic` and
+  `developer` name `server:exa`: with `exa` marked `opt_in`, every chat on one of them has
+  web search. To keep it off there, change the group so that it doesn't name it.
+
   In any group, a tool's exact name in `allow` beats a `server:<name>` entry in `deny`;
   nothing else beats a `deny`. A chat made by one on `full` gets `full` alone, without the
   groups and tools put on top, and `session create`'s answer names those. A release from
@@ -267,8 +274,9 @@ Notes on specific keys:
   block has `own`, and a bad block counts as `own` with a boot warning. `all` in any of
   a chat's groups is enough. It counts only for chats: a subagent may read what its chat
   may, whatever groups it is given. The same block in a chat's `Settings.yaml` beats its
-  groups either way, and the chat's settings panel sets it. The Permission groups
-  page shows which groups have `all` and keeps the block as written, but can't change it.
+  groups either way, and the chat's settings panel sets it. The Permission groups page
+  has a switch for each of the three permissions; one you don't touch keeps its entry as written. Turning the internet on
+  there always asks first.
   On a Mac, `imsg` reads Messages' own files, so in the shell it needs `all`
   ([SECURITY.md](./SECURITY.md), "Reading chats").
 - **`permissions: {internet: no|ask|yes}`**, in the same two places and the same panel, says

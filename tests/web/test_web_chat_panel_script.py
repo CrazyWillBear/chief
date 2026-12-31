@@ -91,6 +91,35 @@ def test_a_group_of_permissions_alone_adds_them() -> None:
     assert marks(groups, every) == ("files", ["online"], 0)
 
 
+def test_in_total_names_every_permission_and_an_opt_in_tool_that_is_on() -> None:
+    maps = [
+        {"name": f"mcp_maps_{n}", "server": "maps", "powerful": False, "opt_in": True}
+        for n in ("find", "route")
+    ]
+    shown = page(group("full", "*"))
+    shown["tools"] = [*TOOLS, *maps]
+
+    def total(*on: str) -> object:
+        names = [tool["name"] for tool in TOOLS] + [*on]
+        return call(
+            "inTotal",
+            shown,
+            {
+                "groups": [{"name": "full"}],
+                "tools": [{"name": name, "state": "on"} for name in names],
+                "permissions": {
+                    "chats": {"now": "own"},
+                    "internet": {"now": "yes"},
+                    "files": {"now": "any"},
+                },
+            },
+        )
+
+    reach = "Can use the internet from the terminal without asking. Can reach any file."
+    assert total() == f"Can use every tool. Leaves out Maps. {reach}"
+    assert total("mcp_maps_find", "mcp_maps_route") == f"Can use every tool. {reach}"
+
+
 def test_past_six_marks_the_rest_are_counted() -> None:
     groups = [group(f"g{n}", f"server:s{n}") for n in range(9)]
     names = [g["name"] for g in groups]

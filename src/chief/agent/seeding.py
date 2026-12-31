@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_sets import SEND_MSG
+from chief.agent.tool_names import SEND_MSG
 from chief.config.schema import FULL, TEXTING
 from chief.hooks.pretool import SessionMadeHook
 from chief.permissions import narrower

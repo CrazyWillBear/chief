@@ -56,6 +56,36 @@ def test_the_same_groups_give_nothing_new_before_a_server_connects(
     assert not sets.newly_steerable("web:a", ["most"], sets.lists, ["shell"])
 
 
+READS = ToolProfile(("mcp_mail_*",), (SEND,))
+
+
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize(
+    ("held", "opt_in", "tool"),
+    [
+        # Every tool does not give an opt_in server's, connected or not.
+        ([ToolProfile(("*",)), READS], ["mail"], SEND),
+        # Mail's pattern does not name the other server, whichever is looked at first.
+        ([ToolProfile(("mcp_mail_*",))], ["mail", "mail_box"], "mcp_mail_box_open"),
+        ([ToolProfile(("mcp_mail_*",))], ["mail_box", "mail"], "mcp_mail_box_open"),
+    ],
+    ids=["read-only", "overlap", "other-order"],
+)
+def test_an_opt_in_tool_is_covered_only_by_a_group_that_names_its_server(
+    tmp_path: Path,
+    held: list[ToolProfile],
+    opt_in: list[str],
+    tool: str,
+    connected: bool,
+) -> None:
+    lists = {f"g{at}": group for at, group in enumerate(held)}
+    others = {"one": ToolProfile((tool,)), "box": ToolProfile(("mcp_mail_box_*",))}
+    servers = {SEND: "mail", "mcp_mail_box_open": "mail_box"} if connected else {}
+    sets = ToolSets(SessionFiles(tmp_path), {**lists, **others}, servers, opt_in=opt_in)
+    assert not sets.all_of([*lists], "one")
+    assert "mail_box" not in opt_in or not sets.all_of([*lists], "box")
+
+
 TOOLS = {
     f"mcp_{server}_{tool}": server
     for server in ("mail", "cal", "mail_box")
@@ -77,8 +107,9 @@ ENTRIES = (
 )
 
 
+@pytest.mark.parametrize("opt_in", [(), ("mail",), ("mail", "mail_box")])
 def test_what_groups_cover_they_still_cover_once_every_tool_is_there(
-    tmp_path: Path,
+    tmp_path: Path, opt_in: tuple[str, ...]
 ) -> None:
     """Random groups: "covered" is never wrong, whichever tools are there already."""
     rng = random.Random(608)
@@ -93,12 +124,53 @@ def test_what_groups_cover_they_still_cover_once_every_tool_is_there(
     for _ in range(6000):
         lists = {"a": group(), "b": group(), "other": group()}
         there = {name: TOOLS[name] for name in rng.sample([*TOOLS], rng.randint(0, 3))}
-        if not ToolSets(files, lists, there).all_of(["a", "b"], "other"):
+        if not ToolSets(files, lists, there, opt_in=opt_in).all_of(["a", "b"], "other"):
             continue
         covered += 1
-        later = ToolSets(files, lists, TOOLS)
+        later = ToolSets(files, lists, TOOLS, opt_in=opt_in)
         for name in (*TOOLS, "shell", "shut"):
-            if later._admits(lists["other"], name):
-                held = (later._admits(lists[g], name) for g in ("a", "b"))
+            if later._gives_tool(lists["other"], name, TOOLS):
+                held = (later._gives_tool(lists[g], name, TOOLS) for g in ("a", "b"))
                 assert any(held), (lists, there, name)
     assert covered > 300  # it did say "covered" often enough to mean something
+
+
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize(
+    ("shown", "asks"), [("[mcp_mail_*]", True), ("[mcp_mail_read]", False)]
+)
+def test_an_opt_in_tool_the_chat_was_shown_counts_as_given_to_it(
+    tmp_path: Path, shown: str, asks: bool, connected: bool
+) -> None:
+    """Taking ``deny`` away gives it to the chat's people, though no group names it."""
+    files = SessionFiles(tmp_path)
+    path = files.settings_path("+1555")
+    path.parent.mkdir(parents=True)
+    path.write_text(f"tools: {{set: most}}\nmcp: {{shown: {shown}}}\n")
+    lists = {"most": ToolProfile(("*",), (SEND,))}
+    servers = {SEND: "mail"} if connected else {}
+    sets = ToolSets(files, lists, servers, opt_in={"mail"})
+    after = {**sets.lists, "most": ToolProfile(("*",))}
+    tools = ["shell", *servers]
+    if connected or asks:  # else a tool of another server may be called that
+        assert bool(sets.newly_steerable("+1555", ["most"], after, tools)) is asks
+    assert not sets.newly_steerable("+1555", ["most"], sets.lists, tools)
+
+
+def test_a_group_counts_as_widened_for_a_chat_that_may_have_been_shown_a_tool(
+    tmp_path: Path,
+) -> None:
+    lists = {"most": ToolProfile(("*",), (SEND,))}
+    sets = ToolSets(SessionFiles(tmp_path), lists, {SEND: "mail"}, opt_in={"mail"})
+    after = {**sets.lists, "most": ToolProfile(("*",))}
+    assert sets.widened(after, [SEND]) == ["most"]
+    assert sets.widened(sets.lists, [SEND]) == []
+
+
+def test_a_group_counts_as_widened_for_a_chat_that_was_not_shown_the_tool(
+    tmp_path: Path,
+) -> None:
+    lists = {"most": ToolProfile(("*",))}
+    sets = ToolSets(SessionFiles(tmp_path), lists, {SEND: "mail"}, opt_in={"mail"})
+    after = {**sets.lists, "most": ToolProfile(("*", SEND))}
+    assert sets.widened(after, [SEND]) == ["most"]
