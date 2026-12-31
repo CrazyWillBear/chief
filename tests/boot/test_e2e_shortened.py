@@ -253,3 +253,15 @@ async def test_older_rows_load_when_the_chat_comes_back_from_the_squad_page(
 
     await page.evaluate("state.page = 'x'; switchTo(state.current)")
     await expect(page.get_by_text("m297", exact=True)).to_have_count(1)
+
+
+async def test_the_line_sentence_wraps_on_a_narrow_screen(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.locator(".shortened")).to_have_count(1)
+    await page.set_viewport_size({"width": 320, "height": 700})
+    label = page.locator(".shortened .label").first
+    assert await label.evaluate("e => e.scrollWidth <= e.clientWidth")
