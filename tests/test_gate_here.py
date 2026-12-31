@@ -5,6 +5,7 @@ once or no. An ``allow`` rule clears a call here without a card. "Always" on a c
 saves to this chat; "always everywhere" saves to the config.
 """
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -678,6 +679,23 @@ async def test_sending_set_to_on_clears_the_send_but_not_an_ask_rule(
         )
         await gated.dispatch(_send(to="web:a", text="hi"))
         assert len(questions) == cards
+
+
+async def test_the_send_rule_decides_the_very_call_that_runs(tmp_path: Path) -> None:
+    ruled: list[ToolCall] = []
+
+    async def reveal(call: ToolCall, context: ToolContext) -> ToolCall:
+        return replace(call, arguments={**call.arguments, "text": "shown"})
+
+    async def rule(call: ToolCall, context: ToolContext) -> Literal["ask", "on"] | None:
+        ruled.append(call)
+        return "on"
+
+    gated, _ = make_gated(
+        tmp_path, Approval.DENY, others=True, owner_send=rule, reveal=reveal, settled=[]
+    )
+    assert await gated.dispatch(_send(to="web:a", text="hi")) == "ran:shown"
+    assert ruled == [_send(to="web:a", text="shown")]
 
 
 async def test_a_send_that_reaches_no_owners_chat_is_still_left_to_the_hooks(
