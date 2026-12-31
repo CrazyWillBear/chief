@@ -1091,9 +1091,8 @@ does not keep the model out, so two mechanisms do:
 - Every agent shell runs in an OS sandbox that cannot read those folders
   (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
   command schedules. macOS: `sandbox-exec`, no reading, writing, moving,
-  hardlinking or cloning under them, no signals to other processes and no debugger
-  on them. Linux:
-  `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
+  hardlinking or cloning under them, no signals to other processes, no debugger
+  on them and no reading of their environment. Linux: `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
   D-Bus and systemd sockets hidden (so `systemd-run --user` can't run a command
   outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
   `TYPESAFE_API_KEY`, `CHIEF_WEB_PASSWORD`) and block chief's owner socket. At
@@ -1273,8 +1272,8 @@ Limits:
   (`data/shell-sandbox-status`). On a web-only install that message is dropped
   if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and the blocked folders, and secret env vars
-  other than the three above (a backend's `api_key_env`), are readable. That
-  includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
+  other than the three above (a backend's `api_key_env`), are readable. So is a
+  key in an MCP server's `env`: the shell may read `config.yaml`. That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
   open because agents work through `gh` and `claude`. Log chief into GitHub with
   a fine-grained token for only the repos it works on.
 - A login folder created after boot is readable until the next restart. If one is

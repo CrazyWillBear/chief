@@ -37,7 +37,9 @@ To add an MCP server you edit `config.yaml`
 and restart. A stdio entry may also declare `env` (a `dict[str, str]`) and `cwd`
 (a string path) — `env` is opt-in, not inherited: the child process gets the
 MCP SDK's minimal default set (`PATH`, `HOME`, …) plus exactly the keys listed
-here, never the daemon's own environment. Omitting both behaves exactly as
+here, never the daemon's own environment. Chief can read a key written there, as
+its shell may read `config.yaml`; give the server the path of a file in `secrets/`
+instead where it takes one. Omitting both behaves exactly as
 before. An entry may also declare `timeout` (seconds, any numeric type) —
 how long `McpManager.connect` waits for that one server to become ready
 before failing loudly; a server that resolves or builds dependencies on its
