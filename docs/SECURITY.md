@@ -887,8 +887,11 @@ A package can name folders of its own as private: `private_folder_keys` in its m
 lists the config keys holding them (`obsidian-memory` names its vault), and its hook data
 dir, which holds its index, is private too. The shell of a chat with other people hides
 them whatever the chat's permissions, from the next boot on (on Linux, a folder not there
-at boot is not hidden); the owner's shells keep them. This covers the shell only: a chat
-with `files: any` still reaches them through the file tools.
+at boot, or not checkable, is not hidden). A scheduled command takes the walls of the chat
+that made it, and keeps them once that chat is deleted: the owner's commands still see the
+vault, a guest's do not. On Linux a hidden folder looks empty, not missing, so a command
+that mirrors or prunes what it sees (`rsync --delete`) acts on that empty folder. This
+covers the shell only: a chat with `files: any` still reaches them through the file tools.
 
 In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
 registered for such chats (`other_people=True`), which run nowhere else. So nothing a
