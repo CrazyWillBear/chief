@@ -15,7 +15,7 @@ from sqlalchemy import and_, func, select
 from chief.permissions import ReadsAll
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import MessageRow, SessionRow
-from chief.persistence.store import MODEL_VIEW
+from chief.persistence.store import PAGE_VIEW
 from chief.provider.base import SENDER_KEY
 from chief.provider.images import HOOK_KEY
 
@@ -79,7 +79,7 @@ class ChatHistory:
             )
             .outerjoin(
                 MessageRow,
-                and_(MessageRow.thread_key == SessionRow.thread_key, MODEL_VIEW),
+                and_(MessageRow.thread_key == SessionRow.thread_key, PAGE_VIEW),
             )
             .group_by(SessionRow.thread_key)
             .order_by(last.desc())
@@ -102,7 +102,7 @@ class ChatHistory:
             raise BadQuestion("search needs words to look for")
         chat, limit = _chat(ask, only), _limit(ask, 20)
         since, until = _time(ask, "since"), _time(ask, "until")
-        query = select(MessageRow).where(MODEL_VIEW)
+        query = select(MessageRow).where(PAGE_VIEW)
         query = query.order_by(MessageRow.id.desc()).limit(_CHUNK)
         if chat is not None:
             query = query.where(MessageRow.thread_key == chat)
@@ -135,7 +135,7 @@ class ChatHistory:
         if chat is None:
             raise BadQuestion("read needs a chat; the chats query lists them")
         before, around = _number(ask, "before"), _number(ask, "around")
-        query = select(MessageRow).where(MessageRow.thread_key == chat, MODEL_VIEW)
+        query = select(MessageRow).where(MessageRow.thread_key == chat, PAGE_VIEW)
         back = query.order_by(MessageRow.id.desc())
         async with self._factory() as db:
             if around is not None:

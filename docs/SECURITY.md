@@ -1178,10 +1178,13 @@ Shortening a chat (at its limit, `/compact`, or once idle) does not delete the
 older messages. They stay in `chief.db` marked `only_for = 'page'`, and the
 signed-in owner's web page loads them above a line that opens to the summary
 chief works from. A kept message whose long tool output or arguments chief now
-reads trimmed stays in full the same way, below the line. They stay until the chat is cleared (`/clear`), pruned
-(`/prune`) or deleted. The model, packages, other sessions and the `chat-history` skill
-are never given them. Anything that can read the database file can read them, so the full
-older text sits on disk until one of those removes it.
+reads trimmed stays in full the same way, below the line. They stay until the chat is
+cleared (`/clear`), pruned (`/prune`) or deleted. The `chat-history` skill finds and
+reads them too, under the same permission as every other message: a chat with
+`chats: own` finds only its own, one with `all` every chat's (see "Reading chats").
+Nothing else gives them to the model, packages or other sessions. Anything that can
+read the database file can read them, so the full older text sits on disk until one of
+those removes it.
 
 ## Web auth — `web/auth.py`
 
