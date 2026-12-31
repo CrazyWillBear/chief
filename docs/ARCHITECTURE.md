@@ -204,7 +204,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
   `permission_groups_pure.js`) is the page and its Permission groups tab, over
   `src/chief/web/permission_group_routes.py`; the rules are in
-  `src/chief/web/permission_groups.py`. What a chat is offered is decided in
+  `src/chief/web/permission_groups.py`, with `groups_file.py` (what config.yaml says),
+  `group_order.py`, `group_moves.py` and `new_members.py` (the default for new squad members). What a chat is offered is decided in
   `src/chief/agent/tool_sets.py`, never there.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
