@@ -848,3 +848,21 @@ async def test_a_restart_with_a_broken_config_is_dropped_and_the_owner_told(
         assert isinstance(web, CapturingAdapter)
         await until(lambda: any("Not restarted" in t for _, t in web.sent))
     assert execs == []
+
+
+async def test_a_handover_check_on_a_broken_config_tells_the_owner_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("models:\n  default: test-model\n")
+    async with daemon(
+        tmp_path, sock_path, FakeProvider([]), **SPAWN_PASSES, **RESTART_APPROVED
+    ) as (app, _cli, _ticks):
+        (tmp_path / "config.yaml").write_text("subagents:\n  restart_wait_s: -5\n")
+        assert app.restart is not None
+        # The desktop's handover asks again on every tick; the owner hears once.
+        assert not await app.restart.startable()
+        assert not await app.restart.startable()
+        web = app.dispatcher.adapter("web")
+        assert isinstance(web, CapturingAdapter)
+        assert sum("Not restarted" in t for _, t in web.sent) == 1

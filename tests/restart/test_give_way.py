@@ -140,7 +140,7 @@ async def test_a_command_that_starts_while_turns_end_puts_the_move_off(
     assert restarts == [True]
 
 
-async def _ready() -> bool:
+async def _ready(asked: bool) -> bool:
     return True
 
 
@@ -166,4 +166,29 @@ async def test_chief_waits_for_running_subagents_before_it_moves(
     assert caplog.text.count("chief's desktop is open") == 1  # asked once
     running.clear()
     await asyncio.sleep(0.3)
+    assert restarts == [True]
+
+
+async def test_a_handover_is_not_asked_again_while_the_config_is_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _desktop_waits(tmp_path, monkeypatch)
+    startable = [False]
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+
+    async def check(asked: bool) -> bool:
+        return startable[0]
+
+    restart.set_subagent_wait(
+        lambda: "", 600, answering=lambda: False, updating=_no_update, ready=check
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    await move.tick()
+    await move.tick()
+    assert restarts == [] and not restart.requested()
+    await asyncio.wait_for(restart.enter_turn(), 1)  # turns are still admitted
+    restart.leave_turn()
+    startable[0] = True
+    await move.tick()
     assert restarts == [True]

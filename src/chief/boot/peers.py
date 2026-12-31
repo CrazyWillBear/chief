@@ -124,15 +124,24 @@ def build_peers(
 
     notify_owner = owner_notifier(core.dispatcher, primary_target(config))
 
-    async def ready() -> bool:
+    told: str | None = None  # the config error the owner was last told of
+
+    async def ready(asked: bool) -> bool:
         # A restart may wait a long while, so the config is checked again first.
-        if error := await config_error(check_startable):
+        nonlocal told
+        error = await config_error(check_startable)
+        if error is None:
+            told = None
+            return True
+        # A restart the owner asked for is always reported; a handover that asks
+        # again on every tick is reported once per error.
+        if asked or error != told:
             await notify_owner(
                 f"Not restarted: chief couldn't start from config.yaml ({error}). "
                 "Fix it, then restart."
             )
-            return False
-        return True
+        told = error
+        return False
 
     core.restart.set_subagent_wait(
         running,

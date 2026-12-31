@@ -20,7 +20,7 @@ DRAIN_TIMEOUT_SECONDS = 30.0
 UPDATE_POLL_SECONDS = 1.0
 
 
-async def _always_ready() -> bool:
+async def _always_ready(_asked: bool) -> bool:
     return True
 
 
@@ -75,7 +75,7 @@ class RestartController:
         self._limit = 0.0
         self._answering: Callable[[], bool] = lambda: False
         self._updating: Callable[[], bool] = lambda: False
-        self._ready: Callable[[], Awaitable[bool]] = _always_ready
+        self._ready: Callable[[bool], Awaitable[bool]] = _always_ready
         self._waiting = False
         self._closed = False
         self._task: asyncio.Task[None] | None = None
@@ -87,7 +87,7 @@ class RestartController:
         *,
         answering: Callable[[], bool],
         updating: Callable[[], bool],
-        ready: Callable[[], Awaitable[bool]],
+        ready: Callable[[bool], Awaitable[bool]],
     ) -> None:
         """Let a restart wait for running subagents.
 
@@ -96,8 +96,9 @@ class RestartController:
             limit: Seconds a restart waits at most; 0 never waits.
             answering: Says whether an answer is still being sent.
             updating: Says whether an update is moving the code.
-            ready: Says whether chief can still start from its config; a
-                restart that cannot is abandoned, and the owner told.
+            ready: Says whether chief can still start from its config, given
+                whether the owner asked for the restart. A restart that cannot is
+                abandoned, and the owner told.
         """
         self._listing = listing
         self._limit = limit
@@ -186,12 +187,12 @@ class RestartController:
             except TimeoutError:
                 logger.warning("restart goes ahead with subagents still running")
             await self._wait_out_update()
-            if self._can_wait and self.works_outside():
-                self._waiting = False  # the desktop handover asks again
-                return
-            if not self._can_wait and not await self._ready():
+            if not await self._ready(not self._can_wait):
                 self._waiting = False
                 self._notice = None
+                return
+            if self._can_wait and self.works_outside():
+                self._waiting = False  # the desktop handover asks again
                 return
             self._waiting = False
             self._mark_due()
@@ -238,6 +239,10 @@ class RestartController:
     def holds_spawns(self) -> bool:
         """Say whether a restart is pending, so no new subagent may start."""
         return self._waiting or self._requested
+
+    async def startable(self) -> bool:
+        """Say whether chief can still start from its config, before a handover."""
+        return await self._ready(False)
 
     def close(self) -> None:
         """Cancel any restart for good: a shutdown never execs."""

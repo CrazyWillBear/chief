@@ -400,8 +400,12 @@ class Running:
         return self.text
 
 
-async def always_ready() -> bool:
+async def always_ready(asked: bool) -> bool:
     return True
+
+
+async def broken(asked: bool) -> bool:
+    return False
 
 
 async def until(predicate: Callable[[], bool]) -> None:
@@ -418,7 +422,7 @@ def waiting_on(
     limit: float = 600.0,
     *,
     updating: Callable[[], bool] = lambda: False,
-    ready: Callable[[], Awaitable[bool]] = always_ready,
+    ready: Callable[[bool], Awaitable[bool]] = always_ready,
 ) -> RestartController:
     controller.set_subagent_wait(
         running, limit, answering=lambda: False, updating=updating, ready=ready
@@ -536,10 +540,6 @@ async def test_the_exec_is_held_while_an_update_moves_the_code(
 
 async def test_a_failing_config_check_abandons_the_restart(tmp_path: Path) -> None:
     fired: list[bool] = []
-
-    async def broken() -> bool:
-        return False
-
     running = Running("sub:cli:t1: busy")
     controller = waiting_on(
         RestartController(lambda: fired.append(True), instance_dir=tmp_path),
@@ -556,6 +556,23 @@ async def test_a_failing_config_check_abandons_the_restart(tmp_path: Path) -> No
     await controller.fire_if_requested()
     assert fired == [True]
     assert take_restart_notice(tmp_path) is None
+
+
+async def test_a_handover_wait_checks_the_config_before_it_moves(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: busy")
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        running,
+        ready=broken,
+    )
+    assert controller.request(can_wait=True) != ""
+    running.text = ""
+    await until(lambda: not controller.waiting())
+    assert fired == [] and not controller.requested()
+    assert not controller.holds_spawns()
 
 
 @pytest.mark.parametrize(("listing", "limit"), [("sub:cli:t1: busy", 0.0), ("", 600.0)])

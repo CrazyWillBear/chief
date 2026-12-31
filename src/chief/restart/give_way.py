@@ -58,6 +58,9 @@ class GiveWay(Periodic):
         self._due_since = self._due_since or now
         if self._restart.waiting():
             return  # the wait for subagents makes the restart due itself
+        # A handover into a config chief cannot start from would leave it down.
+        if not await self._restart.startable():
+            return
         late = now - self._due_since > OUTSIDE_SECONDS
         if self._restart.works_outside() and not late:
             return
