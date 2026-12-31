@@ -347,6 +347,25 @@ async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
     assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
 
 
+async def test_a_chat_with_others_already_on_a_wide_group_is_warned(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    async def notices(thread: str, group: str) -> list[str]:
+        parts[4].files.set_tools_list(thread, [group])
+        body = (await _get(parts, thread)).json()
+        return [n for n in body["notices"] if "its people steer" in n]
+
+    [warned] = await notices(STRANGER, "full")
+    assert "running actions on this machine or in your chats" in warned
+    assert await notices(STRANGER, "texting") == []
+    assert await notices("web:a", "full") == []
+
+
 @pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
 async def test_a_bad_list_in_a_chat_with_other_people_offers_nothing(
     engine: AsyncEngine, tmp_path: Path, tools: str

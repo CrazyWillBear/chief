@@ -174,8 +174,9 @@ class TurnContext:
     ``is_group`` is True when the channel knows the conversation is a group
     chat, False for a known one-to-one chat, and None when it cannot say
     (every channel but iMessage today): treat None as unknown, never as direct.
-    ``owner_only`` is True when nobody but the owner reads the chat; no context
-    hook runs without it, whoever sent the message.
+    ``owner_only`` is True when nobody but the owner reads the chat; without
+    it only the context hooks registered for other people run, whoever sent the
+    message.
     """
 
     user_text: str

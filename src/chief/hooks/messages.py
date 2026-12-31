@@ -79,8 +79,7 @@ async def _hook_message(
     logger: logging.Logger,
 ) -> dict[str, Any] | None:
     """Run ``entries`` into one message of name-sorted blocks, or None."""
-    pairs = [(entry.package, entry.fn) for entry in entries]
-    blocks = await run_context_hooks(pairs, turn, timeout, logger)
+    blocks = await run_context_hooks(entries, turn, timeout, logger)
     if not blocks:
         return None
     content = "\n\n".join(

@@ -3,10 +3,14 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
+from chief.config import load_config
+from chief.mcpclient.config import start_dir
 from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, validate
 
 REPO_PACKAGES = Path(__file__).parent.parent.parent / "packages"
@@ -103,12 +107,14 @@ def test_a_bad_mcp_block_is_reported_and_never_breaks_the_scan(
     assert kept == ([("x",)] if "https://x" in block else [])
 
 
-def test_every_bundled_package_declares_an_empty_mcp_servers_block() -> None:
-    # Every real manifest currently declares `mcp_servers: {}` (issue #238) —
-    # that must still validate clean and parse to an empty tuple.
+def test_only_obsidian_memory_of_the_bundled_packages_has_mcp_servers() -> None:
+    # The others declare `mcp_servers: {}` (issue #238), which must still validate
+    # clean and parse to an empty tuple.
     assert validate((REPO_PACKAGES,)) == []
     for package in PackageLibrary((REPO_PACKAGES,)).scan():
-        assert package.mcp_servers == (), package.name
+        names = {server.name for server in package.mcp_servers}
+        ours = package.name == "obsidian-memory"
+        assert names == ({"chatnotes", "vault"} if ours else set()), package.name
 
 
 def test_only_a_package_that_needs_a_restart_asks_for_one() -> None:
@@ -238,6 +244,47 @@ def test_a_package_installer_runs_from_the_instance(name: str, tmp_path: Path) -
     projects = uv_log.read_text().splitlines()
     assert all(projects), "an installer ran uv without naming chief's project"
     assert {Path(p).resolve() for p in projects} == {REPO_PACKAGES.parent}
+
+
+def test_the_memory_installer_adds_its_servers_and_keeps_the_owners_approvals(
+    tmp_path: Path,
+) -> None:
+    instance, bin_dir = tmp_path / "instance", tmp_path / "bin"
+    instance.mkdir()
+    bin_dir.mkdir()
+    # `uv run python ...` runs the Python these tests run on.
+    stub = bin_dir / "uv"
+    stub.write_text(f'#!/bin/sh\nshift 2\nexec "{sys.executable}" "$@"\n')
+    stub.chmod(0o755)
+    config = instance / "config.yaml"
+    config.write_text("# mine\ngate:\n  approved: [web_fetch]\n")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CHIEF_HOME": str(instance),
+        "VAULT_PATH": str(tmp_path),
+    }
+    command = ["bash", str(REPO_PACKAGES / "obsidian-memory/install.sh")]
+    for _again in range(2):
+        subprocess.run(command, cwd=instance, env=env, check=True)
+
+    raw = yaml.safe_load(config.read_text())
+    assert "# mine" in config.read_text()
+    # Search is not approved for every chat: the package's hook clears the owner's.
+    tools = ["web_fetch", "mcp_chatnotes_write"]
+    assert raw["gate"]["approved"] == tools
+    servers = raw["mcp_servers"]
+    assert servers["chatnotes"]["opt_in"] is True
+    for name, verb in (("chatnotes", "serve-chat-notes"), ("vault", "serve-vault")):
+        assert servers[name]["session_context"] is True
+        # Where config.yaml and the index are: chief's default is its code folder.
+        entry = servers[name]
+        started = start_dir(entry["command"], entry.get("cwd"), instance)
+        assert started == instance
+        program, argument = servers[name]["command"]
+        assert argument == verb
+        assert Path(program) == REPO_PACKAGES.parent / ".venv/bin/chief-memory"
+    assert load_config(config).gate_approved == tuple(tools)
 
 
 def test_the_check_catches_the_bug_that_shipped() -> None:

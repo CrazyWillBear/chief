@@ -454,7 +454,8 @@ approval card of their own (`agent/mcp_hide.py`), whichever session they are for
 subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
-A session is offered what any of its permission groups allows, less what is off
+A session is offered what any of its permission groups allows, and in a chat with other
+people the MCP tools a package gives it (`chat_tools`), less what is off
 (`agent/tool_sets.py`; the groups and keys are in [CONFIG.md](./CONFIG.md)). `ToolSets`
 reads `server:<name>` entries against the gate's live `mcp_servers` map, and
 `HookRegistry.tool_lists` holds the groups packages register. The owner changes groups on

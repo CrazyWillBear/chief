@@ -384,6 +384,12 @@ A package can also offer a permission group a chat may be given (CONFIG.md, "Per
 `hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
 configured group of the same name wins.
 
+`@hooks.chat_tools` on a plain `(thread_key) -> names` gives a chat with other people
+MCP tools of the package's own, whatever permission group it is on (`texting` has no MCP
+tool). The owner's off switch and the chat's hidden tools still win, a chat whose groups
+can't be used gets nothing, and a name that is not an MCP tool is ignored. It is asked on
+every model call, so keep it quick. Calls still go through the gate.
+
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
@@ -430,8 +436,10 @@ Rules that matter:
   `session_start` runs on a thread's first turn of each process (so once per
   restart per used thread).
 - **Context hooks run only in the owner's own chats.** In a chat other people
-  read (`owner_only` is False, the default) no `pre_turn` or `session_start` hook
-  is called, even when the owner wrote the message.
+  read (`owner_only` is False, the default) no `pre_turn` or `session_start`
+  hook is called, even when the owner wrote the message. The exception is one
+  registered with `@hooks.pre_turn(other_people=True)`: it runs in those chats and
+  nowhere else, so what it returns must be fit for the people there to read.
 - **`preserve_message`** decides whether a context hook's block is saved.
   Set it at registration: `@hooks.pre_turn(preserve_message=True)` or
   `@hooks.session_start(preserve_message=False)`; bare `@hooks.pre_turn` /
