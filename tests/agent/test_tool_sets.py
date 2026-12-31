@@ -435,7 +435,12 @@ OTHER = [STEERS_OTHER]
         (([], []), (["mcp_*"], ["mcp_?"]), OTHER),
         ((["mcp_a*"], []), (["mcp_a*", "mcp_b*"], []), OTHER),
         ((["mcp_a?"], []), (["mcp_a*"], []), OTHER),
+        ((["mcp_*b*"], []), (["mcp_[ab]*"], []), OTHER),
+        ((["mcp_[ab]*"], ["mcp_*b*"]), (["mcp_[ab]*"], ["mcp_b*"]), OTHER),
+        ((["mcp_*"], ["mcp_[ab]*"]), (["mcp_*"], ["mcp_*b*"]), OTHER),
         # No more than before.
+        ((["mcp_[ab]*"], []), (["mcp_[ab]*"], []), []),
+        ((["*"], []), (["mcp_[ab]*"], []), []),
         ((["mcp_*"], []), (["mcp_a*"], []), []),
         ((["*"], ["mcp_a_x"]), (["server:mail"], ["mcp_a*"]), []),
         ((["server:mail"], []), (["server:mail"], ["mcp_mail_new"]), []),

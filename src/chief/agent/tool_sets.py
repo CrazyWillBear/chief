@@ -505,9 +505,12 @@ def _within(entry: str, patterns: tuple[str, ...]) -> bool:
     """Whether one of the patterns surely matches all that ``entry`` does."""
     if entry in patterns or "*" in patterns:
         return True
-    # Only a `*` can take in the entry's own wildcards, and none is a server's name.
+    # A `[` set's letters are not the entry's text, and no glob is a server's name.
+    if "[" in entry or entry.startswith("server:"):
+        return False
+    # Only a `*` can take in the entry's own wildcards.
     stars = [pattern for pattern in patterns if not set(pattern) & set("?[")]
-    return not entry.startswith("server:") and matches(entry, tuple(stars))
+    return matches(entry, tuple(stars))
 
 
 def _has_glob(patterns: tuple[str, ...]) -> bool:
