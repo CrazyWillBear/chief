@@ -18,6 +18,7 @@ from chief.gate_outcomes import (
     pending_approved,
     pending_denied,
     pending_expired,
+    pending_reloaded,
     pending_withdrawn,
     scope_changed,
 )
@@ -280,6 +281,8 @@ class CardFlow:
             self._record(carded, resolution.value)
             if resolution is Settled.WITHDRAWN:
                 return pending_withdrawn(card_id, call)
+            if resolution is Settled.RELOADED:
+                return pending_reloaded(card_id, call)
             return pending_expired(card_id, call)
         self._record(carded, resolution.verdict.value)
         if resolution.verdict is Approval.DENY:

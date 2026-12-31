@@ -116,7 +116,7 @@ def test_pinned_notes_share_the_cap_instead_of_dropping_later_ones(
     (tmp_path / "big.md").write_text("big " * 5000)
     (tmp_path / "late.md").write_text("late note survives")
     settings = MemorySettings(pinned_notes=("big.md", "late.md"), pinned_cap_tokens=200)
-    out = pinned_block(tmp_path, settings)
+    out = pinned_block(tmp_path, settings, lambda _rel: False)
     assert out is not None and "late note survives" in out
     assert len(out) <= 200 * 4 + 1
 
@@ -161,4 +161,4 @@ def test_a_link_swapped_in_after_the_check_is_not_read(
 
     settings = MemorySettings.from_config({"pinned_notes": ["now.md"]})
 
-    assert pinned_block(vault, settings) is None
+    assert pinned_block(vault, settings, lambda _rel: False) is None

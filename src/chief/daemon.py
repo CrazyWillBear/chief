@@ -19,6 +19,7 @@ from chief.hub import ObserverHub
 from chief.instance_git import InstanceHistory
 from chief.mcpclient.manager import McpManager, ServerConfig
 from chief.monitors.service import MonitorService
+from chief.peers.loopguard import PairCounter
 from chief.peers.router import PeerRouter
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.store import MessageStore
@@ -33,6 +34,7 @@ from chief.squads.cleanup import FinishedCleanup
 from chief.squads.notices import QuietNotices
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
+from chief.subagents.slots import MemberSlots
 from chief.tools.shell.service import ShellService
 from chief.web.adapter import WebAdapter
 from chief.web.server import WebServer
@@ -50,6 +52,8 @@ class Peers:
 
     router: PeerRouter
     pool: SubagentPool
+    counter: PairCounter
+    member_slots: MemberSlots
     pre_restart: Callable[[], None]
 
     async def aclose(self) -> None:
@@ -84,7 +88,7 @@ class App:
     sessions: SessionCommand
     worktrees: Worktrees
     cleanup: FinishedCleanup
-    quiet: QuietNotices | None
+    quiet: QuietNotices
     statuses: SessionStatuses
     cards: CardSurface
     open_cards: OpenCardStore
@@ -113,8 +117,7 @@ class App:
         self.cron_service.start()
         self.idle_service.start()
         self.cleanup.start()
-        if self.quiet is not None:
-            self.quiet.start()
+        self.quiet.start()
         self.skills_poller.start()
         self.decisions.start()
         if self.peers is not None:
@@ -124,12 +127,7 @@ class App:
         await self.worktrees.start()
         for check in self.boot_checks:
             await check()
-        for server in self.mcp_configs:
-            try:
-                await self.mcp_manager.connect(server)
-            except Exception:
-                # A dead sidecar must not keep the whole daemon down.
-                logger.exception("mcp server %s failed to connect", server.name)
+        await self.mcp_manager.connect_boot(self.mcp_configs)
 
     def begin_stop(self) -> None:
         """Start a shutdown: no restart may exec from here on.
@@ -163,8 +161,7 @@ class App:
         await self.cron_service.stop()
         await self.idle_service.stop()
         await self.cleanup.stop()
-        if self.quiet is not None:
-            await self.quiet.stop()
+        await self.quiet.stop()
         await self.skills_poller.stop()
         await self.decisions.stop()
         if self.peers is not None:

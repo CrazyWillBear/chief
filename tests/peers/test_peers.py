@@ -670,6 +670,7 @@ async def test_a_message_is_closed_by_its_own_id_and_a_non_owner_body_is_untrust
     )
     provider.route("from session cli:a", [text_turn("ok")])
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session(STRANGER, "imessage")
         always_here(STRANGER, "cli:b")
         ticks = Ticks(app)
         await app.dispatcher.handle(owner("imessage", STRANGER, "FORGE-GO"))

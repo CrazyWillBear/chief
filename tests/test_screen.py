@@ -10,7 +10,7 @@ import pytest
 from chief.audit import AuditLog
 from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier, ClassifierRegistry
-from chief.config import Config
+from chief.config import ClassifierSettings, Config
 from chief.hooks.posttool import Veto
 from chief.provider.base import ToolCall
 from chief.screen import (
@@ -45,13 +45,14 @@ def make_screen(
     audit: AuditLog | None = None,
     classifiers: Path = REPO / "core-classifiers",
     roles: dict[str, str] | None = None,
+    own: dict[str, ClassifierSettings] | None = None,
 ) -> Screen:
     classifier = Classifier(
         provider or FakeProvider([]),
         ClassifierRegistry(classifiers),
         "classifier-model",
         typesafe=typesafe,
-        models=ClassifierModels(roles or {"screen_fallback": "haiku"}),
+        models=ClassifierModels(roles or {"screen_fallback": "haiku"}, own or {}),
     )
     return Screen(classifier, threshold=0.5, audit=audit)
 
@@ -69,6 +70,16 @@ async def test_typesafe_scores_and_audits_without_content(tmp_path: Path) -> Non
     row = json.loads((tmp_path / "audit.jsonl").read_text())
     assert row["kind"] == "screen" and row["where"] == "screen:monitor"
     assert "hello there" not in json.dumps(row)
+
+
+@pytest.mark.parametrize(("threshold", "flagged"), [(0.9, False), (0.3, True)])
+async def test_the_screens_own_threshold_decides_when_it_is_set(
+    threshold: float, flagged: bool
+) -> None:
+    client, _ = typesafe_stub(scored(0.6))
+    own = {"injection-screen": ClassifierSettings(threshold=threshold)}
+    verdict = await make_screen(typesafe=client, own=own).check("x", spend_key="k")
+    assert verdict.flagged is flagged
 
 
 async def test_high_score_flags() -> None:

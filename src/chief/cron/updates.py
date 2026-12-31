@@ -7,7 +7,8 @@ which a headless command row would give.
 
 Config is the source of truth. Chief may retune or delete the schedule through
 the cron tool, but clearing ``update.schedule`` is what actually turns it off;
-otherwise the next boot puts it back.
+otherwise the next boot puts it back. A reload replaces the row only when the key
+itself changed.
 """
 
 import logging
@@ -31,6 +32,22 @@ _PROMPT = (
     "config.yaml for what you may do unattended on this run — this schedule "
     "woke you, so no one is necessarily reading this thread."
 )
+
+
+async def replace_update_schedule(cron: CronService, config: Config) -> None:
+    """Drop the update schedule there is, and make the one config asks for.
+
+    For a changed ``update.schedule``; :func:`ensure_update_schedule` keeps a row
+    that exists.
+
+    Args:
+        cron: The cron service that holds it.
+        config: The config with the new value.
+    """
+    for row in await cron.list_enabled():
+        if row.description == UPDATE_DESCRIPTION:
+            await cron.delete(row.id)
+    await ensure_update_schedule(cron, config)
 
 
 async def ensure_update_schedule(cron: CronService, config: Config) -> int | None:

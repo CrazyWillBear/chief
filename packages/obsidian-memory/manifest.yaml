@@ -1,7 +1,11 @@
 name: obsidian-memory
-description: Hybrid (keyword + semantic) and wikilink memory over an Obsidian vault, with owner-gated ambient recall.
+description: Hybrid (keyword + semantic) and wikilink memory over an Obsidian vault, with owner-gated ambient recall, and notes of its own for each chat with other people.
 dependencies: []
-mcp_servers: {}
+mcp_servers:
+  chatnotes:
+    command: [chief-memory, serve-chat-notes]
+  vault:
+    command: [chief-memory, serve-vault]
 skills:
   - skills/obsidian-memory
 config_keys:

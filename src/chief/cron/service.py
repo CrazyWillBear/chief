@@ -77,6 +77,14 @@ class CronService:
         self._runs: set[asyncio.Task[None]] = set()
         self._ending: set[asyncio.Task[None]] = set()  # what ends forgotten runs
 
+    def set_quiet(self, quiet: QuietHours | None) -> None:
+        """Change the quiet hours, from the next look at the schedules on.
+
+        Args:
+            quiet: The window; None for none.
+        """
+        self._quiet = quiet
+
     def start(self) -> None:
         """Start the schedule loop."""
         self._task = asyncio.create_task(self._loop())

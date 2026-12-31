@@ -326,6 +326,47 @@ be rolled back. It never restores what the shell can't change either
 (`config.yaml`, gate lists, classifiers, packages); those are the owner's to
 restore.
 
+## Applying config without a restart: `reload`
+
+The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
+
+- `mcp_servers`, `gate.never`, `gate.approved`, `gate.always_ask`, `gate.always_scope`
+- `typesafe.screen_tools` and `typesafe.screen_threshold`
+- `budget`, `quiet_hours`, `compaction`, `squads`, `peers`,
+  `subagents.idle_timeout_s` (not the rest of `subagents`)
+- `shell.timeout_seconds`, `shell.output_limit`, `stream.channel_defaults`
+- `update.schedule`
+
+Every other key that differs from what runs is named as needing a restart, and left as
+it is.
+
+- **You are asked first**, with a card of exactly what changes: what each server runs
+  or reaches (the names of its `env` and `headers` entries, never their values), its
+  tools, each gate entry added or removed, and each other key as `key: old -> new`. A
+  line that loosens something (a higher spending cap or none, a longer shell timeout,
+  shorter quiet hours, and the like) says so, and one chief can't judge says to check it. There is no "always" for this card.
+  Only trying failed servers again needs none.
+- **The update schedule** is replaced only when `update.schedule` itself changed, so
+  one chief retuned or deleted stays otherwise. Emptied, it is removed; with
+  `update.autonomy: off` none is made.
+- **A lowered cap on turns** (`squads.max_concurrent`, `squads.max_subagents`) can be
+  passed for a moment by a turn that was already running.
+- **All or nothing.** If `config.yaml` changed after the card, you are asked again. New
+  and changed servers connect beside the old ones; if one can't start, nothing changes
+  and the answer says why.
+- **Not during boot.** While chief is still connecting its servers, a reload is refused.
+- **Between turns.** It waits for running subagents (up to
+  `subagents.restart_wait_s`), then holds new messages while running turns finish. A
+  turn or call still going after 30 seconds stops the reload, not the turn. A restart
+  asked meanwhile goes first.
+- **Waiting cards** for a changed or removed server's tools, or for a tool now in
+  `gate.never`, are withdrawn, and their chats are told.
+- **These still need a restart:** a server that starts in the instance folder or in a
+  folder of it the shell can write, or names in its command or `env` a place there not yet
+  read-only to the shell
+  (a failed one too), and a
+  change to an entry that signs in (`auth: oauth`); adding or removing one is fine.
+
 ## The service
 
 Chief's service is `chief.service` on Linux, a **system-level** systemd unit
@@ -515,7 +556,9 @@ A core skill listed in `_RETIRED` (`src/chief/instance_seed.py`) is removed if u
 kept and the owner told once; any other core skill no longer shipped stays installed.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
 same way, and so are installed bundled packages' `classifiers/`: an edited copy
-is kept, and the owner is told once in the primary thread that it is out of date.
+is kept. For a classifier, a check that is new in the release is added to the copy, and
+the owner is told once per shipped version, with the difference; they settle it on the
+Settings page.
 
 ### Autonomy and the schedule
 
@@ -527,6 +570,7 @@ directly always works.
 a matching **prompt** schedule — chief woken as a normal turn, so quiet hours and
 safe-boundary restarts come for free. Config is the source of truth: chief can
 retune or delete the schedule, but clearing the key is what stops it coming back.
+A changed key applies with `reload` too.
 
 ### The packages clone
 

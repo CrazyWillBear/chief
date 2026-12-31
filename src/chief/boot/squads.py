@@ -46,6 +46,7 @@ from chief.squads.stopping import SquadStops
 from chief.squads.task_tool import register_squad_task_tool
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import short_name
+from chief.squads.tool_add import SquadAdder
 from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
@@ -67,8 +68,9 @@ class Squads:
         routes: The web sidebar's routes.
         worktrees: The squads' worktrees, to start and close with the daemon.
         cleanup: Deletes finished sessions; to start and stop with the daemon.
-        quiet: Tells a leader its quiet member; None when ``squads_quiet_minutes``
-            is 0. To start and stop with the daemon.
+        quiet: Tells a leader its quiet member, unless ``squads_quiet_minutes`` is
+            0. To start and stop with the daemon.
+        adder: Adds members; holds the member limit.
         sweep: Drops departed assignees and the Instructions.md folders of gone
             squads, for the boot checks.
         statuses: Each chat's status, for the sidebar.
@@ -80,7 +82,8 @@ class Squads:
     routes: list[Route]
     worktrees: Worktrees
     cleanup: FinishedCleanup
-    quiet: QuietNotices | None
+    quiet: QuietNotices
+    adder: SquadAdder
     sweep: Callable[[], Awaitable[None]]
     statuses: SessionStatuses
     keeps_cards: Callable[[str], Awaitable[bool]]
@@ -285,7 +288,7 @@ def build_squads(
     async def send_one(sender: str, to: str, text: str) -> str:
         return await router.send(sender, Recipients((to,)), text)
 
-    register_squad_tool(
+    adder = register_squad_tool(
         core.registry,
         service,
         core.manager,
@@ -348,18 +351,14 @@ def build_squads(
     notices = StopNotices(
         squads, store, core.manager, router, pool, outcomes, open_cards, stall.idle
     )
-    quiet = (
-        QuietNotices(
-            squads,
-            store,
-            router,
-            core.manager,
-            open_cards,
-            has_subagents,
-            config.squads_quiet_minutes * 60,
-        )
-        if config.squads_quiet_minutes
-        else None
+    quiet = QuietNotices(
+        squads,
+        store,
+        router,
+        core.manager,
+        open_cards,
+        has_subagents,
+        config.squads_quiet_minutes * 60,
     )
 
     async def on_stop(thread_key: str, text: str, failed: bool) -> None:
@@ -393,6 +392,7 @@ def build_squads(
         worktrees,
         cleanup,
         quiet,
+        adder,
         sweep,
         statuses,
         carded_by_choice,

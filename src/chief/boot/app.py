@@ -45,6 +45,8 @@ from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.reach import file_reach, write_rules
+from chief.boot.reload import build_reload
+from chief.boot.reload_settings import build_apply_settings
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
@@ -94,6 +96,7 @@ from chief.install.update_guard import switching
 from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
+from chief.mcpclient.start_notice import StartNotices
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
@@ -123,6 +126,7 @@ from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
+from chief.tools.nofollow import real_path
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
 from chief.tools.shell.service import ShellKey, ShellService
@@ -143,11 +147,13 @@ async def _build_agent_core(
     history: InstanceHistory,
     closed: Sequence[Path],
     opt_in_servers: list[str],
+    screened: list[str],
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
 
     ``closed`` is where a chat with other people never writes, and ``opt_in_servers``
-    the MCP servers whose tools only a group that names them gives (live).
+    the MCP servers whose tools only a group that names them gives (live). ``screened``
+    holds the tool globs the injection screen reads live.
     """
     # The trio stays in one scope so ``tools_factory``'s late binding of
     # ``dispatcher`` (created below it) resolves at call time; splitting them
@@ -189,6 +195,7 @@ async def _build_agent_core(
             with_auto=files.with_auto,
             unusable=files.unusable,
         ),
+        screened=screened,
     )
     tool_sets = ToolSets(
         files,
@@ -196,6 +203,7 @@ async def _build_agent_core(
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
         opt_in_servers,
+        hooks.chat_tools,
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -440,9 +448,10 @@ async def _build_agent_core(
         skills_poller,
         hooks,
         cards,
-        screen.outage,
+        screen,
         tool_sets,
         spawn_groups,
+        classifier,
         reach,
         post_tool,
         ask,
@@ -500,6 +509,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         chief_home(), read_only, box=sandbox.git, hidden=(*blocked, *sealed)
     )
     await history.ensure()
+    screened = list(config.typesafe_screen_tools)  # a reload changes it in place
     core = await _build_agent_core(
         config,
         provider,
@@ -511,6 +521,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         history,
         (root / "secrets", *blocked, *sealed),
         opt_in_servers,
+        screened,
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -565,6 +576,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     assert shell_service.reads_all is not None  # set with the core
     register_rollback_tool(core.registry, history, shell_service.reads_all)
     await ensure_update_schedule(core.cron, config)
+    idle_command = IdleCompactCommand(
+        core.idle, core.manager, store, config.compaction_idle_default_s
+    )
     commands = CommandSet(
         core.manager,
         core.monitors,
@@ -574,9 +588,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases=model_aliases,
         pool=peers.pool,
         alias_settings=alias_settings,
-        idle=IdleCompactCommand(
-            core.idle, core.manager, store, config.compaction_idle_default_s
-        ),
+        idle=idle_command,
     )
     commands.register("rollback", rollback_command(history, shell_service.reads_all))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))
@@ -598,7 +610,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service,
         made,
     )
-    build_chats(core, config, squads, model_aliases, made)
+    chats = build_chats(core, config, squads, model_aliases, made)
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)
     sessions = SessionCommand(
@@ -615,6 +627,33 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     mcp_manager, mcp_configs, broker = build_mcp(
         config, core, commands, gate.audit, mcp_servers, opt_in_servers
     )
+
+    async def tell_owner(text: str) -> None:
+        channel, thread = primary
+        await core.dispatcher.adapter(channel).send(thread, text)
+
+    start_notices = StartNotices(
+        tell_owner, config.db_path.parent / "mcp-start-notified.json", real_path(root)
+    )
+    apply_settings, reschedule = build_apply_settings(
+        config, core, peers, squads, chats, idle_command, shell_service
+    )
+    build_reload(
+        config,
+        core,
+        gate,
+        peers,
+        commands,
+        mcp_manager,
+        mcp_configs,
+        screened=screened,
+        apply_settings=apply_settings,
+        reschedule=reschedule,
+        warn=start_notices.warn,
+        aliases=alias_settings,
+        root=root,
+        read_only=read_only,
+    )
     # The shells last: a turn cut short sees its command die, and must not get far.
     core.restart.add_closer(mcp_manager.stop)
     core.restart.add_closer(shell_service.aclose)
@@ -630,12 +669,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         squads.statuses,
         mcp_servers,
         peers.pool,
+        gate.audit,
         sandbox.problem,
     )
-
-    async def tell_owner(text: str) -> None:
-        channel, thread = primary
-        await core.dispatcher.adapter(channel).send(thread, text)
 
     sandbox_notice = SandboxNotice(config.db_path.parent / SANDBOX_STATUS, tell_owner)
 
@@ -665,7 +701,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         statuses=squads.statuses,
         cards=core.cards,
         open_cards=open_cards,
-        outage=core.outage,
+        outage=core.screen.outage,
         peers=peers,
         history=history,
         inflight=core.inflight,
@@ -683,6 +719,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
+            lambda: start_notices.warn(mcp_configs),
             squads.sweep,
         ),
     )

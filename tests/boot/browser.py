@@ -111,3 +111,10 @@ async def login(page: Page, base_url: str) -> None:
     await page.fill("input[name=password]", PASSWORD)
     await page.click("button")
     await expect(page.locator("#input")).to_be_visible()
+
+
+async def open_settings(page: Page) -> None:
+    """Open Settings, through the menu where the chat list is hidden, as on a phone."""
+    if await page.locator("#menu").is_visible():
+        await page.click("#menu")
+    await page.click("#settings-open")

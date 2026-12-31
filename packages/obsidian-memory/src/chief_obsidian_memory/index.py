@@ -110,7 +110,9 @@ class VaultIndex:
                 count += self._index_note(rel, text)
             return count
 
-    def search(self, query: str, k: int) -> list[SearchHit]:
+    def search(
+        self, query: str, k: int, skip: store.Skip | None = None
+    ) -> list[SearchHit]:
         """Find the best notes, meaning and literal matches fused into one rank.
 
         Self-heals a missing, emptied, corrupt, or other-model index by building
@@ -122,6 +124,7 @@ class VaultIndex:
         Args:
             query: The text to search for.
             k: Maximum number of notes to return.
+            skip: The notes to leave out.
 
         Returns:
             One hit per note, best first, tagged with the half that found it.
@@ -130,9 +133,11 @@ class VaultIndex:
             FileNotFoundError: If the vault is missing and the index must be
                 built.
         """
-        return self._blended(query, k, fuse)
+        return self._blended(query, k, fuse, skip)
 
-    def ambient_candidates(self, query: str, k: int) -> list[SearchHit]:
+    def ambient_candidates(
+        self, query: str, k: int, skip: store.Skip | None = None
+    ) -> list[SearchHit]:
         """Pick the candidates the ambient recall hook spends its gate calls on.
 
         Not :meth:`search`: that verb ranks, because something reads its list
@@ -143,11 +148,12 @@ class VaultIndex:
         Args:
             query: The incoming owner turn.
             k: Number of candidates (gate calls).
+            skip: The notes to leave out.
 
         Returns:
             Up to ``k`` hits, one per note.
         """
-        return self._blended(query, k, reserve)
+        return self._blended(query, k, reserve, skip)
 
     def semantic(self, query: str, k: int) -> list[SearchHit]:
         """Search the meaning half alone, by cosine distance.
@@ -199,15 +205,17 @@ class VaultIndex:
         with self._lock:
             return self._sweep_now()
 
-    def _blended(self, query: str, k: int, blend: Blend) -> list[SearchHit]:
+    def _blended(
+        self, query: str, k: int, blend: Blend, skip: store.Skip | None
+    ) -> list[SearchHit]:
         if k <= 0:
             return []
         with self._lock:
             if not self._prepare():
                 return []
             return blend(
-                self._semantic(query, k * _OVERSAMPLE),
-                significant(self._keyword(query, k * _OVERSAMPLE)),
+                self._semantic(query, k * _OVERSAMPLE, skip),
+                significant(self._keyword(query, k * _OVERSAMPLE, skip)),
                 k,
             )
 
@@ -218,16 +226,21 @@ class VaultIndex:
         self._maybe_sweep()
         return store.count(self._open()) > 0
 
-    def _semantic(self, query: str, k: int) -> list[SearchHit]:
-        rows = store.nearest(self._open(), self._embed([query])[0], k)
+    def _semantic(
+        self, query: str, k: int, skip: store.Skip | None = None
+    ) -> list[SearchHit]:
+        rows = store.nearest(self._open(), self._embed([query])[0], k, skip)
         return [SearchHit(*row, SEMANTIC) for row in rows]
 
-    def _keyword(self, query: str, k: int) -> list[SearchHit]:
+    def _keyword(
+        self, query: str, k: int, skip: store.Skip | None = None
+    ) -> list[SearchHit]:
         match = fts_query(query)
         if not match:
             return []
         return [
-            SearchHit(*row, KEYWORD) for row in store.matching(self._open(), match, k)
+            SearchHit(*row, KEYWORD)
+            for row in store.matching(self._open(), match, k, skip)
         ]
 
     def _maybe_sweep(self) -> None:

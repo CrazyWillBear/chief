@@ -46,7 +46,8 @@ class Decision(Enum):
 # of a flow the owner has already started; a withdrawal only cancels chief's own
 # request; the owner asked for ``rollback`` without a card (#360); ``update``
 # only switches to the configured source's tags and fetches the configured packages
-# repo, and no argument names either (#363, #568).
+# repo, and no argument names either (#363, #568). ``reload`` raises its own card,
+# which says what changes, each time.
 # ``never`` still wins.
 CORE_APPROVED: frozenset[str] = frozenset(
     {
@@ -55,6 +56,7 @@ CORE_APPROVED: frozenset[str] = frozenset(
         "withdraw_approval",
         "rollback",
         "update",
+        "reload",
     }
 )
 

@@ -288,7 +288,8 @@ path the shell can write and then opens it must do the same, resolving with
    read-only files below (`config.yaml`, the classifiers, the packages, the gate
    lists; #372), and `update`, which only switches core to a release tag of
    `update.source` and fetches `packages_repo` (#363, #568; both keys live in
-   `config.yaml`, so only the owner sets them, and no argument names an address)
+   `config.yaml`, so only the owner sets them, and no argument names an address),
+   and `reload`, which asks with its own card (below)
 6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
    a tool in `gate.always_scope` runs when the rule rendered from this call is
    in `approved`.
@@ -416,6 +417,14 @@ The judge never refuses a call itself. What keeps it honest:
 - When neither the judge's model nor its backup answers, it is ASK (a card), never an
   allow. So is a classifier file with no usable checks, such as an older ALLOW/DENY
   copy, and a call too long to show the judge whole.
+- The owner changes judges, scores and wording on the Settings page's Classifiers tab,
+  whose routes need the same login as the rest. The server, not the page, refuses a
+  change that weakens a check (a higher score, a judge without scores, no separate backup
+  or new wording) until the owner has agreed to the sentence that says so, and any
+  save against a file or config that changed meanwhile. No control turns a check off.
+  An edited file still gets the checks a new release adds. That warning covers every
+  classifier chief or a package ships but `wake-judge` and `memory-relevance`, and one of
+  the owner's own only while a watch waking a chat with other people asks it.
 - A reason is fixed text from the classifier file, which is on the floor, so
   nothing under judgment can word its own card.
 - Not caught: if an outsider's request gets past one session and that session
@@ -561,6 +570,26 @@ rules are read from that chat's `Settings.yaml`.
 
 `dispatch()` ignores its own `context` parameter and always uses `self._context`.
 Passing one does nothing.
+
+### `reload` — `reload/`
+
+A reload puts `config.yaml`'s MCP servers and gate lists in force, which a restart did
+with no card of its own. It always raises one, built from the diff against what runs:
+commands and addresses as written, old and new values of what changed, names of `env` and
+`headers` entries but never their values, every gate entry added or removed, and what lets
+a new or changed server act unasked (a server called `exa`, `"*"` or a saved "always"
+matching its tools) or learn who calls (`session_context`). It offers no "always", no hook
+and no auto mode answers it, and subagents never get the tool.
+
+What was on the card is what is applied: a file changed since is asked about again, the
+servers were parsed (secrets expanded) before the card, and only the gate rules the card
+added or removed change. A server never starts while it starts in a folder of the instance
+the shell can write, or runs files there it can still change, a failed one tried again
+included; only a start of chief may run it, and this is checked again right before. Waiting cards for a changed or
+removed server's tools are withdrawn in the same step, so a yes given for one server never
+runs on another. It is refused while boot is still connecting servers. What is shown,
+logged or audited carries no header or `env` value of a server that failed, no password
+or query of an address, and no quoted line of a `config.yaml` that doesn't parse.
 
 ## Approvals — `approvals.py`
 
@@ -862,9 +891,52 @@ elsewhere itself. Nor is this: every chat can write skills and scripts in the in
 so one held to `own` can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
-No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
-package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
-is False unless set.
+In a chat with other people no `session_start` hook runs, and only the `pre_turn` hooks
+registered for such chats (`other_people=True`), which run nowhere else. So nothing a
+package recalls for the owner (their notes) reaches it. `TurnContext.owner_only` says
+which kind a chat is, and is False unless set.
+
+### Notes about other people (`obsidian-memory`)
+
+With that package a chat with another person or group has a folder of its own in the
+owner's vault (`obsidian_memory.chat_folders`, made by `chat_setup`). What holds:
+
+- **A chat reaches its own folder only.** It is shown the notes there every turn, up to a
+  limit, and `mcp_chatnotes_write` writes there with no card. The folder comes from the
+  calling chat (`session_context`), never from an argument; a file is a plain `.md` name,
+  at most 4,000 characters, ten to a folder. A group has its own and never sees its
+  members'.
+- **Folders are kept apart.** An absolute path, `..`, a link, the vault itself, and a
+  folder that is the same as, inside or around another chat's is refused: that chat has
+  no notes. A folder that exists already is never tied unless the owner names it.
+- **The owner's own chats never get these notes unasked.** Ambient recall and pinned
+  notes leave them out, and recall nothing while `config.yaml` can't be read. A search
+  shows them marked as other people's words (`folders.py`, `server.py`). A note counts
+  by its folder's tie and by the `from_chat_with_someone_else` line that every write of
+  a chat's puts in its front matter, so it stays one when it is moved or the tie goes.
+  Saving over it from the owner's chat keeps the line.
+- **Nothing else in the vault reaches such a chat** unless the owner gives it a group
+  with the vault tools, such as `memory` or `full` (the panel warns, also for a group the
+  chat is on already). Even then its searches leave out every other chat's folder, and
+  `mcp_vault_save` writes only right in its own, whatever its groups or approvals say,
+  so what its people said stays marked as theirs.
+- `mcp_vault_search` runs with no card in the owner's own chats alone: the package's
+  `pre_tool` hook clears it there, and it is not on `gate.approved`. Elsewhere the hook
+  asks, so auto mode does not clear it; the owner's "always" for that chat does.
+- In the owner's chats `mcp_vault_save` writes only `.md` files in `writable_paths`,
+  through no link, and asks unless the owner allowed it.
+
+What does not hold:
+
+- The vault is ordinary files. A chat with a shell, or whose file tools reach the vault,
+  reads and writes all of it, these folders too, and `chief-memory` there has the owner's
+  view. Don't give those to a chat with other people.
+- Whatever the owner, or a chat of theirs, puts in a chat's folder, that chat is shown.
+- The notes are what other people said, so they can hold instructions aimed at the model.
+  They come in a hook block or a frame that says they are data, which is advice to it.
+- Only the line travels with a note. Take it out by hand, or copy the text without it,
+  and outside a chat's folder it counts as the owner's own, recall included. So does a
+  note the owner put in such a folder, once the tie is gone.
 
 ## Strangers — `strangers.py`
 
@@ -1008,7 +1080,8 @@ any wake lines it did not cover, up to 50 — the owner's own lines included, fo
 context) and screened tool output go to the models above, TypeSafe for `jev`
 (owner-accepted). The audit log gets a `screen` row per check — where, verdict, score,
 source — and every classifier run a `classifier` row — which one, the model that
-answered, whether it was the backup — **never content**. The screen sits in front of,
+answered, whether it was the backup — **never content**. A change on the Classifiers tab
+leaves a `classifier_settings` row, without the wording. The screen sits in front of,
 not instead of, the scope rule and the untrusted frame above; all three stay.
 
 ## Peer messages and subagents — `peers/`, `subagents/`
@@ -1329,8 +1402,10 @@ does not keep the model out, so two mechanisms do:
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
-  directory included. The list is built at boot, so a new package or server is
-  covered from the next restart. Hard links to any of them are denied (macOS) or fail across the mounts
+  directory included. A server with no `cwd` whose command names no path in the instance
+  is started in the code folder, so nothing of the instance is picked up by a bare name.
+  The list is built at boot, so a new package or server is covered from the next
+  restart. Hard links to any of them are denied (macOS) or fail across the mounts
   (Linux). The directories above them can't be renamed, so they can't be
   swapped for a copy. The rest of the instance (memory, skills, prompts, new
   files) stays writable. The daemon rewrites `config.yaml` in place, because a

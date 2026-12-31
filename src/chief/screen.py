@@ -21,7 +21,7 @@ import asyncio
 import fnmatch
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -138,13 +138,22 @@ class Screen:
         Args:
             classifier: Supplies the ``injection-screen`` definition and the
                 models that answer it.
-            threshold: TypeSafe score at or above which text is flagged.
+            threshold: TypeSafe score at or above which text is flagged, unless the
+                config sets ``classifiers.injection-screen.threshold``.
             audit: Log the verdict is recorded in; never the content.
         """
         self.classifier = classifier
         self._threshold = threshold
         self._audit = audit
         self.outage = ScreenOutage(audit)
+
+    def set_threshold(self, threshold: float) -> None:
+        """Change the TypeSafe score at or above which text is flagged.
+
+        Args:
+            threshold: The score.
+        """
+        self._threshold = threshold
 
     async def check(
         self,
@@ -243,7 +252,8 @@ class Screen:
             score = max(score, got[0])
             if index == 0:
                 answers = got[1]
-        flagged = score >= self._threshold
+        held = self.classifier.settings(SCREEN_CLASSIFIER).threshold
+        flagged = score >= (self._threshold if held is None else held)
         # One flagged chunk is enough: else a sender could pad the text with a chunk
         # that fails, and have the weaker backup decide instead.
         if failure is not None:
@@ -275,7 +285,7 @@ class Screen:
         return Verdict(False, None, "model")
 
 
-def _screens_tool(name: str, patterns: tuple[str, ...] = SCREENED_TOOLS) -> bool:
+def _screens_tool(name: str, patterns: Sequence[str] = SCREENED_TOOLS) -> bool:
     """Tell whether a tool's results are screened.
 
     Args:
@@ -289,7 +299,7 @@ def _screens_tool(name: str, patterns: tuple[str, ...] = SCREENED_TOOLS) -> bool
 
 
 def tool_screen_hook(
-    screen: Screen, base_s: float, patterns: tuple[str, ...] = SCREENED_TOOLS
+    screen: Screen, base_s: float, patterns: Sequence[str] = SCREENED_TOOLS
 ) -> PostToolHook:
     """Build the core ``post_tool`` hook over tools matching ``patterns``.
 

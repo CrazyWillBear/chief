@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from chief.classifier_defs import ClassifierDef
+from chief.config import ClassifierSettings
 
 #: The model name TypeSafe answers.
 JEV = "jev"
@@ -28,11 +29,22 @@ class ClassifierModels:
 
     Attributes:
         roles: The ``models`` block, by role.
-        own: Each classifier's own model from the ``classifiers`` block, by name.
+        own: What the ``classifiers`` block sets for each classifier, by name.
     """
 
     roles: Mapping[str, str] = field(default_factory=dict)
-    own: Mapping[str, str] = field(default_factory=dict)
+    own: Mapping[str, ClassifierSettings] = field(default_factory=dict)
+
+    def settings(self, name: str) -> ClassifierSettings:
+        """Return what the config sets for one classifier.
+
+        Args:
+            name: The classifier's name.
+
+        Returns:
+            Its settings; empty when the config names none.
+        """
+        return self.own.get(name, ClassifierSettings())
 
     def first(self, definition: ClassifierDef, *, keyed: bool) -> str | None:
         """Pick the model that is asked first.
@@ -47,7 +59,7 @@ class ClassifierModels:
             role beats its file while there is no key and neither
             ``models.classifier`` nor ``models.classifier_backup`` is set.
         """
-        if own := self.own.get(definition.name):
+        if own := self.settings(definition.name).model:
             return own
         role = self.roles.get("classifier")
         # A setup from before those two settings keeps the judge it had.
@@ -85,7 +97,7 @@ class ClassifierModels:
             existed and beats no such setting now.
         """
         model = definition.model
-        if model is None or definition.name in self.own:
+        if model is None or self.settings(definition.name).model is not None:
             return None
         if self.first(definition, keyed=keyed) != model or (model == JEV and not keyed):
             return None

@@ -90,6 +90,9 @@ def build_peers(
         audience,
         config.squads_outside_wakes_per_hour,
     )
+    member_slots = MemberSlots(
+        config.squads_max_subagents, MEMBER_SUBAGENTS, core.manager.is_member
+    )
     deps = RunDeps(
         provider=provider,
         default_model=lambda: core.manager.default_model,
@@ -97,9 +100,7 @@ def build_peers(
         budget=core.budget,
         post_tool=core.post_tool,
         downgrade_model=config.models.get("downgrade"),
-        member_slots=MemberSlots(
-            config.squads_max_subagents, MEMBER_SUBAGENTS, core.manager.is_member
-        ),
+        member_slots=member_slots,
         stopped=core.manager.stopped,
         charged_to=core.manager.charged_to,
         default_effort=core.manager.defaults.effort_for,
@@ -153,4 +154,4 @@ def build_peers(
         ready=ready,
     )
     core.restart.add_pre_restart(pre_restart)
-    return Peers(router, pool, pre_restart)
+    return Peers(router, pool, counter, member_slots, pre_restart)

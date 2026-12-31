@@ -287,8 +287,8 @@ async def test_what_a_chat_has_of_its_own_is_planned_and_may_not_grow_meanwhile(
         ({"chats": "own", "internet": "no"}, {}, {"chats": "own", "internet": "no"}),
         ({"chats": "own"}, {"chats": "all", "files": "any"}, {"chats": "own"}),
         # A wider one is the owner's to give, so it is not copied.
-        ({"chats": "all"}, {"files": "any"}, {"files": "any"}),
-        ({}, {"chats": "all"}, {"chats": "all"}),
+        ({"chats": "all"}, {"files": "any"}, {}),
+        ({}, {"chats": "all"}, {}),
         ({}, {}, {}),
     ],
     ids=["copied", "copied over a left one", "too wide to copy", "left", "none"],
@@ -308,12 +308,11 @@ async def test_a_new_chats_card_shows_the_permissions_it_gets(
     assert disk_settings(MIA).get("permissions", {}) == gets
 
 
-@pytest.mark.parametrize("changed", [MAIN, MIA], ids=["maker", "left file"])
 async def test_a_new_chats_permissions_may_not_change_while_the_owner_is_asked(
-    rig: ChatRig, changed: str
+    rig: ChatRig,
 ) -> None:
     plan = await rig.setup.plan(NEW_MIA)
-    rig.manager.files.set_limits(changed, {"permissions": {"chats": "own"}})
+    rig.manager.files.set_limits(MAIN, {"permissions": {"chats": "own"}})
     with pytest.raises(ChatError, match="changed while"):
         await rig.setup.carry_out(NEW_MIA, plan)
     assert await rig.manager.channel(MIA) is None

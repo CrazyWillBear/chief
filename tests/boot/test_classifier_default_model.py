@@ -14,7 +14,7 @@ from chief.adapters.base import Message
 from chief.audit import AuditLog
 from chief.boot.hooks import build_hooks
 from chief.budget import Budget
-from chief.config import Config
+from chief.config import ClassifierSettings, Config
 from chief.home import code_dir
 from chief.persistence.db import make_session_factory
 from chief.provider.base import Completion, ProviderEvent, ToolCall
@@ -47,7 +47,11 @@ async def test_build_hooks_reads_the_live_default_unless_pinned(
     monkeypatch.chdir(tmp_path)
     config = Config(
         models={"default": "boot", **models},
-        classifiers={"injection-screen": "own"} if "classifier" in models else {},
+        classifiers=(
+            {"injection-screen": ClassifierSettings(model="own")}
+            if "classifier" in models
+            else {}
+        ),
         classifiers_dir=code_dir() / "core-classifiers",
         db_path=tmp_path / "chief.db",
     )

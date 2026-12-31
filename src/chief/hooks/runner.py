@@ -10,18 +10,21 @@ blocks, so the session stays thin.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from chief.hooks.context import TurnContext, TurnResult
 from chief.pkg import sanitize_package_name
 from chief.provider.base import BLOCK_TAGS, neutralize_tags
+
+if TYPE_CHECKING:
+    from chief.hooks.registry import ContextHook
 
 ContextEntry = tuple[str, Callable[[TurnContext], Awaitable[str | None]]]
 PostEntry = tuple[str, Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]]
 
 
 async def run_context_hooks(
-    entries: list[ContextEntry],
+    entries: "list[ContextHook]",
     turn: TurnContext,
     timeout: float,
     logger: logging.Logger,
@@ -29,11 +32,12 @@ async def run_context_hooks(
     """Run each context hook under a timeout, collecting non-empty text.
 
     A hook that raises or exceeds the timeout is logged and dropped; the other
-    contributions are unaffected. Used for both pre_turn and session_start. No
-    hook runs in a chat that is not the owner's alone (``turn.owner_only``).
+    contributions are unaffected. Used for both pre_turn and session_start. In a
+    chat that is not the owner's alone (``turn.owner_only``) only the hooks
+    registered for other people run, and those run nowhere else.
 
     Args:
-        entries: The ``(package, hook)`` pairs to run.
+        entries: The hooks to run.
         turn: The per-turn context handed to every hook.
         timeout: Seconds each hook may take.
         logger: Where failed hooks are logged.
@@ -41,9 +45,8 @@ async def run_context_hooks(
     Returns:
         ``(package, text)`` for each hook that returned text.
     """
-    if not turn.owner_only:
-        return []
-    return await collect_context(entries, turn, timeout, logger)
+    ours = [(e.package, e.fn) for e in entries if e.other_people != turn.owner_only]
+    return await collect_context(ours, turn, timeout, logger)
 
 
 async def collect_context(

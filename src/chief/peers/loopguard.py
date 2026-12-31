@@ -32,10 +32,19 @@ class PairCounter:
             window_s: Window length in seconds.
             clock: Monotonic time source; injectable for tests.
         """
-        self._threshold = threshold
-        self._window = window_s
+        self.configure(threshold, window_s)
         self._clock = clock
         self._seen: dict[frozenset[str], deque[float]] = {}
+
+    def configure(self, threshold: int, window_s: float) -> None:
+        """Change when the warning comes; the messages counted stay.
+
+        Args:
+            threshold: Message count in the window that trips the warning.
+            window_s: Window length in seconds.
+        """
+        self._threshold = threshold
+        self._window = window_s
 
     def note(self, a: str, b: str) -> bool:
         """Count one message between two senders.

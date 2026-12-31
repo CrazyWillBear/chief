@@ -1080,7 +1080,7 @@ async def test_boot_names_a_schedule_left_behind_once(
     for _ in range(2):  # no page is open, so only the transcript can keep it
         app, streams = await boot(config, FakeProvider([]))
         try:
-            await tell_after_resumes(app, tmp_path, [], [])
+            await tell_after_resumes(app, tmp_path, [], [], tmp_path)
             [notice] = await app.store.load("web:main")
             assert (
                 f"#{schedule} [@every 60] brief -> wakes web:ghost"

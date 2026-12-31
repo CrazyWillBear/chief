@@ -1,20 +1,22 @@
 """Creating a session with its model and effort in one step."""
 
+import asyncio
 from contextlib import nullcontext
 
 import pytest
 
-from chief.agent.manager import SessionManager
+from chief.agent.manager import IMESSAGE_TEMPLATE, SessionManager
 from chief.agent.seeding import create_made, create_seeded
 from chief.agent.tool_sets import ToolSets
 from chief.config.schema import ToolProfile
+from chief.home import code_dir
 from chief.permissions import Permissions
 from chief.persistence.session_dirs import session_dir
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError
 from chief.tools import ToolRegistry
-from tests.fakes import FakeProvider, disk_settings
+from tests.fakes import FakeProvider, disk_settings, write_settings
 
 ALIASES = frozenset({"opus"})
 
@@ -66,8 +68,126 @@ async def test_new_tells_open_pages_after_the_model_is_set(
 
 
 def write_maker(text: str) -> None:
-    session_dir("web:maker").mkdir(parents=True, exist_ok=True)
-    (session_dir("web:maker") / SETTINGS_FILE).write_text(text)
+    write_settings("web:maker", text)
+
+
+LEFTOVER = (
+    "allow: [shell]\n"
+    "ask: [shell]\n"
+    "auto: true\n"
+    "autocompact: 1000\n"
+    "effort: high\n"
+    "mcp: {shown: ['mcp_mail_*'], hidden: ['fs_*']}\n"
+    "model: opus\n"
+    "permissions: {internet: yes}\n"
+    "pinned: true\n"
+    "tools: {set: full}\n"
+)
+
+
+def leave(thread_key: str, settings: str = LEFTOVER) -> None:
+    """Leave both of a chat's files behind, as one that is gone can."""
+    write_settings(thread_key, settings)
+    (session_dir(thread_key) / INSTRUCTIONS_FILE).write_text("Old orders.\n")
+
+
+def files_of(thread_key: str) -> dict[str, str]:
+    return {path.name: path.read_text() for path in session_dir(thread_key).iterdir()}
+
+
+@pytest.mark.parametrize("how", ["maker", "no_maker", "get_or_create"])
+async def test_a_new_chat_keeps_nothing_from_a_leftover_folder(
+    manager: SessionManager, how: str
+) -> None:
+    leave("web:a")
+    if how == "get_or_create":
+        await manager.get_or_create("web:a", "web")
+    elif how == "maker":
+        assert await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    else:
+        assert await create_made(manager, ALIASES, "web:a", "web", None, None)
+    assert files_of("web:a") == {INSTRUCTIONS_FILE: ""}
+    assert manager.mcp.shown("web:a") == manager.mcp.hidden("web:a") == ()
+
+
+async def test_a_new_imessage_chat_gets_the_template_over_leftover_instructions(
+    manager: SessionManager,
+) -> None:
+    leave("+15550000000")
+    assert await manager.create("+15550000000", "imessage")
+    template = (code_dir() / IMESSAGE_TEMPLATE).read_text(encoding="utf-8")
+    assert files_of("+15550000000") == {INSTRUCTIONS_FILE: template}
+
+
+async def test_a_new_chat_is_not_blocked_by_a_leftover_file_that_cannot_be_used(
+    manager: SessionManager,
+) -> None:
+    leave("web:a", "tools: [")
+    assert manager.files.blocked("web:a") is not None
+    assert await manager.create("web:a", "web")
+    assert manager.files.blocked("web:a") is None
+    assert manager.files.take_problem("web:a") is None
+
+
+@pytest.mark.parametrize("groups", [(), ("texting",)], ids=["maker", "groups"])
+async def test_the_limits_written_for_a_new_chat_survive_the_reset(
+    manager: SessionManager, groups: tuple[str, ...]
+) -> None:
+    write_maker("ask: [web_fetch]\n")
+    leave("web:a")
+    maker = None if groups else "web:maker"
+    assert await create_made(
+        manager, ALIASES, "web:a", "web", maker, None, model="opus", groups=groups
+    )
+    wrote: dict[str, object] = (
+        {"tools": {"set": ["texting"]}} if groups else {"ask": ["web_fetch"]}
+    )
+    assert disk_settings("web:a") == {**wrote, "model": "opus"}
+
+
+async def test_making_a_chat_twice_at_once_keeps_the_limits_it_was_made_with(
+    manager: SessionManager,
+) -> None:
+    made = await asyncio.gather(
+        manager.create("web:a", "web", limits={"ask": ["shell"]}),
+        manager.create("web:a", "web"),
+    )
+    assert list(made) == [True, False]
+    assert disk_settings("web:a") == {"ask": ["shell"]}
+
+
+async def test_an_existing_chat_keeps_its_files_loaded_or_not(
+    manager: SessionManager,
+) -> None:
+    assert await manager.create("web:a", "web")
+    leave("web:a")
+    left = files_of("web:a")
+    assert not await manager.create("web:a", "web")  # not loaded
+    await manager.get_or_create("web:a", "web")
+    assert not await manager.create("web:a", "web")  # loaded
+    await manager.get_or_create("web:a", "web")
+    assert not await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    assert files_of("web:a") == left
+
+
+async def test_a_new_chat_never_deletes_through_a_linked_folder(
+    manager: SessionManager,
+) -> None:
+    leave("web:elsewhere")
+    left = files_of("web:elsewhere")
+    session_dir("web:a").symlink_to(session_dir("web:elsewhere").resolve())
+    assert await manager.create("web:a", "web")
+    assert files_of("web:elsewhere") == left
+    assert manager.files.blocked("web:a") is not None
+
+
+async def test_a_chat_whose_leftover_cannot_be_removed_is_not_made(
+    manager: SessionManager,
+) -> None:
+    (session_dir("web:a") / INSTRUCTIONS_FILE).mkdir(parents=True)
+    with pytest.raises(OSError):
+        await manager.create("web:a", "web")
+    assert await manager.channel("web:a") is None
 
 
 async def test_a_made_session_whose_limits_cannot_be_saved_is_not_made(
@@ -86,14 +206,14 @@ async def test_a_made_session_whose_limits_cannot_be_saved_is_not_made(
 
 
 async def test_a_made_session_whose_row_cannot_be_created_leaves_no_folder(
-    manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+    manager: SessionManager, store: MessageStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_maker("ask:\n  - web_fetch\n")
 
     async def refuse(*args: object, **kwargs: object) -> bool:
         raise OSError("database locked")
 
-    monkeypatch.setattr(manager, "create", refuse)
+    monkeypatch.setattr(store, "ensure_session", refuse)
     with pytest.raises(OSError):
         await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
     assert not session_dir("web:a").exists()

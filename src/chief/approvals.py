@@ -54,6 +54,8 @@ class Settled(Enum):
 
     EXPIRED = "expired"
     WITHDRAWN = "withdrawn"
+    #: A config reload changed or removed its tool's server, or forbade the tool.
+    RELOADED = "reloaded"
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,8 @@ class ApprovalBroker:
         self._cards: dict[int, Card] = {}
         self._stopping = False
         self._refused: list[int] = []
+        # Closed cards whose follow-up has not started yet.
+        self._untaken: set[int] = set()
 
     def refuses(self, card_id: int) -> bool:
         """Whether a stop is under way and would refuse an answer to this card."""
@@ -186,6 +190,30 @@ class ApprovalBroker:
         """The numbers of the answers a stop refused since the last call."""
         refused, self._refused = self._refused, []
         return refused
+
+    def taken(self, card_id: int) -> None:
+        """Note that whoever waited on a closed card goes on with it now.
+
+        Args:
+            card_id: The card's number.
+        """
+        self._untaken.discard(card_id)
+
+    def handing_over(self) -> bool:
+        """Say whether a card was closed and nobody has gone on with it yet."""
+        return bool(self._untaken)
+
+    def withdraw_where(self, asks: Callable[[Card], bool]) -> int:
+        """Close every open card a config reload has overtaken; its chat is told.
+
+        Args:
+            asks: Says whether a card is one of them.
+
+        Returns:
+            How many were closed.
+        """
+        overtaken = [card for card in self._cards.values() if asks(card)]
+        return sum(self._settle(card.id, Settled.RELOADED) for card in overtaken)
 
     def begin_stop(self) -> None:
         """Keep every open card's row from here on: the daemon is shutting down.
@@ -262,12 +290,14 @@ class ApprovalBroker:
         except Exception:
             # Never shown, so the call did not run; forget the row now.
             self._cards.pop(card_id, None)
+            self.taken(card_id)
             card.future.cancel()
             await self._ledger.close(card_id)
             raise
         except BaseException:
             # Cancelled mid-send: the row stays only for a stop (see begin_stop).
             self._cards.pop(card_id, None)
+            self.taken(card_id)
             card.future.cancel()
             raise
         return card
@@ -307,6 +337,7 @@ class ApprovalBroker:
             raise
         finally:
             self._settle(card.id, Settled.EXPIRED)
+            self.taken(card.id)
         if not self._stopping:
             await self.finish(card.id)
         return resolution.verdict if isinstance(resolution, Answer) else Approval.DENY
@@ -478,5 +509,6 @@ class ApprovalBroker:
         card = self._cards.pop(card_id, None)
         if card is None or card.future.done():
             return False
+        self._untaken.add(card_id)
         card.future.set_result(resolution)
         return True

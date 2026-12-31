@@ -62,7 +62,7 @@ class SquadTool:
         self._send = send
         self._ask = ask
         self._cards = cards
-        self._adder = SquadAdder(squads, send, ask, max_members, keeps_cards)
+        self.adder = SquadAdder(squads, send, ask, max_members, keeps_cards)
         self._at_limit = at_limit
         self._covered = covered
 
@@ -120,7 +120,7 @@ class SquadTool:
                 return await self._create(context, name, message, lead_self, *made_with)
             if action == "add":
                 squad = await self._led(context, name, "add or remove sessions")
-                return await self._adder.add(
+                return await self.adder.add(
                     context, squad, session, message, temporary, *made_with
                 )
             if action == "remove":
@@ -274,7 +274,7 @@ def register_squad_tool(
     at_limit: Callable[[Squad], Awaitable[bool]],
     keeps_cards: Callable[[str], Awaitable[bool]],
     covered: Callable[[str], Awaitable[bool]],
-) -> None:
+) -> SquadAdder:
     """Register the ``squad`` tool; the caller is the calling session.
 
     Args:
@@ -291,8 +291,12 @@ def register_squad_tool(
             joins only with the owner's approval.
         covered: Whether a package decides a thread's calls in place of approval
             cards; asked of a new leader as its squad is made.
+
+    Returns:
+        What adds members, which holds the member limit.
     """
     tool = SquadTool(
         squads, manager, send, ask, cards, max_members, at_limit, keeps_cards, covered
     )
     registry.register(Tool(SQUAD_SPEC, tool.squad, wants_context=True))
+    return tool.adder

@@ -864,17 +864,30 @@ async def test_context_hooks_run_only_in_the_owners_own_chat(
     assert "- a: b" in provider.calls[0][0]["content"]
 
 
-async def test_a_turn_not_said_to_be_the_owners_gets_no_context_hook() -> None:
-    async def context(_turn: TurnContext) -> str:
+async def test_a_context_hook_runs_only_on_the_side_it_registered_for() -> None:
+    registry = HookRegistry()
+
+    @PackageHookRegistrar(registry, "mine").pre_turn
+    async def mine(_turn: TurnContext) -> str:
+        return "PRIVATE"
+
+    @PackageHookRegistrar(registry, "theirs").pre_turn(other_people=True)
+    async def theirs(_turn: TurnContext) -> str:
+        return "ABOUT THEM"
+
+    @PackageHookRegistrar(registry, "start").session_start
+    async def start(_turn: TurnContext) -> str:
         return "PRIVATE"
 
     async def run(turn: TurnContext) -> list[tuple[str, str]]:
-        logger = logging.getLogger("test")
-        return await run_context_hooks([("pkg", context)], turn, 5.0, logger)
+        entries = [*registry.session_start(), *registry.pre_turn()]
+        return await run_context_hooks(entries, turn, 5.0, logging.getLogger("test"))
 
+    # A turn nobody said is the owner's own counts as one with other people.
     unset = TurnContext("hi", [], "owner", "cli:t", "cli")
-    assert await run(unset) == []
-    assert await run(replace(unset, owner_only=True)) == [("pkg", "PRIVATE")]
+    assert await run(unset) == [("theirs", "ABOUT THEM")]
+    owners = replace(unset, owner_only=True)
+    assert await run(owners) == [("start", "PRIVATE"), ("mine", "PRIVATE")]
 
 
 # --- Step 4: manifest field + boot loader ---------------------------------

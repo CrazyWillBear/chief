@@ -37,8 +37,9 @@ The core stays small on purpose:
 - **Web UI** at `http://127.0.0.1:8130` for chat, approvals, and monitors.
   Password protected.
 - **Self-configuring**: Chief shapes its own config, prompts, skills,
-  subagents, classifiers, packages, and MCP servers, and `restart` loads the
-  ones that can't go live on their own. Core code is read-only to it.
+  subagents, classifiers, packages, and MCP servers; `reload` applies MCP servers,
+  the gate's lists and simple settings such as the budget, and `restart` loads the
+  rest that can't go live on their own. Core code is read-only to it.
 
 iMessage is built into the core too. It only works on macOS, and stays off
 until the bundled `build-imessage` package sets it up.
