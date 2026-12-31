@@ -11,11 +11,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from chief.home import chief_home
-from chief.persistence.session_files import (
-    INSTRUCTIONS_FILE,
-    read_instructions,
-    sweep_dirs,
-)
+from chief.persistence.session_dirs import sweep_dirs
+from chief.persistence.session_files import INSTRUCTIONS_FILE, read_instructions
 from chief.private_file import write_private
 from chief.squads.shared import folder_name
 

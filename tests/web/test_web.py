@@ -23,7 +23,8 @@ from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import SessionFiles, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
 from chief.session_status import Board, SessionStatuses

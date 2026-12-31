@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.config.schema import ToolProfile
 from chief.permissions import Permissions
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE, SessionFiles
 from chief.policy import owner_audience
 from tests.web.test_web import WebParts, build_app, login
 

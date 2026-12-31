@@ -14,7 +14,8 @@ import pytest
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.config import Config
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from tests.boot.test_app import (
     Streams,
     boot,

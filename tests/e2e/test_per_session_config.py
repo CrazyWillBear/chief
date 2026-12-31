@@ -25,7 +25,8 @@ from chief.boot.hooks import build_hooks as real_build_hooks
 from chief.home import code_dir
 from chief.hooks import TurnContext
 from chief.hooks.runner import HOOK_HEADER
-from chief.persistence.session_files import INSTRUCTIONS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import INSTRUCTIONS_FILE
 from chief.provider.anthropic_wire import to_anthropic_request
 from tests.fakes import (
     CapturingAdapter,

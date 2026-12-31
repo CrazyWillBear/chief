@@ -20,7 +20,8 @@ from chief.adapters.base import SYSTEM
 from chief.boot.app import App
 from chief.gate_text import ONCE_ONLY_NOTE
 from chief.home import code_dir
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import ToolCall
 from chief.tools.shell.service import ShellKey
 from tests.boot.test_app import web_cockpit

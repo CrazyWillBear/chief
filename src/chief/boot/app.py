@@ -96,7 +96,8 @@ from chief.peers.trust import (
 )
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
-from chief.persistence.session_files import SessionFiles, sweep_orphans
+from chief.persistence.session_dirs import sweep_orphans
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience

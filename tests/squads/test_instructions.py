@@ -12,10 +12,10 @@ from chief.boot.app import App
 from chief.card_frame import CallQuestion
 from chief.home import chief_home
 from chief.persistence.db import make_session_factory
+from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
-    session_dir,
 )
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads import cards
