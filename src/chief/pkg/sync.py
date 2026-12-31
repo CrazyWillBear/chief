@@ -121,19 +121,30 @@ def sync_clone(
         return _move(dest, check)
 
 
-def recover_clone(dest: Path) -> None:
+def recover_clone(dest: Path) -> bool:
     """Undo a move that was cut off half-way, if there is one; never raises.
 
     Args:
         dest: Where the clone lives.
+
+    Returns:
+        Whether the clone is whole; if not, nothing in it may be loaded.
     """
-    if not (dest / _MOVING).exists():
-        return
+    marker = dest / _MOVING
+    if not marker.exists():
+        return True
     try:
         with _locked(dest):
             _inspect(dest)
-    except (CloneError, OSError):
-        logger.exception("the packages clone %s is still half-way through a move", dest)
+    except Exception:  # also for changed files, which are no half-way move
+        if marker.exists():
+            logger.exception(
+                "the packages clone %s is still half-way through a move: "
+                "no hooks of cloned packages are loaded",
+                dest,
+            )
+            return False
+    return True
 
 
 @contextlib.contextmanager
@@ -195,36 +206,45 @@ def _move(dest: Path, check: Callable[[ReadNew], None]) -> Synced:
     changed = frozenset(name.strip('"') for name in names.splitlines())
     # A dry run: whatever would refuse the move does so while nothing has changed.
     _git(dest, "read-tree", "--dry-run", "-m", "-u", old, new)
-    (dest / _MOVING).write_text(f"{old} {new}\n")
     try:
+        (dest / _MOVING).write_text(f"{old} {new}\n")
         _git(dest, "merge", "--ff-only", new)
-    except CloneError:
-        _put_back(dest)
-        raise
-    (dest / _MOVING).unlink()
+    except BaseException as exc:  # Ctrl-C too
+        if not (_put_back(dest) and isinstance(exc, CloneError)):
+            raise
+    else:
+        (dest / _MOVING).unlink()
     return Synced(f"moved from {old[:12]} to {new[:12]}", changed)
 
 
-def _put_back(dest: Path) -> None:
-    """Return to the commit a move that was cut off had left.
+def _put_back(dest: Path) -> bool:
+    """Undo a move that was cut off, unless it had finished or is no longer the last.
 
-    The files were unchanged when it began, so nothing of anybody's is lost.
+    Git moves HEAD only once every file is written, and so does this, so the files are
+    mixed only while HEAD is at the old commit. Anywhere else, what differs from HEAD
+    is somebody's own work, and only the marker goes.
+
+    Returns:
+        Whether the move had finished.
     """
     marker = dest / _MOVING
     commits = re.fullmatch(r"([0-9a-f]{40,64}) ([0-9a-f]{40,64})\n", marker.read_text())
-    if commits is not None:  # else it was cut off before it moved anything
+    head = _git(dest, "rev-parse", "HEAD").strip()
+    if commits is not None and head in commits.groups():
         for left in (dest / ".git").rglob("*.lock"):  # of the git that was killed
             left.unlink()
-        # By way of the new commit, so that going back removes the files it added.
-        for commit in (commits[2], commits[1]):
+        if head == commits[1]:
             try:
-                _git(dest, "reset", "--hard", commit)
+                # First on to the new files, so that going back removes the added ones.
+                _git(dest, "read-tree", "--reset", "-u", commits[2])
+                _git(dest, "reset", "--hard", commits[1])
             except CloneError as exc:
                 raise CloneError(
                     f"a move was cut off and not undone yet, so its files are mixed; "
                     f"the next update or start tries again: {exc}"
                 ) from exc
     marker.unlink()
+    return commits is not None and head == commits[2]
 
 
 def _clone(repo_url: str, dest: Path) -> Synced:

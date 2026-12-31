@@ -301,3 +301,16 @@ def test_the_handover_files_are_walled_wherever_the_database_is(tmp_path: Path) 
     config = Config(db_path=Path("elsewhere/chief.db"))
     paths = prepare_read_only(config, tmp_path)
     assert {tmp_path / "elsewhere/state", tmp_path / STATE} <= set(paths)
+
+
+async def test_a_missing_ssh_folder_is_made_so_that_it_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = tmp_path / "user"
+    user.mkdir()
+    monkeypatch.setenv("HOME", str(user))
+    config = Config(socket_path=Path("chief.sock"), shell_sandbox=False)
+    blocked, _, shells = await build_shell(config, tmp_path, (), ())
+    await shells.aclose()
+    assert user / ".ssh" in blocked
+    assert stat.S_IMODE((user / ".ssh").stat().st_mode) == 0o700

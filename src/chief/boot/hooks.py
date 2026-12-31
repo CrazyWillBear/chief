@@ -99,9 +99,10 @@ def build_hooks(
         threshold=config.typesafe_screen_threshold,
         audit=audit,
     )
-    recover_clone(CLONED_PACKAGES_DIR)  # before anything in it is loaded
+    whole = recover_clone(CLONED_PACKAGES_DIR)  # before anything in it is loaded
+    cloned = (CLONED_PACKAGES_DIR,) if whole else ()
     load_hooks(
-        library=PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR)),
+        library=PackageLibrary((config.packages_dir, *cloned)),
         installed=load_installed(INSTALLED_REGISTRY),
         registry=hooks,
         provider=provider,

@@ -40,7 +40,8 @@ def commit(repo: Path, **files: str) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "change")
+    who = ("-c", "user.name=T", "-c", "user.email=t@test")  # a clone names nobody
+    git(repo, *who, "commit", "-q", "-m", "change")
     return _head(repo)
 
 
@@ -370,23 +371,45 @@ def cut_off_the_merge(
             return real(dest, *args, **kwargs)
         assert dest is not None
         (dest / ".git/index.lock").touch()
-        (dest / "hooked/hooks.py").write_text("new = 1\n")
-        (dest / "added.py").write_text("added\n")
+        for name in ("hooked/hooks.py", "added.py"):
+            shutil.copyfile(packages / name, dest / name)
         raise how("git merge timed out")
 
     monkeypatch.setattr(sync, "_run", run)
 
 
+def crash_in_the_merge(monkeypatch: pytest.MonkeyPatch, packages: Path) -> None:
+    """Leave what chief leaves when it is killed together with that git."""
+
+    def gone(dest: Path) -> bool:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as cut:
+        cut_off_the_merge(cut, packages, KeyboardInterrupt)
+        cut.setattr(sync, "_put_back", gone)
+        with pytest.raises(KeyboardInterrupt):
+            fetch(packages)
+
+
+@pytest.mark.parametrize("how", [CloneError, KeyboardInterrupt])
 def test_a_merge_killed_half_way_is_undone(
-    home: Path, packages: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path,
+    packages: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    how: type[BaseException],
 ) -> None:
     fetch(packages)
     clone, before = CLONED_PACKAGES_DIR, _head(CLONED_PACKAGES_DIR)
     newest = commit(packages, hooked__hooks_dot_py="new = 1\n", added_dot_py="added\n")
     with monkeypatch.context() as cut:
-        cut_off_the_merge(cut, packages, CloneError)
-        ok, said = fetch(packages)
-    assert not ok and "left as it is" in said and "timed out" in said
+        cut_off_the_merge(cut, packages, how)
+        if how is CloneError:
+            ok, said = fetch(packages)
+            assert not ok and "left as it is" in said and "timed out" in said
+        else:
+            with pytest.raises(how):
+                fetch(packages)
+    assert not (clone / ".git/chief-moving").exists()
     assert _head(clone) == before
     assert (clone / "hooked/hooks.py").read_text() == "one = 1\n"
     assert not (clone / "added.py").exists()
@@ -402,44 +425,83 @@ def test_a_crash_half_way_is_undone_before_anything_loads(
     fetch(packages)
     clone, before = CLONED_PACKAGES_DIR, _head(CLONED_PACKAGES_DIR)
     newest = commit(packages, hooked__hooks_dot_py="new = 1\n", added_dot_py="added\n")
-    with monkeypatch.context() as cut:
-        cut_off_the_merge(cut, packages, KeyboardInterrupt)
-        with pytest.raises(KeyboardInterrupt):
-            fetch(packages)
+    crash_in_the_merge(monkeypatch, packages)
     assert (clone / "added.py").exists()
     if by == "the next start":
-        sync.recover_clone(clone)
+        assert sync.recover_clone(clone)
         assert _head(clone) == before
         assert (clone / "hooked/hooks.py").read_text() == "one = 1\n"
         assert not (clone / "added.py").exists()
         assert not (clone / ".git/chief-moving").exists()
-        sync.recover_clone(clone)  # nothing left to do
+        assert sync.recover_clone(clone)  # nothing left to do
     assert fetch(packages)[0]
     assert _head(clone) == newest
 
 
+def test_a_merge_that_finished_before_its_timeout_counts(
+    home: Path, packages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch(packages)
+    newest = commit(packages, added_dot_py="added\n")
+    real = sync._run
+
+    def run(dest: Path | None, *args: str, **kwargs: Any) -> Any:
+        result = real(dest, *args, **kwargs)
+        if args[0] == "merge":
+            raise CloneError("git merge timed out")
+        return result
+
+    monkeypatch.setattr(sync, "_run", run)
+    ok, said = fetch(packages)
+    assert ok and "moved from" in said
+    assert _head(CLONED_PACKAGES_DIR) == newest
+    assert not (CLONED_PACKAGES_DIR / ".git/chief-moving").exists()
+
+
+@pytest.mark.parametrize("own", ["an edit", "a commit"])
+def test_a_marker_left_behind_costs_the_owner_nothing(
+    home: Path, packages: Path, own: str
+) -> None:
+    fetch(packages)
+    clone, old = CLONED_PACKAGES_DIR, _head(CLONED_PACKAGES_DIR)
+    new = commit(packages, added_dot_py="added\n")
+    fetch(packages)
+    (clone / ".git/chief-moving").write_text(f"{old} {new}\n")
+    (clone / "added.py").write_text("mine\n")
+    if own == "a commit":
+        mine = commit(clone)
+    assert sync.recover_clone(clone)
+    assert not (clone / ".git/chief-moving").exists()
+    assert (clone / "added.py").read_text() == "mine\n"
+    assert _head(clone) == (mine if own == "a commit" else new)
+
+
+@pytest.mark.parametrize("undone", [True, False])
 async def test_a_boot_undoes_it_before_it_loads_any_hook(
     home: Path,
     packages: Path,
     sock_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    undone: bool,
 ) -> None:
     fetch(packages)
     old = "def register(context, hooks):\n    open('loaded', 'w').write('%s')\n"
     commit(packages, hooked__hooks_dot_py=old % "old")
     fetch(packages)
     commit(packages, hooked__hooks_dot_py=old % "new", added_dot_py="added\n")
-    with monkeypatch.context() as cut:
-        cut_off_the_merge(cut, packages, KeyboardInterrupt)
-        with pytest.raises(KeyboardInterrupt):
-            fetch(packages)
+    crash_in_the_merge(monkeypatch, packages)
     # The suite keeps booted apps off these; this home is the test's own.
     hooks = "chief.boot.hooks"
     monkeypatch.setattr(f"{hooks}.CLONED_PACKAGES_DIR", CLONED_PACKAGES_DIR)
     monkeypatch.setattr(f"{hooks}.INSTALLED_REGISTRY", INSTALLED_REGISTRY)
+    if not undone:
+        git(CLONED_PACKAGES_DIR, "config", "core.sshCommand", "x")
     app = await build_app(make_config(home, sock_path), provider=FakeProvider([]))
     await app.stop()
-    assert Path("loaded").read_text() == "old"
+    if undone:
+        assert Path("loaded").read_text() == "old"
+    else:
+        assert not Path("loaded").exists()
 
 
 def test_a_file_of_the_owners_in_the_way_is_kept(home: Path, packages: Path) -> None:
