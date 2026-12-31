@@ -1317,6 +1317,61 @@ async def test_an_outcome_stored_ahead_of_a_held_turn_still_gets_its_own_turn(
     assert await session.run_outcome_turn(noop_delta, "system") is None
 
 
+def _fail_outcome_writes(
+    monkeypatch: pytest.MonkeyPatch, store: MessageStore, times: int
+) -> None:
+    """Have the next ``times`` writes of an outcome fail."""
+    real, left = store.append, times
+
+    async def append(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        nonlocal left
+        if left and any("synthetic" in message for message in messages):
+            left -= 1
+            raise OSError("disk full")
+        await real(thread_key, messages)
+
+    monkeypatch.setattr(store, "append", append)
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_an_outcome_whose_write_failed_costs_no_message_and_is_read_once(
+    failures: int, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([text_turn("hello"), text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    _fail_outcome_writes(monkeypatch, store, failures)
+    stored: list[bool] = []
+    session.queue_outcome(_pair(), lambda: stored.append(True))
+
+    answer = await session.run_turn("hi", noop_delta, "owner")
+    assert answer.text == "hello"
+    delivered = await session.run_outcome_turn(noop_delta, "system")
+
+    # The turn tries twice to store it: one failure still has it read in that turn.
+    assert (delivered is None) == (failures == 1)
+    assert _pair()[1] in provider.calls[failures - 1]
+    history = await store.load("cli:t")
+    assert [m for m in history if m["role"] == "tool"] == [_pair()[1]]
+    assert stored == [True] and not session.outcome_queued
+
+
+async def test_an_outcome_its_own_turn_could_not_store_is_read_by_the_next(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([text_turn("noted"), text_turn("spare")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    _fail_outcome_writes(monkeypatch, store, 1)
+    session.queue_outcome(_pair())
+    with pytest.raises(OSError):
+        await session.run_outcome_turn(noop_delta, "system")
+    session.queue_outcome(_pair(2))
+
+    result = await session.run_outcome_turn(noop_delta, "system")
+
+    assert result is not None and result.text == "noted"
+    assert (await store.load("cli:t"))[:-1] == [*_pair(), *_pair(2)]
+
+
 async def test_typed_approval_outcome_text_stays_a_plain_user_message(
     store: MessageStore,
 ) -> None:

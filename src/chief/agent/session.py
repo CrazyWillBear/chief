@@ -454,7 +454,7 @@ class Session:
         async with self._next_turn():
             if on_turn is not None:
                 on_turn()
-            await self._store_outcomes()
+            await self._try_store_outcomes()
             return await self._admitted(
                 lambda: [user_message(user_text, at, images, sender)],
                 user_text,
@@ -503,16 +503,25 @@ class Session:
     async def _store_outcomes(self) -> None:
         """Store the queued outcomes; the caller knows that no turn is running."""
         async with self._storing:
-            queued, self._outcomes = self._outcomes, []
+            queued = list(self._outcomes)
             if not queued:
                 return
             # Answer a cut-off call first, or the pair lands ahead of it.
             await self._repair_unanswered()
             await self._commit([m for messages, _ in queued for m in messages])
+            # Only now: after a failed write the next turn stores them.
+            del self._outcomes[: len(queued)]
             self._outcome_owed = True
             for _, stored in queued:
                 if stored is not None:
                     stored()
+
+    async def _try_store_outcomes(self) -> None:
+        """Store the queued outcomes; a failure only logs, never costs a turn."""
+        try:
+            await self._store_outcomes()
+        except Exception:
+            logger.exception("could not store outcomes on %s yet", self.thread_key)
 
     async def run_outcome_turn(
         self,
@@ -622,7 +631,7 @@ class Session:
             try:
                 self._not_begun = False
                 # Again: it waits for an outcome that is being stored right now.
-                await self._store_outcomes()
+                await self._try_store_outcomes()
                 self._outcome_owed = False
                 self._on_activity()
                 self._running = True
