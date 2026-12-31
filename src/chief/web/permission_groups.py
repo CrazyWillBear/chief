@@ -158,6 +158,9 @@ class PermissionGroups:
                 "config.yaml was changed by hand. What it says now applies at the "
                 "next save here, or when chief restarts."
             )
+        tools = self._tool_names()
+        entries = {e for p in lists.values() for e in (*p.allow, *p.deny)}
+        by_hand = {e for e in entries - {*tools} if not e.startswith("server:")}
         return {
             "groups": [
                 self._group(name, disk, lists, used.get(name, []))
@@ -169,8 +172,13 @@ class PermissionGroups:
                     "server": self._servers.get(name),
                     "powerful": name in POWERFUL,
                 }
-                for name in self._tool_names()
+                for name in tools
             ],
+            # What each entry that is no tool's name admits, so the page needs no globs.
+            "patterns": {
+                entry: [name for name in tools if matches(name, (entry,))]
+                for entry in sorted(by_hand)
+            },
             "colors": list(COLORS),
             "notices": notices,
         }

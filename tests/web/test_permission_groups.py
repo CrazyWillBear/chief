@@ -147,6 +147,14 @@ def test_the_page_names_who_uses_a_group(page: Page) -> None:
     assert page.group("texting", chats)["chats"] == ["+1555"]
 
 
+def test_the_page_gets_what_each_hand_written_pattern_admits(tmp_path: Path) -> None:
+    config = "tool_profiles: {a: {allow: [read_file, 'mcp_m*', gone, 'server:exa']}}\n"
+    patterns = Page(tmp_path, config).groups.read({})["patterns"]
+    assert patterns["mcp_m*"] == ["mcp_mail_send"]
+    assert patterns["gone"] == []
+    assert "read_file" not in patterns and "server:exa" not in patterns
+
+
 def test_a_saved_group_applies_at_once_and_keeps_the_rest_of_the_file(
     page: Page,
 ) -> None:

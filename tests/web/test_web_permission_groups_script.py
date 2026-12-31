@@ -1,0 +1,170 @@
+"""The Permission groups page's pure helpers (``permission_groups_pure.js``), run
+under node. Skipped without node."""
+
+import json
+from typing import Any
+
+import pytest
+
+from chief.web.assets import read
+from tests.node_js import needs_node, run_js
+
+pytestmark = needs_node
+
+FILES = ("buffers_pure.js", "tools_pure.js", "settings_pure.js")
+MAIL = ["mcp_mail_read", "mcp_mail_send"]
+PAGE: dict[str, Any] = {
+    "tools": [
+        *({"name": n, "server": None, "powerful": False} for n in ("reply", "finish")),
+        {"name": "shell", "server": None, "powerful": True},
+        {"name": "mcp_exa_search", "server": "exa", "powerful": False},
+        *({"name": name, "server": "mail", "powerful": False} for name in MAIL),
+    ],
+    "patterns": {"mcp_mail_*": MAIL, "gone": [], "*": ["reply", "finish", "shell"]},
+}
+Group = dict[str, list[str]]
+
+
+def group(*allow: str, deny: tuple[str, ...] = ()) -> Group:
+    return {"allow": [*allow], "deny": [*deny]}
+
+
+def call(name: str, *args: object, page: object = PAGE) -> Any:
+    given = ", ".join(json.dumps(arg) for arg in (page, *args))
+    source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
+    return run_js(f"{source}process.stdout.write(JSON.stringify({name}({given})));")
+
+
+def tool(name: str) -> dict[str, Any]:
+    return next(t for t in PAGE["tools"] if t["name"] == name)
+
+
+@pytest.mark.parametrize(
+    ("before", "name", "on", "after"),
+    [
+        (group(), "shell", True, group("shell")),
+        (group("shell", "reply"), "shell", False, group("reply")),
+        # All of a service: one tool is left out, and comes back.
+        (
+            group("server:mail"),
+            "mcp_mail_send",
+            False,
+            group("server:mail", deny=("mcp_mail_send",)),
+        ),
+        (
+            group("server:mail", deny=("mcp_mail_send",)),
+            "mcp_mail_send",
+            True,
+            group("server:mail"),
+        ),
+        # A pattern written by hand stays, and the tool is left out by name.
+        (
+            group("mcp_mail_*"),
+            "mcp_mail_read",
+            False,
+            group("mcp_mail_*", deny=("mcp_mail_read",)),
+        ),
+    ],
+)
+def test_a_tick_changes_one_tool(
+    before: Group, name: str, on: bool, after: Group
+) -> None:
+    assert call("tick", before, tool(name), on) == after
+    assert call("admitted", after, tool(name)) is on
+
+
+def test_a_tool_a_pattern_leaves_out_says_which() -> None:
+    kept_out = group("reply", deny=("mcp_mail_*",))
+    assert call("keptOutBy", kept_out, tool("mcp_mail_read")) == "mcp_mail_*"
+    by_name = group("server:mail", deny=("mcp_mail_read",))
+    assert call("keptOutBy", by_name, tool("mcp_mail_read")) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "choice", "after", "state"),
+    [
+        (group("reply"), "all", group("reply", "server:mail"), "all"),
+        (group("server:mail"), "none", group(), "none"),
+        # Some keeps what was ticked, by name.
+        (group("server:mail"), "some", group(*MAIL), "some"),
+        (
+            group("server:mail", deny=("mcp_mail_send",)),
+            "some",
+            group("mcp_mail_read"),
+            "some",
+        ),
+        (group("mcp_mail_read"), "all", group("server:mail"), "all"),
+        # A pattern is never dropped: the service is left out past it.
+        (
+            group("mcp_mail_*"),
+            "none",
+            group("mcp_mail_*", deny=("server:mail",)),
+            "none",
+        ),
+        (group("mcp_mail_*"), "some", group("mcp_mail_*"), "some"),
+    ],
+)
+def test_a_service_is_none_some_or_all(
+    before: Group, choice: str, after: Group, state: str
+) -> None:
+    assert call("setService", before, "mail", choice) == after
+    assert call("serviceState", after, "mail") == state
+
+
+def test_a_service_not_connected_now_is_still_listed() -> None:
+    assert call("servicesOf", group("server:cal")) == ["exa", "mail", "cal"]
+
+
+def test_who_uses_a_group_names_its_chats_squads_and_subagents() -> None:
+    squads = [
+        {"name": "Crew", "leader": "web:lead", "members": ["web:b"]},
+        {"name": "Idle", "leader": "web:z", "members": []},
+    ]
+    used = {"chats": ["web:b", "web:main", "web:lead"], "agents": ["helper"]}
+    assert call("usersOf", used, page=squads) == [
+        "Main",
+        "squad Crew (b, lead)",
+        "subagent helper",
+    ]
+
+
+def test_what_no_box_stands_for_is_listed() -> None:
+    mixed = group("reply", "mcp_mail_*", "server:exa", deny=("gone",))
+    assert call("handWritten", mixed) == [
+        {"entry": "mcp_mail_*", "words": "Lets in"},
+        {"entry": "gone", "words": "Leaves out"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("given", "sentence"),
+    [
+        (group("reply", "server:exa"), "Can reply in the chat, and use all of Web"),
+        (group("*"), "Can use every tool."),
+        (group("*", deny=("shell",)), "Can use every tool, but not run commands."),
+        (
+            group("reply", "shell", "mcp_mail_read"),
+            "Can run commands, reply in the chat, and use some of Mail.",
+        ),
+        (group("server:mail", deny=("mcp_mail_send",)), "Can use most of Mail."),
+        (group("server:cal"), "Can use all of Cal."),
+        (group("gone"), "Has no tool that is there now."),
+        (
+            group(deny=("shell",)),
+            "Only for subagents: can use every tool, but not run commands.",
+        ),
+    ],
+)
+def test_a_group_reads_as_one_sentence(given: Group, sentence: str) -> None:
+    assert call("groupSentence", given).startswith(sentence)
+
+
+def test_a_long_group_counts_what_it_does_not_name() -> None:
+    names = ("read_file", "load_skill", "finish", "text_owner", "reply", "shell")
+    tools = [{"name": n, "server": None, "powerful": n == "shell"} for n in names]
+    page = {"tools": tools, "patterns": {}}
+    said = call("groupSentence", group(*names), page=page)
+    assert said == (
+        "Can run commands, read files, load a skill, finish and report back, "
+        "and use 2 more tools."
+    )
