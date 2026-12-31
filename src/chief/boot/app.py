@@ -289,6 +289,7 @@ async def _build_agent_core(
             ),
             lead_rule=judged_lead,
             internet=partial(internet, channel, thread_key),
+            reveal=lambda c, at: manager.squads.with_task_text(at.thread_key, c),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
@@ -567,6 +568,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         commands,
         gate.approvals,
         broker,
+        squads.service,
         squads.routes,
         squads.statuses,
         mcp_servers,

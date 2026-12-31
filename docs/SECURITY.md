@@ -62,10 +62,15 @@ A leader's post in the group chat is `lead` only for the members it mentions
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
-  `update` that puts a name, description, note or assignee on a task of a member whose chat
-  has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode off
-  cards the owner each time, as a `send_msg` there does. A tripped call of a leader or verified session cards the
-  owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
+  `update` that puts a name, description, note or assignee on a task of a member whose
+  chat has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode
+  off cards the owner each time, as a `send_msg` there does. So are new words on a closed
+  task of such a chat that has left the squad, which reads them if it is added back.
+  Assigning such a member an existing task also puts its name, description and notes on
+  the card and in the judge's input, whole; text too long for the judge cards the owner,
+  and the call is refused if any of it changed before it ran. A tripped call of a leader or
+  verified session cards the owner; a member's goes to its leader. That card is once-only
+  (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
   stays silent on (auto mode off) is cleared only if core would allow it outright; a judge that breaks raises a card and stores nothing.
@@ -748,7 +753,11 @@ sends none of it there is a rule in a prompt and the card or judge on its messag
 chat with other people starts on `texting`, so on `own`. Only the owner changes it, by
 the chat's groups or in the files: no tool does, and an agent's write to them is always
 the owner's card. A chat an agent makes never gets more than its maker, and an explicit
-`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+`all` is not copied. A squad's starting permission groups only narrow such a chat: it gets
+the ones its maker also has, all of them only if the maker has `full`, and an add that has
+none of them is refused. So a group with `all` reaches such a member only from a maker
+that names it or has `full`. A member made this way is always a web chat, never one with
+other people in it. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question
 as for tools, when a save, rename or delete there would newly give such a chat `all`,

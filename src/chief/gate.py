@@ -94,6 +94,8 @@ WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
 InternetNow = Callable[[], Internet]
 # Names why a call's card, if a pre_tool hook asks for one, is once-only; None for none.
 LeadRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
+# Adds to a call what it would send but does not name, so the card and judge show it.
+Reveal = Callable[[ToolCall, ToolContext], Awaitable[ToolCall]]
 
 __all__ = [
     "Announce",
@@ -126,6 +128,7 @@ class GatedTools:
         refusal: Refusal | None = None,
         wipe_rule: WipeRule | None = None,
         lead_rule: LeadRule | None = None,
+        reveal: Reveal | None = None,
         here: SessionFiles | None = None,
         others: bool = False,
         internet: InternetNow = lambda: "ask",
@@ -155,6 +158,8 @@ class GatedTools:
                 owner-only call does; None names none.
             lead_rule: Names a call whose hook-asked card counts "always" as
                 once and saves nothing; None names none.
+            reveal: Adds to a call the text it would send, shown on its card and
+                to its judge; None adds none.
             here: The session store whose ``allow`` and ``ask`` rules apply to
                 this chat; None means the chat has none.
             others: Whether the chat reaches other people: a send there skips no
@@ -172,6 +177,7 @@ class GatedTools:
         self._refusal = refusal
         self._wipe_rule = wipe_rule
         self._lead_rule = lead_rule
+        self._reveal = reveal
         self._here = here
         self._others = others
         self._internet = internet
@@ -227,6 +233,8 @@ class GatedTools:
             return f"error: {problem}"
         rules = self._policy.rules
         call = rules.pin(call)  # judged, carded and recorded as what gets written
+        if self._reveal is not None:
+            call = await self._reveal(call, self._context)
         if rule := rules.owner_only(call):
             return await self._cards.raise_card(Carded(call, rule=rule))
         if self._wipe_rule is not None and (
