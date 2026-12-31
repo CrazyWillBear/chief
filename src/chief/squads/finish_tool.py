@@ -1,6 +1,6 @@
 """The ``finish`` native tool, offered to temporary squad members only."""
 
-from chief.agent.tool_sets import FINISH
+from chief.agent.tool_names import FINISH
 from chief.hooks.pretool import CURRENT_TURN
 from chief.provider.base import ToolSpec
 from chief.squads.finishing import Finishing

@@ -3,7 +3,17 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    String,
+    func,
+    literal_column,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -93,6 +103,17 @@ class MessageRow(_Stamped, Base):
     only_for: Mapped[str | None] = mapped_column(String, default=None)
 
 
+#: The ``only_for`` of a row the model does not read.
+PAGE_ONLY = "page"
+#: The rows the model reads. The value is written into the SQL, not bound: sqlite uses
+#: the index below only for a query that has the index's own condition.
+MODEL_VIEW = MessageRow.only_for.is_distinct_from(literal_column(f"'{PAGE_ONLY}'"))
+#: Finds a chat's model rows without passing its older ones, which only pile up.
+MODEL_VIEW_INDEX = Index(
+    "ix_messages_model_view", MessageRow.thread_key, sqlite_where=MODEL_VIEW
+)
+
+
 class DirectRow(Base):
     """The owner's log of one send: every copy's recipients, kept past a clear."""
 
@@ -168,6 +189,11 @@ class SquadRow(_Stamped, Base):
     # Nullable so _reconcile_columns adds it: False closes the members' talk to each
     # other and to the group chat; NULL or True is the default, talk on.
     members_talk: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The permission group names a new member starts with. Nullable so
+    # _reconcile_columns adds it; NULL and [] both mean none.
+    permission_groups: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), default=None
+    )
 
 
 class SquadMemberRow(_Stamped, Base):

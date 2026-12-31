@@ -11,6 +11,7 @@ import pytest
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.tool_sets import ToolSets
 from chief.config import ToolProfile
+from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolSpec
 from chief.subagents.passable import PassableGroups
@@ -150,6 +151,22 @@ def test_a_summary_names_no_tool_the_chat_is_not_offered(
     assert "mcp" not in described and "server:" not in described
 
 
+def test_a_group_with_nothing_but_permissions_is_told_as_no_tool(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path / "chats")
+    online = ToolProfile(permissions=Permissions(internet="yes"))
+    groups = PassableGroups(
+        ToolSets(files, {"online": online}),
+        lambda: SPECS,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+    )
+    assert "online" not in groups.names(CONTEXT)
+    files.set_tools_list(THREAD, ["full", "online"])
+    assert "- online: nothing a subagent may use" in groups.describe(CONTEXT)
+
+
 def test_describe_follows_the_chat_live(tmp_path: Path) -> None:
     groups, _, files = passable(tmp_path)
     files.set_tools_off(THREAD, {"shell": "owner"})
@@ -177,3 +194,22 @@ def test_problem_names_the_fix(tmp_path: Path) -> None:
     assert (groups.problem(CONTEXT, ["lean"], [], False) or "").startswith(
         "this chat can't pass on permission group 'lean' (pick from: "
     )
+
+
+def test_a_changed_full_says_what_it_leaves_out(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path / "chats")
+    full = ToolProfile(("*", "mcp_docs_search"), ("server:docs", "shell"))
+    sets = ToolSets(files, {"full": full}, {"mcp_docs_search": "docs"})
+    files.set_tools_list(THREAD, ["full", "developer"])  # shell is this chat's besides
+    groups = PassableGroups(
+        sets,
+        lambda: SPECS,
+        lambda channel, thread: True,
+        lambda: McpGlobs(files),
+        {"mcp_docs_search": "docs"},
+    )
+    said = "- full: everything this chat has except server:docs, shell, but with "
+    assert said + "mcp_docs_search\n" in groups.describe(CONTEXT) + "\n"
+    admits = groups.layer(CONTEXT, ["full"], (), ())
+    named = {s.name for s in SPECS if admits(s)}
+    assert "mcp_docs_search" in named and "shell" not in named

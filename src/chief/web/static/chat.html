@@ -144,6 +144,20 @@
             Turning it off drops whatever is unread there or between members. What
             members have already read stays in their chats.</p>
         </form>
+        <form id="sp-groups-form" class="sp-form">
+          <fieldset>
+            <legend>Starting permission groups</legend>
+            <div id="sp-groups"></div>
+          </fieldset>
+          <p id="sp-groups-problem" class="meta" hidden>New members are refused until you
+            untick what no longer exists, or restore it.</p>
+          <p class="meta">For new members only. Those in the squad now, and a chat you
+            already have and add, keep what they have. A tool is offered if any ticked
+            group allows it. A member an agent makes gets only the ticked groups its maker
+            has too, plus what the maker has switched off. With none ticked, one you make
+            gets every tool and an agent's gets what its maker has.</p>
+          <button class="box" type="submit">Save permission groups</button>
+        </form>
         <form id="sp-instructions-form" class="sp-form">
           <label>Instructions for the squad
             <textarea id="sp-instructions" rows="8" autocomplete="off"></textarea></label>
@@ -220,6 +234,7 @@
       <fieldset id="pg-colors"><legend>Color</legend></fieldset>
       <p id="pg-subagents" class="meta" hidden>Only subagents can use this group: it lets
         in every tool it doesn't leave out. Tick a tool to make it a group for chats.</p>
+      <div id="pg-gives"></div>
       <input id="pg-filter" type="search" placeholder="Find a tool" aria-label="Find a tool">
       <div id="pg-tools"></div>
       <p id="pg-nothing" class="meta" hidden>No tool has that name.</p>

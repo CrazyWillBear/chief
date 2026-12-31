@@ -2,7 +2,7 @@
 
 from typing import TypeGuard
 
-from chief.agent.tool_sets import SQUAD_TASK
+from chief.agent.tool_names import SQUAD_TASK
 from chief.provider.base import ToolSpec
 from chief.squads.task_notes import NOTE_CHARS, RESULT_CHARS
 from chief.squads.task_rules import TaskChange
@@ -81,6 +81,9 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
         status: str | None = None,
         note: str | None = None,
         result: str | None = None,
+        task_name: str | None = None,
+        task_description: str | None = None,
+        task_notes: str | None = None,
     ) -> str:
         if context is None:
             return "error: squad_task needs a session context"
@@ -100,6 +103,9 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
                 note=note,
                 depends_on=numbers(depends_on),
                 assignees=names(assignees),
+                task_name=task_name,
+                task_description=task_description,
+                task_notes=task_notes,
             )
             if action == "create":
                 return await tasks.create(context.thread_key, change)
@@ -141,9 +147,14 @@ def numbers(values: list[int] | None) -> tuple[int, ...] | None:
 
 
 def names(values: list[str] | None) -> tuple[str, ...] | None:
-    """Session names from the tool's list; None leaves the field unchanged."""
+    """Session names from the tool's list; None leaves the field unchanged.
+
+    Raises:
+        SquadError: If the value is not a list of names; a dict or a string would
+            otherwise be read by its keys or characters.
+    """
     if values is None:
         return None
-    if not all(isinstance(value, str) for value in values):
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise SquadError('assignees takes session names, such as ["a", "b"]')
     return tuple(values)

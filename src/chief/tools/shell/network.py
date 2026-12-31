@@ -33,20 +33,12 @@ CORE_NETWORK_COMMANDS = (
     "uv pip install",
     "pip install",
     "pip3 install",
-    # Make another app act (a text, a script, a window): the offline wall
-    # refuses Apple events and app launches, so these run only when granted.
-    "imsg send",
-    "osascript",
-    "open",
-    "shortcuts run",
-    "automator",
 )
+#: Those that make another app act (a text, a script, a window): the walls refuse
+#: Apple events and app launches, so these run only when granted.
+APP_COMMANDS = ("imsg send", "osascript", "open", "shortcuts run", "automator")
 
-#: Lower-case output of a command that failed for want of a network, or that
-#: the offline wall stopped from making another app act. An Apple event refused
-#: by the wall reads as Finder not running (-600); an open as LaunchServices
-#: failing (-54). macOS's own Apple event permission refusal (-1743) is not
-#: listed: a network grant cannot fix it.
+#: Lower-case output of a command that failed for want of a network.
 CORE_NETWORK_ERRORS = (
     "could not resolve host",
     "name or service not known",
@@ -60,6 +52,12 @@ CORE_NETWORK_ERRORS = (
     # The sandbox refuses DNS with "Operation not permitted", the same text a
     # refused file write gives, so match the error type, not the errno.
     "dnserror",
+)
+#: The same of one the walls stopped from making another app act. An Apple event
+#: refused by the wall reads as Finder not running (-600); an open as LaunchServices
+#: failing (-54). macOS's own Apple event permission refusal (-1743) is not
+#: listed: a grant cannot fix it.
+APP_ERRORS = (
     "application isn’t running. (-600)",
     "_lsopenurlswithcompletionhandler() failed",
 )
@@ -330,9 +328,45 @@ def _program_words(words: list[str]) -> list[str]:
     return words
 
 
+def names_app(command: str) -> bool:
+    """Whether any part of a command line starts with one that makes an app act.
+
+    Args:
+        command: The command line.
+    """
+    return _starts(command, APP_COMMANDS)
+
+
+def part_names_app(words: list[str]) -> bool:
+    """Whether one part of a command line is a command that makes an app act.
+
+    Args:
+        words: The part's words.
+    """
+    return _matches(words, APP_COMMANDS)
+
+
+def _starts(command: str, entries: tuple[str, ...]) -> bool:
+    return any(_matches(words, entries) for words in _segments(command) or ())
+
+
+def _matches(words: list[str], entries: tuple[str, ...]) -> bool:
+    words = _program_words(words)
+    if not words:
+        return False
+    words = [os.path.basename(words[0].lstrip("`")), *words[1:]]
+    return any(
+        words[: len(entry)] == entry
+        for entry in (command.split() for command in entries)
+    )
+
+
 @dataclass(frozen=True)
 class NetworkRules:
-    """The commands and error texts that mark a shell call as needing network."""
+    """The commands and error texts that mark a shell call as needing network.
+
+    One that makes another app act needs a grant too, and more than a network.
+    """
 
     commands: tuple[str, ...] = CORE_NETWORK_COMMANDS
     errors: tuple[str, ...] = CORE_NETWORK_ERRORS
@@ -346,17 +380,7 @@ class NetworkRules:
         Returns:
             True on a match; False too for a line that can't be lexed.
         """
-        return any(self._matches(words) for words in _segments(command) or ())
-
-    def _matches(self, words: list[str]) -> bool:
-        words = _program_words(words)
-        if not words:
-            return False
-        words = [os.path.basename(words[0].lstrip("`")), *words[1:]]
-        return any(
-            words[: len(entry)] == entry
-            for entry in (command.split() for command in self.commands)
-        )
+        return _starts(command, (*self.commands, *APP_COMMANDS))
 
     def failed(self, result: Mapping[str, Any]) -> bool:
         """Whether a finished command failed for want of a network.
@@ -367,10 +391,24 @@ class NetworkRules:
         Returns:
             True for a non-zero exit whose output holds a network error.
         """
-        if result.get("exit_code") == 0:
-            return False
-        output = f"{result.get('stdout', '')}\n{result.get('stderr', '')}".lower()
-        return any(error.lower() in output for error in self.errors)
+        return _printed(result, self.errors) or self.wants_apps(result)
+
+    @staticmethod
+    def wants_apps(result: Mapping[str, Any]) -> bool:
+        """Whether the walls stopped a finished command from making an app act.
+
+        Args:
+            result: As for ``failed``.
+        """
+        return _printed(result, APP_ERRORS)
+
+
+def _printed(result: Mapping[str, Any], errors: tuple[str, ...]) -> bool:
+    """Whether a command that failed printed one of ``errors``."""
+    if result.get("exit_code") == 0:
+        return False
+    output = f"{result.get('stdout', '')}\n{result.get('stderr', '')}".lower()
+    return any(error.lower() in output for error in errors)
 
 
 def network_needed(command: str) -> str:

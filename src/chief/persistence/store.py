@@ -21,6 +21,8 @@ from chief.persistence.chat_schedules import ChatScheduleStore, schedules_query
 from chief.persistence.mail import forget_read, mark_read
 from chief.persistence.membership import leave
 from chief.persistence.models import (
+    MODEL_VIEW,
+    PAGE_ONLY,
     FinishedSessionRow,
     MessageRow,
     OpenCardRow,
@@ -34,16 +36,13 @@ from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
 # A row's only_for. "page": folded away, above the line, or the original of a kept
 # message the model reads trimmed; then its trimmed copy is the next row. "model":
 # a copy only the model reads, as the page shows the original.
-_PAGE_ONLY = "page"
 _MODEL_ONLY = "model"
 # A row still to write: its message, time and only_for.
 _NewRow = tuple[dict[str, Any], datetime, str | None]
 # How many older rows one page step loads.
 _OLDER_STEP = 100
-#: The rows the model reads.
-MODEL_VIEW = MessageRow.only_for.is_distinct_from(_PAGE_ONLY)
-# The rows the page reads, those above the line included.
-_PAGE_VIEW = MessageRow.only_for.is_distinct_from(_MODEL_ONLY)
+#: The rows the page reads, those above the line included: every message once, in full.
+PAGE_VIEW = MessageRow.only_for.is_distinct_from(_MODEL_ONLY)
 
 
 @dataclass(frozen=True)
@@ -85,7 +84,7 @@ def _with_originals(
     pairs = []
     original = None
     for row in rows:
-        if row.only_for == _PAGE_ONLY:
+        if row.only_for == PAGE_ONLY:
             original = row
         else:
             pairs.append((row, original))
@@ -103,7 +102,7 @@ def _kept(
     copy = (message, row.created_at, only_for)
     if original is None:
         return [copy]
-    return [(original.message, row.created_at, _PAGE_ONLY), copy]
+    return [(original.message, row.created_at, PAGE_ONLY), copy]
 
 
 async def _folded_before(db: AsyncSession, thread_key: str, before: int | None) -> bool:
@@ -113,7 +112,7 @@ async def _folded_before(db: AsyncSession, thread_key: str, before: int | None) 
         select(MessageRow.id)
         .where(
             MessageRow.thread_key == thread_key,
-            MessageRow.only_for == _PAGE_ONLY,
+            MessageRow.only_for == PAGE_ONLY,
             MessageRow.id < before,
         )
         .limit(1)
@@ -302,7 +301,7 @@ class MessageStore(ChatScheduleStore):
                 ):
                     await db.delete(row)
                 else:
-                    row.only_for = _PAGE_ONLY
+                    row.only_for = PAGE_ONLY
             fresh = stored[cut - 1][0].created_at if cut else datetime.now(UTC)
             head = len(messages) - tail
             new: list[_NewRow] = [
@@ -472,7 +471,8 @@ class MessageStore(ChatScheduleStore):
                 select(MessageRow.thread_key, MessageRow.message, SessionRow.read_to)
                 .join(SessionRow, SessionRow.thread_key == MessageRow.thread_key)
                 .where(MessageRow.created_at > SessionRow.read_to, MODEL_VIEW)
-                .order_by(MessageRow.id)
+                # By chat first: by id alone, sqlite walks the whole table instead.
+                .order_by(MessageRow.thread_key, MessageRow.id)
             )
             unseen: dict[str, list[dict[str, Any]]] = {}
             for thread_key, message, read_to in rows:
@@ -496,7 +496,7 @@ class MessageStore(ChatScheduleStore):
         """
         async with self._factory() as db:
             rows = list(
-                await db.scalars(_rows(thread_key, _since_line(thread_key), _PAGE_VIEW))
+                await db.scalars(_rows(thread_key, _since_line(thread_key), PAGE_VIEW))
             )
             first = rows[0].id if rows else None
             return Stretch(
@@ -534,7 +534,7 @@ class MessageStore(ChatScheduleStore):
                     select(MessageRow)
                     .where(
                         MessageRow.thread_key == thread_key,
-                        MessageRow.only_for == _PAGE_ONLY,
+                        MessageRow.only_for == PAGE_ONLY,
                         MessageRow.id < cursor,
                     )
                     .order_by(MessageRow.id.desc())
@@ -572,7 +572,7 @@ class MessageStore(ChatScheduleStore):
                 select(MessageRow.message)
                 .where(
                     MessageRow.thread_key == thread_key,
-                    _PAGE_VIEW,
+                    PAGE_VIEW,
                     MessageRow.message.cast(String).contains(call_id, autoescape=True),
                 )
                 .order_by(MessageRow.id)

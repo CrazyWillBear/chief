@@ -12,6 +12,7 @@ deterministic fake (the one scripted fake CI allows, PRD #183).
 """
 
 import logging
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,8 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
-from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
+from chief.agent.tool_names import FINISH, SQUAD_TASK
+from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
@@ -40,6 +42,7 @@ from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
+from chief.boot.reach import file_reach, write_rules
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
@@ -95,6 +98,7 @@ from chief.peers.trust import (
     send_refusal,
     stores_as_lead,
 )
+from chief.permissions import Internet, Permissions
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_dirs import sweep_orphans
@@ -133,8 +137,12 @@ async def _build_agent_core(
     skills: SkillLibrary,
     shell_service: ShellService,
     history: InstanceHistory,
+    closed: Sequence[Path],
 ) -> Core:
-    """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron."""
+    """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron.
+
+    ``closed`` is where a chat with other people never writes.
+    """
     # The trio stays in one scope so ``tools_factory``'s late binding of
     # ``dispatcher`` (created below it) resolves at call time; splitting them
     # would break the closure cycle.
@@ -175,6 +183,12 @@ async def _build_agent_core(
         config.tool_profiles,
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
+        # Only a real boolean counts, as in mcpclient/config.py.
+        [
+            name
+            for name, spec in config.mcp_servers.items()
+            if isinstance(spec, dict) and spec.get("opt_in") is True
+        ],
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -198,7 +212,9 @@ async def _build_agent_core(
         return None
 
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
-        return await send_refusal(store, manager.squads, call, context)
+        return await beyond(call, context) or await send_refusal(
+            store, manager.squads, call, context
+        )
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         cut_off = manager.squads.cut_off(context.thread_key)
@@ -214,6 +230,24 @@ async def _build_agent_core(
             return True
         folder = await manager.squads.worktree(context.thread_key)
         return folder is not None and rules.writes_into(call, folder)
+
+    def permissions(channel: str, thread_key: str) -> Permissions:
+        return tool_sets.permissions(
+            thread_key,
+            other_people=not audience(channel, thread_key),
+            cut_off=manager.squads.cut_off(thread_key),
+        )
+
+    def internet(channel: str, thread_key: str) -> Internet:
+        # Without the walls a command reaches the network whatever is set.
+        if not shell_service.offline:
+            return "ask"
+        return permissions(channel, thread_key).internet or "ask"
+
+    reach = file_reach(
+        Path.cwd(), permissions, audience, lambda: manager.squads, closed
+    )
+    beyond, outside = write_rules(reach, gate.policy.rules)
 
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
@@ -275,6 +309,9 @@ async def _build_agent_core(
                 lambda: [spec.name for spec in registry.specs()],
             ),
             lead_rule=judged_lead,
+            internet=partial(internet, channel, thread_key),
+            outside=outside,
+            reveal=lambda c, at: manager.squads.with_task_text(at.thread_key, c),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
@@ -284,6 +321,7 @@ async def _build_agent_core(
             shown=partial(globs.shown, thread_key),
             registered=globs.registered,
             hidden=partial(globs.hidden, thread_key),
+            named=partial(tool_sets.names_tool, thread_key, other_people=other_people),
         )
 
     restart = RestartController(instance_dir=Path.cwd())
@@ -293,6 +331,7 @@ async def _build_agent_core(
         tools_factory=tools_factory,
         store=store,
         files=files,
+        tool_sets=tool_sets,
         default_model=config.default_model,
         system_prompt=await boot_prompt(
             store, shell_prompt_line() + PENDING_NOTE + desktop_note()
@@ -315,11 +354,7 @@ async def _build_agent_core(
         channel = await manager.channel(thread_key)
         if channel is None:
             return None
-        return tool_sets.reads_all_chats(
-            thread_key,
-            other_people=not audience(channel, thread_key),
-            cut_off=manager.squads.cut_off(thread_key),
-        )
+        return permissions(channel, thread_key).chats == "all"
 
     shell_service.reads_all = reads_all_chats
     shell_service.answer = ChatHistory(factory, reads_all_chats).answer
@@ -347,7 +382,7 @@ async def _build_agent_core(
     cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
     ask = approval_asker(cards)
     park = approval_parker(
-        cards, gate.outcomes, dispatcher.deliver_outcome, restart.outside_turn
+        cards, gate.outcomes, dispatcher.deliver_outcome, restart.closing_card
     )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
@@ -396,6 +431,7 @@ async def _build_agent_core(
         screen.outage,
         tool_sets,
         spawn_groups,
+        reach,
         post_tool,
         ask,
         tools_factory,
@@ -455,6 +491,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         skills,
         shell_service,
         history,
+        (root / "secrets", *blocked, *sealed),
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -491,6 +528,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         root=root,
         tool_sets=core.tool_sets,
         spawn_groups=core.spawn_groups,
+        confine=core.reach,
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
         sealed=sealed,
@@ -565,6 +603,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         commands,
         gate.approvals,
         broker,
+        squads.service,
         squads.routes,
         squads.statuses,
         mcp_servers,

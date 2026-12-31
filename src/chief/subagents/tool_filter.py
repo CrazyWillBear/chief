@@ -19,7 +19,7 @@ from chief.config import ToolProfile
 from chief.config.coerce import READONLY, list_problem
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import FilteredDispatcher, ToolContext, ToolDispatcher
-from chief.tools.registry import matches
+from chief.tools.registry import group_admits, matches
 
 ToolFilter = Callable[[ToolSpec], bool]
 
@@ -161,9 +161,7 @@ def _in_group(
     named = lists.get(group)
     if named is None:  # deleted since the filter was made
         return False
-    return (
-        not named.allow or matches(spec.name, named.allow, servers)
-    ) and not matches(spec.name, named.deny, servers)
+    return group_admits(spec.name, named.subagent_allow, named.deny, servers)
 
 
 #: Native tools that know a subagent's call from its parent's.

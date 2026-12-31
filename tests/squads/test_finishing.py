@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 
 import pytest
 
-from chief.agent.tool_sets import FINISH
+from chief.agent.tool_names import FINISH
 from chief.approvals import Card
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.persistence.store import MessageStore

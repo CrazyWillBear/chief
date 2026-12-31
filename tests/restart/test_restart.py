@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -245,6 +246,28 @@ async def test_a_restart_waits_for_work_outside_a_turn() -> None:
         assert not fired
     await asyncio.wait_for(firing, 1)
     assert fired == [True]
+
+
+@pytest.mark.parametrize("asked_by", ["the turn", "the card's call"])
+async def test_a_closing_card_fires_only_the_restart_its_own_call_asked_for(
+    asked_by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fired = asyncio.Event()
+    controller = RestartController(fired.set)
+    soon = partial(controller.fire_once_answered, within=0.05)
+    monkeypatch.setattr(controller, "fire_once_answered", soon)
+    await controller.enter_turn()
+    if asked_by == "the turn":
+        controller.request()
+    with controller.closing_card():
+        if asked_by == "the card's call":
+            controller.request()
+    if asked_by == "the turn":
+        await asyncio.sleep(0.3)  # past the wait, after which the turn is cut off
+        assert not fired.is_set()
+        controller.leave_turn()
+        await controller.fire_if_requested()
+    await asyncio.wait_for(fired.wait(), 1)
 
 
 async def test_restart_controller_fires_once_for_turns_that_end_together() -> None:
