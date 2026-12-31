@@ -30,7 +30,7 @@ from chief.policy import (
 )
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
-from tests.fakes import FakeProvider, disk_settings
+from tests.fakes import FakeProvider, disk_settings, write_settings
 
 
 def make_registry(
@@ -77,13 +77,6 @@ def make_registry(
 
 def call(action: str, **args: object) -> ToolCall:
     return ToolCall(id="1", name="session", arguments={"action": action, **args})
-
-
-def write_settings(thread_key: str, text: str) -> None:
-    """Hand-write a thread's Settings.yaml, as the owner would."""
-    path = session_dir(thread_key)
-    path.mkdir(parents=True, exist_ok=True)
-    (path / SETTINGS_FILE).write_text(text)
 
 
 CTX = ToolContext(thread_key="cli:self", channel="cli")

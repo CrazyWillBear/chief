@@ -166,8 +166,7 @@ class SessionManager:
         async with self._create_lock:
             if session := self._sessions.get(thread_key):
                 return session
-            if await self._store.ensure_session(thread_key, channel):
-                self._seed_session(thread_key, channel)
+            await self._register(thread_key, channel)
             history = await self._repair_interrupted(
                 thread_key, await self._store.load(thread_key)
             )
@@ -275,6 +274,23 @@ class SessionManager:
         await self._store.append(thread_key, repairs)
         return [*history, *repairs]
 
+    async def _register(
+        self,
+        thread_key: str,
+        channel: str,
+        stream_policy: dict[str, Any] | None = None,
+        limits: dict[str, object] | None = None,
+    ) -> bool:
+        """Make a thread's row if it has none, and seed it; True when new."""
+        # The caller holds ``_create_lock``, so a second make can't reset the first's.
+        if await self._store.channel(thread_key) is None:
+            # Before the row: a failed write makes no chat, and the next try retries.
+            self._files.reset(thread_key, limits or {})
+        created = await self._store.ensure_session(thread_key, channel, stream_policy)
+        if created:
+            self._seed_session(thread_key, channel)
+        return created
+
     def _seed_session(self, thread_key: str, channel: str) -> None:
         """Announce a new thread and create its Instructions.md.
 
@@ -305,24 +321,30 @@ class SessionManager:
         thread_key: str,
         channel: str,
         stream_policy: dict[str, Any] | None = None,
+        limits: dict[str, object] | None = None,
     ) -> bool:
         """Register a thread without a live session (a monitor can wake it).
 
-        A new iMessage thread's ``Instructions.md`` is seeded from the shipped
-        template when its row is created.
+        A new thread keeps nothing from files already in its folder. A new iMessage
+        thread's ``Instructions.md`` is seeded from the shipped template when its
+        row is created.
 
         Args:
             thread_key: Thread to register.
             channel: Channel the thread belongs to.
             stream_policy: Seeds the override at creation, or updates an
                 existing thread's.
+            limits: A new thread's first settings, shaped as
+                :meth:`SessionFiles.limits_of` gives them.
 
         Returns:
             True only when a new row was made.
+
+        Raises:
+            OSError: If a new thread's files cannot be replaced; nothing is made.
         """
-        created = await self._store.ensure_session(thread_key, channel, stream_policy)
-        if created:
-            self._seed_session(thread_key, channel)
+        async with self._create_lock:
+            created = await self._register(thread_key, channel, stream_policy, limits)
         if not created and stream_policy is not None:
             await self._store.set_stream_policy(thread_key, stream_policy)
         return created

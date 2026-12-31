@@ -37,6 +37,8 @@ the `_commands` map.
 
 Commands run **before** the turn, which makes this the safe place to mutate the
 thread you are in — unlike the `session` tool, whose delete/clear refuse its own thread.
+The thread may not be a chat yet, and a chat being made starts with empty files, so
+save its settings through `SessionManager`, which makes it first (`set_model`).
 
 A handler returning `str` sends deterministically and ends there. Returning a
 `Message` **rewrites the turn** (this is how skill invocation works). Returning
@@ -375,7 +377,8 @@ PreToolHook      = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | R
 A package can also add owner slash commands: `@hooks.command("name")` on an
 `async (args, message) -> str`. A name already taken (a built-in, or an earlier
 package) is refused and logged, never replaced. Commands only ever reach the
-owner — strangers never get past the dispatcher.
+owner — strangers never get past the dispatcher. The chat is made before a
+package's command runs, so what it saves for the chat is kept.
 
 A package can also offer a permission group a chat may be given (CONFIG.md, "Permission groups"):
 `hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or

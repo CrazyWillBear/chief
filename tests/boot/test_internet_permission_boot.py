@@ -66,6 +66,7 @@ async def test_a_change_counts_at_the_next_command(
     try:
         store: MessageStore = app.store
         await store.ensure_session(PERSON, "imessage")
+        await store.ensure_session("web:a", "web")
         for chat in (("web:a", "web"), (PERSON, "imessage")):
             assert "reached" == await ran(*chat, "tools: {set: online}\n")
             taken = "tools: {set: online}\npermissions: {internet: no}\n"
@@ -93,6 +94,7 @@ async def test_without_walls_the_permission_does_nothing(
     try:
         for number, value in enumerate(("no", "yes")):
             thread = f"web:{number}"
+            await app.store.ensure_session(thread, "web")
             path = session_dir(thread) / SETTINGS_FILE
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(f"permissions: {{internet: {value}}}\n")
