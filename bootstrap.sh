@@ -29,10 +29,112 @@ CHIEF_REPO_URL="${CHIEF_REPO_URL:-https://github.com/CrazyWillBear/chief.git}"
 # Parameterized so tests can point OS detection at a fixture file.
 CHIEF_OS_RELEASE="${CHIEF_OS_RELEASE:-/etc/os-release}"
 
-say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
-ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
-miss() { printf '  \033[33m✗\033[0m %s\n' "$*"; }
-fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+# ---- how it looks ------------------------------------------------------------
+# install.sh sources this file for these functions; src/chief/install/look.py is the
+# same look for the questions. Colour and wrapping are for a real terminal only.
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+  *[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) TICK="✓" CROSS="✗" RULE="─" ;;
+  *) TICK=ok CROSS=x RULE=- ;;
+esac
+PART="part 1 of 5"
+# What sudo itself asks with; it fills in whose password it wants (%p).
+[ -n "${SUDO_PROMPT:-}" ] \
+  || SUDO_PROMPT="  > %p's password, for sudo (nothing shows as you type): "
+export SUDO_PROMPT
+
+# on CODE: a colour, until the next `on` or `off`. The functions below all end it.
+on() {
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+    printf '\033[0%sm' "${1:+;$1}"
+  fi
+}
+off() { on ""; }
+
+width() {
+  local size
+  size=$(stty size 2>/dev/null < /dev/tty) || size=""
+  size=${size##* }
+  [ "${size:-0}" -gt 0 ] || size=80
+  [ "$size" -le 80 ] || size=80
+  echo $((size - 2))
+}
+
+# lay INDENT TEXT: wrap it; the first line comes without its indent.
+lay() {
+  if [ ! -t 1 ]; then
+    printf '%s\n' "$2"
+    return
+  fi
+  printf '%s\n' "$2" | awk -v width="$(width)" -v indent="$1" '{
+    pad = sprintf("%" indent "s", "")
+    used = indent
+    for (i = 1; i <= NF; i++) {
+      if (i > 1 && used + 1 + length($i) > width) {
+        printf "\n%s", pad
+        used = indent
+      } else if (i > 1) {
+        printf " "
+        used++
+      }
+      printf "%s", $i
+      used += length($i)
+    }
+    print ""
+  }'
+}
+
+# marked COLOUR MARK TEXT
+marked() { printf '  '; on "$1"; printf '%s' "$2"; off; printf ' '; lay $((${#2} + 3)) "$3"; }
+
+say()   { printf '  '; lay 2 "$*"; }
+# item NUMBER TEXT
+item()  { printf '    %s. ' "$1"; lay 7 "$2"; }
+title() { printf '\n  '; on 1; lay 2 "$*"; off; }
+note()  { printf '  '; on 2; lay 2 "$*"; off; }
+ok()    { marked 32 "$TICK" "$*"; }
+miss()  { marked 33 "!" "$*"; }
+fail()  { { printf '\n'; on "1;31"; printf 'error:'; off; printf ' '; lay 7 "$*"; } >&2; exit 1; }
+
+rule() {
+  local line
+  line=$(printf '%*s' "$(($(width) - 2))" '')
+  printf '  '; on 2; printf '%s\n' "${line// /$RULE}"; off
+}
+
+# part NUMBER TITLE: the installer's five parts, over both scripts.
+part() {
+  PART="part $1 of 5"
+  printf '\n\n  '; on 2; printf '%s of 5' "$1"; off
+  printf '  '; on 1; printf '%s\n' "$2"; off
+  rule
+}
+
+intro() {
+  title "Chief installer"
+  note "Five parts. If it stops halfway, or later on, you can run it again."
+}
+
+# stopped CODE: for the EXIT trap. Ctrl-C needs no explaining.
+stopped() {
+  off
+  case "$1" in 0|130) return 0 ;; esac
+  {
+    printf '\n'
+    marked "1;31" "$CROSS" "The installer stopped in $PART. The reason is above."
+    printf '    '
+    lay 4 "Once that is solved, run the same command again."
+  } >&2
+}
+
+SUDO_EXPLAINED=0
+# may_sudo WHY: say what the password is for, before sudo asks for it.
+may_sudo() {
+  if [ "$SUDO_EXPLAINED" = 0 ] && [ "$(id -u)" != 0 ]; then
+    note "sudo may ask for a password now: the one you log in to this computer with. It is needed to $1."
+  fi
+  SUDO_EXPLAINED=1
+}
+
 have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() { sed -n '2,/^$/p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
@@ -56,8 +158,11 @@ detect_os() {
 APT_UPDATED=0
 apt_run() {
   if [ "$(id -u)" = 0 ]; then
+    on 2
     apt-get "$@"
   else
+    may_sudo "install packages"
+    on 2
     sudo apt-get "$@"
   fi
 }
@@ -74,7 +179,8 @@ ensure_brew() {
     ok "homebrew"
     return
   fi
-  say "installing Homebrew"
+  note "Installing Homebrew, which brings the other tools. This can take minutes."
+  on 2
   NONINTERACTIVE=1 /bin/bash -c \
     "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
   local prefix
@@ -84,7 +190,7 @@ ensure_brew() {
       break
     fi
   done
-  have brew || fail "Homebrew did not land on PATH — open a new terminal and re-run"
+  have brew || fail "Homebrew did not land on PATH: open a new terminal and re-run"
   ok "homebrew"
 }
 
@@ -97,10 +203,10 @@ ensure_sudo() {
   fi
   case "$os" in
     debian)
-      [ "$(id -u)" = 0 ] || fail "sudo is required — install it as root and re-run"
+      [ "$(id -u)" = 0 ] || fail "sudo is required: install it as root and re-run"
       apt_install sudo
       ;;
-    *) fail "sudo is required — install it and re-run" ;;
+    *) fail "sudo is required: install it and re-run" ;;
   esac
   ok "sudo"
 }
@@ -111,10 +217,11 @@ ensure_git() {
     ok "git"
     return
   fi
+  on 2
   case "$os" in
     darwin) brew install git ;;
     debian) apt_install git ca-certificates ;;
-    *) fail "git is required — install it and re-run (https://git-scm.com)" ;;
+    *) fail "git is required: install it and re-run (https://git-scm.com)" ;;
   esac
   ok "git"
 }
@@ -132,7 +239,7 @@ ensure_bwrap() {
   fi
   case "$os" in
     debian) apt_install bubblewrap && ok "bubblewrap" ;;
-    *) miss "bubblewrap not found — install it, or chief's shell runs unsandboxed" ;;
+    *) miss "bubblewrap not found: install it, or chief's shell runs unsandboxed" ;;
   esac
 }
 
@@ -142,6 +249,7 @@ ensure_uv() {
     ok "uv"
     return
   fi
+  on 2
   case "$os" in
     darwin) brew install uv ;;
     *)
@@ -176,6 +284,7 @@ set_aside() {
   owner="$(owner_of "$dir")"
   if [ "$owner" != root ] && id "$owner" >/dev/null 2>&1; then return 0; fi
   aside="$dir.old-$(date +%Y%m%d-%H%M%S)"
+  may_sudo "move an earlier install out of the way"
   sudo mv "$dir" "$aside"
   miss "$dir was left by an earlier install: moved to $aside, delete it when you like"
 }
@@ -190,14 +299,21 @@ fetch_repo() {
   local dir="$1" ref="${2:-}" fresh=""
   set_aside "$dir"
   if [ -d "$dir/.git" ]; then
-    say "existing install found at $dir — updating"
+    note "Chief's code is in $dir already. Looking for newer releases:"
+    [ "$(owner_of "$dir")" = "$(id -un)" ] || may_sudo "do that as the account that owns the code"
+    on 2
     repo_git "$dir" fetch --tags --force origin
+    off
   else
-    say "cloning chief to $dir"
+    note "Downloading chief's code to $dir:"
     # Yours until install.sh hands it to chief.
-    mkdir -p "$dir" 2>/dev/null \
-      || sudo install -d -m 0755 -o "$(id -un)" "$dir"
+    mkdir -p "$dir" 2>/dev/null || {
+      may_sudo "make that folder"
+      sudo install -d -m 0755 -o "$(id -un)" "$dir"
+    }
+    on 2
     git clone "$CHIEF_REPO_URL" "$dir"
+    off
     fresh=1
   fi
   local tag="$ref"
@@ -205,17 +321,17 @@ fetch_repo() {
     tag="$(repo_git "$dir" tag --sort=-v:refname | head -n1)"
   fi
   if [ -n "$(repo_git "$dir" status --porcelain)" ]; then
-    miss "local changes in $dir — leaving the current checkout as-is"
+    miss "the code in $dir has local changes, so it stays as it is"
   elif [ -n "$fresh" ] && [ -n "$tag" ]; then
     repo_git "$dir" checkout --quiet -B main "$tag"
-    ok "at release $tag (on branch main)"
+    ok "chief $tag"
   elif [ -n "$fresh" ]; then
-    miss "no release tags yet — using the default branch tip"
+    miss "no release tags yet: using the newest code instead"
   elif ! repo_git "$dir" symbolic-ref -q HEAD >/dev/null; then
     repo_git "$dir" checkout --quiet -B main
-    ok "detached HEAD adopted onto branch main — 'chief update' moves it forward"
+    ok "chief's code: kept, now on branch main ('chief update' brings a newer one)"
   else
-    ok "existing checkout kept — 'chief update' moves it forward"
+    ok "chief's code: kept as it is ('chief update' brings a newer one)"
   fi
 }
 
@@ -238,18 +354,19 @@ main() {
     shift
   done
 
-  say "chief — one-line install"
-  echo "  to chat you will need an OpenRouter API key"
-  echo "  (https://openrouter.ai/settings/keys). The wizard walks you through it."
+  trap 'stopped $?' EXIT
+  intro
+  note "To chat, chief needs an OpenRouter API key. Part 4 asks for it. You make one at https://openrouter.ai/settings/keys"
+  part 1 "This computer"
 
   local os
   os="$(detect_os)"
   case "$os" in
     unsupported)
-      fail "unsupported OS ($(uname -s)) — chief installs on macOS and Debian-family Linux"
+      fail "unsupported OS ($(uname -s)): chief installs on macOS and Debian-family Linux"
       ;;
     linux-other)
-      miss "non-Debian Linux — best effort: git, uv and bubblewrap must already be installed"
+      miss "not a Debian-family Linux, so this may not work: git, uv and bubblewrap must already be installed"
       ;;
     darwin) ensure_brew ;;
   esac
@@ -260,7 +377,8 @@ main() {
   ensure_bwrap "$os"
   fetch_repo "$dir" "$ref"
 
-  say "handing off to install.sh"
+  # install.sh goes on from here, with part 2.
+  export CHIEF_INSTALL_BEGUN=1
   cd "$dir"
   # deliberate word-splitting of the flag string
   # shellcheck disable=SC2086
