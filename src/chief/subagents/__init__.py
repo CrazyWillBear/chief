@@ -187,6 +187,10 @@ def _with_groups(text: str, groups: list[str]) -> str | None:
 
 
 def _parse(path: Path) -> AgentDef | None:
+    # Reading a pipe waits for a writer.
+    if not path.is_file():
+        logger.warning("subagent %s: skipped: not a file", path)
+        return None
     try:
         meta, body = frontmatter.parse(path.read_text())
     except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:

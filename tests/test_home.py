@@ -5,6 +5,7 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from chief.home import chief_home, code_dir, enter_home
 from chief.instance_seed import seed_instance
 from chief.pkg import cli as pkg_cli
 from chief.pkg.sync import Synced
+from chief.skills import SkillLibrary
 from chief.subagents import AgentRegistry
 
 
@@ -656,3 +658,24 @@ def test_seeding_reads_and_writes_through_no_link(tmp_path: Path) -> None:
 
     assert [p.name for p in away.iterdir()] == ["kept"]
     assert (away / "kept").read_text() == "kept\n"
+
+
+@pytest.mark.timeout(10)  # opening a pipe waits for a writer
+@pytest.mark.parametrize("make", [os.mkfifo, Path.mkdir])
+def test_seeding_and_loading_open_only_regular_files(
+    tmp_path: Path, make: Callable[[Path], None]
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    _write(code / "core-skills/self-edit/SKILL.md", "shipped\n")
+    (home / "skills/self-edit").mkdir(parents=True)
+    make(home / "skills/self-edit/SKILL.md")
+
+    assert seed_instance(code, home) == []
+    assert SkillLibrary(home / "skills").scan() == []
+
+
+@pytest.mark.timeout(10)
+def test_a_pipe_among_the_agents_is_not_opened(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "pipe.md")
+
+    assert AgentRegistry(tmp_path).scan() == []

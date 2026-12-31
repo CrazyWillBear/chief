@@ -136,6 +136,10 @@ def _seed_tree(
         if _linked(home, target):
             logger.warning("%s is reached through a link; not seeded", shipped_as)
             continue
+        # Reading a pipe waits for a writer.
+        if target.exists() and not target.is_file():
+            logger.warning("%s is not a file; not seeded", shipped_as)
+            continue
         if target.exists() and target.read_bytes() == original.read_bytes():
             continue
         # The second path is where these were tracked before the move.

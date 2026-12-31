@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -153,6 +154,16 @@ def test_the_service_does_not_write_its_log_through_a_link(box: Path) -> None:
     assert _chief(box, "run", user="chiefbot", CHIEF_LOG=str(log)) == []
     assert other.read_text() == "kept"
     assert not log.is_symlink() and "chief.entrypoint" in log.read_text()
+
+
+@pytest.mark.parametrize("make", [os.mkfifo, Path.mkdir])
+def test_the_service_logs_only_to_a_regular_file(
+    box: Path, make: Callable[[Path], None]
+) -> None:
+    log = box / "chief.log"
+    make(log)
+    assert _chief(box, "run", user="chiefbot", CHIEF_LOG=str(log)) == []
+    assert "chief.entrypoint" in log.read_text()
 
 
 def test_the_launcher_never_rewrites_the_lockfile() -> None:
