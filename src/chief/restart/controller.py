@@ -42,7 +42,9 @@ class RestartController:
     A restart asked for while subagents run (see ``set_subagent_wait``) first
     waits for them, up to a limit, while turns are still admitted. Only then is
     it due. Until it is, ``holds_spawns`` refuses new subagents. ``now`` ends the
-    wait, and ``close`` (a shutdown) cancels it for good.
+    wait, and ``close`` (a shutdown) cancels it for good. A wait only a handover
+    asked for (``wanted``) ends once the desktop has closed, unless a restart has
+    joined it.
     """
 
     def __init__(
@@ -64,6 +66,7 @@ class RestartController:
         self._notice: RestartNotice | None = None
         self._requested = False
         self._can_wait = False
+        self._wanted: Callable[[], bool] | None = None
         self._active = 0
         self._outside = 0
         self._admitting = asyncio.Event()
@@ -124,6 +127,7 @@ class RestartController:
         *,
         can_wait: bool = False,
         now: bool = False,
+        wanted: Callable[[], bool] | None = None,
     ) -> str:
         """Ask for a restart (tool side), waiting for running subagents first.
 
@@ -137,6 +141,9 @@ class RestartController:
                 takes the request back. One that can't wait stays, whatever is
                 asked for after it.
             now: End any wait, and restart once the current turn is over.
+            wanted: Says whether the restart is still wanted, for a handover; it
+                is checked before the exec, and a wait is dropped once it is not.
+                A request that joins the wait without one makes the wait stay.
 
         Returns:
             Empty once the restart is due; otherwise what it waits for, for the
@@ -146,6 +153,7 @@ class RestartController:
             return ""
         pending = self._requested or self._waiting
         self._can_wait = can_wait and (self._can_wait or not pending)
+        self._wanted = wanted if not pending or self._wanted is not None else None
         # A request without one must not cost an earlier thread its report.
         self._notice = (
             (self._notice or notice) if self._waiting else (notice or self._notice)
@@ -170,6 +178,11 @@ class RestartController:
             if self._task is not None:
                 self._task.cancel()
 
+    def withdraw(self) -> None:
+        """Drop a wait that only a handover asked for, once the desktop has closed."""
+        if self._wanted is not None:
+            self._end_wait()
+
     def _mark_due(self) -> None:
         # The notice is held in memory and only written at the exec: the request
         # and the exec are a whole turn plus the drain apart, and a notice on
@@ -191,6 +204,13 @@ class RestartController:
                 self._waiting = False
                 self._notice = None
                 return
+            # The desktop may have closed during the wait. A restart that joined the
+            # wait since has cleared `_wanted`, and then the wait stays.
+            wanted = self._wanted
+            if wanted is not None and not await asyncio.to_thread(wanted):
+                if self._wanted is not None:
+                    self._waiting = False
+                    return
             if self._can_wait and self.works_outside():
                 self._waiting = False  # the desktop handover asks again
                 return

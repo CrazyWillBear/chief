@@ -606,6 +606,47 @@ async def test_a_wait_that_ends_during_outside_work_is_dropped(tmp_path: Path) -
     assert fired == [] and not controller.requested()
 
 
+async def test_a_wait_for_a_handover_is_dropped_once_it_is_no_longer_wanted(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    running = Running("sub:cli:t1: busy")
+    wanted = [True]
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path), running
+    )
+    assert controller.request(wanted=lambda: wanted[0]) != ""
+    wanted[0] = False  # the desktop closed while the subagents run
+    running.text = ""
+    await until(lambda: not controller.waiting())
+    assert fired == [] and not controller.requested()
+    assert not controller.holds_spawns()
+
+
+async def test_a_restart_that_joins_a_handover_wait_is_not_dropped_by_its_check(
+    tmp_path: Path,
+) -> None:
+    fired: list[bool] = []
+    checking = threading.Event()
+    release = threading.Event()
+
+    def wanted() -> bool:
+        checking.set()
+        release.wait(5)
+        return False
+
+    controller = waiting_on(
+        RestartController(lambda: fired.append(True), instance_dir=tmp_path),
+        Running("sub:cli:t1: busy"),
+        limit=0.05,
+    )
+    controller.request(wanted=wanted)
+    await until(checking.is_set)
+    controller.request(RestartNotice("cli", "cli:t", "reload"))  # joins while checked
+    release.set()
+    await until(lambda: fired == [True])
+
+
 @pytest.mark.parametrize("now", [False, True])
 async def test_a_restart_asked_again_during_an_update_still_waits_for_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, now: bool
