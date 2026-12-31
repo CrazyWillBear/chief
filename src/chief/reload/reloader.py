@@ -8,7 +8,6 @@ step changes nothing.
 
 import asyncio
 import logging
-import traceback
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -27,7 +26,7 @@ from chief.gate_policy import GatePolicy
 from chief.gate_store import load_approved
 from chief.gate_text import NO, YES, numbered_answers
 from chief.handover import DESKTOP_CLOSED, desktop_closed
-from chief.mcpclient.config import ServerConfig, mask, tool_prefix
+from chief.mcpclient.config import ServerConfig, tool_prefix
 from chief.mcpclient.manager import CLOSE_SECONDS, Connection, McpManager
 from chief.missing_models import MissingModels
 from chief.provider.base import ToolSpec
@@ -37,6 +36,7 @@ from chief.reload.plan import (
     Running,
     compare,
     read_twice,
+    unsaid,
 )
 from chief.reload.settings import SETTINGS
 from chief.restart.controller import RestartController
@@ -145,6 +145,8 @@ class Reloader:
             started = True
         except ReloadRefused as refused:
             return f"error: {refused}. Nothing changed."
+        except Exception as error:
+            return f"error: {unsaid(error)}. Nothing changed."
         finally:
             self._busy = started
         if plan.changes:
@@ -193,8 +195,7 @@ class Reloader:
         except (ReloadRefused, NotQuietError) as refused:
             said = f"nothing changed: {refused}."
         except Exception as error:
-            logger.error("a reload failed\n%s", mask(traceback.format_exc()))
-            said = mask(f"it failed: {type(error).__name__}: {error}")
+            said = f"it failed: {unsaid(error)}"
         finally:
             self._busy = False  # before it is said: the next may be asked at once
             if said:
@@ -264,10 +265,11 @@ class Reloader:
                 try:
                     prepared.append(await self.manager.prepare(config))
                 except Exception as error:
+                    why = f"mcp_servers.{name} did not start: {unsaid(error)}"
                     if name in plan.servers:  # all of what was approved, or nothing
-                        raise ReloadRefused(str(error)) from error
+                        raise ReloadRefused(why) from error
                     self.manager.failed[name] = str(error)
-                    failed.append(str(error))
+                    failed.append(why)
             if not (prepared or plan.changes or plan.closed):
                 nothing = "nothing left to apply: config.yaml matches what runs."
                 return "\n".join([*failed, *_restart_note(plan)]) or nothing
@@ -292,9 +294,7 @@ class Reloader:
         try:
             await self.reschedule(new)
         except Exception as error:  # the rest is applied: don't say it all failed
-            logger.error("could not replace the update schedule", exc_info=True)
-            why = mask(f"{type(error).__name__}: {error}")
-            return f"\nupdate.schedule was not applied, reload again: {why}"
+            return f"\nupdate.schedule was not applied, reload again: {unsaid(error)}"
         # Only now, so that a failed one is asked for again.
         self.config = replace(self.config, update_schedule=new.update_schedule)
         return ""

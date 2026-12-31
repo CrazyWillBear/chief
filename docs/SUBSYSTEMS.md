@@ -495,7 +495,7 @@ Its `unasked` is not copied: that clears sends to the owner's chats.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
 block. A member a squad makes under starting permission groups gets its maker's ticked ones as its `set`, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
-(`policy.is_address`); a named SMS sender looks like a chat name, so it needs `channel`.
+(`policy.is_address`); a named SMS sender looks like a chat name, so its chat is made only when it writes.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
 chats' offers are compared through the configured groups. A clear is not. Any delete

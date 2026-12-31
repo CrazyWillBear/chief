@@ -367,8 +367,9 @@ it is.
 - **A lowered cap on turns** (`squads.max_concurrent`, `squads.max_subagents`) can be
   passed for a moment by a turn that was already running.
 - **All or nothing.** If `config.yaml` changed after the card, you are asked again. New
-  and changed servers connect beside the old ones; if one can't start, nothing changes
-  and the answer says why.
+  and changed servers connect beside the old ones; if one can't start, nothing changes.
+- **An error answer quotes no value** from `config.yaml`: it names the setting or
+  server where known, else the kind of error, and the daemon log says why.
 - **Not during boot.** While chief is still connecting its servers, a reload is refused.
 - **Between turns.** It waits for running subagents (up to
   `subagents.restart_wait_s`), then holds new messages while running turns finish. A

@@ -151,7 +151,7 @@ async def test_a_session_made_before_the_rule_still_opens_and_takes_messages(
 
 @pytest.mark.parametrize(
     ("key", "channel"),
-    [("cli:owner", "cli"), ("all", "imessage"), ("owner", "imessage")],
+    [("cli:owner", "cli"), ("all", "signal"), ("owner", "signal")],
 )
 async def test_another_channels_new_session_may_have_any_name(
     tmp_path: Path, sock_path: Path, key: str, channel: str

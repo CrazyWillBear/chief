@@ -40,6 +40,11 @@ class ConfigError(ValueError):
     opaque ``TypeError``.
     """
 
+    def __init__(self, message: str, rejected: str = "") -> None:
+        """Keep the message, and in ``rejected`` what of it quotes no value."""
+        super().__init__(message)
+        self.rejected = rejected
+
 
 @dataclass(frozen=True)
 class BackendSpec:

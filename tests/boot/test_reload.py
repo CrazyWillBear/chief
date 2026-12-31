@@ -172,7 +172,8 @@ async def test_one_new_server_that_fails_changes_nothing_and_says_why(
         }
     )
     said = await box.reload()
-    assert "nothing changed" in said and "no-such-program-here" in said
+    assert "nothing changed: mcp_servers.bank did not start: " in said
+    assert "the daemon log says why" in said and "no-such-program-here" not in said
     assert box.tools() == set() and box.app.mcp_manager.failed == {}
 
 
@@ -184,7 +185,7 @@ async def test_a_server_that_failed_at_boot_is_tried_again_without_a_card(
     await box.start()
     assert "late" in box.app.mcp_manager.failed
     box.send("/reload")  # it fails again
-    assert "failed to start" in await box.read("[chief] Reload:")
+    assert "mcp_servers.late did not start: " in await box.read("[chief] Reload:")
     script.write_text(SCRIPT.format(tools=("ping",), says="pong"))
     box.send("/reload")
     assert "up again: late" in await box.read("[chief] Reload:")
@@ -502,6 +503,22 @@ async def test_no_reload_while_boot_is_still_connecting(box: Box) -> None:
     box.app.mcp_manager.booted = False
     box.send("/reload")
     assert "still connecting" in await box.read("Nothing changed")
+
+
+async def test_an_unexpected_error_is_named_and_not_quoted(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box.write({})
+    await box.start()
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("sentinel")
+
+    monkeypatch.setattr("chief.reload.reloader.compare", broken)
+    box.send("/reload")
+    said = await box.read("Nothing changed")
+    assert "RuntimeError" in said
+    assert "sentinel" not in said
 
 
 async def test_a_config_put_back_leaves_nothing_to_apply_and_says_so(box: Box) -> None:
