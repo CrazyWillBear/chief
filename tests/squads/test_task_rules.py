@@ -9,7 +9,7 @@ from chief.peers.envelope import CHIEF
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.task_notes import KEPT_NOTES, NOTE_CHARS, RESULT_CHARS, notes_text
-from chief.squads.task_rules import TaskChange, changed, live, settle
+from chief.squads.task_rules import TaskChange, changed, live, settle, shown_text
 from chief.squads.text import SquadError
 
 LEAD = "web:lead"
@@ -330,3 +330,45 @@ def test_live_is_the_assignees_of_a_ready_task_only() -> None:
     assert live(task(1, status="in_progress", assignees=(A,))) == {A}
     assert live(task(1, status="waiting", assignees=(A,))) == set()
     assert live(task(1, status="done", assignees=(A,))) == set()
+
+
+def test_an_assignment_showing_a_changed_name_or_description_is_refused(
+    squad: Squad,
+) -> None:
+    tasks = board(task(1, description="new"))
+    for change in (
+        TaskChange(assignees=(A,), task_description="old"),
+        TaskChange(assignees=(A,), task_name="stale"),
+    ):
+        with pytest.raises(SquadError, match="changed after it was shown for approval"):
+            changed(squad, tasks, 1, change, None)
+
+
+def test_an_edit_past_the_shown_cut_of_a_description_is_refused(squad: Squad) -> None:
+    shown = shown_text(task(1, description="d" * 2_500))["task_description"]
+    edited = "d" * 2_400 + "e" + "d" * 99
+    tasks = board(task(1, description=edited))
+
+    with pytest.raises(SquadError, match="changed after it was shown for approval"):
+        changed(
+            squad,
+            tasks,
+            1,
+            TaskChange(assignees=(A,), task_name="t1", task_description=shown),
+            None,
+        )
+
+
+def test_an_assignment_showing_what_is_stored_passes_and_keeps_the_description_whole(
+    squad: Squad,
+) -> None:
+    long = "d" * 2_500
+    shown = shown_text(task(1, description=long))
+    change = TaskChange(
+        assignees=(A,), task_name="t1", task_description=shown["task_description"]
+    )
+
+    after = changed(squad, board(task(1, description=long)), 1, change, None)
+
+    assert after[1].assignees == (A,)
+    assert after[1].description == long

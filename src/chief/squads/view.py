@@ -7,6 +7,7 @@ The dispatcher, the message router, the web page and the tools reach it through
 
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.seats import Seats, new_key_problem
 from chief.squads.task_notes import prompt_notes
-from chief.squads.task_rules import seen_by
+from chief.squads.task_rules import SHOWN_ARGS, seen_by, shown_text
 from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
     finished_only,
@@ -443,6 +444,42 @@ class SquadView(HeldSquads):
             if member in assignees and await self.outside(member):
                 return True
         return False
+
+    async def with_task_text(self, caller: str, call: ToolCall) -> ToolCall:
+        """Add the stored name and description to a leader's assignment to a stranger.
+
+        The approval card and the judge then read the text the stranger's chat is sent.
+        Any copy of these fields the model sent is dropped first.
+
+        Args:
+            caller: The session making the call.
+            call: The call the model made.
+
+        Returns:
+            The call with the text added (an empty name when the task is not there yet),
+            or without it when it assigns no one outside.
+        """
+        if call.name != SQUAD_TASK:
+            return call
+        args = {k: v for k, v in call.arguments.items() if k not in SHOWN_ARGS}
+        call = replace(call, arguments=args)
+        if args.get("action") != "update" or args.get("assignees") is None:
+            return call
+        squad = squad_of(await self._store.all(), caller)
+        if squad is None or not await self.briefs_outside(caller, call):
+            return call
+        task = next(
+            (t for t in await self.tasks(squad) if t.number == args.get("number")), None
+        )
+        if task is None:
+            # No stored name is "", so a task made before approval fails its check.
+            return replace(call, arguments={**args, "task_name": ""})
+        added = {
+            key: text
+            for key, text in shown_text(task).items()
+            if args.get(key.removeprefix("task_")) is None
+        }
+        return replace(call, arguments={**args, **added})
 
     async def _finished_problem(self, caller: str, target: str) -> str | None:
         """Refuse a finished session at either end; None when neither is."""

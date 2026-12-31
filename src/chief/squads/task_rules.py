@@ -9,6 +9,7 @@ becomes live. Storing and waking are the service's job (``squads/tasks.py``).
 """
 
 import graphlib
+import hashlib
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -18,9 +19,12 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.roster import key_in
 from chief.squads.task_notes import with_note
-from chief.squads.text import POST_CHARS, SquadError, limited, short_name
+from chief.squads.text import POST_CHARS, SquadError, cut_text, limited, short_name
 
 _NAME_CHARS = 200
+_SHOWN_CHARS = 2_000
+# The text a leader's assignment shows its approver and judge, and so is compared.
+SHOWN_ARGS = ("task_name", "task_description")
 _SETTABLE = ("todo", "in_progress", "done", "cancelled")
 READY = ("todo", "in_progress")
 _MEMBER_STATUSES = ("in_progress", "done")
@@ -33,6 +37,8 @@ class TaskChange:
 
     An empty tuple clears ``depends_on`` or ``assignees``. ``note`` is a note to add,
     written ``at``; with the move to done it is the completion note.
+    ``task_name`` and ``task_description`` are the text shown for approval: they are
+    compared with the task and never applied.
     """
 
     name: str | None = None
@@ -41,6 +47,8 @@ class TaskChange:
     note: str | None = None
     depends_on: tuple[int, ...] | None = None
     assignees: tuple[str, ...] | None = None
+    task_name: str | None = None
+    task_description: str | None = None
     at: float = field(default_factory=time.time)
 
     @property
@@ -196,6 +204,7 @@ def changed(
             if current.status == "done" and change.status == "done":
                 return dict(tasks)
             _member_finishes(squad, tasks, current, change, actor)
+    _check_shown(current, change)
     note = TaskNote(actor, change.at, change.note_text)
     candidate = with_note(current, _apply(squad, tasks, current, change), note)
     after = {**tasks, number: candidate}
@@ -203,6 +212,42 @@ def changed(
     if change.status in READY and (waiting := unfinished(tasks, candidate.depends_on)):
         raise SquadError(f"#{number} can't start until {listed(waiting)} are done")
     return settle(after)
+
+
+def shown_text(task: SquadTask) -> dict[str, str]:
+    """The name and description a leader's assignment shows its approver and judge.
+
+    Args:
+        task: The task as stored.
+
+    Returns:
+        ``task_name``, and ``task_description`` cut to its first characters.
+    """
+    return {
+        "task_name": task.name,
+        "task_description": _shown_description(task.description),
+    }
+
+
+def _shown_description(text: str) -> str:
+    if len(text) <= _SHOWN_CHARS:
+        return text
+    # The cut hides what comes after it, so the digest of the whole text is shown too.
+    digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+    return f"{cut_text(text, _SHOWN_CHARS)} (whole text sha256 {digest})"
+
+
+def _check_shown(task: SquadTask, change: TaskChange) -> None:
+    """Refuse a change whose shown name or description is no longer the stored one."""
+    shown = shown_text(task)
+    stale = change.task_name not in (None, shown["task_name"]) or (
+        change.task_description not in (None, shown["task_description"])
+    )
+    if stale:
+        raise SquadError(
+            f"#{task.number}'s name or description changed after it was shown for "
+            "approval, so nothing was changed; make the call again"
+        )
 
 
 def _is_member(squad: Squad, actor: str | None) -> bool:
