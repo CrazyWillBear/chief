@@ -13,14 +13,16 @@ from pathlib import Path
 
 from chief.classifier_files import (
     Record,
-    add_new_checks,
     differs_only_in_model,
     digest,
     edited,
     load_records,
     record_of,
     save_records,
+    shipped_sources,
+    take_new_checks,
     with_model_of,
+    write,
 )
 from chief.gitrun import run_git
 
@@ -30,7 +32,7 @@ logger = logging.getLogger(__name__)
 _GIT_TIMEOUT_SECONDS = 60.0
 
 #: Tracked source dir in the checkout -> the instance dir it is copied into. The
-#: classifiers are seeded by :func:`_seed_classifiers`, which keeps their records.
+#: classifiers are seeded by :func:`_seed_classifier`, which keeps their records.
 _SEEDS = (
     ("core-skills", "skills"),
     ("core-agents", "agents"),
@@ -78,14 +80,14 @@ def seed_instance(
     seeded: list[str] = []
     for source_name, target_name in _SEEDS:
         _seed_tree(code, home, source_name, target_name, seeded)
-    records = load_records(home)
+    records = load_records(home / "classifiers")
     loaded = dict(records)
-    folders = [code / "core-classifiers"]
-    folders += [code / "packages" / name / "classifiers" for name in packages]
-    for folder in folders:
-        _seed_classifiers(code, home, folder, seeded, kept, records)
+    package_dirs = [code / "packages" / name for name in packages]
+    # A package's file replaces core's of the same name, as the last one seeded.
+    for name, (_, original) in shipped_sources(code, package_dirs).items():
+        _seed_classifier(code, home, name, original, seeded, kept, records)
     if records != loaded:
-        save_records(home, records)
+        save_records(home / "classifiers", records)
     for source_name, target_name, relative in _RETIRED:
         _retire(code, home, source_name, target_name, relative, kept)
     return seeded
@@ -141,26 +143,10 @@ def _seed_tree(
         seeded.append(shipped_as)
 
 
-def _seed_classifiers(
-    code: Path,
-    home: Path,
-    folder: Path,
-    seeded: list[str],
-    kept: list[tuple[str, Path | None]] | None,
-    records: dict[str, Record],
-) -> None:
-    """Seed the classifier files in one folder; see :func:`_seed_classifier`.
-
-    A folder that is not there seeds nothing.
-    """
-    for original in sorted(folder.glob("*.md")):
-        if original.name != "README.md":
-            _seed_classifier(code, home, original, seeded, kept, records)
-
-
 def _seed_classifier(
     code: Path,
     home: Path,
+    name: str,
     original: Path,
     seeded: list[str],
     kept: list[tuple[str, Path | None]] | None,
@@ -169,11 +155,12 @@ def _seed_classifier(
     """Lay one of core's or a package's classifier files into the instance.
 
     A copy that still holds the wording chief last laid down is replaced, keeping
-    its own ``model:`` line. An edited copy keeps its wording: it gains the checks
-    core has added since, and is reported in ``kept``. With no record of the copy,
-    git says whether it is an old shipped version.
+    its own ``model:`` line. An edited copy keeps its wording and gains the checks
+    core has added since; those stay in its record as ``added`` until the owner
+    settles them. It is reported in ``kept`` only when core has shipped wording the
+    copy does not have yet. With no record of the copy, git says whether it is an
+    old shipped version. A copy that is not UTF-8 is an edit, left as it is.
     """
-    name = original.name
     instance_path = f"classifiers/{name}"
     target = home / instance_path
     shipped = original.read_text(encoding="utf-8")
@@ -184,27 +171,35 @@ def _seed_classifier(
         seeded.append(instance_path)
         records[name] = record_of(shipped)
         return
-    held = target.read_text(encoding="utf-8")
+    try:
+        held: str | None = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        held = None
     # A model of the owner's alone is no edit: the wording is current.
-    if digest(held) == digest(shipped):
+    if held is not None and digest(held) == digest(shipped):
         records[name] = record_of(shipped)
         return
     tracked = (original.relative_to(code).as_posix(), instance_path)
-    unedited = (
+    unedited = held is not None and (
         not edited(held, record)
         if record is not None
         else _shipped_before(code, target, *tracked, any_model=True)
     )
-    if unedited:
-        target.write_text(with_model_of(held, shipped), encoding="utf-8")
+    if held is not None and unedited:
+        write(target, with_model_of(held, shipped))
         seeded.append(instance_path)
         records[name] = record_of(shipped)
         return
-    if kept is not None:
+    if kept is not None and (record is None or record.digest != digest(shipped)):
         kept.append((instance_path, original))
-    seen = record.checks if record is not None else ()
+    if held is None:
+        logger.warning(
+            "%s is not UTF-8, so it is kept and core's checks are not added",
+            instance_path,
+        )
+        return
     try:
-        new = add_new_checks(held, shipped, seen=seen)
+        taken_text, taken = take_new_checks(held, shipped, record)
     except ValueError as exc:
         # Left for the next boot, once the owner has fixed the file. The text, not the
         # exception: a log that keeps the exception keeps its frames, and with them
@@ -213,13 +208,10 @@ def _seed_classifier(
             "%s: core's new checks were not added: %s", instance_path, str(exc)
         )
         return
-    if new != held:
-        target.write_text(new, encoding="utf-8")
+    if taken_text != held:
+        write(target, taken_text)
         seeded.append(instance_path)
-    records[name] = Record(
-        digest=record.digest if record is not None else "",
-        checks=tuple(dict.fromkeys((*seen, *record_of(shipped).checks))),
-    )
+    records[name] = taken
 
 
 def _shipped_before(

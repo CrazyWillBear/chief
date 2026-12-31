@@ -2,16 +2,17 @@
 
 A classifier file is core's text copied into the instance. Its frontmatter can be
 edited, so this module edits it through ruamel (comments kept) and checks that the
-result reads back as meant. ``.chief-shipped.json`` beside the files records the
-digest of what chief last laid down, so an owner's edit is told from a shipped one.
+result reads back as meant. ``.chief-shipped.json`` beside the files records what
+chief last laid down, so an owner's edit is told from a shipped one. Every function
+takes the classifiers folder itself, which is where the registry reads.
 """
 
 import hashlib
 import json
 import logging
 import re
-from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,12 @@ from chief.private_file import write_private
 logger = logging.getLogger(__name__)
 
 RECORDS = ".chief-shipped.json"
+#: Where an owner's replaced wording goes; the registry reads only the top level.
+KEPT = "kept"
 _MODE = 0o600
+_ENCODING = "utf-8"
+# A file the owner left in another encoding must still round-trip byte for byte.
+_ERRORS = "surrogateescape"
 # The layout core ships: ``checks:`` with its items indented under it.
 _INDENT = (2, 4, 2)
 _MODEL_LINE = re.compile(r"^model:.*\n?", re.MULTILINE)
@@ -46,10 +52,15 @@ class Record:
             on record, which then always counts as edited.
         checks: The names of the checks core has shipped into the copy, so one the
             owner deleted is not added back.
+        wrote: The digest of the text the page last wrote; "" when it never did.
+            A file that differs from it was changed by hand.
+        added: The checks core added to the copy and the owner has not yet settled.
     """
 
     digest: str
     checks: tuple[str, ...] = ()
+    wrote: str = ""
+    added: tuple[str, ...] = ()
 
 
 def record_of(shipped: str) -> Record:
@@ -68,22 +79,32 @@ def digest(text: str) -> str:
 
 def version_of(text: str) -> str:
     """Hash a classifier's whole text, model line and all, for a save to name."""
-    return hashlib.sha256(text.encode()).hexdigest()
+    return hashlib.sha256(_encode(text)).hexdigest()
 
 
-def load_records(home: Path) -> dict[str, Record]:
+def read(path: Path) -> str:
+    """Read a classifier file's text; bytes that are not UTF-8 are kept as they are."""
+    return path.read_text(encoding=_ENCODING, errors=_ERRORS)
+
+
+def load_records(folder: Path) -> dict[str, Record]:
     """Read the record of what core shipped, by file name; none if there is none.
 
     A record that cannot be read is logged and treated as none, so every copy then
     counts as edited: an owner's copy is kept rather than overwritten.
     """
-    path = _dir(home) / RECORDS
+    path = folder / RECORDS
     if not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding=_ENCODING))
         return {
-            name: Record(digest=entry["digest"], checks=tuple(entry.get("checks", ())))
+            name: Record(
+                digest=entry["digest"],
+                checks=tuple(entry.get("checks", ())),
+                wrote=entry.get("wrote", ""),
+                added=tuple(entry.get("added", ())),
+            )
             for name, entry in raw.items()
         }
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -93,13 +114,26 @@ def load_records(home: Path) -> dict[str, Record]:
         return {}
 
 
-def save_records(home: Path, records: Mapping[str, Record]) -> None:
+def save_records(folder: Path, records: Mapping[str, Record]) -> None:
     """Write the record of what core shipped, by file name."""
-    body = {
-        name: {"digest": record.digest, "checks": list(record.checks)}
-        for name, record in records.items()
-    }
-    _write(_dir(home) / RECORDS, json.dumps(body, indent=2, sort_keys=True) + "\n")
+    body = {name: _entry(record) for name, record in records.items()}
+    write(folder / RECORDS, json.dumps(body, indent=2, sort_keys=True) + "\n")
+
+
+def _entry(record: Record) -> dict[str, Any]:
+    entry: dict[str, Any] = {"digest": record.digest, "checks": list(record.checks)}
+    if record.wrote:
+        entry["wrote"] = record.wrote
+    if record.added:
+        entry["added"] = list(record.added)
+    return entry
+
+
+def keep_record(folder: Path, name: str, record: Record) -> None:
+    """Set one classifier's record, leaving the others as they are."""
+    records = load_records(folder)
+    records[name] = record
+    save_records(folder, records)
 
 
 def edited(text: str, record: Record | None) -> bool:
@@ -140,7 +174,7 @@ def with_model_of(held: str, shipped: str) -> str:
 def differs_only_in_model(copy: Path, shipped: str) -> bool:
     """Tell whether a copy is a shipped text but for its ``model:`` line."""
     try:
-        held = copy.read_text(encoding="utf-8")
+        held = copy.read_text(encoding=_ENCODING)
     except UnicodeDecodeError:
         return False
     return split_model(held)[::2] == split_model(shipped)[::2]
@@ -172,6 +206,25 @@ def rewrite(text: str, change: Callable[[CommentedMap], None]) -> str:
     return out
 
 
+def with_body(text: str, body: str) -> str:
+    """Replace a classifier's body; the frontmatter's bytes are kept as they are.
+
+    Args:
+        text: The classifier file's text.
+        body: The new body, as :func:`chief.frontmatter.parse` returns one: the
+            text after the frontmatter's closing ``---``.
+
+    Raises:
+        ValueError: When the result does not read back with that body.
+    """
+    frontmatter.parse(text, LabelSafeLoader)
+    _, _, rest = text.split("---", 2)
+    out = text[: len(text) - len(rest)] + body
+    if frontmatter.parse(out, LabelSafeLoader)[1] != body:
+        raise ValueError("the new body would not read back as written")
+    return out
+
+
 def check_names(text: str) -> tuple[str, ...]:
     """The names of a classifier file's checks, in order."""
     return tuple(check["name"] for check in _checks_of(text))
@@ -183,6 +236,10 @@ def add_new_checks(text: str, shipped: str, seen: Collection[str] = ()) -> str:
     A check the copy already has, under the same name, keeps the owner's wording.
     A check named in ``seen`` was shipped before and is not added again, though the
     owner may have deleted it.
+
+    Raises:
+        ValueError: When the copy's ``checks`` is not a list, so nothing can be
+            added to it; the file is left as it was.
     """
     have = set(check_names(text)) | set(seen)
     new = [check for check in _checks_of(shipped) if check["name"] not in have]
@@ -192,63 +249,117 @@ def add_new_checks(text: str, shipped: str, seen: Collection[str] = ()) -> str:
     def change(document: CommentedMap) -> None:
         if document.get("checks") is None:
             document["checks"] = []
+        elif not isinstance(document["checks"], list):
+            raise ValueError("its checks are not a list, so core's cannot be added")
         document["checks"].extend(pinned(check) for check in new)
 
     return rewrite(text, change)
 
 
-def keep_copy(home: Path, name: str, text: str, *, now: datetime | None = None) -> Path:
-    """Keep an owner's copy under ``classifiers/kept``, stamped with the UTC time.
+def take_new_checks(
+    text: str, shipped: str, record: Record | None
+) -> tuple[str, Record]:
+    """Add core's new checks to a copy, and say what was added in its record.
+
+    Args:
+        text: The owner's copy.
+        shipped: Core's text for it.
+        record: The copy's record, if it has one.
+
+    Returns:
+        The copy's new text and its record: the digest and the page's write kept,
+        the checks core has shipped, and the names added now appended to ``added``.
+
+    Raises:
+        ValueError: When the copy's checks cannot take them; see :func:`add_new_checks`.
+    """
+    base = record or Record(digest="")
+    new_text = add_new_checks(text, shipped, seen=base.checks)
+    before = set(check_names(text))
+    added = [name for name in check_names(new_text) if name not in before]
+    return new_text, Record(
+        digest=base.digest,
+        checks=tuple(dict.fromkeys((*base.checks, *check_names(shipped)))),
+        wrote=base.wrote,
+        added=tuple(dict.fromkeys((*base.added, *added))),
+    )
+
+
+def keep_copy(
+    folder: Path, name: str, text: str, *, now: datetime | None = None
+) -> Path:
+    """Keep an owner's copy under ``kept``, stamped with the UTC time.
 
     A second copy in the same second gets a counter, so none is overwritten.
     """
-    folder = _dir(home) / "kept"
     stamp = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     stem = Path(name).stem
-    path = folder / f"{stem}.{stamp}.md"
+    path = folder / KEPT / f"{stem}.{stamp}.md"
     count = 1
     while path.exists():
         count += 1
-        path = folder / f"{stem}.{stamp}-{count}.md"
-    _write(path, text)
+        path = folder / KEPT / f"{stem}.{stamp}-{count}.md"
+    write(path, text)
     return path
 
 
 def restore(
-    home: Path, name: str, shipped: str, *, now: datetime | None = None
+    folder: Path, name: str, shipped: str, *, now: datetime | None = None
 ) -> Path | None:
     """Lay down core's text for a classifier, keeping the owner's copy first.
 
-    The owner's ``model:`` line stays. The owner's wording is kept under ``kept``
-    unless it already matches the shipped text.
+    The owner's ``model:`` line stays, unless it would stop the file from loading.
+    The owner's wording is kept under ``kept`` unless it already matches the shipped
+    text.
 
     Returns:
         The kept copy's path, or None when there was nothing to keep.
     """
-    path = _dir(home) / name
-    held = path.read_text(encoding="utf-8") if path.is_file() else None
+    path = folder / name
+    held = read(path) if path.is_file() else None
     kept = None
     if held is not None and digest(held) != digest(shipped):
-        kept = keep_copy(home, name, held, now=now)
-    _write(path, shipped if held is None else with_model_of(held, shipped))
-    keep_record(home, name, record_of(shipped))
+        kept = keep_copy(folder, name, held, now=now)
+    text = shipped if held is None else with_model_of(held, shipped)
+    if held is not None and parse_definition(path, text) is None:
+        text = "".join(split_model(shipped)[::2])
+    write(path, text)
+    keep_record(folder, name, record_of(shipped))
     return kept
 
 
-def keep_mine(home: Path, name: str, shipped: str) -> None:
+def keep_mine(folder: Path, name: str, shipped: str) -> None:
     """Keep the owner's copy as it is, and take ``shipped`` as the one it differs from.
 
-    The copy stops counting as shipped-on-record for this version, so no notice for
-    it is due again until core ships another.
+    Core's new checks are still added, since a safety check must run. The copy stops
+    counting as shipped-on-record for this version, so no notice for it is due again
+    until core ships another.
     """
-    keep_record(home, name, record_of(shipped))
+    path = folder / name
+    text = read(path)
+    new_text, taken = take_new_checks(text, shipped, load_records(folder).get(name))
+    if new_text != text:
+        write(path, new_text)
+    keep_record(
+        folder,
+        name,
+        replace(taken, digest=digest(shipped), wrote=digest(new_text), added=()),
+    )
 
 
-def keep_record(home: Path, name: str, record: Record) -> None:
-    """Set one classifier's record, leaving the others as they are."""
-    records = load_records(home)
-    records[name] = record
-    save_records(home, records)
+def remove(folder: Path, name: str, *, now: datetime | None = None) -> Path:
+    """Delete a classifier file, keeping its text under ``kept`` first.
+
+    Returns:
+        The kept copy's path.
+    """
+    path = folder / name
+    kept = keep_copy(folder, name, read(path), now=now)
+    path.unlink()
+    records = load_records(folder)
+    if records.pop(name, None) is not None:
+        save_records(folder, records)
+    return kept
 
 
 def custom_text(meta: Mapping[str, Any], body: str) -> str:
@@ -271,8 +382,36 @@ def custom_text(meta: Mapping[str, Any], body: str) -> str:
     return text
 
 
-def save_text(home: Path, name: str, text: str, *, version: str) -> None:
+def create_text(folder: Path, name: str, text: str) -> None:
+    """Write a new owner-made classifier file, refusing a name that is taken.
+
+    Raises:
+        ValueError: When a file or a link already has that name.
+    """
+    path = folder / name
+    if path.exists() or path.is_symlink():
+        raise ValueError(f"{name} already exists")
+    write(path, text)
+    keep_record(folder, name, Record(digest="", wrote=digest(text)))
+
+
+def save_text(
+    folder: Path,
+    name: str,
+    text: str,
+    *,
+    version: str,
+    shipped: str | None = None,
+) -> None:
     """Write an owner's edited classifier, if it is still the version they edited.
+
+    Args:
+        folder: The classifiers folder.
+        name: The file's name.
+        text: The new text.
+        version: The :func:`version_of` the owner's copy had when they began.
+        shipped: Core's text for the file, if it ships one; a copy with no record
+            that matches it is then taken as core's.
 
     Raises:
         ValueError: When ``version`` is missing, or the text is not a classifier.
@@ -280,13 +419,43 @@ def save_text(home: Path, name: str, text: str, *, version: str) -> None:
     """
     if not version:
         raise ValueError("a save must say which version of the classifier it edits")
-    path = _dir(home) / name
-    held = path.read_text(encoding="utf-8") if path.is_file() else None
+    path = folder / name
+    held = read(path) if path.is_file() else None
     if held is None or version_of(held) != version:
         raise StaleVersion(f"{name} changed since it was loaded")
     if parse_definition(path, text) is None:
         raise ValueError(f"{name} would not be a valid classifier")
-    _write(path, text)
+    write(path, text)
+    record = load_records(folder).get(name)
+    if record is None:
+        record = Record(digest="")
+        if shipped is not None and digest(held) == digest(shipped):
+            record = record_of(shipped)
+    keep_record(folder, name, replace(record, wrote=digest(text)))
+
+
+def shipped_sources(
+    code: Path, package_dirs: Iterable[Path]
+) -> dict[str, tuple[str, Path]]:
+    """Map each classifier core or an installed package ships to its source file.
+
+    Args:
+        code: The checkout, whose ``core-classifiers`` folder core's files are in.
+        package_dirs: Each installed package's folder, whose ``classifiers`` folder
+            its files are in.
+
+    Returns:
+        ``{file name: (origin, path)}``, the origin being ``"chief"`` or the package's
+        folder name. ``README.md`` is left out.
+    """
+    sources = [("chief", code / "core-classifiers")]
+    sources += [(package.name, package / "classifiers") for package in package_dirs]
+    found: dict[str, tuple[str, Path]] = {}
+    for origin, folder in sources:
+        for path in sorted(folder.glob("*.md")):
+            if path.name != "README.md":
+                found[path.name] = (origin, path)
+    return found
 
 
 def _checks_of(text: str) -> list[dict[str, Any]]:
@@ -301,14 +470,20 @@ def _checks_of(text: str) -> list[dict[str, Any]]:
         return []
     if not isinstance(checks, list):
         return []
-    return [check for check in checks if isinstance(check, dict) and check.get("name")]
+    return [
+        check
+        for check in checks
+        if isinstance(check, dict)
+        and isinstance(check.get("name"), str)
+        and check["name"]
+    ]
 
 
-def _dir(home: Path) -> Path:
-    return home / "classifiers"
+def _encode(text: str) -> bytes:
+    return text.encode(_ENCODING, errors=_ERRORS)
 
 
-def _write(path: Path, text: str) -> None:
-    """Write a classifier file private, replacing a link rather than following it."""
+def write(path: Path, text: str) -> None:
+    """Write a classifier file privately, replacing a link rather than following it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_private(path, text.encode("utf-8"), _MODE, follow_link=False)
+    write_private(path, _encode(text), _MODE, follow_link=False)

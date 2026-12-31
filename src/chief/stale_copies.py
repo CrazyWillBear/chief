@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from chief.classifier_defs import ClassifierRegistry
+from chief.classifier_files import load_records
 from chief.classifier_models import JEV, ClassifierModels
 from chief.config.schema import TEXTING, Config
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
@@ -68,6 +69,7 @@ async def report_stale_copies(
         return
     marker = data_dir / MARKER_FILE
     told = _read_marker(marker)
+    records = load_records(home / "classifiers")
     changed = False
     for instance_path, shipped in kept:
         if shipped is None:
@@ -78,8 +80,13 @@ async def report_stale_copies(
                 "yours if you no longer want it."
             )
         else:
-            digest = hashlib.sha256(shipped.read_bytes()).hexdigest()
-            text = _edited_text(instance_path, shipped, home)
+            record = records.get(Path(instance_path).name)
+            added = record.added if record is not None else ()
+            # Once more when core adds checks to a copy already reported.
+            digest = hashlib.sha256(
+                shipped.read_bytes() + ",".join(added).encode()
+            ).hexdigest()
+            text = _edited_text(instance_path, shipped, home, added)
         if told.get(instance_path) == digest:
             continue
         if await _tell(app, text):
@@ -89,11 +96,15 @@ async def report_stale_copies(
         _write_marker(marker, told)
 
 
-def _edited_text(instance_path: str, shipped: Path, home: Path) -> str:
+def _edited_text(
+    instance_path: str, shipped: Path, home: Path, added: Sequence[str]
+) -> str:
     """The notice for a classifier kept with the owner's wording, and its choices."""
+    names = ", ".join(f"`{name}`" for name in added)
+    gained = f" Core's new checks {names} were added to it and run." if added else ""
     return (
-        f"`{instance_path}` has your edits, so this release kept your wording. Core's "
-        "wording differs: `-` lines are yours, `+` lines are core's.\n"
+        f"`{instance_path}` has your edits, so this release kept your wording.{gained} "
+        "Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
         f"{_diff_block(home / instance_path, shipped)}"
         "To settle it, open Classifiers on the web page. **Use chief's version** puts "
         "core's wording back and keeps yours under `classifiers/kept`. **Keep mine** "

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from chief.classifier_defs import ClassifierRegistry
-from chief.classifier_files import load_records
+from chief.classifier_files import keep_mine, load_records
 from chief.home import chief_home, code_dir, enter_home
 from chief.instance_seed import seed_instance
 from chief.pkg import cli as pkg_cli
@@ -555,5 +555,68 @@ def test_an_unedited_classifier_is_replaced_and_its_record_moves_on(
 
     assert (home / "classifiers/judge.md").read_text() == _JUDGE_V2
     assert kept == []
-    record = load_records(home)["judge.md"]
+    record = load_records(home / "classifiers")["judge.md"]
     assert record.checks == ("a", "b")
+
+
+def test_an_edited_classifier_not_in_utf8_boots_and_is_kept_as_it_is(
+    tmp_path: Path,
+) -> None:
+    code, home = _judge_home(tmp_path)
+    copy = home / "classifiers/judge.md"
+    held = b"---\nname: judge\n# caf\xe9\n---\nBody.\n"
+    copy.write_bytes(held)
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, kept=kept) == []
+
+    assert copy.read_bytes() == held
+    assert kept == [("classifiers/judge.md", code / "core-classifiers/judge.md")]
+
+
+def test_an_edit_of_the_version_already_seeded_is_not_reported(tmp_path: Path) -> None:
+    """Core shipped nothing new, so this release did not keep the owner's wording."""
+    code, home = _judge_home(tmp_path)
+    copy = home / "classifiers/judge.md"
+    _write(copy, _JUDGE_V1.replace("Is a?", "Is a, mine?"))
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, kept=kept) == []
+
+    assert "Is a, mine?" in copy.read_text()
+    assert kept == []
+
+
+def test_a_new_check_added_to_an_edited_copy_is_recorded_until_settled(
+    tmp_path: Path,
+) -> None:
+    code, home = _judge_home(tmp_path)
+    copy = home / "classifiers/judge.md"
+    _write(copy, _JUDGE_V1.replace("Is a?", "Is a, mine?"))
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    seed_instance(code, home, kept=[])
+    assert load_records(home / "classifiers")["judge.md"].added == ("b",)
+
+    kept: list[tuple[str, Path | None]] = []
+    assert seed_instance(code, home, kept=kept) == []
+
+    assert copy.read_text().count("name: b") == 1
+    assert load_records(home / "classifiers")["judge.md"].added == ("b",)
+    assert kept == [("classifiers/judge.md", code / "core-classifiers/judge.md")]
+
+
+def test_a_copy_the_owner_kept_is_not_reported_for_the_same_version(
+    tmp_path: Path,
+) -> None:
+    code, home = _judge_home(tmp_path)
+    _write(home / "classifiers/judge.md", _JUDGE_V1.replace("Is a?", "Is a, mine?"))
+    _write(code / "core-classifiers/judge.md", _JUDGE_V2)
+    seed_instance(code, home, kept=[])
+    keep_mine(home / "classifiers", "judge.md", _JUDGE_V2)
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, kept=kept) == []
+
+    assert kept == []
+    assert load_records(home / "classifiers")["judge.md"].added == ()

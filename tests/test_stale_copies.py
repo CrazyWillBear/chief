@@ -8,6 +8,7 @@ from typing import Any, cast
 import pytest
 
 from chief.agent.manager import SessionManager
+from chief.classifier_files import Record, save_records
 from chief.config import ClassifierSettings, Config
 from chief.daemon import App
 from chief.dispatch import Dispatcher
@@ -230,6 +231,42 @@ async def test_a_notice_still_waiting_at_shutdown_is_never_written(
 
     assert web.sent == []
     assert await store.load("web:main") == []
+
+
+async def test_the_notice_names_the_checks_core_added_to_the_copy(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    save_records(
+        tmp_path / "classifiers",
+        {"tool-approval.md": Record(digest="", added=("b",))},
+    )
+
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
+
+    [(_, text)] = web.sent
+    assert "Core's new checks `b` were added to it and run." in text
+
+
+async def test_a_copy_is_reported_again_when_core_adds_checks_to_it(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
+    save_records(
+        tmp_path / "classifiers",
+        {"tool-approval.md": Record(digest="", added=("b",))},
+    )
+
+    await report_stale_copies(app, tmp_path, kept, tmp_path)
+
+    assert len(web.sent) == 2
+    assert web.sent[0] == ("web:main", NOTICE)
+    assert "Core's new checks `b` were added to it and run." in web.sent[1][1]
 
 
 async def test_a_retired_copy_is_reported_once_as_no_longer_shipped(
