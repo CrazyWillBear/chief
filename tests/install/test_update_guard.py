@@ -352,6 +352,27 @@ def test_a_hand_back_that_fails_does_not_stop_the_revert(
     update_guard.mark_healthy(switched.instance, switched.box)
 
 
+@pytest.mark.parametrize("broken", ["a-folder", "a-full-disk"])
+def test_a_notice_that_cannot_be_rewritten_does_not_stop_the_restart(
+    switched: Switched, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    data, _ = _taken_in(switched)
+    if broken == "a-folder":
+        (data / private_files.RESTART_NOTICE).mkdir()
+    else:
+
+        def full(*args: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(update_guard, "write_restart_notice", full)
+
+    switched.boot()
+
+    assert switched.restarts == [True]
+    assert not switched.marker.exists()
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
 def test_a_revert_to_a_release_with_the_private_files_leaves_them(
     switched: Switched, monkeypatch: pytest.MonkeyPatch
 ) -> None:

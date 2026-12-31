@@ -414,6 +414,17 @@ def _give_files(instance_dir: Path, db_path: Path, *, keep: bool) -> None:
         logger.exception("could not hand chief's files back in %s", instance_dir)
 
 
+def _add_to_notice(folder: Path, outcome: str) -> None:
+    """Have the pending restart notice say ``outcome``; never stops a revert."""
+    try:
+        notice = take_restart_notice(folder)
+        if notice is not None:
+            reason = f"{notice.reason} — {outcome}" if notice.reason else outcome
+            write_restart_notice(folder, replace(notice, reason=reason))
+    except Exception:
+        logger.exception("could not add to the restart notice in %s", folder)
+
+
 def _find_marker(repo_dir: Path) -> Path | None:
     """Locate the marker for a boot, which a failing git must never stop."""
     try:
@@ -486,9 +497,6 @@ def _revert(
         _give_files(instance_dir, db_path, keep=False)
     # Where the previous release looks for the notice.
     folder = instance_dir / "data" if older else state_dir(instance_dir / db_path)
-    notice = take_restart_notice(folder)
-    if notice is not None:
-        reason = f"{notice.reason} — {outcome}" if notice.reason else outcome
-        write_restart_notice(folder, replace(notice, reason=reason))
+    _add_to_notice(folder, outcome)
     path.unlink(missing_ok=True)
     return True

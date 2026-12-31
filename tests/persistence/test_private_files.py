@@ -149,6 +149,26 @@ def test_a_hand_back_goes_on_past_a_path_in_the_way(tmp_path: Path) -> None:
     assert _old(tmp_path, private_files.MONITOR_SEEN).read_text() == "{}"
 
 
+@pytest.mark.parametrize("keep", [True, False])
+def test_a_hand_back_removes_what_is_no_file_or_folder(
+    tmp_path: Path, keep: bool
+) -> None:
+    other = _write(tmp_path / "other", "kept")
+    link, pipe, folder = (
+        _old(tmp_path, n) for n in (CURSOR, private_files.RESTART_NOTICE, IN_DATA[1])
+    )
+    link.parent.mkdir()
+    link.symlink_to(other)
+    pipe.parent.mkdir()
+    os.mkfifo(pipe)
+    folder.mkdir()
+
+    hand_back(DB, tmp_path, keep=keep)
+
+    assert not os.path.lexists(link) and not pipe.exists()
+    assert folder.is_dir() and other.read_text() == "kept"
+
+
 def test_a_hand_back_that_keeps_copies_through_no_link(tmp_path: Path) -> None:
     other = _write(tmp_path / "other", "kept")
     new = _write(tmp_path / "store/state" / CURSOR, "41")

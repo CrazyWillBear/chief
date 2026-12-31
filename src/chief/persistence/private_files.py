@@ -100,9 +100,10 @@ def hand_back(db_path: Path, root: Path, *, keep: bool = False) -> None:
         keep: Copy, so a chief still running on the private folder keeps its files.
     """
     for old, new in _places(db_path, root):
-        if not new.is_file():
-            continue
         try:
+            _clear_odd(old)
+            if not new.is_file():
+                continue
             if keep:
                 _copy_out(new, old)
             else:
@@ -125,6 +126,17 @@ def forget_take_over(db_path: Path, root: Path) -> None:
         marker.unlink(missing_ok=True)
     except OSError:
         logger.exception("could not remove %s", marker)
+
+
+def _clear_odd(old: Path) -> None:
+    """Remove what is neither file nor folder; of a link, the link alone."""
+    # Reading a pipe would wait forever.
+    try:
+        mode = old.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        old.unlink()
 
 
 def _copy_out(new: Path, old: Path) -> None:
