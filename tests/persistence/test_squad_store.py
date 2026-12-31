@@ -63,6 +63,27 @@ async def test_members_keep_their_join_order_and_made_mark(squads: SquadStore) -
     assert list(stored.members.items()) == [("web:z", True), ("web:a", False)]
 
 
+async def test_a_placed_member_keeps_its_place_and_a_new_one_joins_last(
+    squads: SquadStore,
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    for thread in ("web:a", "web:b", "web:c"):
+        await squads.add_member(squad.id, thread, made=False)
+
+    async def after(thread: str, before: str | None) -> list[str]:
+        [stored] = await squads.all()
+        await squads.place_member(stored, thread, before)
+        [stored] = await squads.all()
+        return list(stored.members)
+
+    assert await after("web:c", "web:a") == ["web:c", "web:a", "web:b"]
+    assert await after("web:c", "web:b") == ["web:a", "web:c", "web:b"]
+    assert await after("web:a", None) == ["web:c", "web:b", "web:a"]
+    await squads.add_member(squad.id, "web:0", made=False)
+    [stored] = await squads.all()
+    assert list(stored.members) == ["web:c", "web:b", "web:a", "web:0"]
+
+
 async def test_deleting_sessions_empties_then_drops_the_squad(
     squads: SquadStore, store: MessageStore
 ) -> None:

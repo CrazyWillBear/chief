@@ -40,9 +40,12 @@ file-length cap):
 | `POST /login` | sets cookie, 303 to `/` |
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`) |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); `unread` is whether the chat has news past its read mark (see [Read marks](#read-marks)); `created` is when it was made; finished sessions are left out; an iMessage row has a `name` (its Messages group name or people, or its contact name) where one exists, read from chat.db and `contacts.yaml` on each call (`web/chat_names.py`) |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
+| `GET /order` | the sidebar's own order: a list of thread and squad keys, top down; empty until something is arranged |
+| `POST /order` | `{key, before, shown, pinned?}`: put a chat or squad just before another key, or last when `before` is null; `shown` is every key as the page orders them, which saves what was not in the order yet; `pinned` also pins or unpins it. Returns `{was, now}`, the order before and after; 400/404. Broadcasts an `order` frame |
+| `POST /order/undo` | `{was, now, key, pinned?}`: put the order back to `was`; 409 when it is no longer `now` |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
 | `GET /settings` | `?thread=`: the Tools and rules panel's state for a chat: `notices` (why a setting is frozen: a bad settings file, a bad `tools` block, a tool set), `tools` (each `{name, group, state: on\|ask\|off, holder, editable, fixed, note}`: `holder` the session that took an off tool, `owner` for the owner's; `group` is `Built in` or the MCP server; `fixed` marks a reporting tool, always on), `always_here` (the `allow` rules), `ask_rules` (the `ask` rules that are not a tool name), `auto` (true, false or null for the default), `auto_locked` (true when the chat's settings file cannot be used, so auto mode is off and its choices are dimmed; the notice names the file's path); 404 for an unknown chat |
@@ -52,10 +55,11 @@ file-length cap):
 | `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
 | `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, members_talk, made, stopped, waiting}], finished: [{thread, squad, at, shielded}], problems}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner; `problems` maps a thread to why it can't `lead`, `join` a squad whose members talk, or `join_closed` one whose members don't |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
-| `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
+| `POST /squads/add` | `{squad, session, before?, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new, just before the member `before` or last; `message` starts its first turn, and a `temporary` one needs it |
+| `POST /squads/place` | `{squad, session, before}`: move a member to just before another, or last when `before` is null; the leader stays first |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
@@ -138,14 +142,33 @@ chat in it has something unread, and is filled like the open chat's row while th
 is one of its own. Beside the icons, and on a narrow screen, Stopped shows only its pause
 mark and keeps its word for screen readers.
 
-Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
-chat on another to make a squad led by the one dropped on; drop a chat on a header
-to add it; drag a member onto the take-out zone (shown while a grouped row is
-dragged) to remove it. A member dropped straight into another squad is refused by
-the service (`check_free`): take it out first. `squadMove()` (`buffers_pure.js`)
-decides which request a move makes. The row menu offers a lone chat's moves without
-checking them, so the server can still refuse one (Main as a member, say) and the
-notice says why. Dragging a leader out, or deleting its chat, opens a dialog:
+The list has two orders, and each browser keeps its choice (`view` in `localStorage`).
+**Latest message** puts the newest first. **My order** is the owner's own, the same on
+every device (`persistence/sidebar.py`): a list of chat and squad keys. Pinned units
+lead in both. A key the order lacks shows on top, one whose chat is gone is ignored,
+and with nothing arranged both orders are the same.
+
+A row is dragged by mouse, or by a finger that holds it 0.4 s first; "Move…" in its `⋯`
+menu goes through the same places with the arrow keys or on-screen buttons. **A line
+moves, a box joins**, and a box counts only after a 0.35 s pause. `dropOn()`
+(`arrange_pure.js`) decides what a place does for all three, and `arrange.js` sends it:
+
+| Drag | Onto | Does |
+|---|---|---|
+| chat | the line at a row's edge | moves it there; across the pinned edge it is pinned or unpinned |
+| chat | the middle of a chat | makes a squad led by the one dropped on |
+| chat | a squad's name, leader or member | joins last, first, or right after that member |
+| member | a line in its squad | reorders it; the leader stays first |
+| member or leader | a line outside, or the take-out box | takes it out; the last member asks first, as the squad is deleted with it |
+| squad's name | a line between units | moves the whole squad |
+
+A move made in Latest message changes only that unit in the saved order and switches to
+My order; a member taken out there leaves the view, and the order, as they are. Moves
+and joins offer Undo; undoing a join sets the chat's proxy back. A drop that isn't
+allowed says why on the label, from the `problems` of `GET /squads`; the server still
+decides. A member dropped straight into another squad is refused (`check_free`): take
+it out first.
+Dragging a leader out, or deleting its chat, opens a dialog:
 promote a member (only when one is left), create a new leader, or delete the squad.
 Every squad change broadcasts a `squads` frame, and the page reloads the list on it
 and whenever its stream opens, as a frame sent before that reached no one; an open

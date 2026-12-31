@@ -33,6 +33,8 @@ from chief.persistence.db import (
     make_session_factory,
 )
 from chief.persistence.models import Base
+from chief.persistence.sidebar import SidebarOrder
+from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 
 
@@ -210,6 +212,26 @@ async def test_init_schema_adds_squad_spend_and_limit_and_keeps_rows(
     assert "permission_groups" in squad_cols
     assert tuple(spend) == ("web:t", 0.5, None)
     assert tuple(squad) == ("site", 0, None, None)
+
+
+async def test_an_older_squad_keeps_its_members_and_nothing_is_arranged(
+    tmp_path: Path,
+) -> None:
+    engine = make_engine(tmp_path / "old.db")
+    await init_schema(engine)
+    factory = make_session_factory(engine)
+    squad = await SquadStore(factory).insert("site", "web:lead", made=False)
+    for thread in ("web:b", "web:a"):
+        await SquadStore(factory).add_member(squad.id, thread, made=False)
+    async with engine.begin() as conn:  # as the release before left it
+        await conn.execute(text("ALTER TABLE squad_members DROP COLUMN place"))
+        await conn.execute(text("DROP TABLE sidebar_places"))
+
+    await init_schema(engine)
+    [stored] = await SquadStore(factory).all()
+    assert list(stored.members) == ["web:b", "web:a"]
+    assert await SidebarOrder(factory).read() == []
+    await engine.dispose()
 
 
 async def test_a_v0_25_0_peer_messages_table_gains_the_squad_key_and_keeps_its_mail(

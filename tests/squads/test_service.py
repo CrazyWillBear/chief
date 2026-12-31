@@ -1050,3 +1050,57 @@ async def test_saving_permission_groups_drops_repeats(squads: SquadService) -> N
     await squads.set_permission_groups("site", ["basic", "basic", "file-ops"])
     [stored] = await squads.all()
     assert stored.permission_groups == ("basic", "file-ops")
+
+
+async def test_a_member_is_placed_among_the_others_and_a_leader_never(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    for who in ("a", "b", "other"):
+        await squads.add("site", who)
+    await squads.place("site", "other", "web:a")
+    assert await state(squads) == {
+        "site": ("web:lead", ["web:other", "web:a", "web:b"])
+    }
+    await squads.place("site", "web:other", "web:gone")
+    assert await state(squads) == {
+        "site": ("web:lead", ["web:a", "web:b", "web:other"])
+    }
+    with pytest.raises(SquadError, match="stays first"):
+        await squads.place("site", "lead", "web:a")
+    with pytest.raises(SquadError, match="not in squad site"):
+        await squads.place("site", STRANGER, None)
+
+
+async def _refused(change: Awaitable[object]) -> str:
+    with pytest.raises(SquadError) as refusal:
+        await change
+    return str(refusal.value)
+
+
+async def test_the_reasons_given_before_a_drop_are_those_it_is_refused_with(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead", member="a")
+    await squads.set_members_talk("site", False)
+    await squads.set_proxy("other", "b")
+    problems = await squads.drop_problems()
+
+    for key in ("web:main", "web:a", "web:b", HANDLE, STRANGER, GROUP, "cli:t"):
+        assert problems[key]["join"] == await _refused(
+            squads.create(None, "other", member=key)
+        )
+    for key in ("web:lead", STRANGER, GROUP, "cli:t"):
+        assert problems[key]["lead"] == await _refused(squads.create(None, key))
+    for key in ("web:main", "web:a", "web:b", HANDLE, "cli:t"):
+        assert problems[key]["join_closed"] == await _refused(squads.add("site", key))
+    assert "join_closed" not in problems[GROUP]  # it may join while no one talks
+    assert "lead" not in problems["web:main"]
+    assert "web:other" not in problems
+
+
+async def test_the_primary_chat_is_refused_before_it_has_a_row(
+    engine: AsyncEngine, manager: SessionManager, told: Told, woken: Woken
+) -> None:
+    squads = make_service(engine, manager, told, woken, primary="web:home")
+    assert "main chat" in (await squads.drop_problems())["web:home"]["join"]

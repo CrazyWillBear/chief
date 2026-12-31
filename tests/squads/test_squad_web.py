@@ -40,6 +40,7 @@ SQUAD_ROUTES = (
     "/squads",
     "/squads/create",
     "/squads/add",
+    "/squads/place",
     "/squads/remove",
     "/squads/leader",
     "/squads/delete",
@@ -77,6 +78,7 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
                 "members": ["web:a", "web:b"],
                 "made": ["web:lead", "web:a", "web:b"],
                 "stopped": False,
+                "members_talk": True,
                 "waiting": 0,
             }
         ]
@@ -393,6 +395,40 @@ class _KeepsBusyChat:
 
     async def delete(self, squad: str, *, sessions: bool = False) -> Deletion:
         return Deletion(sessions=[], kept=["web:beta"])
+
+
+async def test_a_member_is_placed_as_it_joins_or_later(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (_, client, _q):
+
+        async def post(path: str, **body: Any) -> httpx.Response:
+            return await client.post(path, json={"squad": "squad-1", **body})
+
+        async def members() -> list[str]:
+            [squad] = (await client.get("/squads")).json()["squads"]
+            listed: list[str] = squad["members"]
+            return listed
+
+        await post("/squads/create", leader="lead", member="a")
+        assert (await post("/squads/add", session="b", before="web:a")).is_success
+        assert await members() == ["web:b", "web:a"]
+        assert (await post("/squads/place", session="web:b", before=None)).is_success
+        assert await members() == ["web:a", "web:b"]
+        refused = await post("/squads/place", session="web:lead", before="web:a")
+        assert refused.status_code == 409 and "stays first" in refused.text
+
+
+async def test_the_list_says_who_a_squad_would_refuse(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (_, client, _q):
+        problems = (await client.get("/squads")).json()["problems"]
+        refused = await client.post(
+            "/squads/create", json={"leader": "lead", "member": "web:main"}
+        )
+        assert refused.status_code == 409
+        assert problems["web:main"]["join"] == refused.text
 
 
 async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
