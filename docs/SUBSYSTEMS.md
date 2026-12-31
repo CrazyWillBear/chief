@@ -1246,8 +1246,8 @@ members alone. With it off:
 
 - A cut-off member messages only its leader, or a session outside the squad that wrote
   first; every other name gets one refusal, whether or not such a session exists
-  (`message_problem`, `peers/router.py`). The approval gate lets such a send through to
-  that refusal, so no card shows which names exist. The `session` tool refuses it the
+  (`message_problem`, `peers/router.py`). The approval gate gives that refusal itself
+  (`peers.trust.send_refusal`), so no card shows which names exist. The `session` tool refuses it the
   same way, `create` included, and leaves its siblings out of `list`; `squad
   action=members` lists only it and the leader.
 - It lists, moves and deletes only the schedules and monitors that wake itself, and

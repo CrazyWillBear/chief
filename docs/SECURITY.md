@@ -60,7 +60,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
   which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
-  brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
+  brief to a `sub:` subagent. One kind of task call is stricter: a leader's `create` or
+  `update` that puts a name, description, note or assignee on a task of a member whose chat
+  has other people in it (`SquadView.briefs_outside`) is judged, and with auto mode off
+  cards the owner each time, as a `send_msg` there does. A tripped call of a leader or verified session cards the
   owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
@@ -114,7 +117,7 @@ A leader's post in the group chat is `lead` only for the members it mentions
   speak of the squad there; the leader's says that what it sends such a member may be
   repeated. **Both are rules in a prompt, not locks,** and the leader's key is still in its
   prompt and in the header of each message from the leader, since `send_msg` needs it.
-  **It does not stop a schedule or monitor that a member aimed at another, or set on web
+  **The switch does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
   branch, as before; only a text chat, which has neither, is closed. **That the leader
@@ -188,7 +191,9 @@ path the shell can write and then opens it must do the same, resolving with
    never be able to persist an "always" for a tool that doesn't exist.
 2. **`never`** → an error *string* to the model, not an exception; the turn
    continues and the model sees the denial. It beats everything below, packages
-   included.
+   included. A `send_msg` that members talk off forbids (`peers.trust.send_refusal`) is
+   refused here too (`core:refused`), with no card, hook or judge: a card would show which
+   names exist and ask about a send the router refuses whatever the owner says.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
    runs that one call and saves no rule; the card says so. Two sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
@@ -210,7 +215,8 @@ path the shell can write and then opens it must do the same, resolving with
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
-   is one of the judged calls above while auto mode is on for its thread.
+   is one of the judged calls above while auto mode is on for its thread, or a task call
+   for a member whose chat has other people in it.
    `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
    and its results `peer` (SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader

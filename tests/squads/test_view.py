@@ -1,12 +1,14 @@
 """Who may type to, message, wake or wipe a squad's sessions."""
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
 from chief.agent.inbox import WokenBy
 from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
+from chief.provider.base import ToolCall
 from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
@@ -275,6 +277,26 @@ async def test_a_stranger_member_is_not_charged_nor_charges_its_leader(
         opened = mail(sender, key=stranger_site)
         assert await two.charged_to("web:lead", opened) is None
         assert await two.charged_to("web:lead", opened | mail("web:other")) is None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"action": "list"},
+        {"action": "update", "number": 1, "status": "done"},
+        {"action": "create", "name": "x", "assignees": 7},
+        {"action": "create", "name": "x", "assignees": ["a", "web:a"]},
+        {"action": "update", "number": [1], "note": "x"},
+    ],
+)
+async def test_a_task_call_that_tells_a_stranger_nothing_new_is_not_gated(
+    two: SquadService, stranger_site: str, arguments: dict[str, Any]
+) -> None:
+    call = ToolCall("1", "squad_task", arguments)
+    assert not await two.briefs_outside("web:lead", call)
+    told = ToolCall("1", "squad_task", {"name": "x", "assignees": [STRANGER]})
+    assert await two.briefs_outside("web:lead", told)
+    assert not await two.briefs_outside("web:boss", told)
 
 
 async def test_a_seat_tells_whether_others_are_in_the_chat(

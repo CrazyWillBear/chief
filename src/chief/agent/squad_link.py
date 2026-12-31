@@ -13,6 +13,7 @@ from chief.agent.inbox import WokenBy, one_each
 from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
 from chief.persistence.models import PeerMessageRow
+from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
 if TYPE_CHECKING:  # a runtime import would cycle through the peer router
@@ -114,6 +115,10 @@ class SquadLink(Protocol):
         self, caller: str, target: str, *, answering: bool = False
     ) -> str | None:
         """Say why one session may not message another."""
+        ...
+
+    async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
+        """Report whether a leader's ``squad_task`` call gives a stranger new words."""
         ...
 
     async def outside_notes(
@@ -256,6 +261,10 @@ class NoSquads:
     ) -> str | None:
         """Refuse nothing."""
         return None
+
+    async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
+        """Return False: there are no tasks."""
+        return False
 
     async def outside_notes(
         self,

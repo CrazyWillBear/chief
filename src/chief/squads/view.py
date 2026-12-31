@@ -12,12 +12,14 @@ from typing import Any
 
 from chief.agent.inbox import WokenBy, one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
+from chief.agent.tool_sets import SQUAD_TASK
 from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
+from chief.provider.base import ToolCall
 from chief.squads.changes import HeldSquads
 from chief.squads.group_text import chat_messages
 from chief.squads.instructions import squad_instructions_file
@@ -412,6 +414,35 @@ class SquadView(HeldSquads):
         if ours and not leads and theirs != ours and not answering:
             return inside_only(ours)
         return None
+
+    async def briefs_outside(self, caller: str, call: ToolCall) -> bool:
+        """Report whether a leader's ``squad_task`` call gives a stranger new words.
+
+        That is a create or update that puts a name, description, note or assignee
+        on a task of a member whose chat has others in it.
+
+        Args:
+            caller: The session making the call.
+            call: The call.
+        """
+        args = call.arguments
+        told = ("name", "description", "note", "assignees")
+        if call.name != SQUAD_TASK or all(args.get(field) is None for field in told):
+            return False
+        squad = squad_of(await self._store.all(), caller)
+        if squad is None or caller != squad.leader:
+            return False
+        assignees = args.get("assignees")
+        if assignees is None:
+            number = args.get("number")
+            on_board = (t for t in await self.tasks(squad) if t.number == number)
+            assignees = [key for task in on_board for key in task.assignees]
+        if not isinstance(assignees, list):  # the tool refuses it
+            return False
+        for member in squad.members:
+            if member in assignees and await self.outside(member):
+                return True
+        return False
 
     async def _finished_problem(self, caller: str, target: str) -> str | None:
         """Refuse a finished session at either end; None when neither is."""
