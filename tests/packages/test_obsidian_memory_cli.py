@@ -291,7 +291,10 @@ def test_tie_gives_a_chat_its_folder(
     (vault / "friends/Ben").mkdir(parents=True)
     assert cli.main(["tie", "ben@example.com", "--folder", "friends/Ben"]) == 0
     folders = ChatFolders(tmp_path / "config.yaml")
-    assert folders.of("+15550003333") == "people/Mia"
-    assert folders.of("ben@example.com") == "friends/Ben"
+    assert folders.of("+15550003333", vault) == "people/Mia"
+    assert folders.of("ben@example.com", vault) == "friends/Ben"
     with pytest.raises(SystemExit, match="another chat"):
         cli.main(["tie", "cy@example.com", "--folder", "people/Mia/x"])
+    (vault / "linked").symlink_to(vault / "friends")
+    with pytest.raises(SystemExit, match="a link"):
+        cli.main(["tie", "cy@example.com", "--folder", "linked/Cy"])

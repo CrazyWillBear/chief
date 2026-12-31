@@ -151,19 +151,21 @@ def _register_chat_notes(
 
     @hooks.pre_turn(other_people=True)
     async def chat_notes(turn: TurnContext) -> str | None:
-        vault, folder = first_vault(settings), folders.of(turn.thread_key)
-        if vault is None or folder is None:
+        vault = first_vault(settings)
+        if vault is None or (folder := folders.of(turn.thread_key, vault)) is None:
             return None
         cap = settings.chat_notes_cap_tokens
         return await asyncio.to_thread(notes_block, vault, folder, cap)
 
     @hooks.chat_tools
     def chat_tools(thread_key: str) -> tuple[str, ...]:
+        if (vault := first_vault(settings)) is None:
+            return ()
         try:
-            tied = folders.of(thread_key) is not None
+            tied = folders.of(thread_key, vault) is not None
         except FolderError:
             return ()  # Asked at every call; the turn's own hook logs it.
-        return (CHAT_NOTES_TOOL,) if tied and first_vault(settings) else ()
+        return (CHAT_NOTES_TOOL,) if tied else ()
 
     @hooks.chat_card
     async def chat_card(
@@ -173,7 +175,7 @@ def _register_chat_notes(
         if vault is None:
             return None
         does = "it reads it every turn and writes there without asking"
-        if (held := folders.of(thread_key)) is not None:
+        if (held := folders.of(thread_key, vault)) is not None:
             return f"keeps its notes in {held} of your vault; {does}"
         folder, taken = planned_folder(vault, folders, name)
         line = f"gets a new notes folder, {folder}, in your vault; {does}"

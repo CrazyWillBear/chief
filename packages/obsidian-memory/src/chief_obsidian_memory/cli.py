@@ -208,7 +208,7 @@ def _tie(args: argparse.Namespace) -> int:
             folder = tie(vault, folders, args.thread, args.name)
         else:
             folder = args.folder
-            tie_folder(folders, args.thread, folder)
+            tie_folder(vault, folders, args.thread, folder)
     except FolderError as exc:
         raise SystemExit(str(exc)) from exc
     print(f"{args.thread} keeps its notes in {vault / folder}")

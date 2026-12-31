@@ -45,18 +45,33 @@ class ChatFolders:
         self._read_at: tuple[int, int] | None = None
         self._usable: dict[str, str] = {}
         self._named: list[str] = []
+        # The ties already logged as behind a link.
+        self._told: set[tuple[str, str]] = set()
 
-    def of(self, thread_key: str) -> str | None:
+    def of(self, thread_key: str, vault: Path) -> str | None:
         """Return a chat's own folder, or None when it has no usable one.
+
+        One behind a link in the vault is not usable, and is logged once.
 
         Args:
             thread_key: The chat.
+            vault: The vault root.
 
         Raises:
             FolderError: config.yaml can't be read.
         """
         self._refresh()
-        return self._usable.get(thread_key)
+        folder = self._usable.get(thread_key)
+        if folder is None or not _linked(real_path(vault) / folder):
+            return folder
+        if (thread_key, folder) not in self._told:
+            self._told.add((thread_key, folder))
+            logger.error(
+                "chat_folders: %s has no notes, as a link is on the way to %r",
+                thread_key,
+                folder,
+            )
+        return None
 
     def named(self) -> list[str]:
         """Return every folder a tie names, a refused one's too.
@@ -80,12 +95,15 @@ class ChatFolders:
             FolderError: config.yaml can't be read.
         """
         root = real_path(vault)
-        places = []
-        for folder in self.named():
-            # As written and as it resolves: either makes the note a chat's.
-            for path in (root / folder, real_path(root / folder)):
-                if path.is_relative_to(root) and path != root:
-                    places.append((_folded(path.relative_to(root).parts), folder))
+        # As written and as it resolves: either makes the note a chat's. All those as
+        # written come first, so a link to a chat's folder does not take its notes.
+        written = [(root / folder, folder) for folder in self.named()]
+        resolved = [(real_path(path), folder) for path, folder in written]
+        places = [
+            (_folded(path.relative_to(root).parts), folder)
+            for path, folder in written + resolved
+            if path.is_relative_to(root) and path != root
+        ]
 
         @cache
         def keeper(rel: str) -> str | None:
@@ -182,7 +200,7 @@ def open_folder(vault: Path, folder: str, *, make: bool = False) -> Iterator[int
         OSError: It is missing, not a folder, or behind a link.
     """
     path = real_path(vault) / folder
-    if real_path(path) != path:
+    if _linked(path):
         raise OSError(errno.ELOOP, "a link is on the way to it", str(path))
     if make:
         path.mkdir(parents=True, exist_ok=True)
@@ -241,7 +259,7 @@ def tie(vault: Path, folders: ChatFolders, thread_key: str, name: str) -> str:
     Raises:
         FolderError: The folder could not be made, or the tie not saved.
     """
-    if (held := folders.of(thread_key)) is not None:
+    if (held := folders.of(thread_key, vault)) is not None:
         return held
     folder, _ = planned_folder(vault, folders, name)
     try:
@@ -251,7 +269,7 @@ def tie(vault: Path, folders: ChatFolders, thread_key: str, name: str) -> str:
     except OSError as exc:
         raise FolderError(f"{folder} could not be made: {exc}") from exc
     try:
-        tie_folder(folders, thread_key, folder)
+        tie_folder(vault, folders, thread_key, folder)
     except FolderError:
         with suppress(OSError):
             (real_path(vault) / folder).rmdir()
@@ -259,10 +277,11 @@ def tie(vault: Path, folders: ChatFolders, thread_key: str, name: str) -> str:
     return folder
 
 
-def tie_folder(folders: ChatFolders, thread_key: str, folder: str) -> None:
+def tie_folder(vault: Path, folders: ChatFolders, thread_key: str, folder: str) -> None:
     """Save which folder a chat has, replacing the one it had.
 
     Args:
+        vault: The vault root.
         folders: The ties there are.
         thread_key: The chat.
         folder: The vault-relative folder.
@@ -270,15 +289,23 @@ def tie_folder(folders: ChatFolders, thread_key: str, folder: str) -> None:
     Raises:
         FolderError: The folder may not be this chat's, or the write failed.
     """
-    held = folders.of(thread_key)
+    held = folders.of(thread_key, vault)
     others = [other for other in folders.named() if other != held]
-    if problem := folder_problem(folder, others):
+    problem = folder_problem(folder, others)
+    if problem is None and _linked(real_path(vault) / folder):
+        problem = f"a link is on the way to {folder!r}"
+    if problem:
         raise FolderError(problem)
     ties = {"obsidian_memory": {"chat_folders": {thread_key: folder}}}
     try:
         merge_config(ties, folders.config)
     except (ConfigError, OSError) as exc:
         raise FolderError(f"{folders.config} could not be changed: {exc}") from exc
+
+
+def _linked(path: Path) -> bool:
+    """Whether a link is on the way to a path under a resolved root."""
+    return real_path(path) != path
 
 
 def _folded(parts: Iterable[str]) -> tuple[str, ...]:

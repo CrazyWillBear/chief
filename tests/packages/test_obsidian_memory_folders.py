@@ -80,9 +80,9 @@ def test_a_refused_tie_gives_no_folder_but_still_counts_as_a_chats(
     ties = {MIA: "people/Mia", BEN: "people/Mia/Ben", 15550001: "people/Cy"}
     folders = _folders(tmp_path, ties)
     with caplog.at_level(logging.ERROR):
-        assert folders.of(MIA) is None
-        assert folders.of(BEN) is None
-    assert folders.of("15550001") is None
+        assert folders.of(MIA, vault) is None
+        assert folders.of(BEN, vault) is None
+    assert folders.of("15550001", vault) is None
     assert "15550001" in caplog.text
     keeper = folders.keeper(vault)
     assert keeper("people/mia/a.md") == "people/Mia"
@@ -106,21 +106,49 @@ def test_a_link_does_not_hide_that_a_note_is_a_chats(
     assert keeper("inbox/c.md") is None
 
 
+@pytest.mark.parametrize("linked", ["people/Mia", "people"])
+def test_a_folder_behind_a_link_is_not_usable(
+    tmp_path: Path, vault: Path, caplog: pytest.LogCaptureFixture, linked: str
+) -> None:
+    (vault / "other/Mia").mkdir(parents=True)
+    (vault / linked).parent.mkdir(exist_ok=True)
+    (vault / linked).symlink_to(vault / ("other" if linked == "people" else "other/Mia"))
+    folders = _folders(tmp_path, {MIA: "people/Mia"})
+    with caplog.at_level(logging.ERROR):
+        assert folders.of(MIA, vault) is None
+        assert folders.of(MIA, vault) is None
+    assert caplog.text.count("a link") == 1
+    # Still a chat's, so what is there never counts as the owner's.
+    assert folders.keeper(vault)("other/Mia/a.md") == "people/Mia"
+    (vault / "friends").symlink_to(vault / "other")
+    with pytest.raises(FolderError, match="a link"):
+        tie_folder(vault, folders, BEN, "friends/Ben")
+
+
+def test_a_note_is_the_chats_whose_folder_it_is_in_as_written(
+    tmp_path: Path, vault: Path
+) -> None:
+    (vault / "people/Ben").mkdir(parents=True)
+    (vault / "people/Ann").symlink_to(vault / "people/Ben")
+    keeper = _folders(tmp_path, {MIA: "people/Ann", BEN: "people/Ben"}).keeper(vault)
+    assert keeper("people/Ben/a.md") == "people/Ben"
+
+
 def test_a_changed_config_counts_at_once_and_a_broken_one_raises(
-    tmp_path: Path,
+    tmp_path: Path, vault: Path
 ) -> None:
     folders = _folders(tmp_path)
-    assert folders.of(MIA) is None
+    assert folders.of(MIA, vault) is None
     _folders(tmp_path, {MIA: "people/Mia"})
-    assert folders.of(MIA) == "people/Mia"
+    assert folders.of(MIA, vault) == "people/Mia"
     (tmp_path / "config.yaml").unlink()
-    assert folders.of(MIA) is None
+    assert folders.of(MIA, vault) is None
     (tmp_path / "config.yaml").write_text("a: [")
     with pytest.raises(FolderError):
-        folders.of(MIA)
+        folders.of(MIA, vault)
     _folders(tmp_path, ["people/Mia"])
     with pytest.raises(FolderError):
-        folders.of(MIA)
+        folders.of(MIA, vault)
 
 
 def test_a_tie_makes_a_new_folder_and_is_kept_when_asked_again(
@@ -129,10 +157,10 @@ def test_a_tie_makes_a_new_folder_and_is_kept_when_asked_again(
     folders = _folders(tmp_path)
     assert tie(vault, folders, MIA, "Mia") == "people/Mia"
     assert (vault / "people/Mia").is_dir()
-    assert folders.of(MIA) == "people/Mia"
+    assert folders.of(MIA, vault) == "people/Mia"
     assert tie(vault, folders, MIA, "Mia Lee") == "people/Mia"
     assert tie(vault, folders, BEN, "mia") == "people/mia 2"
-    assert folders.of(BEN) == "people/mia 2"
+    assert folders.of(BEN, vault) == "people/mia 2"
 
 
 def test_a_folder_that_is_there_already_is_never_picked(
@@ -187,11 +215,12 @@ def test_a_tie_that_can_not_be_saved_leaves_no_folder(
 
 
 def test_the_owner_can_tie_a_folder_that_is_there_unless_it_is_another_chats(
-    tmp_path: Path,
+    tmp_path: Path, vault: Path
 ) -> None:
     folders = _folders(tmp_path, {MIA: "people/Mia"})
-    tie_folder(folders, BEN, "friends/Ben")
-    tie_folder(folders, MIA, "people/Mia Lee")
-    assert (folders.of(BEN), folders.of(MIA)) == ("friends/Ben", "people/Mia Lee")
+    tie_folder(vault, folders, BEN, "friends/Ben")
+    tie_folder(vault, folders, MIA, "people/Mia Lee")
+    assert folders.of(BEN, vault) == "friends/Ben"
+    assert folders.of(MIA, vault) == "people/Mia Lee"
     with pytest.raises(FolderError):
-        tie_folder(folders, BEN, "people/mia lee")
+        tie_folder(vault, folders, BEN, "people/mia lee")

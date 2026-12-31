@@ -71,7 +71,7 @@ def chat_notes_server() -> FastMCP:
         mode: new makes a note, append adds to one, replace overwrites one.
         """
         call = _call(ctx)
-        folder = call.folders.of(call.thread_key)
+        folder = call.folders.of(call.thread_key, call.vault)
         if folder is None:
             raise ToolError("this chat has no notes folder")
         cap = call.settings.chat_notes_cap_tokens
@@ -95,7 +95,7 @@ def vault_server() -> FastMCP:
         # A chat with other people sees no other chat's notes, whatever its tools.
         unseen: Callable[[str], bool] | None = None
         if not call.owners:
-            own = call.folders.of(call.thread_key)
+            own = call.folders.of(call.thread_key, call.vault)
 
             def unseen(rel: str) -> bool:
                 return keeper(rel) not in (None, own)
@@ -122,7 +122,7 @@ def vault_server() -> FastMCP:
         if not call.owners:
             # Whatever its groups or approvals say: what other people said stays in
             # their folder, which is what marks it as theirs.
-            if folder != call.folders.of(call.thread_key):
+            if folder != call.folders.of(call.thread_key, call.vault):
                 raise ToolError(
                     "a chat with other people saves only in its own notes folder"
                 )
