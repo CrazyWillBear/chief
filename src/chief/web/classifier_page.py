@@ -27,8 +27,10 @@ from chief.web.classifier_edits import (
     in_range,
     own_edit,
     reword,
+    role_change,
     sentences,
     valid,
+    wording_changes,
     wording_of,
 )
 from chief.web.classifier_view import ClassifierView, Loaded, watches_on
@@ -46,7 +48,6 @@ _NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 _STALE = (
     "{} changed since you started editing. Press Undo, then make your change again."
 )
-_ROLES = {"classifier": "Judge", "classifier_backup": "Backup"}
 _RESERVED = {"readme"}
 
 
@@ -310,9 +311,15 @@ class ClassifierPage:
         rows = {row["file"]: row for row in state["classifiers"]}
         loaded = {file: self._view.load(snap, file) for file in rows}
         plan = _Plan()
-        for role, value in (
-            ("classifier", draft.judge),
-            ("classifier_backup", draft.backup),
+        keyed = self._classifier.typesafe is not None
+        unset = state["unset"]
+        # Without a key, an unset judge asks the backup, which the draft may move.
+        judge = unset["judge"]
+        if not keyed and draft.backup is not None:
+            judge = draft.backup or unset["backup"]
+        for role, value, asked, then in (
+            ("classifier", draft.judge, unset["judge"], judge),
+            ("classifier_backup", draft.backup, unset["backup"], unset["backup"]),
         ):
             if value is None:
                 continue
@@ -320,9 +327,7 @@ class ClassifierPage:
             new = _model(value, allowed)
             if new != current:
                 plan.roles[role] = new
-                plan.changes.append(
-                    f"{_ROLES[role]} model: {current or 'unset'} → {new or 'unset'}."
-                )
+                plan.changes.append(role_change(role, current, new, asked, then))
         settled: dict[str, ClassifierSettings] = {}
         for file, change in draft.classifiers.items():
             row, now_loaded = rows.get(file), loaded.get(file)
@@ -341,7 +346,6 @@ class ClassifierPage:
             },
             {**cfg.classifiers, **settled},
         )
-        keyed = self._classifier.typesafe is not None
         for file, row in rows.items():
             current_file = loaded[file]
             if current_file is None or current_file.base is None:
@@ -425,7 +429,7 @@ class ClassifierPage:
             plan.defs[file] = valid(self._view.folder, file, text)
             plan.texts[file] = (text, loaded.entry.shipped)
         if wording:
-            plan.changes.extend(said or [f"{title}: wording changed."])
+            plan.changes.extend(wording_changes(title, loaded, plan.defs[file], said))
             if guarded:
                 plan.reworded.append(NEW_WORDING)
 

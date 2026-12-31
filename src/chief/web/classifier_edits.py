@@ -14,11 +14,12 @@ from chief.config import ClassifierSettings, Config
 from chief.config.write import pinned
 from chief.persistence.models import MonitorRow
 from chief.web.classifier_view import Loaded
-from chief.web.classifier_words import score_words
+from chief.web.classifier_words import score_words, short
 from chief.web.json_routes import Refusal
 
 LOW, HIGH = 0.05, 0.95
 OWN_ONLY = "{} is core's or a package's; only yours can be edited or deleted."
+_ROLES = {"classifier": "Judge", "classifier_backup": "Backup"}
 
 
 def valid(folder: Path, file: str, text: str) -> ClassifierDef:
@@ -181,6 +182,54 @@ def reword(
     return text
 
 
+def role_change(
+    role: str, current: str | None, new: str | None, asked: str, then: str
+) -> str:
+    """One sentence for a changed judge or backup.
+
+    Args:
+        role: The ``models`` role.
+        current: The model it names now; None while unset.
+        new: The model the save names; None to unset it.
+        asked: Who answers the role while it is unset, as things are.
+        then: Who would answer it unset after the save.
+    """
+    was, now = current or asked, new or then
+    if was == now:  # only the setting moves, which the design has no sentence for
+        return f"{_ROLES[role]} model: {current or 'unset'} → {new or 'unset'}."
+    return f"{_ROLES[role]}: {short(was)} to {short(now)}."
+
+
+def wording_changes(
+    title: str, loaded: Loaded, new: ClassifierDef, said: list[str]
+) -> list[str]:
+    """What a save is told of changed wording.
+
+    Args:
+        title: The classifier's name on the page.
+        loaded: The file as it reads now.
+        new: The definition the save would write.
+        said: What an edit of one of the owner's already says.
+    """
+    origin = loaded.entry.origin
+    if origin == "yours":
+        return said or [f"{title}: wording changed."]
+    owner = "chief" if origin == "chief" else "the package"
+    shipped = None if loaded.shipped is None else _wording(loaded.shipped)
+    if _wording(new) == shipped:
+        return [f"{title}: {owner}'s wording."]
+    kept = ""
+    if loaded.usable is not None and _wording(loaded.usable) == shipped:
+        kept = f" It will keep your version when {owner} updates."
+    return [f"{title}: new wording.{kept}"]
+
+
+def _wording(definition: ClassifierDef) -> tuple[str, dict[str, str]]:
+    """A classifier's body and each check's question."""
+    questions = {c.name: c.question.strip() for c in definition.checks}
+    return definition.prompt.strip(), questions
+
+
 def sentences(
     name: str,
     title: str,
@@ -195,9 +244,8 @@ def sentences(
     """
     out = []
     if new.model != now.model:
-        out.append(
-            f"{title} model: {now.model or 'default'} → {new.model or 'default'}."
-        )
+        picked = f"uses {short(new.model)}" if new.model else "same as the others"
+        out.append(f"{title}: {picked}.")
     out.extend(
         f"{score_words(name, check)[0]}: {score:.2f} to {after[check]:.2f}."
         for check, score in before.items()

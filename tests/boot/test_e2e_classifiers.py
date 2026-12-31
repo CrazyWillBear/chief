@@ -211,7 +211,7 @@ async def test_one_change_reads_as_a_sentence_and_several_as_a_list(
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
         changes = page.locator("#cl-changes li")
         await page.locator("#cl-judge").select_option("test-model")
-        await expect(changes).to_have_count(1)
+        await expect(changes).to_have_text(["Judge: Jev to test-model."])
         await expect(changes).to_have_css("list-style-type", "none")
         await expect(changes).to_have_css("color", "rgb(0, 0, 0)")
         await expect(page.locator("#cl-changes")).to_have_css("padding-left", "0px")

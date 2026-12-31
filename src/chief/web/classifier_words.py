@@ -121,6 +121,11 @@ NO_BACKUP = (
 )
 
 
+def short(model: str) -> str:
+    """The name a model goes by on the page."""
+    return "Jev" if model == JEV else model
+
+
 def words_for(origin: str, name: str, base: ClassifierDef | None) -> Words:
     """Word one classifier: the owner's by its question, another by its description."""
     if origin == "yours":
@@ -176,7 +181,7 @@ def unscored(models: list[str], scored: list[str]) -> str:
         models: The models that answer instead.
         scored: The titles whose score settings stop applying.
     """
-    who = " and ".join(dict.fromkeys("Jev" if m == JEV else m for m in models))
+    who = " and ".join(dict.fromkeys(map(short, models)))
     stop = (
         f", and your score settings stop applying to {' and '.join(scored)}"
         if scored

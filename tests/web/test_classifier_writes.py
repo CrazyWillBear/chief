@@ -676,3 +676,89 @@ def test_an_added_check_is_pointed_out_until_the_owner_has_seen_it(
     assert (current.folder / TOOL_FILE).read_bytes() == before
     last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert (last["action"], last["classifier"]) == ("seen", "tool-approval")
+
+
+def changes_of(
+    current: Rig, rows: dict[str, RowDraft] | None = None, **roles: str
+) -> list[str]:
+    """The sentences the save bar would list for a draft."""
+    draft = start(current, rows).model_copy(update=roles)
+    said: list[str] = page_of(current).preview(draft)["changes"]
+    return said
+
+
+@pytest.mark.parametrize(
+    ("models", "roles", "said"),
+    [
+        ("", {"judge": MY_MODEL}, f"Judge: Jev to {MY_MODEL}."),
+        ("", {"backup": "jev"}, f"Backup: {DEFAULT} to Jev."),
+        (f"  classifier: {MY_MODEL}\n", {"judge": ""}, f"Judge: {MY_MODEL} to Jev."),
+        # Only the setting moves, which the design has no sentence for.
+        ("", {"judge": "jev"}, "Judge model: unset → jev."),
+    ],
+)
+def test_a_judge_or_backup_change_is_worded_as_the_design_does(
+    tmp_path: Path, models: str, roles: dict[str, str], said: str
+) -> None:
+    yaml_text = f"models:\n  default: {DEFAULT}\n  other: {MY_MODEL}\n{models}"
+    current = rig(tmp_path, keyed=True, yaml_text=yaml_text)
+    assert changes_of(current, None, **roles) == [said]
+
+
+def test_an_unset_judge_without_a_key_is_the_backup_the_draft_picks(
+    tmp_path: Path,
+) -> None:
+    yaml_text = (
+        f"models:\n  default: {DEFAULT}\n  other: {MY_MODEL}\n  classifier: {DEFAULT}\n"
+    )
+    current = rig(tmp_path, yaml_text=yaml_text)
+    assert changes_of(current, judge="", backup=MY_MODEL) == [
+        f"Judge: {DEFAULT} to {MY_MODEL}.",
+        f"Backup: {DEFAULT} to {MY_MODEL}.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("own", "picked", "said"),
+    [
+        ("", MY_MODEL, f"Auto mode's checks: uses {MY_MODEL}."),
+        ("", "jev", "Auto mode's checks: uses Jev."),
+        (MY_MODEL, "", "Auto mode's checks: same as the others."),
+    ],
+)
+def test_a_classifiers_own_model_is_worded_as_the_design_does(
+    tmp_path: Path, own: str, picked: str, said: str
+) -> None:
+    entry = f"classifiers:\n  tool-approval: {{model: {own}}}\n" if own else ""
+    yaml_text = f"models:\n  default: {DEFAULT}\n  other: {MY_MODEL}\n{entry}"
+    current = rig(tmp_path, copies=(TOOL,), keyed=True, yaml_text=yaml_text)
+    row = row_draft(current, TOOL_FILE, model=picked)
+    assert changes_of(current, {TOOL_FILE: row}) == [said]
+
+
+def test_new_wording_says_the_version_is_kept_until_it_already_is(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path, copies=(SCREEN, TOOL))
+    shipped = (current.folder / SCREEN_FILE).read_text()
+    body = shipped.split("---\n", 2)[2]
+
+    def screen(text: str) -> RowDraft:
+        return row_draft(current, SCREEN_FILE, body=text)
+
+    assert changes_of(current, {SCREEN_FILE: screen("Answer anything.")}) == [
+        "Hidden instructions: new wording. It will keep your version when chief "
+        "updates."
+    ]
+    tool = row_draft(current, TOOL_FILE, questions={"leak": "Does it leak?"})
+    assert changes_of(current, {TOOL_FILE: tool}) == [
+        "Auto mode's checks: new wording. It will keep your version when the "
+        "package updates."
+    ]
+    (current.folder / SCREEN_FILE).write_text(shipped.replace(body, "Mine.\n"))
+    assert changes_of(current, {SCREEN_FILE: screen("Mine too.")}) == [
+        "Hidden instructions: new wording."
+    ]
+    assert changes_of(current, {SCREEN_FILE: screen(body)}) == [
+        "Hidden instructions: chief's wording."
+    ]
