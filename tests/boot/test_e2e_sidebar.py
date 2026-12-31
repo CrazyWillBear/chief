@@ -297,7 +297,7 @@ async def test_a_folded_squad_shows_who_waits_on_the_owner(
     await _seed(app, "web:main", "web:alpha", "web:beta")
     await _crew(app)
     write = tool_turn("write_file", {"path": "probe.txt", "content": "hi"})
-    provider.route("LEAD-WRITE", [write, text_turn("wrote")])
+    provider.route("LEAD-WRITE", [write, text_turn("waiting"), text_turn("ok")])
     page = await signed_in(browser, base_url)
     header = await _fold(page)
     icons = header.locator(".icons .icon")
