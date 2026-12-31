@@ -74,7 +74,7 @@ const fail = (n) => { throw Object.assign(new Error("no"), { errorNumber: n }); 
 const at = (step) => { if (step === setup.step) fail(setup.number); };
 const sent = [];
 const makeAccount = (id) => ({
-  id: () => id,
+  id: () => (setup.noId.includes(id) ? fail(-1728) : id),
   serviceType: () => (id.startsWith("S") ? "SMS" : "iMessage"),
   enabled: () => !setup.disabled.includes(id),
   chats: () => {
@@ -116,6 +116,7 @@ def _send_through_script(handle: str, **setup: object) -> list[object]:
     defaults = {
         "accounts": ["S", "A"],
         "disabled": [],
+        "noId": [],
         "participants": {"S:+1": "+1", "A:+1": "+1"},
         "chats": {},
         "chatAccounts": {},
@@ -204,6 +205,13 @@ NOT_AT_ALL = f"{UNREACHABLE}: participant, chat, name"
             "B chat any;-;+2",
         ),
         ("+1", {"disabled": ["A"]}, "sent", "A:+1"),
+        # An account whose id cannot be read is dropped, not fatal.
+        (
+            "+2",
+            {"accounts": ["A", "B"], "noId": ["A"]},
+            UNCONFIRMED,
+            "byName B:+2",
+        ),
         # An SMS sender ID can spell a contact's name, which a name lookup would match.
         ("Mom", {}, NOT_BY_NAME, None),
         # A contact's name can look like a handle.

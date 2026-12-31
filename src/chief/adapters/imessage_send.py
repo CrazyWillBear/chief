@@ -30,7 +30,7 @@ SEND_TEXT_SCRIPT = (
     "  // its participant matches first, so replies went out as green SMS and\n"
     "  // failed (error 4, 'Not Delivered').\n"
     "  const all = app.accounts().filter(\n"
-    "    (a) => holds(() => a.serviceType() === 'iMessage'));\n"
+    "    (a) => holds(() => a.serviceType() === 'iMessage' && a.id()));\n"
     f"  if (all.length === 0) return '{NO_ACCOUNT}';\n"
     "  const enabled = all.filter((a) => holds(() => a.enabled()));\n"
     "  const accounts = enabled.length > 0 ? enabled : all;\n"
