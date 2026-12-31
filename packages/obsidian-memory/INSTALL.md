@@ -37,10 +37,10 @@ State these to the owner and get an explicit yes; do not install silently.
 - **Chats with other people get notes.** When you set up a chat with a person or a
   group (`chat_setup`), it also gets a new folder in the vault, `people/<name>/`. It is
   shown its notes from there every turn, up to `obsidian_memory.chat_notes_cap_tokens`
-  (default 2000), and writes there without asking. It sees nothing else of the vault.
-  Say plainly: **anything the owner puts in such a folder reaches that chat**, and what
-  others said there never comes up unasked in the owner's own chats, only in a search,
-  marked as other people's words.
+  (default 2000), and writes there without asking. It sees nothing else of the vault, and
+  its shell cannot see the vault or its index either. Say plainly: **anything the owner
+  puts in such a folder reaches that chat**, and what others said there never comes up
+  unasked in the owner's own chats, only in a search, marked as other people's words.
 - **The index lives outside the vault** (one `.db` file under
   `data/hooks/obsidian-memory/index/`),
   so indexing never writes into the notes. Recall is read-only unless the owner

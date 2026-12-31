@@ -4,13 +4,19 @@ The real daemon, package and MCP servers; Messages.app and the model are the fak
 """
 
 import json
+import shlex
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
-from tests.boot.test_app import web_cockpit
+from chief.boot.app import build_app
+from chief.persistence.session_dirs import session_dir
+from chief.persistence.session_files import SETTINGS_FILE
+from chief.provider.base import ToolCall
+from chief.tools.shell.service import ShellKey, ShellService
+from tests.boot.test_app import make_config, web_cockpit
 from tests.boot.test_chat_setup_boot import MAIN, MIA, offered
 from tests.boot.test_imessage_approvals_boot import fake_messages
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -151,3 +157,153 @@ async def test_setting_up_a_chat_that_is_there_already_ties_it(
         block = yaml.safe_load(Path("config.yaml").read_text())["obsidian_memory"]
         assert block["chat_folders"] == {MIA: "people/Mia"}
         assert (vault / "people/Mia").is_dir()
+
+
+SECRETS = ["SECRET-PLAN", "ALLERGIC", "INDEX-CANARY"]
+NAMES = ["private.md", "about.md", "canary.db"]
+
+
+def _plant_notes(tmp_path: Path, vault: Path) -> list[Path]:
+    """Write the owner's notes and the package's index, as a boot leaves them."""
+    index = tmp_path / "data/hooks/obsidian-memory/index"
+    index.mkdir(parents=True, exist_ok=True)
+    (index / "canary.db").write_text("INDEX-CANARY")
+    (vault / "private.md").write_text("SECRET-PLAN")
+    (vault / "people/Mia").mkdir(parents=True, exist_ok=True)
+    (vault / "people/Mia/about.md").write_text("ALLERGIC to nuts")
+    return [vault / "private.md", vault / "people/Mia/about.md", index / "canary.db"]
+
+
+async def _shown(
+    service: ShellService,
+    key: str | ShellKey,
+    notes: list[Path],
+    network_cwd: str | None = None,
+) -> list[str]:
+    """The notes, by content or name, that a shell at this key prints."""
+    reading = shlex.join(["cat", *map(str, notes)])
+    listing = shlex.join(["ls", "-AR", *sorted({str(note.parent) for note in notes})])
+    said = ""
+    for command in (reading, listing):
+        ran = await service.run(key, command, network_cwd=network_cwd)
+        said += ran["stdout"]
+    return [text for text in (*SECRETS, *NAMES) if text in said]
+
+
+async def test_a_chat_with_other_people_cannot_read_the_vault_in_its_shell(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    # Made after boot: the walls must hide what the package writes later too.
+    notes = _plant_notes(tmp_path, vault)
+    service = app.shell_service
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        assert await _shown(service, MAIN, notes) == [*SECRETS, *NAMES]
+        for key in (MIA, ShellKey(MIA, subagents=True), ShellKey(MIA, schedule=1)):
+            assert await _shown(service, key, notes) == [], key
+        assert await _shown(service, MIA, notes, network_cwd=str(tmp_path)) == []
+        # A permission that lets a chat read the others does not unhide the notes.
+        path = session_dir(MIA) / SETTINGS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("permissions: {chats: all}\n")
+        assert await _shown(service, MIA, notes) == []
+        # The owner's own chat, with the other chats cut off, still reads them.
+        path = session_dir(MAIN) / SETTINGS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("permissions: {chats: own}\n")
+        assert await _shown(service, MAIN, notes) == [*SECRETS, *NAMES]
+    finally:
+        await app.stop()
+
+
+async def test_a_kept_command_keeps_the_walls_of_the_chat_that_made_it(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    notes = _plant_notes(tmp_path, vault)
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        owners = await app.cron_service.create(
+            description="owner",
+            spec="@every 60",
+            command="ls",
+            wake_channel="web",
+            wake_thread=MAIN,
+        )
+        guests = await app.cron_service.create(
+            description="guest",
+            spec="@every 60",
+            command="ls",
+            wake_channel="imessage",
+            wake_thread=MIA,
+        )
+        # Both chats are deleted; their commands are kept and run on with no chat.
+        await app.store.delete_session(MAIN, keep_commands=True)
+        await app.store.delete_session(MIA, keep_commands=True)
+        owner_shell = ShellKey(None, schedule=owners)
+        guest_shell = ShellKey(None, schedule=guests)
+        assert await _shown(app.shell_service, owner_shell, notes) == [*SECRETS, *NAMES]
+        assert await _shown(app.shell_service, guest_shell, notes) == []
+    finally:
+        await app.stop()
+
+
+async def test_a_vault_made_after_boot_is_hidden_from_the_next_shell(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    vault = tmp_path / "made-later"
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    note = vault / "private.md"
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        # A shell that is already running when the folder appears.
+        assert await _shown(app.shell_service, MIA, [note]) == []
+        vault.mkdir()
+        note.write_text("SECRET-PLAN")
+        assert await _shown(app.shell_service, MIA, [note]) == []
+        shown = await _shown(app.shell_service, MAIN, [note])
+        assert shown == ["SECRET-PLAN", "private.md"]
+    finally:
+        await app.stop()
+
+
+async def test_a_chat_with_other_people_cannot_open_the_vault_with_the_file_tools(
+    tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install(tmp_path, vault, monkeypatch)
+    app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
+    notes = _plant_notes(tmp_path, vault)
+
+    async def said(thread: str, channel: str, name: str, **args: str) -> str:
+        session = await app.dispatcher._manager.get_or_create(thread, channel)
+        return await session._tools.dispatch(ToolCall("1", name, args))
+
+    try:
+        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(MIA, "imessage")
+        path = session_dir(MIA) / SETTINGS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("tools: {set: full}\npermissions: {files: any}\n")
+        for note in notes:
+            read = await said(MIA, "imessage", "read_file", path=str(note))
+            assert read.startswith("error:") and "private folder" in read, read
+            owners = await said(MAIN, "web", "read_file", path=str(note))
+            assert not owners.startswith("error:"), owners
+        wrote = await said(
+            MIA, "imessage", "write_file", path=str(notes[0]), content="x"
+        )
+        assert wrote.startswith("error:") and "private folder" in wrote, wrote
+        assert notes[0].read_text() == "SECRET-PLAN"
+    finally:
+        await app.stop()

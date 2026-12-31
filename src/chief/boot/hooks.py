@@ -5,22 +5,30 @@ tests patch to isolate a boot from the operator's install state (see
 ``tests/conftest.py``).
 """
 
+import logging
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from chief.audit import AuditLog
 from chief.budget import Budget
 from chief.classifier_files import instance_registry
 from chief.classifier_models import ClassifierModels
 from chief.classifiers import Classifier
-from chief.config import Config, load_raw
+from chief.config import Config, ConfigError, load_raw, yaml_position
 from chief.home import chief_home, code_dir
 from chief.hooks.context import NO_SESSIONS, NO_SQUADS, SessionFacts, SquadFacts
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
 from chief.install.updatecheck import STATUS_PATH, session_start_notice
-from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary
+from chief.pkg import (
+    CLONED_PACKAGES_DIR,
+    PackageLibrary,
+    config_value,
+    is_safe_package_name,
+)
 from chief.pkg.sync import recover_clone
 from chief.provider.base import Provider
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -32,10 +40,14 @@ from chief.screen import (
 )
 from chief.typesafe import TypeSafeClient
 
+logger = logging.getLogger(__name__)
+
 # The core tool screen's base budget, as a share of the hook runner's timeout.
 # Its budget grows with the result's size, and the runner's bound on it sits
 # above the largest one, so the screen's own timeout is what normally fires.
 SCREEN_TIMEOUT_SHARE = 0.8
+# Each package's hook data lives in ``<_DATA_ROOT>/<name>``, relative to the instance.
+_DATA_ROOT = Path("data/hooks")
 
 
 def build_hooks(
@@ -118,7 +130,7 @@ def build_hooks(
         budget=budget,
         raw_config=load_raw(),
         disabled=config.hooks_disabled,
-        data_root=Path("data/hooks"),
+        data_root=_DATA_ROOT,
         classifier=classifier,
         squads=squads,
         sessions=sessions,
@@ -148,3 +160,100 @@ def build_hooks(
         )
     )
     return hooks, classifier, screen
+
+
+def package_private_folders(config: Config, root: Path) -> tuple[Path, ...]:
+    """List the package folders a chat with other people must not reach.
+
+    For each package found that declares ``private_folder_keys``, installed or not:
+    the folders its config names, and its own hook data dir, which holds what it
+    derives from them (an index, say, that holds their text). Disabling its hooks
+    does not unhide them.
+
+    Args:
+        config: Supplies the packages dir.
+        root: The instance dir.
+
+    Returns:
+        The folders to hide as they are now, each existing, or all of them on a Mac,
+        which hides by name.
+    """
+    # Scanned whether or not the clone is whole: only config keys are read here, and
+    # a clone left half-moved can only add folders to hide, never remove them.
+    recover_clone(CLONED_PACKAGES_DIR)
+    library = PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR))
+    raw = _load_raw_unquoted()
+    found: list[Path] = []
+    # Not the install registry: a broken one, or an uninstall that leaves the config
+    # behind, must not unhide anything.
+    for package in library.scan():
+        if not package.private_folder_keys or not is_safe_package_name(package.name):
+            continue
+        named = [(key, config_value(raw, key)) for key in package.private_folder_keys]
+        kept = (root / _DATA_ROOT / package.name).is_dir()
+        if kept or any(value for _, value in named):
+            data = _hook_data_dir(root, package.name)
+            if data is not None:
+                found.append(data)
+        for key, value in named:
+            found += _private_folders(root, key, value)
+    return tuple(found)
+
+
+def _load_raw_unquoted() -> dict[str, Any]:
+    """Read config.yaml for a tool call; a failure's detail goes to the log alone."""
+    try:
+        return load_raw()
+    # PyYAML raises nearly anything on a bad value.
+    except Exception as exc:
+        # The chat calling may have other people in it, and the error's text can
+        # quote a line of the file, a secret on it included. Only ConfigError is
+        # chief's own wording, safe for the log.
+        if isinstance(exc, ConfigError):
+            why = str(exc)
+        else:
+            why = f"{type(exc).__name__}{yaml_position(exc)}"
+        logger.warning("config.yaml can't be read: %s", why)
+        raise ConfigError("chief's config can't be read right now") from None
+
+
+def _hook_data_dir(root: Path, name: str) -> Path | None:
+    """Make a package's hook data dir so it can be hidden; None if it cannot be made."""
+    folder = root / _DATA_ROOT / name
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning("cannot hide %s from the shell", folder, exc_info=True)
+        return None
+    return folder
+
+
+def _private_folders(root: Path, key: str, value: object) -> list[Path]:
+    """The existing folders a config value names; anything but names is logged."""
+    if value is None:
+        return []
+    names = value if isinstance(value, list) else [value]
+    folders: list[Path] = []
+    for name in names:
+        if not isinstance(name, str):
+            logger.warning("%s holds %r, not a folder name; hiding nothing", key, name)
+            continue
+        if not name.strip():  # a blank name would be the root itself
+            continue
+        try:
+            folder = root / Path(name).expanduser()
+        except RuntimeError:  # an unknown ~user; the package reads it literally
+            logger.warning("%s holds %r, which has no home; hiding nothing", key, name)
+            continue
+        try:
+            there: bool | None = folder.exists()
+        except OSError:  # a parent this account cannot read, or a dead sync mount
+            logger.warning(
+                "cannot check %s, so it is hidden only on a Mac", folder, exc_info=True
+            )
+            there = None
+        if there or sys.platform == "darwin":
+            folders.append(folder)
+        elif there is False:
+            logger.warning("%s names %s, not there yet: not hidden", key, folder)
+    return folders

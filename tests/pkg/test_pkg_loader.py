@@ -11,7 +11,7 @@ import yaml
 
 from chief.config import load_config
 from chief.mcpclient.config import start_dir
-from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, validate
+from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, config_value, validate
 
 REPO_PACKAGES = Path(__file__).parent.parent.parent / "packages"
 
@@ -55,8 +55,18 @@ def test_obsidian_memory_manifest_is_well_formed() -> None:
     assert package is not None
     assert package.hooks == HookSpec(module="hooks.py", register="register")
     assert package.config_keys == ("obsidian_memory",)
+    assert package.private_folder_keys == ("obsidian_memory.vault_paths",)
     assert "skills/obsidian-memory" in package.skills
     assert package.install_md().strip()
+
+
+def test_config_value_walks_dotted_keys_and_falls_back_to_default() -> None:
+    raw = {"obsidian_memory": {"vault_paths": ["a"]}, "flat": "on"}
+    assert config_value(raw, "obsidian_memory.vault_paths") == ["a"]
+    assert config_value(raw, "obsidian_memory.missing") is None
+    assert config_value(raw, "obsidian_memory.missing", "dflt") == "dflt"
+    # A scalar partway down is misconfiguration: absent, not an error.
+    assert config_value(raw, "flat.deeper", "dflt") == "dflt"
 
 
 def test_manifest_mcp_servers_block_parses_to_specs(tmp_path: Path) -> None:

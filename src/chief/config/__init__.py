@@ -6,7 +6,7 @@ the public surface re-exported here so callers keep importing from
 ``chief.config``.
 """
 
-from chief.config.load import load_config, load_raw
+from chief.config.load import load_config, load_raw, yaml_position
 from chief.config.schema import (
     OFF,
     AliasSpec,
@@ -37,6 +37,7 @@ __all__ = [
     "edit_tool_profiles",
     "load_config",
     "load_raw",
+    "yaml_position",
     "merge_config",
     "turn_off",
 ]
