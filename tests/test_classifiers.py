@@ -24,6 +24,7 @@ from chief.classifiers import (
     _match_label,
     validate,
 )
+from chief.config import ClassifierSettings
 from tests.fakes import FakeProvider, text_turn, typesafe_stub
 
 WAKE_JUDGE = """---
@@ -164,17 +165,18 @@ def audited(path: Path) -> list[tuple[str, str | None, bool]]:
     return [(row["classifier"], row["model"], row["backup"]) for row in rows]
 
 
-@pytest.mark.parametrize("own", [{}, {"fancy": "from/config"}])
+@pytest.mark.parametrize("configured", [None, "from/config"])
 async def test_the_model_named_for_a_classifier_answers_it_instead_of_jev(
-    tmp_path: Path, own: dict[str, str]
+    tmp_path: Path, configured: str | None
 ) -> None:
     registry = make_classifiers(tmp_path, fancy=WITH_MODEL)
     client, bodies = jev()
     provider = FakeProvider([text_turn("A")])
+    own = {"fancy": ClassifierSettings(model=configured)} if configured else {}
     models = ClassifierModels({"classifier": "jev"}, own)
     classifier = Classifier(provider, registry, "m", typesafe=client, models=models)
     assert await classifier.classify("fancy", "x") == "A"
-    assert provider.models == [own.get("fancy", "from/frontmatter")]
+    assert provider.models == [configured or "from/frontmatter"]
     assert bodies == []
 
 
@@ -302,6 +304,7 @@ def test_match_label_prefers_longest_prefix() -> None:
         (WAKE_JUDGE.replace("NO]", "NO]\nscores: {Z: 1}"), "scores key 'Z'"),
         (WAKE_JUDGE.replace("NO]", "NO]\nscores: {NO: 2}"), "scores value for 'NO'"),
         (WAKE_JUDGE.replace("NO]", "NO]\nscores: {NO: true}"), "scores value for"),
+        (WAKE_JUDGE.replace("NO]", "NO]\ncounts_as_yes: MAYBE"), "counts_as_yes"),
     ],
 )
 def test_validate_names_each_problem(tmp_path: Path, text: str, problem: str) -> None:
@@ -645,3 +648,85 @@ def test_no_shipped_classifier_names_a_model() -> None:
     shipped = [d for root in roots for d in ClassifierRegistry(root).scan()]
     assert len(shipped) >= 4
     assert [d.name for d in shipped if d.model is not None] == []
+
+
+@pytest.mark.parametrize(
+    ("thresholds", "tripped"),
+    [
+        ({}, ["spend"]),
+        ({"leak": 0.7}, ["leak", "spend"]),
+        ({"spend": 0.9}, []),
+        ({"unknown": 0.1}, ["spend"]),  # a name no check declares is ignored
+    ],
+)
+async def test_a_threshold_set_for_a_classifier_decides_its_checks(
+    tmp_path: Path, thresholds: dict[str, float], tripped: list[str]
+) -> None:
+    registry = make_classifiers(tmp_path, risks=RISKS)
+    client, _ = typesafe_stub(_scores(leak=0.8, spend=0.6))
+    own = {"risks": ClassifierSettings(thresholds=thresholds)}
+    models = ClassifierModels(own=own)
+    classifier = Classifier(
+        FakeProvider([]), registry, "m", typesafe=client, models=models
+    )
+    checked = await classifier.check("risks", "x")
+    assert _names(checked.tripped) == tripped
+    assert checked.scores == {"leak": 0.8, "spend": 0.6}
+    assert [c.threshold for c in checked.checks] == [
+        thresholds.get("leak", 0.85),
+        thresholds.get("spend", 0.5),
+    ]
+
+
+async def test_new_models_reach_the_next_call(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    provider = FakeProvider([text_turn("YES"), text_turn("NO")])
+    classifier = Classifier(
+        provider, registry, "m", models=ClassifierModels({"classifier": "a"})
+    )
+    assert await classifier.classify("wake-judge", "x") == "YES"
+    classifier.set_models(ClassifierModels({"classifier": "b"}))
+    assert classifier.models == ClassifierModels({"classifier": "b"})
+    assert await classifier.classify("wake-judge", "x") == "NO"
+    assert provider.models == ["a", "b"]
+
+
+async def test_new_thresholds_reach_the_next_check(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, risks=RISKS)
+    client, _ = typesafe_stub(_scores(leak=0.8, spend=0.6))
+    classifier = Classifier(FakeProvider([]), registry, "m", typesafe=client)
+    assert _names((await classifier.check("risks", "x")).tripped) == ["spend"]
+    own = {"risks": ClassifierSettings(thresholds={"leak": 0.7})}
+    classifier.set_models(ClassifierModels(own=own))
+    assert classifier.settings("risks") == own["risks"]
+    assert _names((await classifier.check("risks", "x")).tripped) == ["leak", "spend"]
+
+
+@pytest.mark.parametrize(
+    ("yes", "counts"),
+    [("YES", "YES"), ("MAYBE", None), ("", None), ("[YES]", None)],
+)
+def test_counts_as_yes_is_a_declared_label_or_nothing(
+    tmp_path: Path, yes: str, counts: str | None
+) -> None:
+    text = WAKE_JUDGE.replace("NO]", f"NO]\ncounts_as_yes: {yes}")
+    registry = make_classifiers(tmp_path, **{"wake-judge": text})
+    definition = registry.get("wake-judge")
+    assert definition is not None and definition.counts_as_yes == counts
+
+
+def test_order_under_models_not_yet_saved_is_what_they_would_give(
+    tmp_path: Path,
+) -> None:
+    classifier = Classifier(
+        FakeProvider([]),
+        ClassifierRegistry(tmp_path),
+        "live",
+        models=ClassifierModels({"classifier": "a", "classifier_backup": "z"}),
+    )
+    definition = ClassifierDef("wake-judge", "d", ("YES",), "p", None)
+    unsaved = ClassifierModels({"classifier": "b", "classifier_backup": "z"})
+
+    assert classifier.order(definition) == ("a", "z")
+    assert classifier.order(definition, models=unsaved) == ("b", "z")
+    assert classifier.order(definition) == ("a", "z")

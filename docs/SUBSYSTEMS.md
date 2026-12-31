@@ -30,6 +30,7 @@ CSS into `/app.css`, served as separate assets so the HTML stays cacheable.
 Routes, assembled in one `Starlette(routes=[...])` block in `app.py` — `/approve`
 and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
 `/settings*` (the Tools and rules panel) by `web/settings_routes.py`,
+`/classifiers*` by `web/classifier_routes.py`,
 `/squads*` and `/proxy` by `web/squad_routes.py`, the squad page's read and writes by
 `web/squad_page_routes.py`, all spliced in (#267, #265, keeps `app.py` under the
 file-length cap):
@@ -49,6 +50,10 @@ file-length cap):
 | `POST /settings/tool` | `{thread, tool, state}` with state `on`, `ask` (an `ask` rule under the tool's name) or `off` (the `tools` block's `off`, held by `owner`); one file write per change (`SessionFiles.set_tool`). 200; 400 for a bad state or a reporting tool (always on); 404 for an unknown chat or tool; 409 with the reason when the chat's settings are frozen (a bad file or `tools` block, a tool set, an MCP tool the chat does not offer) or the write fails. Counts as the owner typing in the chat |
 | `POST /settings/forget` | `{thread, rule, list}`: take a rule out of `list` (`allow` for "Always here" ×, `ask` for an ask rule with args); 200; 400 for any other `list`; 404 for an unknown chat. Counts as the owner typing |
 | `POST /settings/auto` | `{thread, auto}`: the chat's auto mode, true, false, or null for the default; 200/400/404/409. Counts as the owner typing |
+| `GET /classifiers` | the Classifiers tab's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
+| `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
+| `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
+| `POST /classifiers/create`, `/edit`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
@@ -515,6 +520,10 @@ only `code` and `classifier` exist.
 | `instruction` | `{kind: classifier, ..., fire_label: "YES", instruction, scope}` |
 | `classifier` + `fire_label` | `{kind: classifier, classifier, fire_label, scope}` |
 
+`fire_label` may be left out when the classifier's file names its yes answer
+(`counts_as_yes`). The gate then waits for what the file names at that moment, so the
+owner can rename the answer without touching the monitor.
+
 Both classifier forms carry a `scope` — `{sender}` or `{thread_key}` — checked
 in `MonitorRouter.on_event` **before** the gate, so an out-of-scope event never reaches the
 model. The pattern form takes none. That is a prompt-injection boundary, not an
@@ -582,7 +591,7 @@ create time. A field outside that set would match `""` forever and never fire
 sender**, so matching a contact requires `field="sender"`.
 
 Create-time validation also requires exactly one of the three forms, a
-description, a context, `fire_label` with `classifier`, `field` only on the
+description, a context, `fire_label` with a `classifier` that has no `counts_as_yes`, `field` only on the
 pattern form, a scope on the classifier forms only, and that the named
 classifier **exists and declares that label**.
 
@@ -624,7 +633,7 @@ there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
-`model | None`, `scores`, `checks`. A file that cannot be read or parsed (a non-list
+`model | None`, `scores`, `checks`, `counts_as_yes | None`. A file that cannot be read or parsed (a non-list
 `labels` included) is skipped with a warning naming it; asking for it by name then
 finds nothing, so the screen and auto mode fail closed.
 
@@ -666,8 +675,19 @@ ones that trip, and each one's score (None when a model other than `jev` answere
 `jev` gets one request with a Noul per check, the body plus that check's question; a
 score at or over the check's threshold trips it. Any other model names the tripped
 checks or `NONE` in one turn, with the same order and retries as above. The file is read
-on each call, so an edited threshold is live. **One malformed entry voids every check**,
+on each call, so an edited threshold is live; one in `config.yaml`
+(`classifiers.<name>.thresholds`) beats it. **One malformed entry voids every check**,
 and `check` then raises: a typo must not silently drop a safety check.
+
+### The Settings page's Classifiers tab
+
+`web/classifier_view.py` reads the page's state from disk on each call and never writes.
+`web/classifier_page.py` is the only writer: it plans a whole save first
+(`web/classifier_edits.py` has the checks), then writes `config.yaml` and calls
+`Classifier.set_models`, then the files. `classifier_files.py` does every edit of a
+classifier file, for the page and for seeding, and keeps
+`classifiers/.chief-shipped.json`: per file, the shipped version the owner's copy was
+last settled against, the checks core has shipped, those it added, and the page's last write.
 
 ### validate() is part of the done-check
 

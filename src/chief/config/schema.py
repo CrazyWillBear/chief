@@ -80,6 +80,20 @@ class AliasSpec:
 
 
 @dataclass(frozen=True)
+class ClassifierSettings:
+    """One classifier's own settings from ``classifiers``, which beat its file.
+
+    ``thresholds`` replaces the named checks' thresholds; None or empty leaves the
+    file's. ``threshold`` is only the injection screen's: how sure it must be before
+    it withholds text. ``model`` beats the file's ``model:``.
+    """
+
+    model: str | None = None
+    threshold: float | None = None
+    thresholds: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class AlwaysScope:
     """What one tool's "always" rule records besides its name.
 
@@ -119,9 +133,9 @@ class Config:
         default_factory=lambda: {"default": "qwen/qwen3-coder"}
     )
     temperature: float = 0.0
-    # Each classifier's own model by name, read from ``classifiers.<name>.model``;
-    # beats its file's ``model:`` (chief.classifier_models has the whole order).
-    classifiers: dict[str, str] = field(default_factory=dict)
+    # Each classifier's own settings by name, from ``classifiers.<name>``; they beat
+    # its file's ``model:`` and thresholds (chief.classifier_models has the order).
+    classifiers: dict[str, ClassifierSettings] = field(default_factory=dict)
     db_path: Path = Path("data/chief.db")
     socket_path: Path = Path("data/chief.sock")
     max_concurrent_sessions: int = 10

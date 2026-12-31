@@ -5,21 +5,36 @@ its own. Where the two directories are is :mod:`chief.home`'s.
 """
 
 import contextlib
-import re
+import logging
 import shutil
 import subprocess
 from collections.abc import Collection
 from pathlib import Path
 
+from chief.classifier_files import (
+    Record,
+    differs_only_in_model,
+    digest,
+    edited,
+    load_records,
+    record_of,
+    save_records,
+    shipped_sources,
+    take_new_checks,
+    with_model_of,
+    write,
+)
 from chief.gitrun import run_git
+
+logger = logging.getLogger(__name__)
 
 #: Bound on the local git reads seeding makes.
 _GIT_TIMEOUT_SECONDS = 60.0
 
-#: Tracked source dir in the checkout -> the instance dir it is copied into.
+#: Tracked source dir in the checkout -> the instance dir it is copied into. The
+#: classifiers are seeded by :func:`_seed_classifier`, which keeps their records.
 _SEEDS = (
     ("core-skills", "skills"),
-    ("core-classifiers", "classifiers"),
     ("core-agents", "agents"),
 )
 
@@ -37,13 +52,14 @@ def seed_instance(
     packages: Collection[str] = (),
     kept: list[tuple[str, Path | None]] | None = None,
 ) -> list[str]:
-    """Lay out the instance and copy in core's and the packages' classifiers.
+    """Lay out the instance and copy in core's and the packages' files.
 
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
     goes on describing what core no longer does. A core file listed in
-    ``_RETIRED`` is removed the same way; any other one core drops stays. In a
-    classifier a ``model:`` line of its own is no edit, and outlives the update.
+    ``_RETIRED`` is removed the same way; any other one core drops stays. A
+    classifier is judged by its record of what core last laid down, and an
+    edited one keeps its wording (see :func:`_seed_classifier`).
 
     Args:
         code: The checkout holding the source copies.
@@ -51,23 +67,27 @@ def seed_instance(
         packages: Bundled packages installed here; their ``classifiers/`` are
             seeded like core's.
         kept: Collects ``(instance-relative path, shipped copy)`` for each
-            package classifier left alone because it was edited, and
+            classifier left with the owner's wording because it was edited, and
             ``(instance-relative path, None)`` for each retired core file left
             alone for the same reason: "no longer shipped". None skips the
             report.
 
     Returns:
-        The instance-relative paths of the files copied.
+        The instance-relative paths of the files copied or changed.
     """
     for name, mode in (("data", 0o777), ("agents", 0o777), ("secrets", 0o700)):
         (home / name).mkdir(parents=True, exist_ok=True, mode=mode)
     seeded: list[str] = []
     for source_name, target_name in _SEEDS:
-        _seed_tree(code, home, source_name, target_name, seeded, None)
-    for name in packages:
-        _seed_tree(
-            code, home, f"packages/{name}/classifiers", "classifiers", seeded, kept
-        )
+        _seed_tree(code, home, source_name, target_name, seeded)
+    records = load_records(home / "classifiers")
+    loaded = dict(records)
+    package_dirs = [code / "packages" / name for name in packages]
+    # A package's file replaces core's of the same name, as the last one seeded.
+    for name, (_, original) in shipped_sources(code, package_dirs).items():
+        _seed_classifier(code, home, name, original, seeded, kept, records)
+    if records != loaded:
+        save_records(home / "classifiers", records)
     for source_name, target_name, relative in _RETIRED:
         _retire(code, home, source_name, target_name, relative, kept)
     return seeded
@@ -97,12 +117,7 @@ def _retire(
 
 
 def _seed_tree(
-    code: Path,
-    home: Path,
-    source_name: str,
-    target_name: str,
-    seeded: list[str],
-    kept: list[tuple[str, Path | None]] | None,
+    code: Path, home: Path, source_name: str, target_name: str, seeded: list[str]
 ) -> None:
     """Copy a checkout dir's files into the instance where missing or stale.
 
@@ -121,74 +136,82 @@ def _seed_tree(
             continue
         # The second path is where these were tracked before the move.
         tracked = (f"{source_name}/{relative.as_posix()}", shipped_as)
-        classifier = target_name == "classifiers"
-        own_model = False
         if target.exists() and not _shipped_before(code, target, *tracked):
-            # A ``model:`` of its own alone is not an edit: the prompt is current.
-            if classifier and _differs_only_in_model(
-                target, original.read_text(encoding="utf-8")
-            ):
-                continue
-            own_model = classifier and _shipped_before(
-                code, target, *tracked, any_model=True
-            )
-            if not own_model:
-                if kept is not None:
-                    kept.append((shipped_as, original))
-                continue
-        if target.exists() and classifier:
-            held = target.read_text(encoding="utf-8")
-            text = original.read_text(encoding="utf-8")
-            # Where core shipped the copy as it is, a model core names now wins.
-            if own_model or not _split_model(text)[1]:
-                text = _with_model_of(held, text)
-            if text != held:
-                target.write_text(text, encoding="utf-8")
-                seeded.append(shipped_as)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
 
 
-_MODEL_LINE = re.compile(r"^model:.*\n?", re.MULTILINE)
-_FRONTMATTER_END = "\n---\n"
+def _seed_classifier(
+    code: Path,
+    home: Path,
+    name: str,
+    original: Path,
+    seeded: list[str],
+    kept: list[tuple[str, Path | None]] | None,
+    records: dict[str, Record],
+) -> None:
+    """Lay one of core's or a package's classifier files into the instance.
 
-
-def _split_model(text: str) -> tuple[str, str, str]:
-    """Split a file around its frontmatter's first ``model:`` line.
-
-    Returns:
-        The rest of the frontmatter, that line ("" for none), and what follows from
-        the frontmatter's end on.
+    A copy that still holds the wording chief last laid down is replaced, keeping
+    its own ``model:`` line. An edited copy keeps its wording and gains the checks
+    core has added since; those stay in its record as ``added`` until the owner
+    settles them. It is reported in ``kept`` only when core has shipped wording the
+    copy does not have yet. With no record of the copy, git says whether it is an
+    old shipped version. A copy that is not UTF-8 is an edit, left as it is.
     """
-    head, end, body = text.partition(_FRONTMATTER_END)
-    if not end:
-        return text, "", ""
-    head += "\n"
-    line = _MODEL_LINE.search(head)
-    rest = _MODEL_LINE.sub("", head, count=1)
-    return rest, line[0] if line else "", end[1:] + body
-
-
-def _with_model_of(held: str, shipped: str) -> str:
-    """Give a shipped version the held copy's ``model:`` line, or its lack of one.
-
-    The owner may have written that line, or an install for them, and changing it
-    would change who answers without a word.
-    """
-    head, _, rest = _split_model(shipped)
-    # Without frontmatter there is nowhere to put it.
-    return head + _split_model(held)[1] + rest if rest else shipped
-
-
-def _differs_only_in_model(copy: Path, shipped: str) -> bool:
-    """Tell whether a copy is a shipped text but for its ``model:`` line."""
+    instance_path = f"classifiers/{name}"
+    target = home / instance_path
+    shipped = original.read_text(encoding="utf-8")
+    record = records.get(name)
+    if not target.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(original, target)
+        seeded.append(instance_path)
+        records[name] = record_of(shipped)
+        return
     try:
-        held = copy.read_text(encoding="utf-8")
+        held: str | None = target.read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        return False
-    return _split_model(held)[::2] == _split_model(shipped)[::2]
+        held = None
+    # A model of the owner's alone is no edit: the wording is current.
+    if held is not None and digest(held) == digest(shipped):
+        records[name] = record_of(shipped)
+        return
+    tracked = (original.relative_to(code).as_posix(), instance_path)
+    unedited = held is not None and (
+        not edited(held, record)
+        if record is not None
+        else _shipped_before(code, target, *tracked, any_model=True)
+    )
+    if held is not None and unedited:
+        write(target, with_model_of(held, shipped))
+        seeded.append(instance_path)
+        records[name] = record_of(shipped)
+        return
+    if kept is not None and (record is None or record.digest != digest(shipped)):
+        kept.append((instance_path, original))
+    if held is None:
+        logger.warning(
+            "%s is not UTF-8, so it is kept and core's checks are not added",
+            instance_path,
+        )
+        return
+    try:
+        taken_text, taken = take_new_checks(held, shipped, record)
+    except ValueError as exc:
+        # Left for the next boot, once the owner has fixed the file. The text, not the
+        # exception: a log that keeps the exception keeps its frames, and with them
+        # the boot's instance lock.
+        logger.warning(
+            "%s: core's new checks were not added: %s", instance_path, str(exc)
+        )
+        return
+    if taken_text != held:
+        write(target, taken_text)
+        seeded.append(instance_path)
+    records[name] = taken
 
 
 def _shipped_before(
@@ -216,7 +239,7 @@ def _shipped_before(
             return True
         # A removal's blob is all zeros, which git has no text for.
         return any_model and any(
-            text is not None and _differs_only_in_model(copy, text)
+            text is not None and differs_only_in_model(copy, text)
             for text in (git("cat-file", "blob", sha) for sha in shipped)
         )
     except (OSError, subprocess.TimeoutExpired):

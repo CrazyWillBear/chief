@@ -42,12 +42,13 @@ summary::-webkit-details-marker{display:none;}
 :is(.steps,.group,.shortened) summary{cursor:pointer; color:var(--muted); padding:.25rem .6rem;
   margin-left:-.6rem; border-radius:8px; width:fit-content; max-width:calc(100% + .6rem);}
 :is(.steps,.group,.shortened) summary:hover{color:var(--ink);}
-:is(.steps,.group,.col,.shortened) summary::after,:is(#status,#finished) summary::after{content:""; flex:none; width:.4rem;
+:is(.steps,.group,.col,.shortened,.cl-box) summary::after,:is(#status,#finished) summary::after{content:""; flex:none; width:.4rem;
   height:.4rem; margin:-.15rem .2rem 0; border:solid currentColor; border-width:0 1.5px 1.5px 0;
   transform:rotate(45deg); transition:transform .45s;}
 .steps[open] > summary::after,.group[open] > summary::after,.step[open] > summary::after,
 .shortened[open] > summary::after,
 #status [open] > summary::after,#finished[open] > summary::after,
+.cl-box[open] > summary::after,.cl-adv[open] > summary::after,
 .col[open] > summary::after{transform:translateY(.15rem) rotate(225deg);}
 .label{flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap;}
@@ -209,12 +210,39 @@ details[open]::details-content{height:auto; opacity:1;}
 .pg-acts{display:flex; align-items:center; gap:.2rem;}
 .pg-acts .magnet{width:2.2rem; height:2.2rem;}
 .pg-up svg{rotate:180deg;}
+.cl-who, #cl-week{margin-bottom:.6rem;}
+#st-classifiers .sp-bar{margin:1.4rem 0 .6rem;}
+#st-classifiers :is(select,textarea,input[type=number]){max-width:100%; padding:.35rem .5rem;
+  background:var(--page); border:2px solid var(--line); border-radius:8px;}
+#cl-yes label{display:block;}
+.cl-who{display:flex; flex-wrap:wrap; gap:.8rem 1.2rem;}
+.cl-who label{display:grid; gap:.2rem;}
+.cl-box{padding:.6rem .8rem; border:2px solid var(--soft); border-radius:12px;}
+.cl-sum{display:flex; flex-wrap:wrap; align-items:baseline; gap:.15rem .7rem; cursor:pointer;
+  position:relative; padding-right:1.6rem;}
+.cl-sum::after{position:absolute; top:.45rem; right:.3rem;}
+.cl-line{flex-basis:100%;}
+.cl-adv > summary{display:flex; align-items:center; gap:.45rem; cursor:pointer;}
+.cl-title{font-weight:700;}
+.cl-badge{font-size:.75rem; padding:0 .45rem; border:1px solid var(--soft); border-radius:999px;}
+.cl-bar{position:sticky; top:0; z-index:1; display:grid; gap:.4rem; padding:.6rem .8rem;
+  background:var(--page); border:2px solid var(--line); border-radius:12px;}
+.cl-bar ul{margin:0; padding-left:1.2rem;}
+.cl-bar-buttons{display:flex; justify-content:flex-end; gap:.5rem;}
+.cl-body{display:grid; gap:.6rem; margin-top:.6rem;}
+.cl-slider{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem;}
+.cl-slider > :is(.cl-name,.cl-q,.cl-ends){flex-basis:100%;}
+.cl-name{font-weight:700;}
+.cl-slider input[type=range]{flex:1 1 10rem;}
+.cl-slider input[type=number]{width:5.5rem;}
+.cl-ends{display:flex; justify-content:space-between; margin:0;}
+.cl-why{margin:0;}
 .pg-dialog{width:min(36rem,calc(100vw - 2rem));}
 #pg-dialog{max-height:calc(100dvh - 2rem); overflow:hidden;}
 /* only the body scrolls; the padding keeps focus rings inside its edge */
 #pg-form{display:flex; flex-direction:column; gap:.4rem; max-height:calc(100dvh - 5rem);}
 #pg-body{flex:1 1 auto; min-height:0; overflow-y:auto; margin:0 -.4rem; padding:.3rem .4rem;}
-.pg-dialog :is(input:not([type=radio],[type=checkbox]),select){width:100%;
+.pg-dialog :is(input:not([type=radio],[type=checkbox]),select,textarea){width:100%;
   padding:.4rem .6rem; background:var(--page); border:2px solid var(--line); border-radius:8px;}
 .pg-dialog fieldset{border:0; margin:.8rem 0 0; padding:0; min-width:0;}
 .pg-dialog legend{padding:0; font-weight:700;}
@@ -235,3 +263,8 @@ details[open]::details-content{height:auto; opacity:1;}
   .pg-group{grid-template-columns:auto minmax(0,1fr);}
   .pg-acts{grid-column:2; margin-left:-.4rem;}
 }
+.cl-adv{margin-top:.2rem;}
+.cl-adv > :is(textarea,.cl-q-line){display:grid; gap:.2rem; width:100%; margin-top:.5rem;}
+.cl-adv textarea{width:100%; resize:vertical;}
+.cl-files{display:flex; flex-wrap:wrap; gap:.4rem;}
+.cl-diff{margin:0; padding:.5rem; overflow:auto; border:1px solid var(--line); border-radius:8px; font-size:.85em;}

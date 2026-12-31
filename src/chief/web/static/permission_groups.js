@@ -9,6 +9,7 @@ let pgDraft = {allow: [], deny: []};
 let pgSome = new Set();  /* services set to Some that have no tool ticked yet */
 let pgPlaceAsked = 0;   /* the newest question of where a new group goes */
 const SERVICE_CHOICES = [["none", "None"], ["some", "Some"], ["all", "All"]];
+let settingsTab = "groups";  /* the open tab, kept when the page is left and opened again */
 
 function openSettings(){
   closeDrawer();
@@ -19,13 +20,25 @@ function openSettings(){
     el("settings-open").setAttribute("aria-current", "page");
     renderHeader(); renderBuffers();
   }
-  loadGroups();
+  showSettingsTab(settingsTab);
+  loadGroups(); loadClassifiers();
+}
+/* shows one tab's panel and marks its tab */
+function showSettingsTab(name){
+  settingsTab = name;
+  for (const tab of el("st-tabs").children){
+    const on = tab.dataset.tab === name;
+    tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1;
+    el("st-" + tab.dataset.tab).hidden = !on;
+  }
 }
 function closeSettings(){
-  if (!state.settings) return;
-  state.settings = false; pgDialog.close(); pgDelete.close();
+  if (!state.settings) return true;
+  if (!mayLeaveSettings()) return false;
+  state.settings = false; pgDialog.close(); pgDelete.close(); el("cl-dialog").close();
   el("pane").classList.remove("on-page"); el("settingspage").hidden = true;
   el("settings-open").removeAttribute("aria-current");
+  return true;
 }
 function settingsHeader(){
   el("title").textContent = "Settings"; el("title").title = "";
@@ -104,16 +117,18 @@ async function moveGroup(at, by){
   row?.querySelector(`.pg-${by < 0 ? "up" : "down"}:enabled, .pg-acts .magnet:enabled`)?.focus();
 }
 
-/* saves or deletes, first asking what the server wants agreed to. The reason it did
-   not happen, or null */
-async function sendGroup(action, body){
+/* posts a change the server may first want agreed to. It answers with the question
+   instead; the owner is asked it, and the change is sent again with the answer. The
+   reason it did not happen, or null, and `words` when the owner says no */
+async function sendAgreed(url, body, title, action, words){
   let question = "";
-  const reason = await postJSON("/permission-groups/" + action, body, (t) => { question = t; });
+  const reason = await postJSON(url, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
-  if (!await ask("Give other people more?", withNames(question), "Allow it"))
-    return "Nothing was changed.";
-  return sendGroup(action, {...body, agreed: question});
+  if (!await ask(title, withNames(question), action)) return words;
+  return sendAgreed(url, {...body, agreed: question}, title, action, words);
 }
+const sendGroup = (action, body) => sendAgreed("/permission-groups/" + action, body,
+  "Give other people more?", "Allow it", "Nothing was changed.");
 function showProblem(id, reason){
   el(id).textContent = reason ?? ""; el(id).hidden = !reason;
 }
@@ -276,6 +291,7 @@ el("pg-delete-form").onsubmit = async (e) => {
 };
 
 el("settings-open").onclick = openSettings;
+bindTabs(el("st-tabs"), showSettingsTab);
 el("pg-new").onclick = () => { if (pgPage) editGroup(null); };
 el("pg-cancel").onclick = () => pgDialog.close();
 el("pg-delete-cancel").onclick = () => pgDelete.close();

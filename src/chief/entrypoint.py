@@ -127,6 +127,7 @@ async def tell_after_resumes(
     data_dir: Path,
     kept: Sequence[tuple[str, Path | None]],
     resuming: list[asyncio.Task[None]],
+    home: Path,
 ) -> None:
     """Tell the owner what this release left to settle once the resumes are done.
 
@@ -144,6 +145,7 @@ async def tell_after_resumes(
             ``(instance-relative path, None)`` for each edited core file no longer
             shipped.
         resuming: The resume tasks from ``resume_messages``.
+        home: The instance directory, where the owner's copies are.
     """
     from chief.stale_copies import (
         report_classifier_models,
@@ -154,7 +156,7 @@ async def tell_after_resumes(
     if resuming:
         await asyncio.wait(resuming)
     try:
-        await report_stale_copies(app, data_dir, kept)
+        await report_stale_copies(app, data_dir, kept, home)
     except Exception:
         logger.exception("could not report the edited copies")
     try:
@@ -325,7 +327,7 @@ async def amain() -> None:
     )
     # Held on to until shutdown: the stale-copy notice follows the resumed turns.
     telling = asyncio.create_task(
-        tell_after_resumes(app, config.db_path.parent, kept, resuming)
+        tell_after_resumes(app, config.db_path.parent, kept, resuming, instance_dir)
     )
     # Not sooner: a release on trial must not be handed over, and so booted twice.
     if app.give_way is not None:

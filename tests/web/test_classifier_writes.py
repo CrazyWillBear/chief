@@ -1,0 +1,451 @@
+"""The classifier settings page's write side: what a save may change, and how."""
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from chief.classifier_models import ClassifierModels
+from chief.config import load_config
+from chief.persistence.models import MonitorRow
+from chief.web.classifier_page import ClassifierPage, Draft, RowDraft
+from chief.web.json_routes import Refusal
+from tests.web.test_classifier_page import REPO, Rig, read, rig, row_of
+
+SCREEN = "core-classifiers/injection-screen.md"
+TOOL = "packages/auto-tool-approval/classifiers/tool-approval.md"
+SCREEN_FILE = "injection-screen.md"
+TOOL_FILE = "tool-approval.md"
+TRIP = "Does the message mention a trip?"
+MY_MODEL = "qwen/qwen3-coder"
+
+
+def page_of(current: Rig) -> ClassifierPage:
+    return ClassifierPage(current.view, current.classifier, current.audit)
+
+
+def start(current: Rig, rows: dict[str, RowDraft] | None = None) -> Draft:
+    """A draft that names the versions on disk now."""
+    return Draft(config_version=read(current)["config_version"], classifiers=rows or {})
+
+
+def row_draft(current: Rig, file: str, **changes: Any) -> RowDraft:
+    return RowDraft(version=row_of(read(current), file)["version"], **changes)
+
+
+def watch_on(classifier: str, fire_label: str, id_: int = 7) -> MonitorRow:
+    return MonitorRow(
+        id=id_,
+        description="when a trip is mentioned",
+        watch_channel="ch",
+        wake_channel="ch",
+        wake_thread="t",
+        predicate={
+            "kind": "classifier",
+            "classifier": classifier,
+            "fire_label": fire_label,
+        },
+    )
+
+
+def make_trip(current: Rig) -> str:
+    """Create the owner's trip classifier and return its version."""
+    page_of(current).create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", None)
+    version: str = row_of(read(current), "trip-check.md")["version"]
+    return version
+
+
+def test_a_stale_config_or_file_refuses_and_writes_nothing(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    config_before = current.config_path.read_bytes()
+    file_before = (current.folder / SCREEN_FILE).read_bytes()
+    stale_config = Draft(config_version="old", judge=MY_MODEL)
+    stale_file = start(current, {SCREEN_FILE: RowDraft(version="old", threshold=0.9)})
+    for draft in (stale_config, stale_file):
+        with pytest.raises(Refusal, match="changed since you started editing"):
+            page_of(current).save(draft)
+    assert current.config_path.read_bytes() == config_before
+    assert (current.folder / SCREEN_FILE).read_bytes() == file_before
+    assert not (tmp_path / "audit.jsonl").exists()
+
+
+def test_a_weaker_save_waits_for_the_agreed_wording(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    draft = start(
+        current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=0.95)}
+    )
+    words = page_of(current).save(draft)
+    assert "Injection screen" in words
+    assert load_config(current.config_path).classifiers == {}
+    assert page_of(current).save(draft.model_copy(update={"agreed": words})) == ""
+    saved = load_config(current.config_path).classifiers["injection-screen"]
+    assert saved.threshold == 0.95
+
+
+def test_a_model_change_applies_to_the_classifier_at_once(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    draft = Draft(config_version=read(current)["config_version"], judge=MY_MODEL)
+    assert page_of(current).save(draft) == ""
+    assert load_config(current.config_path).models["classifier"] == MY_MODEL
+    live = load_config(current.config_path)
+    assert current.classifier.models == ClassifierModels(live.models, live.classifiers)
+
+
+def test_a_judge_change_reports_every_rows_first_model_and_scores(
+    tmp_path: Path,
+) -> None:
+    """A row that inherits the judge changes too, so the page can grey its sliders."""
+    current = rig(tmp_path, copies=(SCREEN,), keyed=True)
+    draft = Draft(config_version=read(current)["config_version"], judge=MY_MODEL)
+    preview = page_of(current).preview(draft)
+    assert preview["rows"][SCREEN_FILE] == {"first": MY_MODEL, "scored": False}
+
+
+def test_a_threshold_equal_to_the_default_removes_the_override(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    page = page_of(current)
+    page.save(
+        start(current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=0.9)})
+    )
+    default = load_config(current.config_path).typesafe_screen_threshold
+    page.save(
+        start(
+            current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=default)}
+        )
+    )
+    assert load_config(current.config_path).classifiers == {}
+
+
+def test_model_and_score_saves_leave_the_file_alone(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    path = current.folder / SCREEN_FILE
+    before = path.read_bytes()
+    draft = start(
+        current,
+        {SCREEN_FILE: row_draft(current, SCREEN_FILE, model=MY_MODEL, threshold=0.8)},
+    )
+    page_of(current).save(draft)
+    assert path.read_bytes() == before
+    assert load_config(current.config_path).classifiers["injection-screen"].model == (
+        MY_MODEL
+    )
+
+
+@pytest.mark.parametrize(
+    ("file", "changes"),
+    [
+        (TOOL_FILE, {"thresholds": {"no-such-check": 0.5}}),
+        (TOOL_FILE, {"model": "nowhere/model"}),
+        (TOOL_FILE, {"threshold": 0.5}),
+        (TOOL_FILE, {"body": ""}),
+        (SCREEN_FILE, {"threshold": 0.99}),
+        (SCREEN_FILE, {"threshold": 0.01}),
+        (SCREEN_FILE, {"body": "  "}),
+    ],
+)
+def test_a_bad_row_change_is_refused_and_writes_nothing(
+    tmp_path: Path, file: str, changes: dict[str, Any]
+) -> None:
+    current = rig(tmp_path, copies=(SCREEN, TOOL))
+    config_before = current.config_path.read_bytes()
+    with pytest.raises(Refusal):
+        page_of(current).save(
+            start(current, {file: row_draft(current, file, **changes)})
+        )
+    assert current.config_path.read_bytes() == config_before
+
+
+def test_a_check_threshold_above_the_range_is_refused(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL,))
+    check = row_of(read(current), TOOL_FILE)["checks"][0]["name"]
+    draft = start(
+        current, {TOOL_FILE: row_draft(current, TOOL_FILE, thresholds={check: 0.99})}
+    )
+    with pytest.raises(Refusal, match="0.05"):
+        page_of(current).save(draft)
+    assert current.config_path.read_bytes() == b""
+
+
+def test_wording_on_a_broken_copy_is_refused(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    (current.folder / SCREEN_FILE).write_bytes(b"\xff\xfe not a classifier")
+    draft = start(current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, body="x")})
+    with pytest.raises(Refusal):
+        page_of(current).save(draft)
+    assert (current.folder / SCREEN_FILE).read_bytes() == b"\xff\xfe not a classifier"
+
+
+def test_an_empty_model_removes_the_config_key_and_the_file_line(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path)
+    page_of(current).create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", MY_MODEL)
+    path = current.folder / "trip-check.md"
+    path.write_text(
+        path.read_text().replace("---\n", "---\nmodel: qwen/qwen3-coder\n", 1)
+    )
+    draft = start(
+        current, {"trip-check.md": row_draft(current, "trip-check.md", model="")}
+    )
+    page_of(current).save(draft)
+    assert "trip-check" not in load_config(current.config_path).classifiers
+    assert "model:" not in path.read_text()
+
+
+def test_a_check_score_back_at_the_files_own_drops_only_that_override(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path, copies=(TOOL,))
+    page = page_of(current)
+    page.save(
+        start(
+            current,
+            {
+                TOOL_FILE: row_draft(
+                    current, TOOL_FILE, thresholds={"outsider": 0.4, "spend": 0.5}
+                )
+            },
+        )
+    )
+    draft = start(
+        current,
+        {TOOL_FILE: row_draft(current, TOOL_FILE, thresholds={"outsider": 0.6})},
+    )
+    words = page.save(draft)
+    assert page.save(draft.model_copy(update={"agreed": words})) == ""
+    saved = load_config(current.config_path).classifiers["tool-approval"]
+    assert saved.thresholds == {"spend": 0.5}
+
+
+def test_an_owners_file_with_checks_cannot_be_edited_here(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL,))
+    mine = (REPO / TOOL).read_text().replace("name: tool-approval", "name: my-tool", 1)
+    (current.folder / "my-tool.md").write_text(mine)
+    version = row_of(read(current), "my-tool.md")["version"]
+    with pytest.raises(Refusal, match="has checks"):
+        page_of(current).edit(
+            "my-tool.md", version, TRIP, ["TRIP", "NONE"], "TRIP", None, []
+        )
+    assert (current.folder / "my-tool.md").read_text() == mine
+
+
+def test_an_owners_file_that_is_not_utf8_is_deleted_with_its_bytes_kept(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path)
+    (current.folder / "odd.md").write_bytes(b"\xff\xfe")
+    version = row_of(read(current), "odd.md")["version"]
+    page_of(current).delete("odd.md", version, [])
+    assert not (current.folder / "odd.md").exists()
+    (kept,) = (current.folder / "kept").glob("odd.*.md")
+    assert kept.read_bytes() == b"\xff\xfe"
+
+
+def test_removing_a_file_model_line_is_listed_and_audited(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    page = page_of(current)
+    page.create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", None)
+    path = current.folder / "trip-check.md"
+    path.write_text(
+        path.read_text().replace("---\n", "---\nmodel: qwen/qwen3-coder\n", 1)
+    )
+    draft = start(
+        current, {"trip-check.md": row_draft(current, "trip-check.md", model="")}
+    )
+    before = path.read_bytes()
+    assert any("model" in change for change in page.preview(draft)["changes"])
+    words = page.save(draft)
+    assert words and path.read_bytes() == before
+    assert page.save(draft.model_copy(update={"agreed": words})) == ""
+    assert "model:" not in path.read_text()
+    last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
+    assert last["action"] == "save"
+    assert last["classifier"] == "trip-check"
+
+
+def test_create_refuses_a_taken_or_bad_name_and_bad_answers(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    page = page_of(current)
+    bad = [
+        ("injection-screen", TRIP, ["TRIP", "NONE"], "TRIP"),
+        ("wake-judge", TRIP, ["TRIP", "NONE"], "TRIP"),
+        ("Bad Name", TRIP, ["TRIP", "NONE"], "TRIP"),
+        ("one-answer", TRIP, ["TRIP"], "TRIP"),
+        ("no-yes", TRIP, ["TRIP", "NONE"], "MAYBE"),
+        ("empty-question", "  ", ["TRIP", "NONE"], "TRIP"),
+        ("readme", TRIP, ["TRIP", "NONE"], "TRIP"),
+        ("newline-answer", TRIP, ["TRIP", "NO\nNE"], "TRIP"),
+    ]
+    for name, question, answers, yes in bad:
+        with pytest.raises(Refusal):
+            page.create(name, question, answers, yes, None)
+    page.create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", MY_MODEL)
+    assert (current.folder / "trip-check.md").is_file()
+    assert load_config(current.config_path).classifiers["trip-check"].model == MY_MODEL
+    with pytest.raises(Refusal):
+        page.create("trip-check", TRIP, ["TRIP", "NONE"], "TRIP", None)
+
+
+def test_edit_only_changes_your_own(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    page = page_of(current)
+    version = make_trip(current)
+    shipped = row_of(read(current), SCREEN_FILE)["version"]
+    with pytest.raises(Refusal, match="only yours"):
+        page.edit(SCREEN_FILE, shipped, TRIP, ["TRIP", "NONE"], "TRIP", None, [])
+    page.edit("trip-check.md", version, "Is it a go?", ["GO", "STOP"], "GO", None, [])
+    row = row_of(read(current), "trip-check.md")
+    assert row["labels"] == ["GO", "STOP"]
+    assert row["body"].strip() == "Is it a go?"
+
+
+def test_a_yes_answer_can_be_renamed_while_a_watch_uses_it(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    version = make_trip(current)
+    watch = watch_on("trip-check", "TRIP")
+    page_of(current).edit(
+        "trip-check.md", version, TRIP, ["TRAVEL", "NONE"], "TRAVEL", None, [watch]
+    )
+    # The watch gate reads this label over the one the watch was made with.
+    definition = current.classifier.definition("trip-check")
+    assert definition is not None and definition.counts_as_yes == "TRAVEL"
+
+
+def test_a_file_without_a_yes_answer_refuses_one_its_watch_does_not_wait_for(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path)
+    page, watch = page_of(current), watch_on("trip-check", "TRIP")
+    path = current.folder / "trip-check.md"
+    make_trip(current)
+    path.write_text(path.read_text().replace("counts_as_yes: TRIP\n", ""))
+    version = row_of(read(current), "trip-check.md")["version"]
+    answers = ["TRIP", "NONE"]
+    with pytest.raises(Refusal, match="#7"):
+        page.edit("trip-check.md", version, TRIP, answers, "NONE", None, [watch])
+    page.edit("trip-check.md", version, TRIP, answers, "TRIP", None, [watch])
+    assert "counts_as_yes: TRIP" in path.read_text()
+
+
+def test_an_answer_the_file_cannot_hold_is_refused_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    current = rig(tmp_path)
+    version = make_trip(current)
+    path = current.folder / "trip-check.md"
+    log = tmp_path / "audit.jsonl"
+    before = path.read_text(), log.read_text()
+    for answer in ("yes---x", "'---'"):
+        with pytest.raises(Refusal, match="wasn't changed"):
+            page_of(current).edit(
+                "trip-check.md", version, TRIP, [answer, "NONE"], answer, None, []
+            )
+    assert (path.read_text(), log.read_text()) == before
+
+
+def test_delete_names_the_watches_and_keeps_a_copy(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    page = page_of(current)
+    version = make_trip(current)
+    question = page.delete_question("trip-check.md", [watch_on("trip-check", "TRIP")])
+    assert "#7" in question and "kept" in question
+    page.delete("trip-check.md", version, [watch_on("trip-check", "TRIP")])
+    assert not (current.folder / "trip-check.md").exists()
+    assert len(list((current.folder / "kept").glob("trip-check.*.md"))) == 1
+    assert "trip-check" not in load_config(current.config_path).classifiers
+    with pytest.raises(Refusal, match="only yours"):
+        page.delete_question(SCREEN_FILE, [])
+
+
+def test_the_audit_never_holds_wording(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    secret = "SECRETWORDING is the question"
+    page_of(current).create("secret-check", secret, ["A", "B"], "A", None)
+    text = (tmp_path / "audit.jsonl").read_text()
+    assert "SECRETWORDING" not in text
+    entry = json.loads(text.splitlines()[-1])
+    assert entry["kind"] == "classifier_settings"
+    assert entry["action"] == "create"
+    assert entry["classifier"] == "secret-check"
+    assert entry["wording"] is True
+
+
+def test_a_file_name_outside_the_listed_ones_is_refused(tmp_path: Path) -> None:
+    current = rig(tmp_path)
+    config_before = current.config_path.read_bytes()
+    page = page_of(current)
+    outside = "../config.yaml"
+    attempts: list[Callable[[], object]] = [
+        lambda: page.restore(outside, ""),
+        lambda: page.keep(outside, ""),
+        lambda: page.edit(outside, "", TRIP, ["TRIP", "NONE"], "TRIP", None, []),
+        lambda: page.delete(outside, "", []),
+        lambda: page.save(start(current, {outside: RowDraft(version="")})),
+    ]
+    for attempt in attempts:
+        with pytest.raises(Refusal, match="isn't one the page lists"):
+            attempt()
+    assert current.config_path.read_bytes() == config_before
+
+
+def test_a_score_change_is_told_in_the_numbers_that_apply(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL, SCREEN))
+    rows = {
+        TOOL_FILE: row_draft(current, TOOL_FILE, thresholds={"outsider": 0.4}),
+        SCREEN_FILE: row_draft(current, SCREEN_FILE, threshold=0.3),
+    }
+    default = row_of(read(current), SCREEN_FILE)["screen"]["default"]
+    assert page_of(current).preview(start(current, rows))["changes"] == [
+        "Auto mode checks, outsider: 0.6 → 0.4.",
+        f"Injection screen, threshold: {default} → 0.3.",
+    ]
+
+
+def test_a_repeated_key_refuses_a_wording_change(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(TOOL,))
+    path = current.folder / TOOL_FILE
+    path.write_text(path.read_text().replace("---\n", "---\nname: tool-approval\n", 1))
+    before = path.read_text()
+    draft = row_draft(current, TOOL_FILE, questions={"spend": "Does it cost money?"})
+    with pytest.raises(Refusal, match="wasn't changed"):
+        page_of(current).save(start(current, {TOOL_FILE: draft}))
+    assert path.read_text() == before
+
+
+def test_a_model_line_outlives_a_wording_save_and_a_restore(tmp_path: Path) -> None:
+    current = rig(tmp_path, copies=(SCREEN,))
+    path = current.folder / SCREEN_FILE
+    path.write_text(path.read_text().replace("---\n", f"---\nmodel: {MY_MODEL}\n", 1))
+    page = page_of(current)
+    draft = start(
+        current, {SCREEN_FILE: row_draft(current, SCREEN_FILE, body="New wording.")}
+    )
+    page.save(draft.model_copy(update={"agreed": page.save(draft)}))
+    assert path.read_text().endswith("\n---\nNew wording.\n")
+    page.restore(SCREEN_FILE, row_of(read(current), SCREEN_FILE)["version"])
+    assert "New wording." not in path.read_text()
+    assert row_of(read(current), SCREEN_FILE)["model"] == MY_MODEL
+
+
+def test_deleting_a_second_file_of_a_name_leaves_its_settings_and_watches(
+    tmp_path: Path,
+) -> None:
+    current = rig(
+        tmp_path,
+        copies=(TOOL,),
+        yaml_text="classifiers:\n  tool-approval: {thresholds: {spend: 0.3}}\n",
+    )
+    old = current.folder / "tool-approval-old.md"
+    old.write_text((current.folder / TOOL_FILE).read_text())
+    page, watches = page_of(current), [watch_on("tool-approval", "YES")]
+    asked = page.delete_question(old.name, watches)
+    assert "#7" not in asked and TOOL_FILE in asked
+    assert page.watches_on(old.name, watches) == []
+    page.delete(old.name, row_of(read(current), old.name)["version"], watches)
+    assert not old.exists()
+    saved = load_config(current.config_path).classifiers["tool-approval"]
+    assert saved.thresholds == {"spend": 0.3}
+    last = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
+    assert last["action"] == "delete" and last["watches"] == []

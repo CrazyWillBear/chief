@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from chief.adapters.base import Message
+from chief.config import ClassifierSettings
 from chief.daemon import App
 from chief.home import chief_home
 from chief.provider.base import ProviderEvent
@@ -214,7 +215,7 @@ async def test_a_model_named_for_the_judge_decides_instead_of_jev(
     reply: str,
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn(reply), text_turn("a")]
-    own = {"classifiers": {"tool-approval": "haiku"}}
+    own = {"classifiers": {"tool-approval": ClassifierSettings(model="haiku")}}
     async with cockpit(tmp_path, sock_path, monkeypatch, script, **own) as box:
         cards = await box.say()
         assert box.asked == [] and box.provider.models.count("haiku") == 1

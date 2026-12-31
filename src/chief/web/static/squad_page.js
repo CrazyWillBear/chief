@@ -20,6 +20,7 @@ let instructionSaves = 0;  /* a read from before a save must not bring the old t
 /* shows one squad in place of the chat, blank and locked until that squad is read */
 function openPage(name){
   if (state.page === name) return;
+  if (!mayLeaveSettings()) return;
   closeDrawer(); closeSettings();
   state.page = name; state.pageKey = state.squads.find((g) => g.name === name)?.key;
   pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
@@ -235,20 +236,7 @@ function showTab(name){
   }
 }
 
-el("sp-tabs").onclick = (e) => {
-  const tab = e.target.closest("[data-tab]");
-  if (tab) showTab(tab.dataset.tab);
-};
-/* arrow keys and Home/End move between the tabs, as the ARIA tabs pattern expects */
-el("sp-tabs").onkeydown = (e) => {
-  const tabs = [...el("sp-tabs").children].filter((t) => !t.hidden);
-  const at = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
-  const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[e.key];
-  if (to === undefined) return;
-  e.preventDefault();
-  const tab = tabs[(to + tabs.length) % tabs.length];
-  showTab(tab.dataset.tab); tab.focus();
-};
+bindTabs(el("sp-tabs"), showTab);
 
 /* the owner's direct log, oldest first; an empty log says so */
 function paintDirect(view){

@@ -216,7 +216,8 @@ Security properties are in [SECURITY.md](./SECURITY.md).
 
 Drop a `<name>.md` in `classifiers/` with frontmatter `name`, `description`,
 `labels` (a YAML list), optional `model`, optional `scores` (label -> 0-1, used
-by `Classifier.score` when the model isn't `jev`; default first label 1.0, others 0.0);
+by `Classifier.score` when the model isn't `jev`; default first label 1.0, others 0.0),
+optional `counts_as_yes` (the label that wakes a monitor on it);
 the body is the classification prompt. For several independent yes/no risks, declare
 `checks` instead of `labels` and call `Classifier.check`; the body is then the guide the
 questions share (format: docs/SUBSYSTEMS.md, "Scored checks"). Ship it without `model:`,
