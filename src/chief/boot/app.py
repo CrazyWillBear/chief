@@ -219,7 +219,7 @@ async def _build_agent_core(
     async def owner_send(
         call: ToolCall, context: ToolContext
     ) -> Literal["ask", "on"] | None:
-        on = SEND_MSG in tool_sets.switched_on(context.thread_key)
+        on = SEND_MSG in tool_sets.added(context.thread_key, "unasked")
         return await owner_send_rule(store, audience, call, context, on=on)
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:

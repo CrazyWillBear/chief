@@ -228,10 +228,13 @@ function drawGroupChips(settings, page){
     : [make("li", "meta", "None, so no tools come from groups.")]);
   el("cp-total").textContent = inTotal(page, settings);
   el("cp-steer").hidden = !settings.steer.length;
-  setItems(el("cp-steers"), settings.steer.map(({group, words}) => {
+  setItems(el("cp-steers"), settings.steer.map(({group, tool, words}) => {
     const li = make("li", "cp-line");
-    li.append(span(null, `${group}: ${words.join(", ")}`),
-      linkButton("Remove", () => removeGroup(group), "steer " + group, `Remove ${group}`));
+    /* a tool switched on by itself stays when the groups go */
+    const title = group ?? `${toolTitle(tool)}, set here`;
+    const remove = () => group ? removeGroup(group) : setTool(tool, "default");
+    li.append(span(null, `${title}: ${words.join(", ")}`), linkButton("Remove", remove,
+      `steer ${group ?? tool}`, group ? `Remove ${group}` : `Undo the change to ${toolTitle(tool)}`));
     return li;
   }));
 }

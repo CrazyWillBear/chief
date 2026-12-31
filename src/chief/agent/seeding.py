@@ -4,7 +4,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_names import SEND_MSG
 from chief.config.schema import FULL, TEXTING
 from chief.hooks.pretool import SessionMadeHook
 from chief.permissions import narrower
@@ -99,10 +98,6 @@ async def copied_limits(
         # By name, since its default is in no file.
         lists = manager.tool_sets.chosen(maker, other_people=True)
         tools.setdefault("set", lists)
-        # There it means messaging the owner's chats unasked: the owner's to give.
-        on = [name for name in tools.pop("on", []) if name != SEND_MSG]
-        if on:
-            tools["on"] = on
     elif not owners:
         # Only the owner gives other people more than this, or than the maker has.
         tools["set"] = [] if tools.get("set") == [] else [TEXTING]

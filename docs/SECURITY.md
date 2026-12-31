@@ -491,8 +491,9 @@ when a `pre_tool` hook (auto mode's judge) allows it.
 A `send_msg` from such a chat to one of the owner's chats always asks: a hook can refuse
 it but not allow it (`peers.trust.owner_send_rule`), so an outsider can't talk its way
 past the judge into a chat with more tools. An "always" for those very recipients clears
-it, and so does setting Send message to On in that chat, for a send that reaches only the
-owner's chats: a hook can still refuse that one, but no longer ask about it. A chat it
+it, and so does setting Message another chat to On there (`tools: {unasked: [send_msg]}`;
+in `on` it is only offered, as in releases before that entry), for a send that reaches only
+the owner's chats: a hook can still refuse that one, but no longer ask about it. A chat it
 makes doesn't copy that On. A thread chief doesn't know counts as the owner's.
 
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
@@ -683,8 +684,8 @@ queues behind the very turn it would unblock.
 A chat whose audience is not the owner has no owner-only floor on its tools. What it is
 offered is the chat's `tools` block: `set` names one or more permission groups (`texting`
 unless the owner names another; CONFIG.md, "Permission groups"), `on` adds tools and `off` removes them.
-Setting a tool to On or to Ask in the panel puts it in `on`; Ask also saves its `ask`
-rule, so each call is carded.
+Setting a tool to On or to Ask in the panel puts it in `on` if no group gives it, so a
+group's tool goes with the group; Ask also saves its `ask` rule, so each call is carded.
 
 A group only offers tools, it approves nothing: the gate still judges every call, and
 `gate.never` refuses its calls whatever a group says. Groups add up, so a group's `deny`
@@ -695,10 +696,11 @@ A bad `tools` block, or groups none of which can be used, offers such a chat not
 whose last group was taken away (`set: []`) still has the tools in its `on`.
 
 A group may give such a chat any tool, so the panel asks once before it saves a group or a
-tool that could let the other people steer it. The Permission groups page asks too, and
+tool that could let the other people steer more, from Ask to On too. The Permission groups page asks too, and
 names the chats, when a change to a group would let them steer more (`newly_steerable`):
 also by a pattern or a server no tool of which is registered now, and also in a chat made
-later, which starts on `texting`. A yes counts only for the question it answered. While a
+later, which starts on `texting`. A yes counts only for the question it answered, and the
+panel's names the chat, the tool or group, and the tools the group newly gives. While a
 chat's `Settings.yaml` can't be used, so its groups can't be told, that page refuses every
 rename, delete and widening save.
 Only the owner's login reaches that page's routes. That is every tool but `reply`,
@@ -707,7 +709,7 @@ Only the owner's login reaches that page's routes. That is every tool but `reply
 own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`,
 `load_skill`); the rest share one general warning, as does any group with a pattern
 (`mcp_*`) in it. For a chat with several groups, the panel says what each one lets people
-steer.
+steer, and each tool set to On there by itself.
 
 The file tools, a subagent's included, are held to the chat's own folder unless its
 permissions say `files: any` ("Files a chat can reach" below), and refuse a symlinked

@@ -115,8 +115,11 @@ async function postAgreed(url, body){
   const reason = await postJSON(url, body, (t) => { question = t; });
   if (reason || !question) return reason && withNames(reason);
   const others = question.startsWith("Other people");
+  /* a chat's question names it by its key */
+  const shown = body.thread ? question.replace(body.thread, () => chatNamed(body.thread))
+    : withNames(question);
   if (!await ask(others ? "Give other people more?" : "Give these chats the internet?",
-    withNames(question), "Allow it"))
+    shown, "Allow it"))
     return "Nothing was changed.";
   return postAgreed(url, {...body, agreed: question});
 }

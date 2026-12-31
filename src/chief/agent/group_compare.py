@@ -86,7 +86,7 @@ def open_gains(
     """
     words: list[str] = []
     for entry in offered.allow:
-        if not _is_open(entry) or say(entry) is None:
+        if not is_open(entry) or say(entry) is None:
             continue
         only = [server for server in opt_in if _of_server((entry,), server)]
         gains: list[list[str]] = [
@@ -140,11 +140,15 @@ def _leaves_out(deny: str, entry: str, offered: ToolProfile) -> bool:
         text = _literal(entry)
         return text.startswith(start) or start.startswith(text)
     # Beside a glob, a denied tool's own name is compared already.
-    return _is_open(deny)
+    return is_open(deny)
 
 
-def _is_open(entry: str) -> bool:
-    """Whether an entry also stands for tools that are not registered yet."""
+def is_open(entry: str) -> bool:
+    """Tell whether an entry also stands for tools that are not registered yet.
+
+    Args:
+        entry: A tool's name, a glob or ``server:<name>``, from a group's list.
+    """
     return entry.startswith("server:") or has_glob((entry,))
 
 

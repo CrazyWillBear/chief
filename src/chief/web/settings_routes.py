@@ -20,18 +20,17 @@ from chief.agent.manager import SessionManager
 from chief.agent.steering import PERMISSION_WORDS
 from chief.agent.tool_sets import ToolSets
 from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
-from chief.config.schema import FULL
 from chief.permissions import CHOICES
 from chief.persistence.instructions_edit import (
     InstructionsError,
     replace_instructions,
 )
-from chief.persistence.session_files import ToolState
 from chief.persistence.session_settings import RULE_LISTS
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.web.chat_names import owner_name
 from chief.web.request_body import Body, json_object, text_field
 from chief.web.settings_view import SettingsView
+from chief.web.tool_choices import DEFAULT, STATES, places, widens
 
 MAIN = "web:main"
 FINISHED = "this chat is finished, so it can only be read"
@@ -129,12 +128,15 @@ def build_settings_routes(
         chosen = tool_sets.chosen(chat.thread, other_people=chat.other_people)
         names = [n for n in chosen if n not in (add, remove)] + ([add] if add else [])
         if chat.other_people:
-            _ask_first(
-                tool_sets.newly_steerable(
-                    chat.thread, names, tool_sets.lists, tool_names()
-                ),
-                body,
+            words = tool_sets.newly_steerable(
+                chat.thread, names, tool_sets.lists, tool_names()
             )
+            what = f"the group {remove} taken away"
+            if add:
+                gains = view.newly_given(chat.thread, chat.other_people, add)
+                given = ", ".join(gains) or "no tool"
+                what = f"the group {add}, which newly gives {given}"
+            _ask_first(chat, words, what, body)
         files.set_tools_list(chat.thread, names)
 
     async def tool(chat: _Chat, body: Body) -> None:
@@ -143,27 +145,18 @@ def build_settings_routes(
         row = next((row for row in rows if row["name"] == named), None)
         if row is None:
             raise HTTPException(404, "unknown tool")
-        states: dict[str, ToolState] = {
-            "on": "on",
-            "ask": "ask",
-            "off": "off",
-            "default": "default",
-        }
-        if state not in states:
+        if state not in (*STATES, DEFAULT):
             raise HTTPException(400, "state must be on, ask, off or default")
         if row["fixed"]:
             raise HTTPException(400, f"{named} is always on")
         if not row["editable"]:
             raise HTTPException(409, "this tool can't be changed here")
-        gives = state in ("on", "ask") or (state == "default" and row["groups"])
-        if chat.other_people and gives and row["state"] == "off":
-            _ask_first([view.steers(named)], body)
-        files.set_tool(
-            chat.thread,
-            named,
-            states[state],
-            extra=chat.other_people or not tool_sets.offers(FULL, named),
-        )
+        want = row["base"] if state == DEFAULT else state
+        if widens(row["state"], want):
+            words = [view.steers(named, want)]
+            _ask_first(chat, words, f"{named} set to {want.capitalize()}", body)
+        entries = places(state, row["base"], sends=row["sends"])
+        files.set_tools(chat.thread, {named: entries})
 
     async def permissions(chat: _Chat, body: Body) -> None:
         named = [name for name in CHOICES if name in body]
@@ -183,7 +176,8 @@ def build_settings_routes(
             )
             wide, words = PERMISSION_WORDS[name]
             if (value or given.entries()[name]) == wide != now.entries()[name]:
-                _ask_first([words], body)
+                what = f"{name} set to {value or given.entries()[name]}"
+                _ask_first(chat, [words], what, body)
         files.set_permission(chat.thread, name, value or None)
 
     async def instructions(chat: _Chat, body: Body) -> None:
@@ -248,10 +242,17 @@ def build_settings_routes(
     ]
 
 
-def _ask_first(words: Sequence[str | None], body: Body) -> None:
-    """Raise the question about what other people could newly do, unless agreed to."""
-    if not (known := [word for word in words if word]):
+def _ask_first(chat: _Chat, words: Sequence[str | None], what: str, body: Body) -> None:
+    """Raise the question about what other people could newly do, unless agreed to.
+
+    It names the chat and what is asked for, so a yes to it covers nothing else.
+    """
+    known = [word for word in words if word]
+    if not (chat.other_people and known):
         return
-    question = f"Other people in this chat could newly steer: {', '.join(known)}."
+    question = (
+        f"Other people in {chat.thread} could newly steer: {', '.join(known)}. "
+        f"Asked for: {what}."
+    )
     if text_field(body, "agreed") != question:
         raise _Question(question)

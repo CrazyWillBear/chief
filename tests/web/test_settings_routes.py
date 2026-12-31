@@ -290,7 +290,32 @@ async def test_send_msg_asks_in_a_chat_with_other_people_until_set_to_on(
     assert (await row())["state"] == "off"
     files.add_rule(STRANGER, "ask", "send_msg")  # listed again
     assert await _agreeing(others, "tool", tool="send_msg", state="on") == ""
+    assert files.tools(STRANGER) == {"unasked": ["send_msg"]}
+    # Ask, Off and Undo each take that back.
+    for state in ("ask", "off", "default"):
+        files.add_rule(STRANGER, "ask", "send_msg")
+        await _agreeing(others, "tool", tool="send_msg", state="on")
+        await _agreeing(others, "tool", tool="send_msg", state=state)
+        assert "unasked" not in (files.tools(STRANGER) or {})
+
+
+async def test_messaging_the_owners_chats_unasked_waits_for_a_yes(
+    others: WebParts,
+) -> None:
+    files = others[4].files
+    files.set_tools(STRANGER, {"send_msg": ["on"]})  # as before there was a clearance
+    files.add_rule(
+        STRANGER, "ask", "send_msg"
+    )  # lists it, as this app has no such tool
+    asked = await _change(others, "tool", STRANGER, tool="send_msg", state="on")
+    assert "messaging your own chats without asking" in asked.text
     assert files.tools(STRANGER) == {"on": ["send_msg"]}
+    await _agreeing(others, "tool", tool="send_msg", state="on")
+    body = (await _get(others, STRANGER)).json()
+    assert _states(body)["send_msg"] == "on"
+    assert body["steer"] == [
+        {"tool": "send_msg", "words": ["messaging your own chats without asking"]}
+    ]
 
 
 async def test_an_unusable_settings_file_asks_every_call_and_cannot_change(
@@ -688,9 +713,102 @@ async def test_a_powerful_tool_waits_for_a_yes_where_there_are_other_people(
     assert others[4].files.tools(STRANGER) is None
     assert await _agreeing(others, "tool", tool="shell", state="on") == ""
     assert _states((await _get(others, STRANGER)).json())["shell"] == "on"
-    # It has the tool now, so Ask gives nothing new.
+    # It has the tool now, so Ask gives nothing new; On after it does, as an Undo may.
     narrower = await _change(others, "tool", STRANGER, tool="shell", state="ask")
     assert narrower.text == ""
+    wider = await _change(others, "tool", STRANGER, tool="shell", state="on")
+    assert "terminal commands" in wider.text
+
+
+async def test_undoing_an_ask_waits_for_a_yes_where_there_are_other_people(
+    others: WebParts,
+) -> None:
+    files = others[4].files
+    files.set_tools_list(STRANGER, ["files"])
+    asks = await _change(others, "tool", STRANGER, tool="read_file", state="ask")
+    assert asks.text == ""
+    assert files.tools(STRANGER) == {"set": "files"}  # the group gives it already
+    undo = await _change(others, "tool", STRANGER, tool="read_file", state="default")
+    assert "reading files" in undo.text
+    assert files.rules(STRANGER, "ask") == ("read_file",)
+
+
+async def test_a_tool_a_group_gives_goes_with_the_group(others: WebParts) -> None:
+    files = others[4].files
+    files.set_tools_list(STRANGER, ["texting", "files"])
+    for state in ("off", "on", "ask"):
+        await _agreeing(others, "tool", tool="read_file", state=state)
+    await _change(others, "groups", STRANGER, remove="files")
+    assert files.tools(STRANGER) == {"set": "texting"}
+    assert _states((await _get(others, STRANGER)).json())["read_file"] == "off"
+
+
+async def test_a_tool_switched_on_by_itself_is_named_with_what_it_lets_others_do(
+    others: WebParts,
+) -> None:
+    files = others[4].files
+    # As an older panel left it: a tool of a group's, added by name too.
+    files.set_tools(STRANGER, {"shell": ["on"], "read_file": ["on"]})
+    files.set_tools_list(STRANGER, ["files"])
+    body = (await _get(others, STRANGER)).json()
+    assert [entry for entry in body["steer"] if "tool" in entry] == [
+        {"tool": "read_file", "words": ["reading files"]},
+        {"tool": "shell", "words": ["terminal commands, which reach past this chat"]},
+    ]
+    await _change(others, "tool", STRANGER, tool="shell", state="default")
+    assert files.tools(STRANGER) == {"on": ["read_file"], "set": "files"}
+
+
+async def test_undoing_an_off_of_an_opt_in_tool_shown_here_waits_for_a_yes(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles={"all": ToolProfile(allow=("*",))},
+        opt_in=("google",),
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    files = parts[4].files
+    files.set_tools_list(STRANGER, ["all"])
+    parts[4].mcp.set_shown(STRANGER, (MCP_TOOL,))
+    assert _states((await _get(parts, STRANGER)).json())[MCP_TOOL] == "on"
+    await _change(parts, "tool", STRANGER, tool=MCP_TOOL, state="off")
+    undo = await _change(parts, "tool", STRANGER, tool=MCP_TOOL, state="default")
+    assert "running actions" in undo.text
+    assert _states((await _get(parts, STRANGER)).json())[MCP_TOOL] == "off"
+
+
+async def test_a_question_names_the_chat_and_what_it_is_for(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    lists = {"crew": ToolProfile(("shell",))}
+    parts = build_app(
+        engine,
+        files=SessionFiles(tmp_path),
+        audience=partial(owner_audience, owner_handles=(OWNER,)),
+        profiles=lists,
+    )[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+
+    tool = await _change(parts, "tool", STRANGER, tool="shell", state="on")
+    assert STRANGER in tool.text and "shell set to On" in tool.text
+    reads = await _change(parts, "permissions", STRANGER, chats="all")
+    assert STRANGER in reads.text and "chats set to all" in reads.text
+    group = await _change(parts, "groups", STRANGER, add="crew")
+    assert STRANGER in group.text and "crew" in group.text
+    assert group.text.endswith("which newly gives shell.")
+
+    # The group gained a tool since, so that yes covers it no longer.
+    lists["crew"] = ToolProfile(("shell", "server:google"))
+    parts[4].tool_sets.set_profiles(lists)
+    again = await _change(parts, "groups", STRANGER, add="crew", agreed=group.text)
+    assert again.text and again.text != group.text
+    assert MCP_TOOL in again.text
+    assert parts[4].files.tools(STRANGER) is None
 
 
 async def test_undo_puts_a_tool_back_to_what_the_groups_say(panel: WebParts) -> None:

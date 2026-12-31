@@ -29,7 +29,8 @@ _AUTOCOMPACT_REASON = (
     "'autocompact' must be a number of tokens above 0, or a share like 0.4"
 )
 _TOOLS_REASON = (
-    "'tools' must map set to a name or names, on to tool names, off to {tool: who}"
+    "'tools' must map set to a name or names, on and unasked to tool names, off to "
+    "{tool: who}"
 )
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
@@ -113,18 +114,20 @@ def valid_rules(value: object) -> TypeGuard[list[str]]:
 
 
 def valid_tools(value: object) -> TypeGuard[dict[str, object]]:
-    """Whether ``value`` maps only set, on and off, each to its shape.
+    """Whether ``value`` maps only set, on, unasked and off, each to its shape.
 
     Args:
         value: The value to check.
     """
-    if not isinstance(value, dict) or not set(value) <= {"set", "on", "off"}:
+    if not isinstance(value, dict) or not set(value) <= {"set", "on", "unasked", "off"}:
         return False
     if "set" in value and not _list_names(value["set"]):
         return False
-    on, off = value.get("on", []), value.get("off", {})
-    if not isinstance(on, list) or not all(_text(name) for name in on):
-        return False
+    for key in ("on", "unasked"):
+        names = value.get(key, [])
+        if not isinstance(names, list) or not all(_text(name) for name in names):
+            return False
+    off = value.get("off", {})
     return isinstance(off, dict) and all(_text(k) and _text(v) for k, v in off.items())
 
 

@@ -11,8 +11,9 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any
 
+from chief.agent.group_compare import is_open
 from chief.agent.manager import SessionManager
-from chief.agent.mcp_globs import mcp_offered
+from chief.agent.mcp_globs import mcp_hidden, mcp_offered
 from chief.agent.steering import steer_words
 from chief.agent.tool_names import SEND_MSG
 from chief.agent.tool_sets import ToolSets, always_offered
@@ -24,6 +25,7 @@ from chief.policy import Audience
 REPORTS_BACK = "Reports back, so it stays on."
 NOT_OFFERED = "Not offered in this chat: its groups or its MCP settings leave it out."
 SENDS_ASK = "On lets it message your own chats without asking."
+UNASKED = "messaging your own chats without asking"
 
 
 class SettingsView:
@@ -76,8 +78,8 @@ class SettingsView:
             "made_by": await self._manager.made_by(thread),
             "squad": seat.name if seat else None,
             "groups": self._groups(thread, others),
-            "steer": self._steer(thread, others),
-            "tools": self.tools(thread, others),
+            "steer": self._steer(thread, others, tools := self.tools(thread, others)),
+            "tools": tools,
             "permissions": self._permissions(thread, others),
             "instructions": {"text": text, "problem": problem},
             "model": files.model(thread),
@@ -94,9 +96,34 @@ class SettingsView:
         """Tell whether a chat reaches anyone but the owner."""
         return not self._audience(channel, thread)
 
-    def steers(self, tool: str) -> str | None:
-        """Say what a tool lets a chat's people steer; None for one that is safe."""
+    def steers(self, tool: str, state: str) -> str | None:
+        """Say what a tool lets a chat's people steer; None for one that is safe.
+
+        Args:
+            tool: The tool's name.
+            state: How the chat has it; ``send_msg`` steers nothing until it is On.
+        """
+        if tool == SEND_MSG and state == "on":
+            return UNASKED
         return steer_words(tool, self._servers)
+
+    def newly_given(self, chat: str, others: bool, group: str) -> list[str]:
+        """Name what a group would give a chat that it hasn't now.
+
+        That is each tool, then each entry that also stands for tools to come.
+
+        Args:
+            chat: The chat.
+            others: Whether it has other people in it.
+            group: The group.
+        """
+        shown = self._manager.mcp.shown(chat)
+        gains = [
+            row["name"]
+            for row in self.tools(chat, others)
+            if row["base"] == "off" and self._sets.offers(group, row["name"], shown)
+        ]
+        return gains + [e for e in self._sets.lists[group].allow if is_open(e)]
 
     def tools(self, thread: str, others: bool) -> list[dict[str, Any]]:
         """Return each listed tool, with what the chat really does with it.
@@ -118,20 +145,24 @@ class SettingsView:
         """One tool: its state, which groups give it, and what the chat changed."""
         mcp = self._manager.mcp
         fixed = always_offered(name, other_people=others)
+        shown, hidden = mcp.shown(thread), mcp.hidden(thread)
         offered = fixed or mcp_offered(
             name,
             opt_in=mcp.opt_in,
             registered=mcp.registered,
-            shown=mcp.shown(thread),
-            hidden=mcp.hidden(thread),
+            shown=shown,
+            hidden=hidden,
             named=partial(self._sets.names_tool, thread, other_people=others),
         )
         asks = name in self._files.rules(thread, "ask")
         holder = self._sets.off(thread).get(name)
-        added = name in self._sets.switched_on(thread)
-        groups = [group for group in chosen if self._sets.offers(group, name)]
+        groups = [group for group in chosen if self._sets.offers(group, name, shown)]
         # Sending from here to the owner's own chats asks until it is set to On.
         sends = others and name == SEND_MSG
+        unasked = name in self._sets.added(thread, "unasked")
+        # What it is where the chat itself says nothing of it.
+        hides = not fixed and mcp_hidden(name, mcp.registered, hidden)
+        base = "off" if hides or not groups else "ask" if sends else "on"
         note = None
         if fixed:
             note = REPORTS_BACK
@@ -141,7 +172,7 @@ class SettingsView:
             note = SENDS_ASK
         if not (offered and self._sets.admits(thread, name, other_people=others)):
             state = "off"
-        elif asks or self._files.blocked(thread) or (sends and not added):
+        elif asks or self._files.blocked(thread) or (sends and not unasked):
             state = "ask"
         else:
             state = "on"
@@ -150,20 +181,23 @@ class SettingsView:
             "group": self._servers.get(name)
             or ("MCP tools" if name.startswith("mcp_") else "Built in"),
             "state": state,
+            "base": base,
             "holder": holder,
             "editable": not (frozen or fixed or not offered),
             "fixed": fixed,
             "note": note,
             "groups": groups,
-            "changed": not fixed
-            and (asks or holder is not None or (added and (sends or not groups))),
+            "sends": sends,
+            "changed": not (fixed or frozen)
+            and (asks or holder is not None or state != base),
         }
 
     def _listed(self, thread: str) -> list[str]:
         """The registered tools, then any the chat names that none registers now."""
         names = self._tool_names()
         asked = filter(_is_name, self._files.rules(thread, "ask"))
-        named = [*self._sets.off(thread), *asked]
+        own = [*self._sets.added(thread), *self._sets.added(thread, "unasked")]
+        named = [*self._sets.off(thread), *own, *asked]
         return [*names, *dict.fromkeys(name for name in named if name not in names)]
 
     def _bad(self, thread: str) -> bool:
@@ -183,14 +217,26 @@ class SettingsView:
             for name in self._sets.chosen(thread, other_people=others)
         ]
 
-    def _steer(self, thread: str, others: bool) -> list[dict[str, Any]]:
-        """Each group that lets the other people here steer something, and what."""
+    def _steer(
+        self, thread: str, others: bool, tools: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """What lets the other people here steer something, and what that is.
+
+        That is each group, then each tool the chat has by its own name, which stays
+        when the groups go.
+        """
         if not others:
             return []
         steered = [
             {"group": group["name"], "words": self._sets.steerable([group["name"]])}
             for group in self._groups(thread, others)
         ]
+        own = {*self._sets.added(thread), *self._sets.added(thread, "unasked")}
+        for row in tools:
+            name, state = row["name"], row["state"]
+            if name in own and state != "off":
+                words = self.steers(name, state)
+                steered.append({"tool": name, "words": [words] if words else []})
         return [entry for entry in steered if entry["words"]]
 
     def _permissions(self, thread: str, others: bool) -> dict[str, dict[str, Any]]:

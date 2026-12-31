@@ -123,6 +123,7 @@ def build_app(
     root: Path = Path("no-instance"),
     chat_names: ChatNames | None = None,
     squad_lock: ChangeLock | None = None,
+    opt_in: tuple[str, ...] = (),
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it.
 
@@ -138,6 +139,8 @@ def build_app(
         Classifier(FakeProvider([]), ClassifierRegistry(Path("core-classifiers")), "m"),
     )
     store = MessageStore(factory)
+    files, servers = files or SessionFiles(), _tool_servers()
+    tool_sets = ToolSets(files, profiles, servers, opt_in=opt_in)
     manager = SessionManager(
         provider=FakeProvider([]),
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -146,10 +149,11 @@ def build_app(
         system_prompt="s",
         max_concurrent=4,
         files=files,
+        tool_sets=tool_sets,
     )
+    manager.mcp.opt_in.update(name for name in servers if servers[name] in opt_in)
     approvals = ApprovalBroker()
     statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
-    tool_sets = ToolSets(manager.files, profiles, _tool_servers())
     groups = PermissionGroups(
         tool_sets,
         manager.files,

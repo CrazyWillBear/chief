@@ -273,14 +273,21 @@ async def test_other_people_getting_powerful_tools_waits_for_a_yes_and_is_boxed(
             if await page.locator("#cp-main").is_visible():
                 await page.click("#cp-add")
             await page.locator(".cp-pick", has_text="developer").click()
-            await expect(ask).to_contain_text("Other people in this chat could newly")
+            asked = f"Other people in {ANA} (Ana Silva) could newly"
+            await expect(ask).to_contain_text(asked)
+            await expect(ask).to_contain_text("which newly gives")
             await ask.get_by_role("button", name=answer).click()
             await _saved(page, words)
         assert files.tools(ANA) == {"set": ["texting", "developer"]}
 
         box = page.locator("#cp-steer")
         await expect(box).to_contain_text("developer:")
+        files.set_tools(ANA, {"shell": ["on"]})  # as an older panel did
         await box.get_by_role("button", name="Remove developer").click()
+        await _saved(page)
+        await expect(box).not_to_contain_text("developer:")
+        await expect(box).to_contain_text("Run commands, set here:")
+        await box.get_by_role("button", name="Undo the change to Run commands").click()
         await _saved(page)
         await expect(box).to_be_hidden()
 

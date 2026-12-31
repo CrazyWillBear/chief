@@ -155,20 +155,17 @@ async def test_a_chat_with_other_people_gets_no_more_than_texting_or_its_maker(
     assert disk_settings("+15550000001") == {"tools": tools}
 
 
-@pytest.mark.parametrize(
-    ("on", "copied"),
-    [("[send_msg, shell]", {"on": ["shell"]}), ("[send_msg]", {})],
-)
-async def test_send_msg_set_to_on_is_not_copied_to_a_chat_with_other_people(
-    store: MessageStore, on: str, copied: dict[str, object]
+async def test_messaging_the_owners_chats_unasked_is_not_copied(
+    store: MessageStore,
 ) -> None:
-    """There it lets the chat message the owner's without asking."""
     manager = only_web_is_the_owners(store)
     maker, made = "+15550000001", "+15550000002"
     await store.ensure_session(maker, "imessage")
-    write_maker(f"tools: {{set: [texting], on: {on}}}", maker)
+    write_maker("tools: {on: [send_msg, shell], unasked: [send_msg]}", maker)
     assert await create_made(manager, ALIASES, made, "imessage", maker, None)
-    assert disk_settings(made) == {"tools": {"set": ["texting"], **copied}}
+    # ``on`` only offers it, as the maker has it.
+    offered = {"set": ["texting"], "on": ["send_msg", "shell"]}
+    assert disk_settings(made) == {"tools": offered}
 
 
 def only_web_is_the_owners(store: MessageStore) -> SessionManager:

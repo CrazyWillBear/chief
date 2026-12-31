@@ -19,7 +19,7 @@ does a change to the groups (``set_profiles``).
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 from chief.agent.group_compare import (
     has_glob,
@@ -117,15 +117,16 @@ class ToolSets:
         full = self._lists[FULL]
         return "*" in full.allow and not full.deny
 
-    def offers(self, group: str, name: str) -> bool:
+    def offers(self, group: str, name: str, shown: tuple[str, ...] = ()) -> bool:
         """Tell whether a list has a tool, whatever any session's settings say.
 
         Args:
             group: The list's name; one that can't be used has none.
             name: The tool's name.
+            shown: The ``opt_in`` tools a list need not name, as a session's globs.
         """
         return any(
-            self._gives_tool(profile, name, self._servers)
+            self._gives_tool(profile, name, self._servers, shown)
             for profile in self._usable([group])
         )
 
@@ -193,7 +194,7 @@ class ToolSets:
             other_people: Whether the session's chat reaches anyone but the owner.
         """
         block = self._files.tools(thread_key)
-        return name in _on(block) or any(
+        return name in _named(block, "on") or any(
             names_tool(profile, name, self._servers) and self._admits(profile, name)
             for profile in self._profiles(block, other_people=other_people)
         )
@@ -244,7 +245,7 @@ class ToolSets:
         # Names that can't be used are a mistake; naming none is the owner's choice.
         if other_people and names and not profiles:
             return False
-        return name in _on(block) or any(
+        return name in _named(block, "on") or any(
             self._admits(p, name)
             if servers is None
             else self._gives_tool(p, name, servers, shown)
@@ -330,7 +331,11 @@ class ToolSets:
             name not in taken
             and not always_offered(name, other_people=other_people)
             and self._adds(now, block, name, named, other_people=other_people)
-            for name in (*tool_names, *patterns(self._lists.values()), *_on(block))
+            for name in (
+                *tool_names,
+                *patterns(self._lists.values()),
+                *_named(block, "on"),
+            )
         )
 
     def _adds(
@@ -513,13 +518,15 @@ class ToolSets:
         """Return the names of the lists a chat can be given, sorted."""
         return sorted(name for name, profile in self._lists.items() if _gives(profile))
 
-    def switched_on(self, thread_key: str) -> list[str]:
-        """Return the tools a session has on its own, on top of its lists.
+    def added(self, thread_key: str, how: Literal["on", "unasked"] = "on") -> list[str]:
+        """Return the tools a session's own block names, on top of its lists.
 
         Args:
             thread_key: The session.
+            how: ``on`` for those it is offered, ``unasked`` for those that message the
+                owner's own chats with no card.
         """
-        return _on(self._files.tools(thread_key))
+        return _named(self._files.tools(thread_key), how)
 
     def off(self, thread_key: str) -> dict[str, str]:
         """Return the tools taken from a session, each with who took it.
@@ -581,10 +588,10 @@ def _set_names(block: _Block, *, other_people: bool) -> list[str]:
     return [str(name) for name in value] if isinstance(value, list) else [str(value)]
 
 
-def _on(block: _Block) -> list[str]:
-    """The tool names a ``tools`` block adds to its lists."""
-    on = (block or {}).get("on")
-    return list(on) if isinstance(on, list) else []
+def _named(block: _Block, key: str) -> list[str]:
+    """The tool names under one key of a ``tools`` block."""
+    names = (block or {}).get(key)
+    return list(names) if isinstance(names, list) else []
 
 
 def _off(block: _Block) -> dict[str, str]:
