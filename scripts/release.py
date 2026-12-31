@@ -2,8 +2,8 @@
 """Cut a release boxes can update onto: scripts/release.py major|minor|patch.
 
 A release is a ``vX.Y.Z`` tag plus a GitHub Release. Every box fast-forwards onto it,
-so it is only cut from a clean tree whose done-check passed. GitHub's check run on
-this very commit counts; with none to go by, scripts/check.sh runs here.
+so it is only cut from a clean tree whose done-check passed. CI's result on this very
+commit counts, once CI has ended; if CI never ran on it, scripts/check.sh runs here.
 """
 
 import argparse
@@ -16,13 +16,15 @@ import time
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from chief.gitrun import run_git
 from chief.install import releases
 
 ROOT = Path(__file__).resolve().parent.parent
 
-#: The job in .github/workflows/ci.yml that runs scripts/check.sh.
+WORKFLOW = "ci.yml"
+#: The job in it that passes only when every other one did.
 CHECK_RUN = "pytest + ruff + mypy"
 POLL_SECONDS = 15
 
@@ -104,7 +106,7 @@ def _require_passing_check(branch: str) -> None:
     head = _git("rev-parse", "HEAD")
     ref = f"refs/heads/{branch}"
     pushed = _git("ls-remote", "origin", ref) == f"{head}\t{ref}"
-    conclusions = _check_run_conclusions(head) if pushed else set()
+    conclusions = _ci_conclusions(head) if pushed else set()
     if conclusions == {"success"}:
         print(f"GitHub's check run on {head[:12]} passed.")
     elif conclusions:
@@ -113,27 +115,37 @@ def _require_passing_check(branch: str) -> None:
             f"{', '.join(sorted(conclusions))}"
         )
     else:
-        print("no check run on GitHub to go by; running scripts/check.sh", flush=True)
+        print("no CI run on GitHub to go by; running scripts/check.sh", flush=True)
         if subprocess.run([ROOT / "scripts" / "check.sh"], cwd=ROOT).returncode != 0:
             raise RuntimeError("scripts/check.sh failed; nothing released")
 
 
-def _check_run_conclusions(commit: str) -> set[str]:
-    """Wait for the commit's check runs to end; empty if none, or GitHub won't say."""
-    path = f"repos/{{owner}}/{{repo}}/commits/{commit}/check-runs"
-    query = ("api", "--method", "GET", path, "-f", f"check_name={CHECK_RUN}")
+def _ci_conclusions(commit: str) -> set[str]:
+    """Wait for CI on the commit to end; empty if it never ran, or GitHub won't say."""
     # Unbounded: GitHub ends a stuck job itself, and nothing has changed here yet.
     while True:
         try:
-            runs = json.loads(_gh(*query))["check_runs"]
+            # Runs first: the gate of one that has ended is then in the second answer.
+            runs = _ask(f"actions/workflows/{WORKFLOW}/runs", f"head_sha={commit}")
+            gates = _ask(f"commits/{commit}/check-runs", f"check_name={CHECK_RUN}")
         except RuntimeError as exc:
             print(f"could not ask GitHub: {exc}", file=sys.stderr)
             return set()
-        conclusions = {run["conclusion"] for run in runs}
-        if None not in conclusions:
+        ended = {run["conclusion"] for run in runs["workflow_runs"]}
+        conclusions = {run["conclusion"] for run in gates["check_runs"]}
+        if None not in ended | conclusions:
+            # Only the gate can pass a commit, so a run that ended without one fails.
+            if ended and not conclusions:
+                return ended | {f"no {CHECK_RUN}"}
             return conclusions
-        print("waiting for GitHub's check run to end…", flush=True)
+        print("waiting for CI on GitHub to end…", flush=True)
         time.sleep(POLL_SECONDS)
+
+
+def _ask(path: str, field: str) -> Any:
+    """Query GitHub's API about this repository."""
+    url = f"repos/{{owner}}/{{repo}}/{path}"
+    return json.loads(_gh("api", "--method", "GET", url, "-f", field))
 
 
 def _next_version(part: str) -> releases.Version:
