@@ -23,15 +23,23 @@ from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY, SENT_AT_KEY
 _OWN_CHAT = SessionRow.created_at <= ScheduleRow.created_at
 
 
-def _schedules_of(thread_key: str) -> Select[tuple[ScheduleRow]]:
-    """The schedules a chat's delete ends: those that wake it, and its own commands."""
+def _owned_schedules() -> Select[tuple[ScheduleRow]]:
+    """The schedules that belong to a chat that exists.
+
+    Those are the ones that wake it, and its own commands.
+    """
     return (
         select(ScheduleRow)
         .join(SessionRow, SessionRow.thread_key == ScheduleRow.wake_thread)
-        .where(
-            ScheduleRow.wake_thread == thread_key,
-            or_(ScheduleRow.command.is_(None), _OWN_CHAT),
-        )
+        .where(or_(ScheduleRow.command.is_(None), _OWN_CHAT))
+    )
+
+
+def _schedules_of(thread_key: str) -> Select[tuple[ScheduleRow]]:
+    """The schedules a chat's delete ends: those that wake it, and its own commands."""
+    return (
+        _owned_schedules()
+        .where(ScheduleRow.wake_thread == thread_key)
         .order_by(ScheduleRow.id)
     )
 
@@ -251,6 +259,25 @@ class MessageStore(MailStore):
         """
         async with self._factory() as db:
             return list(await db.scalars(_schedules_of(thread_key)))
+
+    async def left_behind(self) -> list[ScheduleRow]:
+        """List the schedules whose chat is gone; a delete would have ended them.
+
+        Such a schedule is left by a delete from before schedules ended with their
+        chat, or is a command made under a chat since deleted. It still runs.
+
+        Returns:
+            Those schedules in id order.
+        """
+        owned = _owned_schedules().with_only_columns(ScheduleRow.id)
+        async with self._factory() as db:
+            return list(
+                await db.scalars(
+                    select(ScheduleRow)
+                    .where(ScheduleRow.id.not_in(owned))
+                    .order_by(ScheduleRow.id)
+                )
+            )
 
     async def chat_behind(self, thread_key: str, at: datetime) -> str | None:
         """Find a chat by its key, if the chat existed at ``at``.

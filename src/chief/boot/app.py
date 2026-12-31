@@ -67,7 +67,7 @@ from chief.cron.updates import ensure_update_schedule
 from chief.daemon import App
 from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.dispatch import WEB_CHANNEL, Dispatcher
-from chief.ended_schedules import schedules_ended
+from chief.ended_schedules import LEFT_BEHIND_TOLD, name_left_behind, schedules_ended
 from chief.gate import GatedTools
 from chief.gate_surface import (
     approval_asker,
@@ -603,6 +603,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
+            lambda: name_left_behind(
+                config.db_path.parent / LEFT_BEHIND_TOLD, store, tell_owner
+            ),
             squads.sweep,
         ),
     )

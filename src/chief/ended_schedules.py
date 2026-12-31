@@ -1,15 +1,22 @@
-"""What a deleted chat's schedules leave behind: a record, and a note to each maker."""
+"""What a deleted chat's schedules leave behind.
+
+A record, a note to each maker, and a notice of any that outlived their chat.
+"""
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 
 from chief.audit import AuditLog
 from chief.cron.service import CronService
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.models import ScheduleRow
+from chief.persistence.store import MessageStore
 from chief.schedule_text import schedules_block
 
 logger = logging.getLogger(__name__)
+
+LEFT_BEHIND_TOLD = "left-behind-schedules-told"
 
 
 async def schedules_ended(
@@ -50,3 +57,44 @@ async def schedules_ended(
             await leave_note(PeerMessage(new_id(), CHIEF, maker, text))
         except Exception:
             logger.exception("could not tell %s its schedules ended", maker)
+
+
+async def name_left_behind(
+    marker: Path,
+    store: MessageStore,
+    post: Callable[[str], Awaitable[None]],
+) -> None:
+    """Tell the owner once about schedules that still run for a chat that is gone.
+
+    Nothing is deleted: the owner ends one by asking chief. ``marker`` keeps the ids
+    already told, so each schedule is named once; a notice that fails to send is
+    not recorded, so the next boot tries again.
+
+    Args:
+        marker: The file listing the schedule ids the owner has been told of.
+        store: Finds the schedules left behind.
+        post: Sends one message to the owner.
+    """
+    try:
+        told = set(marker.read_text().split())
+    except FileNotFoundError:
+        told = set()
+    new = [row for row in await store.left_behind() if str(row.id) not in told]
+    if not new:
+        return
+    text = schedules_block(
+        "These schedules still run, but the chat each was made for is gone. Each "
+        "wakes that chat anew, or runs its command without that chat's rights. "
+        "None was deleted; to end one, ask chief to delete it by its number:",
+        new,
+        limit=None,
+    )
+    try:
+        await post(text)
+    except Exception:
+        logger.exception("could not tell the owner about schedules left behind")
+        return
+    try:
+        marker.write_text("\n".join(told | {str(row.id) for row in new}))
+    except OSError:
+        logger.warning("could not save %s; may repeat the notice", marker)

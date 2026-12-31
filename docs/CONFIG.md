@@ -521,6 +521,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `chief.sock` | unix socket for `chief cli` |
 | `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, named iMessage chats that now start on `texting`, and three notices about classifiers: `jev` named without a TypeSafe key, files whose `model:` answers instead of another model, and names under `classifiers:` that no file has. A classifier notice is sent again when what it says changes, or when it applies again after a start where it did not |
+| `left-behind-schedules-told` | the ids of schedules the owner was told at boot still run for a chat that is gone (named once each; a notice that fails to send is tried at the next boot). Nothing is deleted; the owner ends one by asking chief |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |

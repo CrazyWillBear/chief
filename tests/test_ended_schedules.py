@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Message
 from chief.audit import AuditLog
 from chief.cron.service import CronService
-from chief.ended_schedules import schedules_ended
+from chief.ended_schedules import name_left_behind, schedules_ended
 from chief.peers.envelope import CHIEF, PeerMessage
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import ScheduleRow
+from chief.persistence.store import MessageStore
 
 
 async def _wake(message: Message) -> None:
@@ -123,3 +124,103 @@ async def test_a_note_that_fails_does_not_stop_the_other_makers(
     )
 
     assert [note.to for note in notes.sent] == ["web:c"]
+
+
+class Told:
+    """The messages the owner was sent; a send fails while ``down`` is set."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.down = False
+
+    async def post(self, text: str) -> None:
+        if self.down:
+            raise RuntimeError("the channel is down")
+        self.texts.append(text)
+
+
+async def test_a_schedule_left_behind_is_named_to_the_owner_once(
+    engine: AsyncEngine, store: MessageStore, cron: CronService, tmp_path: Path
+) -> None:
+    left = await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:ghost",
+        prompt="p",
+    )
+    told, marker = Told(), tmp_path / "told"
+
+    await name_left_behind(marker, store, told.post)
+    await name_left_behind(marker, store, told.post)
+
+    assert len(told.texts) == 1
+    assert f"#{left} [@every 60] digest -> wakes web:ghost" in told.texts[0]
+    assert "ask chief to delete it by its number" in told.texts[0]
+    assert [row.id for row in await cron.list_enabled()] == [left]
+
+
+async def test_a_schedule_of_a_chat_that_exists_is_not_named(
+    engine: AsyncEngine, store: MessageStore, cron: CronService, tmp_path: Path
+) -> None:
+    await store.ensure_session("web:a", "web")
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:a",
+        prompt="p",
+    )
+    told, marker = Told(), tmp_path / "told"
+
+    await name_left_behind(marker, store, told.post)
+
+    assert told.texts == []
+    assert not marker.exists()
+
+
+async def test_a_notice_that_fails_is_tried_again_at_the_next_boot(
+    engine: AsyncEngine, store: MessageStore, cron: CronService, tmp_path: Path
+) -> None:
+    await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:ghost",
+        prompt="p",
+    )
+    told, marker = Told(), tmp_path / "told"
+    told.down = True
+    await name_left_behind(marker, store, told.post)
+    assert not marker.exists()
+
+    told.down = False
+    await name_left_behind(marker, store, told.post)
+    assert len(told.texts) == 1
+
+
+async def test_a_later_schedule_left_behind_is_named_alone(
+    engine: AsyncEngine, store: MessageStore, cron: CronService, tmp_path: Path
+) -> None:
+    first = await cron.create(
+        description="digest",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:ghost",
+        prompt="p",
+    )
+    told, marker = Told(), tmp_path / "told"
+    await name_left_behind(marker, store, told.post)
+
+    later = await cron.create(
+        description="weekly",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:other",
+        prompt="p",
+    )
+    await name_left_behind(marker, store, told.post)
+
+    assert len(told.texts) == 2
+    assert f"#{later} " in told.texts[1]
+    assert f"#{first} " not in told.texts[1]

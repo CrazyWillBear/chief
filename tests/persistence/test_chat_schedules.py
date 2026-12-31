@@ -134,3 +134,24 @@ async def test_schedules_of_lists_what_a_delete_would_end(
 
     assert [row.id for row in await store.schedules_of("web:a")] == [wake]
     assert await store.schedules_of("web:ghost") == []
+
+
+async def test_left_behind_lists_the_schedules_whose_chat_is_gone(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await chat(engine, "web:a", OLD)
+    await schedule(engine, wake="web:a", created=NEW)
+    await schedule(engine, wake="web:a", created=NEW, command="ls")
+    ghost = await schedule(engine, wake="web:ghost", created=NEW)
+    ghost_command = await schedule(engine, wake="web:ghost", created=NEW, command="ls")
+    # A command made under an earlier chat of the same name: its chat is gone.
+    older = await schedule(
+        engine, wake="web:a", created=OLD - timedelta(days=1), command="ls"
+    )
+
+    assert [row.id for row in await store.left_behind()] == [
+        ghost,
+        ghost_command,
+        older,
+    ]
+    assert await remaining(engine) == [1, 2, ghost, ghost_command, older]

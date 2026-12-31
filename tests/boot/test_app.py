@@ -1060,6 +1060,41 @@ async def test_boot_tells_the_owner_once_when_the_shell_is_unsandboxed(
     assert status.read_text() == "turned off (shell.sandbox: false)"
 
 
+async def boot_and_stop(config: Config) -> list[str]:
+    """Boot the daemon, stop it, and return the notes the owner got at boot."""
+    app = await build_app(config, provider=FakeProvider([]))
+    owner = app.hub.listen("web:main")  # the owner's chat when iMessage is off
+    await app.start()
+    streams = await asyncio.open_unix_connection(str(config.socket_path))
+    await shutdown(app, streams)
+    texts: list[str] = []
+    while not owner.empty():
+        frame = owner.get_nowait()
+        if frame["type"] == "final":  # the hub also queues "closed" at shutdown
+            texts.append(frame["text"])
+    return texts
+
+
+async def test_boot_names_a_schedule_left_behind_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    config = make_config(tmp_path, sock_path)
+    app, streams = await boot(config, FakeProvider([]))
+    schedule = await app.cron_service.create(
+        description="brief",
+        spec="@every 60",
+        wake_channel="web",
+        wake_thread="web:ghost",
+        prompt="say hi",
+    )
+    await shutdown(app, streams)
+
+    [notice] = await boot_and_stop(config)
+
+    assert f"#{schedule} [@every 60] brief -> wakes web:ghost" in notice
+    assert await boot_and_stop(config) == []
+
+
 async def test_a_restart_waits_for_a_scheduled_command(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
