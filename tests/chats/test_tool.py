@@ -64,6 +64,20 @@ async def test_one_yes_sets_the_chat_up_and_says_what_was_done(rig: ChatRig) -> 
     assert desk.told == []
 
 
+async def test_the_reply_on_a_moved_monitor_gives_only_its_number(
+    rig: ChatRig,
+) -> None:
+    judge = {"kind": "classifier", "classifier": "triage", "fire_label": "urgent"}
+    scope = {"thread_key": MIA}
+    await rig.monitors.add({**judge, "instruction": "is it?", "scope": scope}, MAIN)
+    desk = Desk(rig)
+    said = await desk.call(**START)
+    assert "monitor: #1, which now wakes this chat)" in said
+    held = ('"watch"', "triage", "urgent", "is it?")
+    assert not any(word in said for word in held)
+    assert all(word in desk.cards[0] for word in held)
+
+
 async def test_a_no_changes_nothing(rig: ChatRig) -> None:
     before = await rig.state()
     said = await Desk(rig, Approval.DENY).call(**START)

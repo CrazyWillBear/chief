@@ -13,10 +13,16 @@ from chief.adapters.base import HandleMessage
 from chief.cron.firing import ClearSession, Firing, NotifyOwner, RunCommand
 from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import ScheduleRow
+from chief.persistence.models import ScheduleRow, Stored
 from chief.persistence.stopping import end_tasks
 from chief.persistence.store import MessageStore
-from chief.wake_target import RetargetStatus, delete_row, repoint, waking
+from chief.wake_target import (
+    RetargetStatus,
+    delete_row,
+    find_row,
+    repoint,
+    waking,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -135,12 +141,21 @@ class CronService:
             await db.commit()
             return row.id
 
+    async def find(self, schedule_id: int) -> ScheduleRow | None:
+        """Load a schedule, enabled or not.
+
+        Args:
+            schedule_id: The schedule.
+        """
+        return await find_row(self._factory, ScheduleRow, schedule_id)
+
     async def retarget(
         self,
         schedule_id: int,
         target: str | None,
         default_channel: str,
         default_thread: str,
+        stored: Stored | None = None,
     ) -> tuple[RetargetStatus, str]:
         """Re-point a prompt schedule's wake.
 
@@ -149,6 +164,7 @@ class CronService:
             target: Thread key of the session to wake; None for the default.
             default_channel: Channel used when ``target`` is None.
             default_thread: Thread used when ``target`` is None.
+            stored: What the owner was shown the schedule holds, if they were asked.
 
         Returns:
             The status and the new wake thread (empty unless ``"ok"``).
@@ -166,7 +182,7 @@ class CronService:
                 if resolved is not None and await self.store.shielded(resolved[1]):
                     return "shielded", ""
             return await repoint(
-                db, self.store, row, target, default_channel, default_thread
+                db, self.store, row, target, default_channel, default_thread, stored
             )
 
     async def list_enabled(self) -> list[ScheduleRow]:

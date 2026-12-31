@@ -143,8 +143,10 @@ A leader's post in the group chat is `lead` only for the members it mentions
 
 Who *triggers* a turn and who *hears* it are separate questions. A thread's
 audience is the owner only when `owner_audience(channel, thread, owner_handles)`
-says so: `web`/`cli` always, an iMessage (or any) thread only when its key is an
-owner handle (the owner's 1:1). Everything else — a stranger's 1:1, a
+says so: `web`/`cli` unless its key names somebody (a phone number, an email address or a
+group's id, `policy.is_address`), and any other thread, or one with such a key, only when
+the key is an owner handle (the owner's 1:1). `session action=create` refuses a new
+`web`/`cli` chat whose key names somebody else. Everything else — a stranger's 1:1, a
 group, an unknown package channel — is a non-owner audience, and **nothing is
 auto-sent there, whoever triggered the turn**: a peer message, a monitor or cron
 wake, or the owner typing into that thread from the web cockpit. The dispatcher
@@ -207,7 +209,7 @@ path the shell can write and then opens it must do the same, resolving with
    write the chat may not make (`boot/reach.py`, "Files a chat can reach" below) is
    refused here for the same reasons.
 3. **Owner-only** → always a card. No list or hook can skip it, and "always"
-   runs that one call and saves no rule; the card says so. Two sources:
+   runs that one call and saves no rule; the card says so. The sources:
    - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
      the code checkout, `config.yaml` (all of it: gate rules, sandbox, blocked
      paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
@@ -224,14 +226,28 @@ path the shell can write and then opens it must do the same, resolving with
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
      settings file cannot be used: a matching call cards before the lists and hooks,
      once only, and no hook clears it.
+   - **A `schedule` or `monitor` that ties two chats together**
+     (`cross_chat_timer+card:<answer>`, `agent/cross_chat_card.py`): creating one for
+     another chat, or retargeting one, when people other than the owner are in the calling
+     chat, the chat it would wake or the chat it wakes now; and creating a `monitor` for a
+     chat with other people in it, unless `scope_thread` is that chat. The card is never
+     held for a squad's leader. A schedule for its own chat, and either tool between chats
+     of the owner's alone, needs none, nor does a monitor that wakes the owner's own chat
+     about any other. This rule comes before the others here.
+
+   Any card for a retarget, whatever rule raised it, shows what the row holds (`stored`):
+   its prompt or match, and the chat it wakes. The calling chat is not shown that, and an
+   approved retarget cards again if the row changed before the owner answered. A retarget
+   that carries any other argument is refused, as the card would show it.
 
    Then, where other people write in the chat, a file write **outside its own folders**
    is carded (`outside`): only the chat's own `change files in "<folder>"` rule clears it
    (`here:<rule>`), and none of the steps below.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `session`, `schedule` and `monitor`,
-   `chat_setup` (its `start` always raises an owner card of its own; a session whose chat
-   reaches anyone but the owner, or a subagent, has neither action), and
+   has no network and cannot write the floor), `session`, `schedule` and `monitor` (once past
+   the card for another chat, above), `chat_setup` (its `start` always raises an owner card
+   of its own; a session whose chat reaches anyone but the owner, or a subagent, has
+   neither action), and
    `squad` / `group_chat` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
    is one of the judged calls above while auto mode is on for its thread, or a task call
    for a member whose chat has other people in it.

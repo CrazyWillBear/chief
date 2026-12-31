@@ -28,6 +28,8 @@ class ToolContext:
     the directory the call was made in. ``apps`` says that grant lets the call make
     other apps act too. ``schedules`` is set by the gate alone too, on a call the owner
     approved on a card: the identities of the schedules that card named, in id order.
+    So is ``stored``, on an approved move of a schedule or monitor: what the card
+    showed its row holds.
     """
 
     thread_key: str
@@ -36,6 +38,7 @@ class ToolContext:
     network_cwd: str | None = None
     apps: bool = False
     schedules: tuple[str, ...] | None = None
+    stored: Mapping[str, object] | None = None
 
 
 class NeedsNetwork(str):

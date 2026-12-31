@@ -1,5 +1,6 @@
 """SQLAlchemy schema. Fresh v2 schema — created with ``create_all``, no Alembic."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -374,6 +375,25 @@ class ScheduleRow(_Stamped, Base):
 
 # Matches the schedules that hold no command, whether stored as None or "".
 NO_COMMAND = func.coalesce(ScheduleRow.command, "") == ""
+
+
+WakeRow = MonitorRow | ScheduleRow
+
+# What such a row held when the owner was shown it (``stored_words``).
+Stored = Mapping[str, object]
+
+
+def stored_words(row: WakeRow) -> Stored:
+    """Say what a schedule or monitor does now, for the owner's card on moving it.
+
+    Args:
+        row: The row as stored.
+    """
+    shared: Stored = {"wakes": row.wake_thread, "description": row.description}
+    if isinstance(row, ScheduleRow):
+        own = {"spec": row.spec, "prompt": row.prompt, "fresh": bool(row.fresh)}
+        return {**shared, **own}
+    return {**shared, "watches": row.watch_channel, "predicate": row.predicate}
 
 
 class SpendRow(_Stamped, Base):

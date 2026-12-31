@@ -123,7 +123,11 @@ class _ChatTool:
             target.name,
             target.is_group,
         )
-        done = "; ".join(f"{part}: {line}" for part, line in parts(plan).items())
+        listed = parts(plan)
+        if plan.watch and plan.watch.wake_thread != target.thread_key:
+            # What it held is for the owner's card, not for the caller to read back.
+            listed["monitor"] = f"#{plan.watch.id}, which now wakes this chat"
+        done = "; ".join(f"{part}: {line}" for part, line in listed.items())
         said = f"ok: the chat with {called(plan)} is set up ({done})"
         if not failed:
             return said
