@@ -9,7 +9,7 @@ thread's own surface, and never to a non-owner: nothing is auto-sent to one (PRD
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, ExitStack
 from typing import Any
 
 from chief.agent.text_owner import IMESSAGE_CHANNEL
@@ -25,8 +25,10 @@ from chief.tools import ToolContext
 
 logger = logging.getLogger(__name__)
 
-# Stores a closed card's outcome pair in (channel, thread) and runs its turn.
-DeliverOutcome = Callable[[str, str, list[dict[str, Any]]], Awaitable[None]]
+# Stores a closed card's outcome pair in (channel, thread), says so, and runs its turn.
+DeliverOutcome = Callable[
+    [str, str, list[dict[str, Any]], Callable[[], None]], Awaitable[None]
+]
 
 
 def owner_notifier(
@@ -109,21 +111,28 @@ def approval_parker(
         cards: Shows the card to the owner.
         outcomes: Where each closed card's outcome is kept for ``approval_result``.
         deliver: Stores the outcome pair in the thread and runs the turn it owes.
-        outside_turn: Keeps a restart waiting while an answered call runs.
+        outside_turn: Keeps a restart waiting from a card's closing until its
+            outcome is stored.
 
     Returns:
         An async callable that parks a card; see ``gate_cards.ParkApproval``.
     """
 
-    async def tell(ctx: ToolContext, card: Card, outcome: Outcome) -> None:
+    async def tell(
+        ctx: ToolContext, card: Card, outcome: Outcome, stored: Callable[[], None]
+    ) -> None:
         outcomes.record(ctx.thread_key, card.id, outcome.text)
-        await deliver(ctx.channel, ctx.thread_key, outcome_pair(card.id, outcome))
+        pair = outcome_pair(card.id, outcome)
+        await deliver(ctx.channel, ctx.thread_key, pair, stored)
 
     async def follow_up(
         ctx: ToolContext, card: Card, call: str, settle: Settle
     ) -> None:
+        # Let go before the outcome's own turn, which may itself fire the restart.
+        counted = ExitStack()
         try:
             resolution = await card.future
+            counted.enter_context(outside_turn())
             if isinstance(resolution, Answer):
                 # The answer is saved before the card shows closed or the call runs.
                 try:
@@ -133,7 +142,7 @@ def approval_parker(
                     failed = unsaved(card.id, call)
                     if not card.held:
                         cards.closed(card, failed.verdict)
-                    await tell(ctx, card, failed)
+                    await tell(ctx, card, failed, counted.close)
                     return
             closed = (
                 resolution.verdict if isinstance(resolution, Answer) else resolution
@@ -142,19 +151,19 @@ def approval_parker(
                 cards.closed(card, closed.value)
             elif resolution is Settled.EXPIRED:
                 await cards.lapsed(card)
-            with outside_turn():
-                outcome = await settle(card.id, resolution)
+            outcome = await settle(card.id, resolution)
             if resolution is Settled.WITHDRAWN:
                 # Chief's own doing: nothing to tell its thread, so forget the card.
                 outcomes.record(ctx.thread_key, card.id, outcome.text)
                 await cards.approvals.finish(card.id)
             else:
-                await tell(ctx, card, outcome)
+                await tell(ctx, card, outcome, counted.close)
         except Exception:
             logger.exception(
                 "parked approval #%d on %s failed", card.id, ctx.thread_key
             )
         finally:
+            counted.close()
             # A failed settle must not leave the card "waiting" for good.
             outcomes.settled(card.id)
 

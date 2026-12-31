@@ -1292,6 +1292,147 @@ async def test_an_outcome_turn_with_nothing_queued_does_nothing(
     assert len(provider.calls) == 1
 
 
+async def test_an_outcome_stored_ahead_of_a_held_turn_still_gets_its_own_turn(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    restart = RestartController(lambda: None)
+    session._gate = restart
+    restart.request()
+    turn = asyncio.create_task(session.run_turn("hi", noop_delta, "owner"))
+    await asyncio.sleep(0.01)
+    assert session.busy  # held by the restart
+    stored = asyncio.Event()
+
+    session.queue_outcome(_pair(), stored.set)
+    delivery = asyncio.create_task(session.run_outcome_turn(noop_delta, "system"))
+    await asyncio.wait_for(stored.wait(), 5)
+    assert await store.load("cli:t") == _pair()
+    turn.cancel()  # so it never answers what was stored ahead of it
+    await restart.fire_if_requested()  # its exec fails, and turns go on
+
+    result = await asyncio.wait_for(delivery, 5)
+    assert result is not None and result.text == "noted"
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+
+
+def _fail_outcome_writes(
+    monkeypatch: pytest.MonkeyPatch, store: MessageStore, times: int
+) -> None:
+    """Have the next ``times`` writes of an outcome fail."""
+    real, left = store.append, times
+
+    async def append(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        nonlocal left
+        if left and any("synthetic" in message for message in messages):
+            left -= 1
+            raise OSError("disk full")
+        await real(thread_key, messages)
+
+    monkeypatch.setattr(store, "append", append)
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_an_outcome_whose_write_failed_costs_no_message_and_is_read_once(
+    failures: int, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([text_turn("hello"), text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    _fail_outcome_writes(monkeypatch, store, failures)
+    stored: list[bool] = []
+    session.queue_outcome(_pair(), lambda: stored.append(True))
+
+    answer = await session.run_turn("hi", noop_delta, "owner")
+    assert answer.text == "hello"
+    delivered = await session.run_outcome_turn(noop_delta, "system")
+
+    # The turn tries twice to store it: one failure still has it read in that turn.
+    assert (delivered is None) == (failures == 1)
+    assert _pair()[1] in provider.calls[failures - 1]
+    history = await store.load("cli:t")
+    assert [m for m in history if m["role"] == "tool"] == [_pair()[1]]
+    assert stored == [True] and not session.outcome_queued
+
+
+async def test_an_outcome_its_own_turn_could_not_store_is_read_by_the_next(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([text_turn("noted"), text_turn("spare")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    _fail_outcome_writes(monkeypatch, store, 1)
+    session.queue_outcome(_pair())
+    with pytest.raises(OSError):
+        await session.run_outcome_turn(noop_delta, "system")
+    assert not session.outcome_queued, "no turn is on its way, so the chat is idle"
+    session.queue_outcome(_pair(2))
+    assert session.outcome_queued
+
+    result = await session.run_outcome_turn(noop_delta, "system")
+
+    assert result is not None and result.text == "noted"
+    assert (await store.load("cli:t"))[:-1] == [*_pair(), *_pair(2)]
+
+
+async def test_an_outcome_is_read_though_the_restart_before_its_turn_failed(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("read")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    session.queue_outcome(_pair())
+
+    async def failing() -> None:
+        raise OSError("exec failed")
+
+    result = await session.run_outcome_turn(noop_delta, "system", before=failing)
+    assert result is not None and len(provider.calls) == 1
+    assert not session.outcome_queued, "the chat would count as busy for good"
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_turn_that_never_begins_lets_go_once_an_outcome_is_stored(
+    cancels: int, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    manager = make_manager(provider, store)
+    session = await manager.get_or_create("cli:t", "cli")
+    session._gate = restart = RestartController(lambda: None)
+    restart.request()
+    turn = asyncio.create_task(session.run_turn("hi", noop_delta, "owner"))
+    async with asyncio.timeout(5):
+        while not session._not_begun:
+            await asyncio.sleep(0)
+    real = store.append
+    storing, go_on = asyncio.Event(), asyncio.Event()
+
+    async def append(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        storing.set()
+        await go_on.wait()
+        await real(thread_key, messages)
+
+    monkeypatch.setattr(store, "append", append)
+    session.queue_outcome(_pair())
+    delivery = asyncio.create_task(session.run_outcome_turn(noop_delta, "system"))
+    await asyncio.wait_for(storing.wait(), 5)
+
+    for _ in range(cancels):
+        turn.cancel()
+        await asyncio.sleep(0.01)
+    # Only a second cancel, which must not leave the chat held, ends the wait.
+    assert session.busy == (cancels == 1)
+    assert not session._not_begun
+    if cancels == 1:
+        assert not await manager.clear("cli:t"), "the outcome is being stored"
+
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(turn, 5)
+    await restart.fire_if_requested()  # its exec fails, and turns go on
+    result = await asyncio.wait_for(delivery, 5)
+    assert result is not None and result.text == "noted"
+    assert (await store.load("cli:t"))[:2] == _pair()
+
+
 async def test_typed_approval_outcome_text_stays_a_plain_user_message(
     store: MessageStore,
 ) -> None:

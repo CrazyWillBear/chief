@@ -10,6 +10,7 @@ nothing on: a subagent may read what its chat may. This is asked at the spawn al
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 
 from chief.agent.mcp_globs import McpGlobs, mcp_offered
 from chief.agent.tool_sets import ToolSets
@@ -161,6 +162,7 @@ class PassableGroups:
                 registered=globs.registered,
                 shown=globs.shown(thread),
                 hidden=globs.hidden(thread),
+                named=partial(self._tool_sets.names_tool, thread, other_people=other),
             )
         }
 

@@ -244,7 +244,10 @@ def test_a_group_says_when_its_chats_read_every_chat(
 
 def test_a_group_with_nothing_but_permissions_is_not_one_for_subagents() -> None:
     only = {**group(), "permissions": {"chats": None, "internet": "yes"}}
-    assert call("groupSentence", only) == "Gives permissions and no tools."
+    assert call("groupSentence", only) == (
+        "Gives permissions and no tools. "
+        "Can use the internet from the terminal without asking."
+    )
     # With a deny it is a subagent's again, and no chat gets what it gives.
     wide = {**group(deny=("shell",)), "permissions": {"chats": "all"}}
     assert call("groupSentence", wide) == (
@@ -259,6 +262,7 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         "Could steer:\n+1555: x, y\n+1666: x\nweb:main: x\n+1999: x",
         "Pick a group for web:x:\n+1555\n+1999\nsubagent helper",
         "Pick at least one tool.",
+        "These get it:\nChat +1555\nChat +1999\nNew members of squad crew",
     ]
     said = run_js(
         f"""{source}
@@ -271,6 +275,7 @@ def test_a_question_and_a_refusal_name_a_chat_with_its_key() -> None:
         "web:main (Main): x\n+1999: x",
         "Pick a group for web:x:\n+1555 (Ana work)\n+1999\nsubagent helper",
         "Pick at least one tool.",
+        "These get it:\nChat +1555 (Ana work)\nChat +1999\nNew members of squad crew",
     ]
 
 
@@ -306,3 +311,73 @@ def test_a_long_group_counts_what_it_does_not_name() -> None:
         "Can run commands, read files, load a skill, finish and report back, "
         "and use 2 more tools."
     )
+
+
+OPT_IN: dict[str, Any] = {
+    **PAGE,
+    "tools": [{**t, "opt_in": t["server"] == "mail"} for t in PAGE["tools"]],
+}
+
+
+@pytest.mark.parametrize(
+    ("given", "state"),
+    [
+        (group("*"), "none"),
+        (group("mcp_*"), "none"),
+        (group("*", "server:mail"), "all"),
+        (group("mcp_mail_*"), "some"),
+        (group("*", "mcp_mail_read"), "some"),
+        (group("server:mail", deny=("mcp_*",)), "all"),
+    ],
+)
+def test_an_opt_in_service_is_on_only_where_the_group_names_it(
+    given: Group, state: str
+) -> None:
+    page = {**OPT_IN, "patterns": {**OPT_IN["patterns"], "mcp_*": MAIL}}
+    assert call("serviceState", given, "mail", page=page) == state
+
+
+def test_an_opt_in_service_is_put_on_in_a_group_of_every_tool() -> None:
+    on = group("*", "server:mail")
+    assert call("setService", group("*"), "mail", "all", page=OPT_IN) == on
+    read = next(t for t in OPT_IN["tools"] if t["name"] == "mcp_mail_read")
+    one = group("*", "mcp_mail_read")
+    assert call("tick", group("*"), read, True, page=OPT_IN) == one
+    said = call("groupSentence", group("*"), page=OPT_IN)
+    assert said == "Can use every tool. Leaves out Mail."
+
+
+def test_a_group_says_each_permission_it_gives() -> None:
+    wide = {"chats": "all", "internet": "yes", "files": "any"}
+    said = call("groupSentence", {**group("reply"), "permissions": wide})
+    assert said == (
+        "Can reply in the chat. Can read all chats\u2019 messages. "
+        "Can use the internet from the terminal without asking. Can reach any file."
+    )
+    narrow = {"chats": "own", "internet": "no", "files": "own"}
+    said = call("groupSentence", {**group("reply"), "permissions": narrow})
+    assert said == "Can reply in the chat."
+
+
+@pytest.mark.parametrize(
+    ("was", "on", "after"),
+    [
+        (None, True, "yes"),
+        (None, False, None),
+        ("yes", False, None),
+        ("no", False, "no"),  # written by hand, and it stays as it was
+        ("no", True, "yes"),
+    ],
+)
+def test_a_switch_gives_a_permission_or_leaves_what_was_there(
+    was: str | None, on: bool, after: str | None
+) -> None:
+    source = "".join(read(file) for file in (*FILES, "permission_groups_pure.js"))
+    now = {"chats": "all", "internet": None if on else "yes"}
+    said = run_js(
+        f"""{source}
+        const net = GIVES.find((give) => give.name === "internet");
+        process.stdout.write(JSON.stringify(switched({json.dumps(now)},
+          {json.dumps({"internet": was})}, net, {json.dumps(on)})));"""
+    )
+    assert said == {"chats": "all", "internet": after}

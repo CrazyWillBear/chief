@@ -392,7 +392,8 @@ set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 `tools_factory`) is wrapped in `mcpclient.manager.McpVisibility`, which drops a
 tool from `specs()` and refuses it in `dispatch()` when the thread's hide globs
 match it (registered MCP tools only; refused as plain "not available"), or when
-it is in the opt-in set and matches none of the thread's opt-in globs. Hide
+it is in the opt-in set, matches none of the thread's opt-in globs and is named by none of
+its permission groups (`ToolSets.names_tool`, by name, server or that server's prefix). Hide
 wins. Both glob lists live in the thread's `data/sessions/<thread>/Settings.yaml`
 under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 `session action=mcp_hide`, which raises its own approval card through
@@ -405,10 +406,9 @@ and rules panel shows what the first turn will be offered.
 keeps a hand edit; the live globs pick it up after a restart or `/clear`. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
-clear. That card does not stop an agent switching opt-in MCP tools on: `session
-action=mcp` writes the key itself, with no card (`session` is outright), so an
-agent can show them in its own session; in another, showing needs the same owner
-approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
+clear. `session action=mcp` and `mcp_hide` write the key themselves, after an owner
+approval card of their own (`agent/mcp_hide.py`), whichever session they are for. A
+subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A session is offered what any of its permission groups allows, less what is off

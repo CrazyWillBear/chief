@@ -31,7 +31,8 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
-from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
+from chief.agent.tool_names import FINISH, SQUAD_TASK
+from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
@@ -183,6 +184,12 @@ async def _build_agent_core(
         config.tool_profiles,
         gate.policy.rules.mcp_servers,
         hooks.tool_lists,
+        # Only a real boolean counts, as in mcpclient/config.py.
+        [
+            name
+            for name, spec in config.mcp_servers.items()
+            if isinstance(spec, dict) and spec.get("opt_in") is True
+        ],
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
@@ -316,6 +323,7 @@ async def _build_agent_core(
             shown=partial(globs.shown, thread_key),
             registered=globs.registered,
             hidden=partial(globs.hidden, thread_key),
+            named=partial(tool_sets.names_tool, thread_key, other_people=other_people),
         )
 
     restart = RestartController(instance_dir=Path.cwd())
@@ -376,7 +384,7 @@ async def _build_agent_core(
     cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
     ask = approval_asker(cards)
     park = approval_parker(
-        cards, gate.outcomes, dispatcher.deliver_outcome, restart.outside_turn
+        cards, gate.outcomes, dispatcher.deliver_outcome, restart.closing_card
     )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen

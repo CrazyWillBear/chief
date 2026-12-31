@@ -10,9 +10,15 @@ const hasAll = (group) => group.allow.includes("*");
 const hits = (page, entries, tool) => entries.some((entry) => entry === tool.name
   || (tool.server !== null && entry === serverEntry(tool.server))
   || !!page.patterns[entry]?.includes(tool.name));
+/* the entries that can let a tool in: one of an opt_in service needs its own name, its
+   service's entry or a pattern of that service (names_tool in chief/agent/tool_sets.py) */
+const openers = (allow, tool) => !tool.opt_in ? allow : allow.filter((entry) =>
+  entry === tool.name || entry === serverEntry(tool.server)
+  || entry.split(/[*?[]/)[0].startsWith(`mcp_${tool.server}_`));
+const letsIn = (page, allow, tool) => hits(page, openers(allow, tool), tool);
 /* as group_admits in chief/tools/registry.py: a tool named in allow stays in when deny
    leaves out the rest of its service */
-const admitted = (page, {allow, deny}, tool) => hits(page, allow, tool)
+const admitted = (page, {allow, deny}, tool) => letsIn(page, allow, tool)
   && !hits(page, allow.includes(tool.name) ? deny.filter((e) => !isService(e)) : deny, tool);
 
 /* an entry that leaves a tool out and that a tick can't take back, or null */
@@ -46,7 +52,7 @@ function serviceState(page, group, server){
   const entry = serverEntry(server), tools = toolsOf(page, server);
   if (group.allow.includes(entry)) return "all";
   const some = tools.some((t) => admitted(page, group, t));
-  if (hasAll(group) && !group.deny.includes(entry) && (some || !tools.length)) return "all";
+  if (hasAll(group) && !tools.some((t) => t.opt_in) && !group.deny.includes(entry) && (some || !tools.length)) return "all";
   return some ? "some" : "none";
 }
 
@@ -59,9 +65,10 @@ function setService(page, group, server, choice){
   const own = [entry, ...tools.map((t) => t.name)];
   const clear = {allow: group.allow.filter((e) => !own.includes(e)),
     deny: group.deny.filter((e) => !own.includes(e))};
-  if (choice === "all" && !hasAll(group)) clear.allow.push(entry);
+  const byItself = hasAll(group) && tools.length && !tools.some((t) => t.opt_in);
+  if (choice === "all" && !byItself) clear.allow.push(entry);
   /* past what else lets it in, now or later */
-  if (choice !== "all" && (hasAll(group) || tools.some((t) => hits(page, clear.allow, t))))
+  if (choice !== "all" && (hasAll(group) || tools.some((t) => letsIn(page, clear.allow, t))))
     clear.deny.push(entry);
   if (choice !== "some") return clear;
   return tools.reduce((draft, t) => tick(page, draft, t, admitted(page, group, t)), clear);
@@ -91,11 +98,12 @@ function usersOf(squads, group){
 const withCommas = (users) => users.flatMap((pieces, at) => at ? [", ", ...pieces] : pieces);
 
 /* a question or refusal from the server. The lines after its first may each name a chat:
-   its key, or its key and ": words". Its name goes after the key, which stays: two chats
+   its key, "Chat " and its key, or its key and ": words". Its name goes after the key, which stays: two chats
    can share a name, and this is about who gets access */
 const withNames = (text) => text.split("\n").map((line, at) => {
   const end = line.lastIndexOf(": ");
   if (!at) return line;
+  if (end < 0 && line.startsWith("Chat ")) return "Chat " + chatNamed(line.slice(5));
   return end < 0 ? chatNamed(line) : chatNamed(line.slice(0, end)) + line.slice(end);
 }).join("\n");
 
@@ -119,9 +127,29 @@ const onlyPermissions = (group) => !group.allow.length && !group.deny.length
   && Object.values(group.permissions ?? {}).some(Boolean);
 const forSubagents = (group) => !group.allow.length && !onlyPermissions(group);
 
-const groupSentence = (page, group) => toolSentence(page, group)
-  + (!forSubagents(group) && group.permissions?.chats === "all"
-    ? " Can read all chats\u2019 messages." : "");
+/* the permissions a group can give: the value that does, its switch's words, what the
+   group's sentence says of it, and a note under the switch */
+const GIVES = [
+  {name: "chats", wide: "all", label: "Read all chats\u2019 messages",
+    says: "Can read all chats\u2019 messages.", note: ""},
+  {name: "internet", wide: "yes", label: "Use the internet from the terminal without asking",
+    says: "Can use the internet from the terminal without asking.",
+    note: "Also reaches other programs on this computer and your home network. "
+      + "Scheduled commands stay offline."},
+  {name: "files", wide: "any", label: "Reach any file", says: "Can reach any file.",
+    note: "Your own chats do already, unless you changed that. With other people in the "
+      + "chat, it can read every file chief can, other chats\u2019 settings included; each "
+      + "change outside the chat\u2019s own folder still asks you."},
+];
+const gives = (permissions, {name, wide}) => permissions?.[name] === wide;
+/* the permissions with one switched. Off puts back what `was` had, unless it gave it:
+   what a group doesn't give takes nothing away */
+const switched = (permissions, was, give, on) => ({...permissions,
+  [give.name]: on ? give.wide : gives(was, give) ? null : was?.[give.name] ?? null});
+
+const groupSentence = (page, group) => [toolSentence(page, group),
+  ...forSubagents(group) ? []
+    : GIVES.filter((give) => gives(group.permissions, give)).map((give) => give.says)].join(" ");
 
 /* "Can reply in the chat, and use all of Web search." */
 function toolSentence(page, group){

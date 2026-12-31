@@ -3,7 +3,16 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    String,
+    literal_column,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -91,6 +100,17 @@ class MessageRow(_Stamped, Base):
     # model sees but the page does not. None: both see it. Nullable so
     # _reconcile_columns adds it to legacy DBs.
     only_for: Mapped[str | None] = mapped_column(String, default=None)
+
+
+#: The ``only_for`` of a row the model does not read.
+PAGE_ONLY = "page"
+#: The rows the model reads. The value is written into the SQL, not bound: sqlite uses
+#: the index below only for a query that has the index's own condition.
+MODEL_VIEW = MessageRow.only_for.is_distinct_from(literal_column(f"'{PAGE_ONLY}'"))
+#: Finds a chat's model rows without passing its older ones, which only pile up.
+MODEL_VIEW_INDEX = Index(
+    "ix_messages_model_view", MessageRow.thread_key, sqlite_where=MODEL_VIEW
+)
 
 
 class DirectRow(Base):
