@@ -327,9 +327,10 @@ class ChatSetup:
         if plan.exists:
             return
         key = plan.target.thread_key
+        somebody_elses = False
 
         async def delete() -> None:
-            if await self._manager.channel(key) is None:
+            if somebody_elses or await self._manager.channel(key) is None:
                 return
             if not await self._manager.delete(key):
                 raise ChatError("it is in the middle of a turn")
@@ -344,6 +345,7 @@ class ChatSetup:
             caller,
             self._on_made,
         ):
+            somebody_elses = True
             raise ChatError(f"a chat for {key} just appeared; try again")
 
     async def _choose_tools(self, plan: ChatPlan, undo: _Undo) -> None:

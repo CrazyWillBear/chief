@@ -196,6 +196,22 @@ async def test_a_session_that_fails_once_made_is_taken_back(
     assert await rig.state() == before
 
 
+async def test_a_chat_somebody_else_makes_meanwhile_is_left_alone(
+    rig: ChatRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = rig.manager.create
+
+    async def beaten_to_it(*args: Any, **kwargs: Any) -> bool:
+        assert await create(MIA, "imessage")
+        return await create(*args, **kwargs)
+
+    monkeypatch.setattr(rig.manager, "create", beaten_to_it)
+    with pytest.raises(ChatError, match="just appeared"):
+        await rig.go(NEW_MIA)
+    assert await rig.manager.channel(MIA) == "imessage"
+    assert await rig.watches() == []
+
+
 async def test_a_cancel_puts_everything_back(
     rig: ChatRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
