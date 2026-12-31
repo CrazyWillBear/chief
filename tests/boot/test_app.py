@@ -1188,6 +1188,36 @@ async def test_a_web_delete_ends_a_command_that_is_running(
                 await asyncio.sleep(0.5)
 
 
+async def test_a_web_delete_keeping_commands_ends_only_the_wake(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await app.store.ensure_session("web:a", "web")
+        wake = await app.cron_service.create(
+            description="brief",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="say hi",
+        )
+        command = await app.cron_service.create(
+            description="backup",
+            spec="@every 60",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="ls",
+        )
+
+        resp = await client.post(
+            "/delete", json={"thread": "web:a", "keep_commands": True}
+        )
+
+        assert resp.status_code == 200
+        assert [row.id for row in await app.cron_service.list_enabled()] == [command]
+        assert await app.store.left_behind() == []
+        assert ended_in_audit(app) == [(wake, "web:a")]
+
+
 @pytest.mark.parametrize("answer", ["no", "yes"])
 async def test_the_session_tools_delete_cards_the_schedules_it_would_end(
     tmp_path: Path, sock_path: Path, answer: str
