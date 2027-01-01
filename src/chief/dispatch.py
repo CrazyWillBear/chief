@@ -54,6 +54,7 @@ itself writes (errors, refusals, notices, command answers) still goes out.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -68,7 +69,7 @@ from chief.agent.restart_gate import (
     RestartBoundary,
     TurnTicket,
 )
-from chief.agent.session import Session
+from chief.agent.session import ChatDeletedError, Session
 from chief.agent.text_owner import TEXT_OWNER, TEXTED, only_text_owner
 from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
@@ -647,13 +648,19 @@ class Dispatcher:
             # call that just ran can't wait: a replay that asked for a restart ends
             # only once the outcome is stored.
             await self.after_resume(thread_key)
+        # Taken before the lookup, so a delete during it is seen.
+        message = Message(channel, SYSTEM, thread_key, "")
         # A deleted thread must not come back: its outcome has nowhere to go.
         if await self._manager.channel(thread_key) is None:
             return
-        session = await self._manager.get_or_create(thread_key, channel)
+        try:
+            session = await self._manager.get_or_create(
+                thread_key, channel, taken=message.taken
+            )
+        except ChatDeletedError:
+            return
         # Recorded like any message the dispatcher holds, so a death before the
         # turn runs still owes it after the reboot (``replay``).
-        message = Message(channel, SYSTEM, thread_key, "")
         ticket = self.track(message)
         # Nothing awaited between the two: a turn that frees the lock takes
         # whatever is queued, and a second delivery then finds nothing to run.
@@ -683,9 +690,15 @@ class Dispatcher:
             True once recorded. False when a call or message is still unanswered,
             or the write fails; both are logged, never raised.
         """
+        taken = time.monotonic()
         try:
-            session = await self._manager.get_or_create(thread_key, channel)
+            session = await self._manager.get_or_create(
+                thread_key, channel, taken=taken
+            )
             recorded = await session.record_notice(text)
+        except ChatDeletedError:
+            logger.info("%s was deleted; the notice is not recorded", thread_key)
+            return False
         except Exception:
             logger.exception("could not record a notice in %s", thread_key)
             return False
@@ -754,11 +767,12 @@ class Dispatcher:
         """
         if (resuming := self._held.get(thread_key)) is not None:
             await resuming.wait()
+        # Taken before the lookup, so a delete during it is seen.
+        message = Message(channel, SYSTEM, thread_key, "")
         # Checked before anything touches the thread: a deleted one lost its
         # mail with it, and must not come back.
         if not await self._manager.has_unread_mail(thread_key):
             return
-        message = Message(channel, SYSTEM, thread_key, "")
         await self._run_owed(message, self.track(message))
 
     async def wake_owed(self, channel: str, thread_key: str) -> None:
@@ -770,11 +784,12 @@ class Dispatcher:
         """
         if (resuming := self._held.get(thread_key)) is not None:
             await resuming.wait()
+        # Taken before the lookup, so a delete during it is seen.
+        message = Message(channel, SYSTEM, thread_key, "")
         # Checked before anything touches the thread: a deleted one must not come
         # back, and a session created for it would recreate it.
         if await self._manager.channel(thread_key) is None:
             return
-        message = Message(channel, SYSTEM, thread_key, "")
         await self._run_owed(message, self.track(message), resume=True)
 
     async def _run_owed(
@@ -850,7 +865,11 @@ class Dispatcher:
     async def _command(
         self, message: Message, ticket: TurnTicket, command: bool = False
     ) -> _Queued | None:
-        """Run the slash-command stage; None when it answered or refused."""
+        """Run the slash-command stage; None when it answered, refused or dropped."""
+        # A message that waited while its chat was deleted: nothing may run for it.
+        if self._manager.deleted_since(message.thread_key, message.taken):
+            ticket.done()
+            return None
         outcome = await self._commands.run(message) if self._commands else None
         if isinstance(outcome, str):
             await self._answer_command(message, outcome)
@@ -916,6 +935,8 @@ class Dispatcher:
             if publish:
                 await self._publish(queued.message)
             ran = await self._run_turn(queued, **turn)
+        except ChatDeletedError:
+            ran = False  # deleted under it: nothing is run or owed
         except Exception:
             if not self._stopping:
                 queued.ticket.done()
@@ -985,7 +1006,7 @@ class Dispatcher:
         message, ticket = queued.message, queued.ticket
         adapter = self.adapter(message.channel)
         session = session or await self._manager.get_or_create(
-            message.thread_key, message.channel
+            message.thread_key, message.channel, taken=message.taken
         )
         tk = message.thread_key
         await self._started(tk)
@@ -1098,6 +1119,8 @@ class Dispatcher:
                 )
         except _TakenError:
             return False
+        except ChatDeletedError:
+            raise  # ``_ended`` drops the turn; not a failure to report
         except _RefusedError:
             await self._refuse(queued)
             return False

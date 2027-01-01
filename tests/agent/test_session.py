@@ -20,7 +20,7 @@ from chief.agent.prompt import (
     SOUL_INTRO,
     read_owner_file,
 )
-from chief.agent.session import INTERRUPTED_RESULT, Session
+from chief.agent.session import INTERRUPTED_RESULT, ChatDeletedError, Session
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.turn_budget import BUDGET_STOP_TEXT
@@ -853,7 +853,11 @@ async def test_a_message_landing_mid_wipe_never_sees_the_wiped_history(
     await asyncio.wait({landing}, timeout=0.2)
     go.set()
     assert await wiping
-    await landing
+    if live and wipe == "delete":  # it held the deleted chat's session
+        with pytest.raises(ChatDeletedError):
+            await landing
+    else:
+        await landing
     assert "my secret" not in str(provider.calls)
 
 
@@ -1004,7 +1008,7 @@ async def test_a_recreated_thread_does_not_keep_the_deleted_ones_mcp_globs(
     assert manager.mcp.hidden("cli:t") == ()
 
 
-async def test_a_turn_that_outlives_its_deleted_chat_keeps_its_hidden_globs(
+async def test_a_session_fetched_before_its_chats_delete_runs_no_turn(
     store: MessageStore,
 ) -> None:
     registry = ToolRegistry()
@@ -1026,9 +1030,12 @@ async def test_a_turn_that_outlives_its_deleted_chat_keeps_its_hidden_globs(
     manager.mcp.set_hidden("cli:t", ("mcp_exa_*",))
 
     assert await manager.delete("cli:t")
-    await session.run_turn("go", noop_delta, sender="owner")
+    with pytest.raises(ChatDeletedError):
+        await session.run_turn("go", noop_delta, sender="owner")
 
-    assert provider.tool_specs == [[]]
+    assert provider.calls == []
+    # Not dropped with the chat: what it still has running keeps them.
+    assert manager.mcp.hidden("cli:t") == ("mcp_exa_*",)
 
 
 async def test_inject_refuses_a_lock_held_by_compact_or_wipe(

@@ -98,7 +98,11 @@ def build_reload(
 
     async def tell(context: ToolContext, text: str, wake: bool) -> None:
         if not wake:
-            await core.dispatcher.keep_notice(context.channel, context.thread_key, text)
+            # A chat deleted meanwhile hears nothing: a notice would remake it.
+            if not await core.manager.removed(context.thread_key):
+                await core.dispatcher.keep_notice(
+                    context.channel, context.thread_key, text
+                )
             return
         message = PeerMessage(new_id(), CHIEF, context.thread_key, text)
         await peers.router.deliver(message, context.channel, text, wake=True)

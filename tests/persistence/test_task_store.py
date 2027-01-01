@@ -101,6 +101,7 @@ async def test_mail_is_saved_with_the_tasks(
 async def test_a_task_and_its_mail_are_saved_together_or_not_at_all(
     tasks: TaskStore, store: MessageStore
 ) -> None:
+    await store.ensure_session(A, "web")
     await store.save_mail(mail("m-taken"))
     with pytest.raises(IntegrityError):
         await tasks.save(1, [SquadTask(1, "db")], [mail("m-taken")])

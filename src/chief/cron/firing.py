@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -97,9 +98,11 @@ class Firing:
         while current is not None:
             thread = current.wake_thread
             async with self._threads[thread]:
+                # Before the read: a chat deleted after it must not be remade.
+                taken = time.monotonic()
                 current = await self._reread(schedule)
                 if current is not None and current.wake_thread == thread:
-                    await self._wake_thread(current)
+                    await self._wake_thread(current, taken)
                     return
         logger.info("schedule %s was deleted before its turn", schedule.id)
 
@@ -111,7 +114,7 @@ class Firing:
             return None
         return row
 
-    async def _wake_thread(self, schedule: ScheduleRow) -> None:
+    async def _wake_thread(self, schedule: ScheduleRow, taken: float) -> None:
         """Run a prompt schedule's turn in the thread it wakes."""
         if schedule.fresh:
             await self._refresh(schedule)
@@ -122,6 +125,7 @@ class Firing:
                 thread_key=schedule.wake_thread,
                 text=f"[schedule #{schedule.id}: {schedule.description}]\n"
                 f"{schedule.prompt}",
+                taken=taken,
             )
         )
 
