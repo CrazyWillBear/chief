@@ -718,6 +718,7 @@ async def test_a_subagent_stamps_its_messages_the_same_idle_or_mid_turn(
         await pool.spawn("cli:a", "cli", RESEARCHER, "dig in")
         await provider.entered.wait()  # its first turn is at the model
         [run] = pool.live()
+        transcript = run.messages  # the run lets go of it once it is over
         run.messaged_parent = True  # it idles after a turn instead of finishing
         pool.deliver(run.id, "mid-turn note")
         provider.gate.set()
@@ -727,7 +728,7 @@ async def test_a_subagent_stamps_its_messages_the_same_idle_or_mid_turn(
     finally:
         await pool.aclose()
 
-    notes = [m for m in run.messages if m["role"] == "user"]
+    notes = [m for m in transcript if m["role"] == "user"]
     assert [m["content"] for m in notes] == ["dig in", "mid-turn note", "idle note"]
     # The parent wrote all three: none may read as the owner to a pre_tool judge.
     assert {m["sender"] for m in notes} == {"agent"}
