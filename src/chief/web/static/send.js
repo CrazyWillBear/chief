@@ -68,12 +68,14 @@ async function send(interrupt){
   if (commandPop.take() || namePop.take()) return;
   if (state.group) return postToGroup();
   const text = input.value.trim(); if (!text || input.disabled) return;
-  const s = sessionOf(state.current);
+  const chat = state.current, box = boxFor, s = sessionOf(chat);
   if (s && s.send_guard && !await ask(
     `Send in ${threadTitle(s.thread)}\u2019s chat?`,
     `This is a chat with someone else on ${CHANNEL_NAMES[s.channel] || s.channel}. ` +
     "Your message goes to chief, and chief\u2019s reply shows only here. Nothing " +
     "reaches them unless chief messages them itself.", "Send to chief")) return;
+  /* the page can move to another chat while it asks */
+  if (state.group || state.current !== chat || boxFor !== box) return;
   const tk = nameDraft(text);
   /* a slash command is answered at once and never stored: show it now (its
      answer can beat this request's reply) as a client-only row */

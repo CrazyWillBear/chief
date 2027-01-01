@@ -25,7 +25,8 @@ function fitPage(){
   const covers = phone.matches && !panel.hidden;
   document.documentElement.classList.toggle("narrow", narrow);
   if (!narrow) closeDrawer();
-  for (const id of ["buffers", "topbar", "sp-waiting", "scroll", "squadpage", "f"])
+  for (const id of ["buffers", "topbar", "sp-waiting", "scroll", "squadpage", "jump",
+    "sp-jump", "f"])
     el(id).inert = covers;
 }
 phone.onchange = tight.onchange = fitPage;

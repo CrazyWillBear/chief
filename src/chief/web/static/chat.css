@@ -152,7 +152,12 @@ details[open]::details-content{height:auto; opacity:1;}
 /* what waits on the owner, between the top bar and the chat */
 #sp-waiting{flex:none; width:calc(100% - 3rem); max-width:var(--column); max-height:45dvh;
   margin:.6rem auto .2rem; overflow-y:auto; border-left:4px solid var(--ink);
-  padding:.1rem .3rem .1rem .9rem; font-size:.94rem; overflow-wrap:anywhere;}
+  padding:.1rem .3rem .1rem .9rem; font-size:.94rem; overflow-wrap:anywhere;
+  /* a shade at an edge with more behind it; the first two scroll along and hide it */
+  background:linear-gradient(var(--page) 40%,transparent) top/100% 2.5rem no-repeat local,
+    linear-gradient(transparent,var(--page) 60%) bottom/100% 2.5rem no-repeat local,
+    linear-gradient(var(--muted),transparent) top/100% .8rem no-repeat scroll,
+    linear-gradient(transparent,var(--muted)) bottom/100% .8rem no-repeat scroll;}
 #sp-waiting > * + *{margin-top:.45rem;}
 #sp-waiting h2{font-size:1rem;}
 #sp-wakes{padding:.35rem 1.2rem 0; font-size:.82rem; line-height:1.4; color:var(--muted);
