@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent import seeding
@@ -27,10 +28,15 @@ from chief.squads import seats
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
-from chief.squads.text import KeepsCardsError, SquadError, SquadFullError
+from chief.squads.text import (
+    KeepsCardsError,
+    SquadError,
+    SquadFullError,
+    WiderError,
+)
 from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
-from tests.fakes import FakeProvider, disk_settings
+from tests.fakes import FakeProvider, disk_settings, write_settings
 
 HANDLE = "+15550000001"
 STRANGER = "+15559990000"
@@ -978,6 +984,18 @@ async def test_an_agent_add_gets_only_the_groups_its_maker_has(
     assert disk_settings("web:newa") == {"tools": {"set": ["basic", "file-ops"]}}
 
 
+async def test_what_the_owner_gives_a_member_outlasts_a_change_of_the_squads(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic"])
+    await squads.add("site", "api", origin="web:lead")
+    manager.files.set_tools_list("web:api", ["full"])
+    await squads.set_permission_groups("site", ["file-ops"])
+    await squads.add("site", "other", origin="web:lead")
+    assert disk_settings("web:api") == {"tools": {"set": "full"}}
+
+
 async def test_an_agent_with_other_people_in_its_chat_makes_no_member(
     squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1021,6 +1039,63 @@ async def test_an_agent_refused_for_a_gone_group_is_told_in_its_own_chat(
     problem = manager.files.take_problem("web:chat")
     assert problem is not None
     assert "gone" in problem
+
+
+@pytest.mark.parametrize(
+    ("thread", "block", "wider"),
+    [
+        ("web:a", "", ["group full"]),
+        ("web:a", "tools: {set: basic}", []),
+        ("web:a", "tools: {set: [basic, developer]}", ["group developer"]),
+        ("web:a", "tools: {set: basic, on: [shell]}", ["tool shell"]),
+        # One an agent took can be given back once it has joined.
+        (
+            "web:a",
+            "tools: {set: basic, on: [shell], off: {shell: web:lead}}",
+            ["tool shell"],
+        ),
+        (
+            "web:a",
+            "{tools: {set: basic}, permissions: {internet: yes}}",
+            ["internet yes"],
+        ),
+        ("web:a", "{tools: {set: basic}, permissions: {internet: no}}", []),
+        # Every chat with other people may have ``texting``.
+        (STRANGER, "", []),
+        (STRANGER, "permissions: {files: any}", ["files any"]),
+    ],
+)
+async def test_an_agent_add_of_a_chat_there_already_names_what_is_wider(
+    squads: SquadService,
+    manager: SessionManager,
+    thread: str,
+    block: str,
+    wider: list[str],
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_members_talk("site", False)
+    await squads.set_permission_groups("site", ["basic"])
+    write_settings(thread, block)
+    add = partial(squads.add, "site", thread, origin="web:lead")
+    if wider:
+        with pytest.raises(WiderError) as refused:
+            await add(allowed_wider=())
+        assert refused.value.wider == wider
+        assert await state(squads) == {"site": ("web:lead", [])}
+    # What the owner approved joins as it is.
+    await add(allowed_wider=wider)
+    assert await state(squads) == {"site": ("web:lead", [thread])}
+    assert disk_settings(thread) == (yaml.safe_load(block) or {})
+
+
+async def test_a_yes_does_not_cover_what_a_chat_got_since(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic"])
+    write_settings("web:a", "tools: {set: basic, on: [shell]}")
+    with pytest.raises(WiderError):
+        await squads.add("site", "a", allowed_wider=["tool read_file"])
 
 
 async def test_the_owner_cannot_save_a_group_that_is_not_defined(

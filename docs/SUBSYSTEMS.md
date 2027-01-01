@@ -333,7 +333,7 @@ The sidebar shows a "Stopped" tag on the squad, and a dot for a group chat with 
 The message box keeps one unsent text for the chats and one for each group chat
 (`useBox`, `static/send.js`), so words meant for one session are never posted to a group.
 
-**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
+**Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. When an agent adds such a chat and it has more than the ticked groups cover (a group, a tool switched on, its own `permissions`; `ToolSets.beyond`), the owner gets a card naming what is past them first, and `chat_setup`'s card says it too; a chat with other people may always have `texting`. A member the owner makes gets the ticked groups as its `set`. A member an agent makes never starts with more than the ticked groups: it gets those its maker has too or is offered every tool of, and those of its maker's own that they cover (every tool, and no wider permission), plus its maker's `off` and none of its `on`; an agent with neither is refused and nothing is made. `chat_setup` making a new member chat likewise refuses a named group the ticked ones don't cover; with none named, or `texting`, it starts on `texting`. The owner can give any member more in its settings, and nothing cuts that back. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another
@@ -582,7 +582,7 @@ never written into). A maker with other people in its chat makes only chats with
 people, and its permission groups, even the default, are written into the new chat's `set`.
 Its `unasked` is not copied: that clears sends to the owner's chats.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
-block. A member a squad makes under starting permission groups gets its maker's ticked ones as its `set`, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
+block. A member a squad makes under starting permission groups gets as its `set` only what they and its maker both cover, with the maker's `off` and no `on`. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
 unless the key is a phone number, an email address, a business (`urn:...`) or a group id
 (`policy.is_address`); a named SMS sender looks like a chat name, so its chat is made only when it writes.
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a permission group,
@@ -785,7 +785,8 @@ if anything differs from what was approved. Then, in this order:
 
 1. **Session**, by `create_made`; one there already is kept.
 2. **Tool list**: `texting` or the group named; an existing chat keeps its own unless one
-   is named. Its own `on` tools and `permissions` stay either way, so the card shows them
+   is named. A new chat joining a squad can't be given a group the squad's starting
+   permission groups don't cover. Its own `on` tools and `permissions` stay either way, so the card shows them
    and counts them in what people there could steer. The same goes for the
    `permissions` a new chat gets: only those copied from its maker (`copied_limits`).
 3. **Name**: a person with none gets a line in `data/contacts.yaml`, which the page and the
@@ -1368,10 +1369,11 @@ leader may call `members`. `create` needs a caller in no squad: with `lead_self`
 caller leads the new squad; otherwise a new session leads it, gets the brief and runs
 its first turn, and the caller stays out of the squad. `add`, `remove`, `delete` and
 `repo` need the caller to lead the squad, and the tool checks that, not the gate.
-`squad` is housekeeping and allowed outright, but eight steps raise an owner card
+`squad` is housekeeping and allowed outright, but nine steps raise an owner card
 through the same `ask` path, and neither `approved` nor `"*"` skips them: passing
 `squads.max_members`, adding a chat with someone other than the owner in it, adding an
-existing chat the owner pinned off auto mode (the `keeps_cards` hook), removing the last member, removing a member while the squad is at
+existing chat the owner pinned off auto mode (the `keeps_cards` hook), adding an
+existing chat with more than the squad's starting permission groups cover, removing the last member, removing a member while the squad is at
 its spend limit, deleting the squad, deleting the sessions made for it, and changing a
 proxy. Denying a card stops only that step, and a squad that changed while the owner
 decided is left as it is, as is one that changed while a removal with no card was being

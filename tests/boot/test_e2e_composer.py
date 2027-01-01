@@ -27,7 +27,7 @@ from chief.boot.app import App
 from chief.config import AliasSpec
 from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.boot.test_e2e_squads import _squads, browser
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, write_settings
 from tests.subagents.test_subagents_async import (
     SPAWN_PASSES,
     SUB_PROMPT,
@@ -553,9 +553,12 @@ async def test_a_finished_chat_shows_its_model_as_text_and_no_room(
         await _go(page, "web:Trip")
         [crew] = await squads.all()
         assert app.cleanup is not None
+        # A hand edit its loaded session hasn't read; a finished chat goes by the file.
+        write_settings("web:Trip", "effort: high\n")
         await app.cleanup._finished.finish(crew, "web:Trip", time.time(), [], [])
+        await page.evaluate("connect(state.current)")
         line = page.locator("#finished-model")
-        await expect(line).to_have_text("It used test-model, medium effort.")
+        await expect(line).to_have_text("It used test-model, high effort.")
         for part in ("#mbtn", "#rbtn", "#shelf"):
             await expect(page.locator(part)).to_be_hidden()
 

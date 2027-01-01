@@ -7,7 +7,7 @@ tests patch to isolate a boot from the operator's install state (see
 
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,7 @@ from chief.persistence.private_files import UPDATE_STATUS
 from chief.persistence.state_dir import package_state_root, state_dir
 from chief.pkg import (
     CLONED_PACKAGES_DIR,
+    Package,
     PackageLibrary,
     config_value,
     is_safe_package_name,
@@ -40,6 +41,7 @@ from chief.screen import (
     Screen,
     tool_screen_hook,
 )
+from chief.tools.nofollow import real_path
 from chief.typesafe import TypeSafeClient
 
 logger = logging.getLogger(__name__)
@@ -185,36 +187,65 @@ def package_private_folders(config: Config, root: Path) -> tuple[Path, ...]:
     For each package found that declares ``private_folder_keys``, installed or not:
     the folders its config names, and its own hook data dir, which holds what it
     derives from them (an index, say, that holds their text). Disabling its hooks
-    does not unhide them.
+    does not unhide them. For each that may run an MCP server: its data dirs, made
+    if missing.
 
     Args:
         config: Supplies the packages dir.
         root: The instance dir.
 
     Returns:
-        The folders to hide as they are now, each existing, or all of them on a Mac,
-        which hides by name.
+        The folders to hide as they are now, each existing, or all that a config
+        names on a Mac, which hides by name.
     """
     # Scanned whether or not the clone is whole: only config keys are read here, and
     # a clone left half-moved can only add folders to hide, never remove them.
     recover_clone(CLONED_PACKAGES_DIR)
     library = PackageLibrary((config.packages_dir, CLONED_PACKAGES_DIR))
     raw = _load_raw_unquoted()
-    found: list[Path] = []
+    packages = library.scan()
+    found = _server_data(root, packages)
     # Not the install registry: a broken one, or an uninstall that leaves the config
     # behind, must not unhide anything.
-    for package in library.scan():
+    for package in packages:
         if not package.private_folder_keys or not is_safe_package_name(package.name):
             continue
         named = [(key, config_value(raw, key)) for key in package.private_folder_keys]
         kept = (root / _DATA_ROOT / package.name).is_dir()
         if kept or any(value for _, value in named):
-            data = _hook_data_dir(root, package.name)
+            data = _made_to_hide(root / _DATA_ROOT / package.name)
             if data is not None:
                 found.append(data)
         for key, value in named:
             found += _private_folders(root, key, value)
     return tuple(found)
+
+
+def serverless_packages(packages: Sequence[Package]) -> set[str]:
+    """Name the packages known to run no MCP server.
+
+    Args:
+        packages: Those whose manifests could be read; one that couldn't may run one.
+
+    Returns:
+        Their names.
+    """
+    return {package.name for package in packages if not package.mcp_servers}
+
+
+def _server_data(root: Path, packages: Sequence[Package]) -> list[Path]:
+    """The data dirs of the packages that may run a server: a browser's logins, say."""
+    # Found or installed: an uninstall may keep the data.
+    names = {*map(str, load_installed(root / INSTALLED_REGISTRY))}
+    names |= {package.name for package in packages}
+    # Made now, so a shell can't put a link in their place first.
+    folders = (
+        _made_to_hide(root / base / name)
+        for name in sorted(names - serverless_packages(packages))
+        if is_safe_package_name(name)
+        for base in (Path("data"), _DATA_ROOT)
+    )
+    return [folder for folder in folders if folder is not None]
 
 
 def _load_raw_unquoted() -> dict[str, Any]:
@@ -234,11 +265,13 @@ def _load_raw_unquoted() -> dict[str, Any]:
         raise ConfigError("chief's config can't be read right now") from None
 
 
-def _hook_data_dir(root: Path, name: str) -> Path | None:
-    """Make a package's hook data dir so it can be hidden; None if it cannot be made."""
-    folder = root / _DATA_ROOT / name
+def _made_to_hide(folder: Path) -> Path | None:
+    """Make a folder, or what a link there leads to, so it can be hidden.
+
+    None if it cannot be made.
+    """
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        real_path(folder).mkdir(parents=True, exist_ok=True)
     except OSError:
         logger.warning("cannot hide %s from the shell", folder, exc_info=True)
         return None
