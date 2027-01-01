@@ -281,8 +281,8 @@ Notes on specific keys:
   its `on` tools. The panel warns before it gives a chat with other people a group or
   tool that lets them steer chief (`load_skill` included).
   A squad's starting permission groups are these same names: a member an agent adds
-  gets only those its maker has or is offered every tool of, and no wider `permissions`
-  than its maker's.
+  never starts past them, nor past its maker's groups and `permissions`. The owner can
+  give any member more.
 
   **Everything except …** Give `full` a `deny`, and every chat of yours is without those
   tools; a group given to one chat besides `full` puts them back there alone:

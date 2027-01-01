@@ -572,6 +572,24 @@ class ToolSets:
             for servers in servers_of(name, self._servers, named)
         )
 
+    def covers(self, names: Sequence[str], group: str, *, other_people: bool) -> bool:
+        """Tell whether lists together give all that a usable one does.
+
+        That is every tool, as ``all_of`` tells it, and no wider permission.
+
+        Args:
+            names: The lists held.
+            group: The other one.
+            other_people: Whether the chat they are for reaches anyone but the owner.
+        """
+        held = self.given({"set": list(names)}, other_people=other_people)
+        more = self.given({"set": group}, other_people=other_people)
+        return (
+            not self.unusable([group])
+            and self.all_of(names, group)
+            and widest([held, more], other_people=other_people) == held
+        )
+
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
         """Return the lists a session names that are unknown or give nothing.
 

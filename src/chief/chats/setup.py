@@ -204,6 +204,8 @@ class ChatSetup:
                 f"no permission group {request.tools!r} (there are {names})"
             )
         squad, stays_in = await self._squad(request, key)
+        if squad and not exists:
+            self._check_start(squad, request.tools)
         lists = (request.tools,) if request.tools else had if exists else (TEXTING,)
         return ChatPlan(
             target=target,
@@ -377,6 +379,19 @@ class ChatSetup:
         if squad.leader != request.caller:
             raise ChatError(f"only the leader of squad {squad.name} can add to it")
         return squad, ""
+
+    def _check_start(self, squad: Squad, asked: str) -> None:
+        """Refuse a new member a group its squad's starting ones don't cover."""
+        default = squad.permission_groups
+        # Naming none, or the one every chat with other people starts on, is no ask.
+        if not default or asked in ("", TEXTING):
+            return
+        if not self._tool_sets.covers(default, asked, other_people=True):
+            raise ChatError(
+                f"squad {squad.name}'s permission groups for new members "
+                f"({', '.join(default)}) don't cover {asked}; leave tools out, and "
+                "the owner can give that member more in its settings"
+            )
 
     async def _monitors_of(self, key: str) -> list[MonitorRow]:
         return [

@@ -38,7 +38,7 @@ effort for mechanical work, a stronger one for design, debugging and review. Lef
 it gets the default model. Going past 6 members asks the owner, and so does adding a
 chat with other people in it, or an existing one in which the owner turned auto mode off.
 
-The owner may give a squad starting permission groups on its page, for new members only: a chat that already exists keeps its own. A new member you add gets only the groups you have too or are offered every tool of. If you have none of them, or one no longer exists, the add is refused and makes nothing, so tell the owner.
+The owner may give a squad starting permission groups on its page, for new members only: a chat that already exists keeps its own. A new member you add never starts with more than those: it gets the ones you have too or are offered every tool of, and any of yours they cover. If there are none, or one no longer exists, the add is refused and makes nothing, so tell the owner. `chat_setup` can't name a group they don't cover for a new member chat. Only the owner gives a member more, in its settings.
 
 ## The squad's Instructions.md
 

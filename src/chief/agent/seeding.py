@@ -110,7 +110,7 @@ async def copied_limits(
         # They do nothing here, but would count once the chat names a list.
         tools.pop("on", None)
     if groups:
-        tools = _with_groups(manager, tools, groups, has, maker)
+        tools = _with_groups(manager, tools, groups, has, maker, guests=not owners)
     elif "set" in tools and FULL in _names(tools["set"]):
         # What was put on top of ``full`` is for that one chat.
         tools["set"] = [FULL]
@@ -147,8 +147,9 @@ async def create_made(
     created. A maker with other people in its chat makes only chats with other
     people, each held to the permission groups the maker is held to. An owner's chat
     makes one with other people on ``texting`` alone. With ``groups``, the new session
-    is offered only those its maker may pass on (:func:`_with_groups`); without a maker,
-    all of them. A maker on ``full`` passes on ``full`` alone (:func:`left_behind`).
+    is offered only those its maker may pass on (:func:`_with_groups`), none reaching
+    past ``groups``; without a maker, all of them. A maker on ``full`` passes on
+    ``full`` alone (:func:`left_behind`).
 
     Args:
         manager: Creates the session.
@@ -259,17 +260,26 @@ def _with_groups(
     groups: Sequence[str],
     has: Sequence[str],
     maker: str,
+    *,
+    guests: bool,
 ) -> dict[str, object]:
     """Replace a made session's permission groups with those its maker may pass on.
 
-    That is one it has, or whose every tool its own groups offer.
+    That is one of ``groups`` it has, or whose every tool its own groups offer, and
+    one of its own that ``groups`` cover, so the session never gets past them.
 
     Its ``off`` entries stay; its ``on`` tools go, as they are not the groups'.
 
     Raises:
         PermissionError: If its maker has none of ``groups``.
     """
-    kept = [name for name in groups if manager.tool_sets.all_of(has, name)]
+    sets = manager.tool_sets
+    kept = [name for name in groups if sets.all_of(has, name)]
+    kept += [
+        name
+        for name in has
+        if name not in kept and sets.covers(groups, name, other_people=guests)
+    ]
     if not kept:
         raise PermissionError(
             f"{maker} has none of the squad's starting permission groups "

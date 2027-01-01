@@ -978,6 +978,18 @@ async def test_an_agent_add_gets_only_the_groups_its_maker_has(
     assert disk_settings("web:newa") == {"tools": {"set": ["basic", "file-ops"]}}
 
 
+async def test_what_the_owner_gives_a_member_outlasts_a_change_of_the_squads(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_permission_groups("site", ["basic"])
+    await squads.add("site", "api", origin="web:lead")
+    manager.files.set_tools_list("web:api", ["full"])
+    await squads.set_permission_groups("site", ["file-ops"])
+    await squads.add("site", "other", origin="web:lead")
+    assert disk_settings("web:api") == {"tools": {"set": "full"}}
+
+
 async def test_an_agent_with_other_people_in_its_chat_makes_no_member(
     squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
