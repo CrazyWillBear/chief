@@ -20,12 +20,10 @@ from tests.fakes import CapturingAdapter, FakeProvider
 from tests.test_dispatch import make_manager
 
 NOTICE = (
-    "`classifiers/tool-approval.md` has your edits, so this release kept your "
-    "wording. Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
-    "To settle it, open Settings, then Classifiers, on the web page. **Use chief's "
-    "version** puts "
-    "core's wording back and keeps yours under `classifiers/kept`. **Keep mine** "
-    "keeps yours and stops this notice."
+    "`classifiers/tool-approval.md` is out of date: you edited it, so the update left "
+    "your wording. To settle it, open Settings, then Classifiers, on the web page, and "
+    "pick **Use chief's version** (yours is saved in `classifiers/kept`) or "
+    "**Keep mine**."
 )
 RETIRED = (
     "This release no longer ships `skills/swarm/SKILL.md`. Yours had been edited, "
@@ -248,7 +246,7 @@ async def test_the_notice_names_the_checks_core_added_to_the_copy(
     await report_stale_copies(app, tmp_path, kept, tmp_path)
 
     [(_, text)] = web.sent
-    assert "Core's new checks `b` were added to it and run." in text
+    assert "The new checks `b` were added to it and run." in text
 
 
 async def test_a_copy_is_reported_again_when_core_adds_checks_to_it(
@@ -267,7 +265,7 @@ async def test_a_copy_is_reported_again_when_core_adds_checks_to_it(
 
     assert len(web.sent) == 2
     assert web.sent[0] == ("web:main", NOTICE)
-    assert "Core's new checks `b` were added to it and run." in web.sent[1][1]
+    assert "The new checks `b` were added to it and run." in web.sent[1][1]
 
 
 async def test_a_retired_copy_is_reported_once_as_no_longer_shipped(
@@ -501,6 +499,7 @@ async def test_an_edited_classifier_notice_shows_the_diff_and_both_choices(
     await report_stale_copies(app, tmp_path, kept, home)
 
     [(_, text)] = web.sent
+    assert "`-` lines are yours, `+` lines are chief's" in text
     assert "-mine" in text and "+shipped v1" in text
     assert "Use chief's version" in text and "Keep mine" in text
     assert "merge by hand" not in text

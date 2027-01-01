@@ -103,19 +103,18 @@ def _edited_text(
 ) -> str:
     """The notice for a classifier kept with the owner's wording, and its choices."""
     names = ", ".join(f"`{name}`" for name in added)
-    gained = f" Core's new checks {names} were added to it and run." if added else ""
+    gained = f" The new checks {names} were added to it and run." if added else ""
     return (
-        f"`{instance_path}` has your edits, so this release kept your wording.{gained} "
-        "Core's wording differs: `-` lines are yours, `+` lines are core's.\n"
-        f"{_diff_block(home / instance_path, shipped)}"
-        "To settle it, open Settings, then Classifiers, on the web page. **Use "
-        "chief's version** puts core's wording back and keeps yours under "
-        "`classifiers/kept`. **Keep mine** keeps yours and stops this notice."
+        f"`{instance_path}` is out of date: you edited it, so the update left your "
+        f"wording.{gained} {_diff_block(home / instance_path, shipped)}"
+        "To settle it, open Settings, then Classifiers, on the web page, and pick "
+        "**Use chief's version** (yours is saved in `classifiers/kept`) or "
+        "**Keep mine**."
     )
 
 
 def _diff_block(yours: Path, shipped: Path) -> str:
-    """The owner's copy against core's, as a fenced diff; empty when there is none."""
+    """The owner's copy against core's, as a labelled diff; empty when there is none."""
     if not yours.is_file():
         return ""
     # unified_diff opens with its two file headers, which the notice does not need.
@@ -132,7 +131,8 @@ def _diff_block(yours: Path, shipped: Path) -> str:
         return ""
     if len(body) > _DIFF_LINES:
         body = [*body[:_DIFF_LINES], "..."]
-    return "```diff\n" + "\n".join(body) + "\n```\n"
+    head = "`-` lines are yours, `+` lines are chief's:\n```diff\n"
+    return head + "\n".join(body) + "\n```\n"
 
 
 async def report_texting_chats(app: "App", data_dir: Path) -> None:
