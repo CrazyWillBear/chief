@@ -18,6 +18,7 @@ from playwright.async_api import (
     Browser,
     Locator,
     Page,
+    Response,
     Route,
     expect,
 )
@@ -42,6 +43,11 @@ pytestmark = [
 def provider() -> FakeProvider:
     """The scripted model: a test routes the turns it expects before they run."""
     return FakeProvider([])
+
+
+def _saved(answer: Response) -> bool:
+    """Whether the server answered a change, not the page's "this was read"."""
+    return answer.request.method == "POST" and not answer.url.endswith("/read")
 
 
 @pytest_asyncio.fixture(loop_scope="module")
@@ -578,7 +584,7 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await page.locator("#cp-see summary").click()
     through = page.locator("#cp-main").get_by_label("Reach me through")
     await expect(through).to_have_value("")
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         await through.select_option(label="Main")
     await expect(through).to_have_value("web:main")
     assert await _squads(app).proxies() == {"web:beta": "web:main"}
@@ -618,7 +624,7 @@ async def test_a_proxy_chosen_while_another_is_saving_is_kept(
     through = page.locator("#proxy")
     await through.select_option("web:main")
     await through.select_option("web:alpha")
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         saves["web:main"].set()
     # A round trip of the page's own, so what the first save started has ended.
     await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
@@ -652,12 +658,12 @@ async def test_a_chats_settings_show_the_servers_proxy_when_an_older_save_ends_l
     await page.locator("#cp-see summary").click()
     through = page.locator("#proxy")
     await through.select_option("web:main")
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         await through.select_option("web:alpha")
     # A round trip of the page's own, so what the newer save started has ended.
     await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
     await expect(through).to_have_value("web:alpha")
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         older.set()
     assert await _squads(app).proxies() == {"web:beta": "web:main"}
     await expect(through).to_have_value("web:main")
@@ -678,7 +684,7 @@ async def test_a_stored_proxy_that_is_no_longer_a_choice_is_not_shown_as_none(
     through = page.locator("#proxy")
     await expect(through).to_be_visible()
     await expect(through).to_have_js_property("selectedIndex", -1)
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         await through.select_option(label="This chat")
     await expect(through).to_have_js_property("selectedIndex", 0)
     assert await _squads(app).proxies() == {}
@@ -872,7 +878,7 @@ async def test_the_owner_sets_a_squads_spending_limit_on_its_page(
     await _tab(page, "Settings")
 
     await page.get_by_label("Spending limit in dollars").fill("12.5")
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         await page.locator("#sp-limit-form button").click()
     await expect(page.locator("#model")).to_contain_text("$12.50 limit")
     [crew] = await _squads(app).all()
@@ -938,14 +944,14 @@ async def test_the_owner_ticks_a_squads_permission_groups_and_they_stay_ticked(
     await expect(basic).not_to_be_checked()
 
     await basic.check()
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         await page.locator("#sp-groups-form button").click()
     await expect(basic).to_be_checked()
     [crew] = await _squads(app).all()
     assert crew.permission_groups == ("basic",)
 
     # Saving again unchanged leaves it ticked, and it is still what is stored.
-    async with page.expect_response(lambda r: r.request.method == "POST"):
+    async with page.expect_response(_saved):
         await page.locator("#sp-groups-form button").click()
     await expect(basic).to_be_checked()
     [crew] = await _squads(app).all()
