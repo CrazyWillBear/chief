@@ -265,9 +265,14 @@ class SubagentPool:
             old: The group's name until now.
             new: Its name from now on.
         """
+        chats = set()
         for run in self._listed.values():
             for names in run.groups:
-                names[:] = [new if name == old else name for name in names]
+                if old in names:
+                    names[:] = [new if name == old else name for name in names]
+                    chats.add(run.parent_key)
+        for parent_key in chats:
+            self._on_update(parent_key)
 
     def deliver(self, run_id: str, text: str) -> None:
         """Hand a message to a run, stamped now as it arrives.
@@ -387,4 +392,7 @@ class SubagentPool:
         self._tasks.pop(run_id, None)
         if run is not None:
             run.close("cancelled")  # cut off before its loop could say how
+            # Only now: until here a restart's notice reads the transcript. The
+            # run stays listed until the owner writes, however many there are.
+            run.shed()
             self._on_change(run.parent_key)

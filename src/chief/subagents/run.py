@@ -82,6 +82,12 @@ class SubagentRun:
             self.outcome, self.ended_at = outcome, time.time()
             self.changed()
 
+    def shed(self) -> None:
+        """Drop the transcript of a run that is over, keeping what its row shows."""
+        said = self.last_message()
+        self.messages = [] if said is None else [{"role": "assistant", "content": said}]
+        self.finished_result, self.inbox = None, []
+
     def tool_lists(self) -> list[str]:
         """Name the permission groups it works under, the spawn's before the file's."""
         lists = [names for names in self.groups if names]
