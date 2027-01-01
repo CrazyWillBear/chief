@@ -17,7 +17,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, MetaData, insert, inspect, text
+from sqlalchemy import Connection, MetaData, func, insert, inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.home import code_dir
@@ -29,7 +29,7 @@ from chief.persistence.db import (
     make_engine,
     make_session_factory,
 )
-from chief.persistence.models import Base
+from chief.persistence.models import Base, FinishedSessionRow
 from chief.persistence.sidebar import SidebarOrder
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
@@ -288,6 +288,33 @@ async def test_an_accepted_release_still_boots_on_a_column_it_cannot_add(
     assert "peer_messages.text" in caplog.text
     async with engine.begin() as conn:
         assert "squad_key" in await conn.run_sync(_columns, "peer_messages")
+    await engine.dispose()
+
+
+async def test_an_epoch_time_is_saved_as_text_and_read_back_through_max(
+    tmp_path: Path,
+) -> None:
+    engine = make_engine(tmp_path / "new.db")
+    await init_schema(engine)
+    column = FinishedSessionRow.finished_at
+    async with make_session_factory(engine)() as db:
+        db.add(
+            FinishedSessionRow(
+                thread_key="web:t",
+                squad_key="1@x",
+                squad_name="site",
+                leader="web:lead",
+                finished_at=1767225600.25,
+            )
+        )
+        await db.commit()
+        raw = await db.scalar(text("SELECT finished_at FROM finished_sessions"))
+        assert raw == "2026-01-01 00:00:00.250000"
+        assert await db.scalar(select(func.max(column))) == 1767225600.25
+        # A float compared in SQL is turned into the same text.
+        earlier = select(FinishedSessionRow.thread_key).where(column < 1767225600.5)
+        assert await db.scalar(earlier) == "web:t"
+        assert await db.scalar(earlier.where(column > 1767225600.5)) is None
     await engine.dispose()
 
 

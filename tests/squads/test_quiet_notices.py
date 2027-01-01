@@ -139,7 +139,8 @@ def scene(
     manager: SessionManager,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Scene:
-    now = time.time()
+    # Whole seconds: a stored time keeps microseconds, and these are compared.
+    now = float(int(time.time()))
     session = FakeSession()
     leader = FakeSession()
     sessions = {A: session, LEAD: leader}

@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from sqlalchemy import Connection
 
@@ -198,6 +199,170 @@ def _enforce_squad_links(conn: Connection) -> None:
     )
 
 
+# Each column that held epoch seconds.
+_EPOCHS = (
+    ("peer_messages", "created_at"),
+    ("peer_messages", "delivered_at"),
+    ("squad_posts", "created_at"),
+    ("squad_wakes", "read_at"),
+    ("finished_sessions", "finished_at"),
+    ("squad_direct_log", "created_at"),
+)
+
+# Columns older releases left behind, which no SQL reads. None has an index or a
+# constraint that would keep sqlite from dropping it.
+_UNUSED = (
+    ("sessions", "model_override"),
+    ("sessions", "effort_override"),
+    ("sessions", "mcp_tools"),
+    ("sessions", "mcp_hidden"),
+    ("open_cards", "question"),
+)
+
+
+def _declare_times(conn: Connection) -> None:
+    """Make the tables with epoch columns again, declaring them DATETIME."""
+    _rebuild(
+        conn,
+        "finished_sessions",
+        "thread_key, squad_key, squad_name, leader, finished_at",
+        """
+        thread_key VARCHAR NOT NULL,
+        squad_key VARCHAR NOT NULL,
+        squad_name VARCHAR NOT NULL,
+        leader VARCHAR NOT NULL,
+        finished_at DATETIME NOT NULL,
+        PRIMARY KEY (thread_key)
+        """,
+    )
+    _rebuild(
+        conn,
+        "peer_messages",
+        "id, sender, recipient, text, reply_to, sender_label, created_at, "
+        "delivered_at, squad_key, tell_on_stop, wake",
+        """
+        id VARCHAR NOT NULL,
+        sender VARCHAR NOT NULL,
+        recipient VARCHAR NOT NULL,
+        text VARCHAR NOT NULL,
+        reply_to VARCHAR,
+        sender_label VARCHAR NOT NULL,
+        created_at DATETIME NOT NULL,
+        delivered_at DATETIME,
+        squad_key VARCHAR,
+        tell_on_stop BOOLEAN,
+        wake BOOLEAN,
+        PRIMARY KEY (id)
+        """,
+    )
+    _rebuild(
+        conn,
+        "squad_direct_log",
+        "id, message_id, sender, recipients, text, created_at, squad_key",
+        """
+        id INTEGER NOT NULL,
+        message_id VARCHAR NOT NULL,
+        sender VARCHAR NOT NULL,
+        recipients JSON NOT NULL,
+        text VARCHAR NOT NULL,
+        created_at DATETIME NOT NULL,
+        squad_key VARCHAR NOT NULL,
+        PRIMARY KEY (id)
+        """,
+    )
+    _rebuild(
+        conn,
+        "squad_posts",
+        'id, "key", squad_id, author, label, text, created_at',
+        """
+        id INTEGER NOT NULL,
+        "key" VARCHAR NOT NULL,
+        squad_id INTEGER NOT NULL,
+        author VARCHAR,
+        label VARCHAR NOT NULL,
+        text VARCHAR NOT NULL,
+        created_at DATETIME NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE ("key"),
+        FOREIGN KEY(squad_id) REFERENCES squads (id) ON DELETE CASCADE
+        """,
+    )
+    _rebuild(
+        conn,
+        "squad_wakes",
+        "post_id, thread_key, label, read_at",
+        """
+        post_id INTEGER NOT NULL,
+        thread_key VARCHAR NOT NULL,
+        label VARCHAR NOT NULL,
+        read_at DATETIME,
+        PRIMARY KEY (post_id, thread_key),
+        FOREIGN KEY(post_id) REFERENCES squad_posts (id) ON DELETE CASCADE
+        """,
+    )
+    for table, column in (
+        ("peer_messages", "recipient"),
+        ("squad_direct_log", "sender"),
+        ("squad_direct_log", "squad_key"),
+        ("squad_posts", "squad_id"),
+        ("squad_wakes", "thread_key"),
+    ):
+        conn.exec_driver_sql(f"CREATE INDEX ix_{table}_{column} ON {table} ({column})")
+
+
+def _to_datetime(conn: Connection, table: str, column: str) -> None:
+    """Rewrite a column's epoch seconds as the UTC text a DATETIME column holds."""
+    rows = conn.exec_driver_sql(
+        f"SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL"
+    ).all()
+    written: list[tuple[str, int]] = []
+    unreadable = 0
+    for rowid, seconds in rows:
+        try:
+            moment = datetime.fromtimestamp(seconds, UTC)
+        except (TypeError, ValueError, OverflowError, OSError):
+            # Never NULL, which would make a read message unread.
+            moment = datetime.fromtimestamp(0, UTC)
+            unreadable += 1
+        stored = moment.replace(tzinfo=None).isoformat(" ", "microseconds")
+        written.append((stored, rowid))
+    if written:
+        update = f"UPDATE {table} SET {column} = ? WHERE rowid = ?"
+        conn.exec_driver_sql(update, written)
+    log.info(
+        "schema: %s.%s: converted %d times, replaced %d unreadable ones with 1970",
+        table,
+        column,
+        len(written) - unreadable,
+        unreadable,
+    )
+
+
+def _drop_unused(conn: Connection) -> None:
+    """Drop the leftover columns this database has, logging how many held a value."""
+    for table, column in _UNUSED:
+        columns = conn.exec_driver_sql(f"PRAGMA table_info({table})")
+        if column not in {name for _, name, *_ in columns}:
+            continue
+        query = f"SELECT count({column}) FROM {table}"
+        held = conn.exec_driver_sql(query).scalar_one()
+        conn.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {column}")
+        log.info(
+            "schema: dropped %s.%s, which had a value in %d rows", table, column, held
+        )
+
+
+def _tidy_columns(conn: Connection) -> None:
+    """Store every time as date and time text, and drop the columns nothing reads."""
+    _declare_times(conn)
+    for table, column in _EPOCHS:
+        _to_datetime(conn, table, column)
+    _drop_unused(conn)
+
+
 #: ``(version, step)`` in order, numbered from 2: version 1 is ``baseline.sql``.
 #: A released step is never changed. docs/OPERATIONS.md says how to add one.
-STEPS: list[tuple[int, Callable[[Connection], None]]] = [(2, _enforce_squad_links)]
+STEPS: list[tuple[int, Callable[[Connection], None]]] = [
+    (2, _enforce_squad_links),
+    (3, _tidy_columns),
+]

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, event
+from sqlalchemy import Connection, event, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence import db, steps
@@ -21,9 +21,17 @@ from chief.persistence.db import (
     make_engine,
     make_session_factory,
 )
-from chief.persistence.models import ScheduleRow
+from chief.persistence.models import (
+    DirectRow,
+    FinishedSessionRow,
+    PeerMessageRow,
+    ScheduleRow,
+    SquadPostRow,
+    SquadWakeRow,
+)
 from chief.persistence.squads import SquadStore
 from chief.persistence.state_dir import copy_database, upgrade_copy
+from chief.persistence.store import MessageStore
 
 #: A database from before versions that lacks tables and nullable columns only.
 _BEFORE_VERSIONS = (
@@ -361,7 +369,7 @@ async def test_step_2_drops_what_gone_squads_left_and_no_id_comes_back(
 
     await init_schema(engine, on_trial=True)
 
-    assert _version(path) == 2
+    assert _version(path) == 3
     assert {name: _ask(path, query) for name, query in _SQUAD_ROWS.items()} == {
         "squad_members": [("web:b", 3), ("web:a", 3)],
         "squad_tasks": [(3, "db")],
@@ -398,3 +406,189 @@ async def test_step_2_drops_what_gone_squads_left_and_no_id_comes_back(
         session.add(later)
         await session.commit()
     assert later.id == 6
+
+
+async def _made_at_version_2(
+    engine: AsyncEngine, path: Path, monkeypatch: pytest.MonkeyPatch, rows: str
+) -> None:
+    """A database as the release with step 2 left it, then holding ``rows``."""
+    _run(path, BASELINE.read_text() + "PRAGMA user_version = 1")
+    with monkeypatch.context() as released:
+        released.setattr(steps, "STEPS", steps.STEPS[:1])
+        await init_schema(engine)
+    _run(path, rows)
+
+
+#: Every column that held epoch seconds, as its table, name and model.
+_TIMES = (
+    ("peer_messages", "created_at", PeerMessageRow.created_at),
+    ("peer_messages", "delivered_at", PeerMessageRow.delivered_at),
+    ("squad_posts", "created_at", SquadPostRow.created_at),
+    ("squad_wakes", "read_at", SquadWakeRow.read_at),
+    ("finished_sessions", "finished_at", FinishedSessionRow.finished_at),
+    ("squad_direct_log", "created_at", DirectRow.created_at),
+)
+
+# Two messages share a time, so only their row order says which came first.
+_FLOAT_TIMES = """
+INSERT INTO sessions (thread_key, channel, created_at)
+  VALUES ('web:a', 'web', '2026-01-01');
+INSERT INTO peer_messages
+  (id, sender, recipient, text, sender_label, created_at, delivered_at) VALUES
+  ('m-b', 'web:x', 'web:a', 'one', 'peer', 1767225600.1234567, NULL),
+  ('m-a', 'web:x', 'web:a', 'two', 'peer', 1767225600.1234567, NULL),
+  ('m-first', 'web:x', 'web:a', 'three', 'peer', 5.5, NULL),
+  ('m-read', 'web:x', 'web:a', 'four', 'peer', 0, 1798675199.9999999);
+INSERT INTO squads VALUES
+  (3, 'site', 'web:lead', 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, '2026-01-01');
+INSERT INTO squad_posts VALUES
+  (4, 'p-4', 3, NULL, 'owner', 'hi', 1767225600.7654321);
+INSERT INTO squad_wakes VALUES
+  (4, 'web:a', 'owner', NULL), (4, 'web:b', 'owner', 1767225601.000001);
+INSERT INTO finished_sessions VALUES
+  ('web:done', '3@2026-01-01T00:00:00', 'site', 'web:lead', 1767225602.5);
+INSERT INTO squad_direct_log VALUES
+  (1, 'm-a', 'web:x', '{}', 'two', 1767225603.25, '3@2026-01-01T00:00:00');
+INSERT INTO messages VALUES
+  (1, 'web:a', '{"role": "user"}', NULL, '2026-01-01 00:00:00.000000');
+"""
+
+_MESSAGES = (
+    "SELECT sql FROM sqlite_master WHERE tbl_name = 'messages' ORDER BY name",
+    "SELECT rowid, * FROM messages",
+)
+
+
+async def test_step_3_stores_every_time_as_messages_does(
+    engine: AsyncEngine, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _made_at_version_2(engine, path, monkeypatch, _FLOAT_TIMES)
+    stored = {
+        (table, column): _ask(path, f"SELECT {column} FROM {table} ORDER BY rowid")
+        for table, column, _ in _TIMES
+    }
+    messages = [_ask(path, query) for query in _MESSAGES]
+
+    await init_schema(engine, on_trial=True)
+
+    assert _version(path) == 3
+    assert [_ask(path, query) for query in _MESSAGES] == messages
+    factory = make_session_factory(engine)
+    for table, column, mapped in _TIMES:
+        kinds = _ask(path, f"SELECT DISTINCT typeof({column}) FROM {table}")
+        assert set(kinds) <= {("text",), ("null",)}, (table, column)
+        async with factory() as db:
+            query = select(mapped).order_by(literal_column("rowid"))
+            read = list(await db.scalars(query))
+        before = [value for (value,) in stored[table, column]]
+        assert [value is None for value in read] == [v is None for v in before]
+        assert [v for v in read if v is not None] == pytest.approx(
+            [v for v in before if v is not None], rel=0, abs=1e-6
+        ), (table, column)
+    mail = await MessageStore(factory).unread_mail("web:a")
+    assert [row.id for row in mail] == ["m-first", "m-b", "m-a"]
+
+
+async def test_step_3_replaces_an_unreadable_time_with_the_epoch_and_counts_it(
+    engine: AsyncEngine,
+    path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rows = """
+    INSERT INTO sessions (thread_key, channel, created_at)
+      VALUES ('web:a', 'web', '2026-01-01');
+    INSERT INTO peer_messages
+      (id, sender, recipient, text, sender_label, created_at, delivered_at) VALUES
+      ('word', 'web:x', 'web:a', 'secret words', 'peer', 1.0, 'secret words'),
+      ('huge', 'web:x', 'web:a', 't', 'peer', 1.0, 1e20),
+      ('endless', 'web:x', 'web:a', 't', 'peer', 1.0, 9e999),
+      ('bytes', 'web:x', 'web:a', 't', 'peer', x'00', x'00'),
+      ('fine', 'web:x', 'web:a', 't', 'peer', 1.0, 2.0);
+    """
+    await _made_at_version_2(engine, path, monkeypatch, rows)
+    caplog.set_level(logging.INFO)
+
+    await init_schema(engine, on_trial=True)
+
+    epoch = "1970-01-01 00:00:00.000000"
+    assert _ask(path, "SELECT id, delivered_at FROM peer_messages ORDER BY rowid") == [
+        ("word", epoch),
+        ("huge", epoch),
+        ("endless", epoch),
+        ("bytes", epoch),
+        ("fine", "1970-01-01 00:00:02.000000"),
+    ]
+    assert await MessageStore(make_session_factory(engine)).unread_mail("web:a") == []
+    for said in (
+        "peer_messages.delivered_at: converted 1 times, replaced 4 unreadable",
+        "peer_messages.created_at: converted 4 times, replaced 1 unreadable",
+        "squad_wakes.read_at: converted 0 times, replaced 0 unreadable",
+    ):
+        assert said in caplog.text
+    assert "secret words" not in caplog.text
+
+
+# What releases before versions left: the chat's four columns, and the card's
+# question, which had to be given.
+_LEFTOVERS = """
+ALTER TABLE sessions ADD COLUMN model_override VARCHAR;
+ALTER TABLE sessions ADD COLUMN effort_override VARCHAR;
+ALTER TABLE sessions ADD COLUMN mcp_tools JSON;
+ALTER TABLE sessions ADD COLUMN mcp_hidden JSON;
+DROP TABLE open_cards;
+CREATE TABLE open_cards (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, thread_key VARCHAR NOT NULL,
+  question VARCHAR NOT NULL, call VARCHAR NOT NULL, held BOOLEAN NOT NULL,
+  answer VARCHAR
+);
+INSERT INTO sessions (thread_key, channel, model_override, mcp_tools, created_at)
+  VALUES ('web:a', 'web', 'secret words', '["a"]', '2026-01-01'),
+  ('web:b', 'web', 'other', NULL, '2026-01-01');
+INSERT INTO open_cards VALUES
+  (7, 'web:a', 'secret words', 'run', 0, NULL), (9, 'web:a', 'q', 'run', 0, NULL);
+DELETE FROM open_cards WHERE id = 9;
+"""
+
+
+async def test_step_3_drops_the_columns_nothing_reads_and_says_how_many_had_values(
+    engine: AsyncEngine,
+    path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await _made_at_version_2(engine, path, monkeypatch, _LEFTOVERS)
+    caplog.set_level(logging.INFO)
+
+    await init_schema(engine, on_trial=True)
+
+    columns = {
+        name
+        for table in ("sessions", "open_cards")
+        for _, name, *_ in _ask(path, f"PRAGMA table_info({table})")
+    }
+    assert not columns & {
+        "model_override",
+        "effort_override",
+        "mcp_tools",
+        "mcp_hidden",
+        "question",
+    }
+    assert _ask(path, "SELECT thread_key, channel FROM sessions ORDER BY rowid") == [
+        ("web:a", "web"),
+        ("web:b", "web"),
+    ]
+    assert _ask(path, "SELECT id, call FROM open_cards") == [(7, "run")]
+    # A number is still never reused.
+    assert _ask(path, "SELECT seq FROM sqlite_sequence WHERE name = 'open_cards'") == [
+        (9,)
+    ]
+    for said in (
+        "dropped sessions.model_override, which had a value in 2 rows",
+        "dropped sessions.effort_override, which had a value in 0 rows",
+        "dropped sessions.mcp_tools, which had a value in 1 rows",
+        "dropped sessions.mcp_hidden, which had a value in 0 rows",
+        "dropped open_cards.question, which had a value in 1 rows",
+    ):
+        assert said in caplog.text
+    assert "secret words" not in caplog.text

@@ -640,6 +640,18 @@ Foreign keys are on for every other connection. Step 2 adds them for squads, reb
 the squad and schedule tables, and deletes the rows of squads and posts that no longer
 exist, logging how many per table; messages and mail of deleted chats are only counted.
 
+Step 3 stores every time the way messages already do, as UTC date and time text
+(`YYYY-MM-DD HH:MM:SS.ffffff`). It rebuilds the mail, group chat post and wake, finished
+chat and direct log tables, whose times were epoch numbers, and logs per column how many
+it converted; a time it can't read becomes 1970, so what was read stays read. It also
+drops five columns older releases left behind (`sessions.model_override`,
+`effort_override`, `mcp_tools` and `mcp_hidden`, and `open_cards.question`), logging how
+many rows had a value in each. Messages are not touched.
+
+**Going back by hand.** A release from before step 3, checked out by hand after the
+update was accepted, fails reading those five tables and writes numbers into them. Put
+the saved copy back with it (below); the copy is gone after a week.
+
 Before the first missing step, the whole database is saved as
 `data/state/chief.db.before-upgrade`, readable by chief's account alone. If it can't be
 saved (a full disk, say), no step runs and the boot fails; a release on trial is then
