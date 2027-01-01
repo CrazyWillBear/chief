@@ -118,6 +118,17 @@ def build_peers(
     )
     router.pool = pool
     core.manager.set_on_wipe(pool.cancel_children)
+
+    async def owner_said(thread_key: str, text: str) -> None:
+        pool.forget_ended(thread_key)
+
+    core.dispatcher.set_on_owner_said(owner_said)
+
+    def agent_name(run_id: str) -> str:
+        run = pool.get(run_id)
+        return run.agent.name if run else ""
+
+    core.cards.set_subagent_names(agent_name)
     data_dir = state_dir(config.db_path)
 
     def pre_restart() -> None:

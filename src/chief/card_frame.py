@@ -137,6 +137,8 @@ def card_frame(card: Card) -> dict[str, object]:
         "id": card.id,
         "question": card.shown_as,
     }
+    if card.subagent:
+        frame["subagent"] = {"id": card.subagent, "name": card.subagent_name}
     if isinstance(card.shown_as, CallQuestion):
         frame |= card.shown_as.parts
     return frame

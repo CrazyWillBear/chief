@@ -6,11 +6,12 @@ resumable across a restart. The lifecycle loop is ``chief.subagents.drive.drive`
 
 import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from chief.provider.base import ToolCall, ToolSpec
+from chief.provider.base import ToolCall, ToolSpec, Usage
+from chief.provider.markers import strip_tags
 from chief.subagents import AgentDef
 from chief.tools import ToolContext, ToolDispatcher
 
@@ -45,11 +46,22 @@ class SubagentRun:
     # spawn's. A group's rename changes them in place.
     groups: Sequence[list[str]] = ()
     started: float = field(default_factory=time.monotonic)
+    # Epoch seconds, as the page shows them.
+    started_at: float = field(default_factory=time.time)
+    ended_at: float | None = None
+    # While it lives: "queued" for a turn slot, "working", or "asked" its parent.
+    state: str = "queued"
+    # How it ended: "finished", "failed", "timed_out", "cancelled", "budget" (spent)
+    # or "squad" (stopped with it); None while it lives.
+    outcome: str | None = None
+    model: str | None = None  # the one its latest turn runs on
+    usage: Usage = field(default_factory=Usage)  # of every call, added up
+    # Told after each change of the above, so a page showing the run can follow.
+    changed: Callable[[], None] = lambda: None
     # Stamped user messages (see ``SubagentPool.deliver``), not bare text: a
     # message is stamped as it arrives, whenever the run gets to it.
     inbox: list[dict[str, Any]] = field(default_factory=list)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
-    running: bool = False
     messaged_parent: bool = False
     finished_result: str | None = None
     # Set while a ``spawn_agent(wait=true)`` caller is blocked on this run.
@@ -58,6 +70,32 @@ class SubagentRun:
     # Set once its ending is being reported: it can't be messaged or cancelled
     # any more, but stays in the pool until the report is saved.
     ending: bool = False
+
+    def set_state(self, state: str) -> None:
+        """Move to another living state, and say so."""
+        self.state = state
+        self.changed()
+
+    def close(self, outcome: str) -> None:
+        """Keep how the run ended; only the first ending counts."""
+        if self.outcome is None:
+            self.outcome, self.ended_at = outcome, time.time()
+            self.changed()
+
+    def shed(self) -> None:
+        """Drop the transcript of a run that is over, keeping what its row shows."""
+        said = self.last_message()
+        self.messages = [] if said is None else [{"role": "assistant", "content": said}]
+        self.finished_result, self.inbox = None, []
+
+    def tool_lists(self) -> list[str]:
+        """Name the permission groups it works under, the spawn's before the file's."""
+        lists = [names for names in self.groups if names]
+        if not lists:
+            return []
+        # The spawn only narrows the file, so what both name is what counts.
+        shared = [n for n in lists[-1] if all(n in names for names in lists)]
+        return shared or list(lists[-1])
 
     def pending(self) -> bool:
         """Report whether a message is waiting (the loop's ``Injections``)."""
@@ -76,6 +114,15 @@ class SubagentRun:
 
         This is the 'partial progress' in a kill or cancel notice.
         """
+        return self._said() or "(none yet)"
+
+    def last_message(self) -> str | None:
+        """Return the result it finished with, else its last text, cut short."""
+        if self.finished_result is not None:
+            return _cut(strip_tags(self.finished_result))
+        return self._said()
+
+    def _said(self) -> str | None:
         # Read off the transcript, which the loop grows in place, so a run
         # killed mid-turn reports where it got to.
         said = (
@@ -83,8 +130,8 @@ class SubagentRun:
             for m in reversed(self.messages)
             if m["role"] == "assistant" and m.get("content")
         )
-        text = next(said, "(none yet)")
-        return text if len(text) <= PROGRESS_CHARS else text[:PROGRESS_CHARS] + "…"
+        text = next(said, None)
+        return None if text is None else _cut(text)
 
     def ended(self, how: str) -> str:
         """Build a kill/cancel notice body: what happened, the task, the progress.
@@ -93,6 +140,10 @@ class SubagentRun:
             how: What happened, e.g. ``"cancelled by owner"``.
         """
         return f"{how}.\ntask: {self.task}\nlast progress: {self.progress()}"
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= PROGRESS_CHARS else text[:PROGRESS_CHARS] + "…"
 
 
 TASK_PREVIEW_CHARS = 60
@@ -105,7 +156,7 @@ def describe(run: SubagentRun, now: float) -> str:
         run: The run to describe.
         now: Current ``time.monotonic()`` reading, to compute its age.
     """
-    state = "running" if run.running else "idle"
+    state = "running" if run.state == "working" else "idle"
     task = run.task
     if len(task) > TASK_PREVIEW_CHARS:
         task = task[:TASK_PREVIEW_CHARS] + "…"

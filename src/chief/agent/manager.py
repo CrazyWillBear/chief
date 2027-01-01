@@ -161,7 +161,8 @@ class SessionManager:
         self._on_new: Callable[[str], None] = lambda thread_key: None
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
-        self._on_busy: Callable[[str], None] = lambda thread_key: None
+        self._on_busy: list[Callable[[str], None]] = []
+        self._on_tuned: list[Callable[[], None]] = []
         self._on_mail_drained: Callable[[str], None] = lambda thread_key: None
         self._on_listing: Callable[[], None] = lambda: None
 
@@ -173,64 +174,80 @@ class SessionManager:
             if session := self._sessions.get(thread_key):
                 return session
             await self._register(thread_key, channel)
-            history = await self._repair_interrupted(
-                thread_key, await self._store.load(thread_key)
-            )
-            override = self._files.model(thread_key)
-            origin = await self._store.channel(thread_key)
-            # Before tools_factory: its MCP filter reads these live.
-            self.mcp.load(thread_key)
-            session = Session(
-                thread_key=thread_key,
-                provider=self._provider,
-                tools=self._tools_factory(thread_key, origin or channel),
-                store=self._store,
-                model=override,
-                defaults=self.defaults,
-                settings_problem=partial(self._files.take_problem, thread_key),
-                clear_effort=partial(self._files.set, thread_key, "effort", None),
-                system_prompt=self._system_prompt,
-                history=history,
-                turn_semaphore=self._semaphore,
-                member_slot=partial(self._member_slot, thread_key),
-                budget=self._budget,
-                compactor=self._compactor,
-                limit_reader=partial(self._files.autocompact, thread_key),
-                restart_gate=self._restart_gate,
-                origin_channel=origin,
-                owner_only=self._audience(origin or channel, thread_key),
-                soul_reader=self._soul_reader,
-                instructions_reader=self._instructions_reader,
-                skills_reader=self._skills_reader,
-                session_instructions_reader=partial(
-                    self._files.instructions, thread_key
-                ),
-                session_instructions_path=str(
-                    self._files.instructions_path(thread_key)
-                ),
-                standing_reader=partial(self._standing, thread_key, origin or channel),
-                squad_instructions_reader=partial(self._squad_instructions, thread_key),
-                # Through self: the squad service is attached later.
-                tasks_reader=lambda: self._squads.open_tasks(thread_key),
-                mail_messages=lambda rows: self._squads.mail_messages(thread_key, rows),
-                stop_text=lambda: self._squads.stop_text(thread_key),
-                # Through self: the page's callback is attached after boot.
-                on_activity=lambda: self._on_activity(thread_key),
-                on_busy=lambda: self._on_busy(thread_key),
-                on_mail_drained=lambda: self._on_mail_drained(thread_key),
-                charged_to=partial(self.charged_to, thread_key),
-                hooks=self._hooks,
-                hooks_timeout_seconds=self._hooks_timeout_seconds,
-                effort=self._files.effort(thread_key),
-                on_turn_end=self._on_turn_end,
-                reply=(
-                    TEXT_REPLY
-                    if only_text_owner(origin, thread_key, self._audience)
-                    else None
-                ),
-            )
-            self._sessions[thread_key] = session
-            return session
+            return await self._build(thread_key, channel)
+
+    async def existing(self, thread_key: str) -> Session | None:
+        """Return the session of a chat there is, resuming it; never makes a chat.
+
+        Args:
+            thread_key: The chat.
+
+        Returns:
+            The session, or None for a thread with no row.
+        """
+        # Under the lock a delete holds, so a chat can't come back as it goes.
+        async with self._create_lock:
+            if session := self._sessions.get(thread_key):
+                return session
+            channel = await self._store.channel(thread_key)
+            return None if channel is None else await self._build(thread_key, channel)
+
+    async def _build(self, thread_key: str, channel: str) -> Session:
+        """Build and cache a registered thread's session, under the lock."""
+        history = await self._repair_interrupted(
+            thread_key, await self._store.load(thread_key)
+        )
+        override = self._files.model(thread_key)
+        origin = await self._store.channel(thread_key)
+        # Before tools_factory: its MCP filter reads these live.
+        self.mcp.load(thread_key)
+        session = Session(
+            thread_key=thread_key,
+            provider=self._provider,
+            tools=self._tools_factory(thread_key, origin or channel),
+            store=self._store,
+            model=override,
+            defaults=self.defaults,
+            settings_problem=partial(self._files.take_problem, thread_key),
+            clear_effort=partial(self._files.set, thread_key, "effort", None),
+            system_prompt=self._system_prompt,
+            history=history,
+            turn_semaphore=self._semaphore,
+            member_slot=partial(self._member_slot, thread_key),
+            budget=self._budget,
+            compactor=self._compactor,
+            limit_reader=partial(self._files.autocompact, thread_key),
+            restart_gate=self._restart_gate,
+            origin_channel=origin,
+            owner_only=self._audience(origin or channel, thread_key),
+            soul_reader=self._soul_reader,
+            instructions_reader=self._instructions_reader,
+            skills_reader=self._skills_reader,
+            session_instructions_reader=partial(self._files.instructions, thread_key),
+            session_instructions_path=str(self._files.instructions_path(thread_key)),
+            standing_reader=partial(self._standing, thread_key, origin or channel),
+            squad_instructions_reader=partial(self._squad_instructions, thread_key),
+            # Through self: the squad service is attached later.
+            tasks_reader=lambda: self._squads.open_tasks(thread_key),
+            mail_messages=lambda rows: self._squads.mail_messages(thread_key, rows),
+            stop_text=lambda: self._squads.stop_text(thread_key),
+            # Through self: the page's callback is attached after boot.
+            on_activity=lambda: self._on_activity(thread_key),
+            on_busy=lambda: self._busy_changed(thread_key),
+            on_mail_drained=lambda: self._on_mail_drained(thread_key),
+            charged_to=partial(self.charged_to, thread_key),
+            hooks=self._hooks,
+            hooks_timeout_seconds=self._hooks_timeout_seconds,
+            effort=self._files.effort(thread_key),
+            on_turn_end=self._on_turn_end,
+            reply=(
+                TEXT_REPLY
+                if only_text_owner(origin, thread_key, self._audience)
+                else None
+            ),
+        )
+        self._sessions[thread_key] = session
+        return session
 
     def peek(self, thread_key: str) -> Session | None:
         """Return the cached live session for a thread, never creating one.
@@ -496,6 +513,7 @@ class SessionManager:
         self.defaults.names.choose(model, thread_key)
         self._files.set(thread_key, "model", model)
         session.model_override = model
+        self.retuned()
 
     async def clear_model(self, thread_key: str, channel: str) -> None:
         """Return a thread to the default model, live and on disk.
@@ -507,6 +525,7 @@ class SessionManager:
         session = await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "model", None)
         session.model_override = None
+        self.retuned()
 
     def set_default_model(self, name: str) -> None:
         """Change the live default; threads with no override follow it at once.
@@ -515,6 +534,16 @@ class SessionManager:
             name: The new default model (not persisted here).
         """
         self.defaults.model = name
+        self.retuned()
+
+    def set_default_effort(self, level: str | None) -> None:
+        """Change the live default effort (see ``ModelDefaults.set_effort``).
+
+        Args:
+            level: The new default (not persisted here), or None.
+        """
+        self.defaults.set_effort(level)
+        self.retuned()
 
     async def set_autocompact(
         self, thread_key: str, channel: str, limit: int | float | None
@@ -529,6 +558,7 @@ class SessionManager:
         """
         await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "autocompact", limit)
+        self.retuned()
 
     @property
     def compactor(self) -> Compactor | None:
@@ -544,6 +574,7 @@ class SessionManager:
         """
         if self._compactor is not None:
             self._compactor.default_limit = limit
+            self.retuned()
 
     def set_member_cap(self, max_concurrent_members: int) -> None:
         """Change how many squad members' turns run at once.
@@ -569,6 +600,7 @@ class SessionManager:
         session = await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "effort", effort)
         session.effort = effort
+        self.retuned()
 
     async def compact(self, thread_key: str, focus: str | None = None) -> CompactResult:
         """Force-compact one thread now (``/compact`` and idle compaction).
@@ -582,10 +614,8 @@ class SessionManager:
         """
         # Compact the live session so in-memory history folds too; a store-only
         # compaction is clobbered by the session's next commit.
-        channel = await self._store.channel(thread_key)
-        if channel is None:
+        if (session := await self.existing(thread_key)) is None:
             return CompactResult("failed", f"no such thread: {thread_key}")
-        session = await self.get_or_create(thread_key, channel)
         return await session.compact(focus)
 
     def set_on_wipe(self, callback: Callable[[str], None]) -> None:
@@ -659,7 +689,7 @@ class SessionManager:
         return frozenset(key for key, s in self._sessions.items() if s.busy)
 
     def set_on_busy(self, callback: Callable[[str], None]) -> None:
-        """Set the callback run when a session takes or lets go of its turn lock.
+        """Add a callback run when a session takes or lets go of its turn lock.
 
         Late-bound like :meth:`set_on_activity`; sessions made before this call
         read it at each change.
@@ -667,7 +697,26 @@ class SessionManager:
         Args:
             callback: Called with the thread key of the session whose lock changed.
         """
-        self._on_busy = callback
+        self._on_busy.append(callback)
+
+    def _busy_changed(self, thread_key: str) -> None:
+        for callback in self._on_busy:
+            callback(thread_key)
+
+    def set_on_tuned(self, callback: Callable[[], None]) -> None:
+        """Add a callback run when what chats run on may have changed.
+
+        That is a chat's or the default model, effort or compaction limit.
+
+        Args:
+            callback: Takes nothing; it reads what it shows again.
+        """
+        self._on_tuned.append(callback)
+
+    def retuned(self) -> None:
+        """Tell the :meth:`set_on_tuned` callbacks."""
+        for callback in self._on_tuned:
+            callback()
 
     def set_on_mail_drained(self, callback: Callable[[str], None]) -> None:
         """Set the callback run each time a turn has read all of its unread mail.

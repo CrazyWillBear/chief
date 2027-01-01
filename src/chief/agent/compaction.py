@@ -29,10 +29,10 @@ long transcript costs most and helps least; owner threads keep the window.
 import json
 import logging
 import math
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from chief.agent.compaction_keep import (
     Split,
@@ -74,6 +74,13 @@ def _safe_tokens(window: int) -> int:
     return int(window * SAFE_RATIO)
 
 
+def _folds(split: Split | None, budget: int) -> bool:
+    """Say whether there is enough old history to shorten for a message budget."""
+    # Otherwise a kept tail that alone passes the budget would re-summarize
+    # every turn.
+    return split is not None and message_tokens(split.old) >= budget // 4
+
+
 def limit_tokens(limit: int | float, window: int) -> int:
     """Turn a limit setting into tokens.
 
@@ -85,6 +92,18 @@ def limit_tokens(limit: int | float, window: int) -> int:
         The tokens the setting asks for, before the cap and the floor.
     """
     return round(limit * window) if isinstance(limit, float) else limit
+
+
+class Room(NamedTuple):
+    """How near a transcript is to being shortened, in tokens.
+
+    ``used`` and ``limit`` measure the nearer of the chat's limits; ``total`` is
+    all a call sends, whichever limit that is.
+    """
+
+    used: int
+    limit: int
+    total: int
 
 
 @dataclass(frozen=True)
@@ -316,9 +335,7 @@ class Compactor:
             CompactionError: If no note could be written; ``messages`` is
                 untouched.
         """
-        split = split_tail(
-            messages, keep_chat=self._keep_chat, keep_recent=self._keep_recent
-        )
+        split = self._split(messages)
         if split is None:
             return None
         if not force and not await self._due(
@@ -366,21 +383,32 @@ class Compactor:
         Returns:
             The estimated tokens (transcript plus overhead) and the limit.
         """
-        window = await self._resolver.resolve(model or self._model)
         floor = self._floor(messages, overhead)
         used = estimate_tokens(messages) + overhead
+        return used, await self._limit(model, floor, own_limit)
+
+    async def _limit(
+        self, model: str | None, floor: int, own_limit: int | float | None
+    ) -> Limit:
+        """The limit on ``model``, for a transcript that can't go under ``floor``."""
+        window = await self._resolver.resolve(model or self._model)
         if (
             own_limit is None
             and not self.default_limit
             and self._ratio != DEFAULT_RATIO
         ):
-            return used, Limit(int(self._ratio * window), "ratio", None, window, floor)
+            return Limit(int(self._ratio * window), "ratio", None, window, floor)
         source: Literal["chat", "default"] = "chat" if own_limit else "default"
         setting = own_limit or self.default_limit or DEFAULT_LIMIT_TOKENS
         asked = limit_tokens(setting, window)
         tokens = min(max(asked, floor), _safe_tokens(window))
         share = setting if isinstance(setting, float) else None
-        return used, Limit(tokens, source, asked, window, floor, share)
+        return Limit(tokens, source, asked, window, floor, share)
+
+    def _split(self, messages: list[dict[str, Any]]) -> Split | None:
+        return split_tail(
+            messages, keep_chat=self._keep_chat, keep_recent=self._keep_recent
+        )
 
     def _floor(self, messages: list[dict[str, Any]], overhead: int) -> int:
         """The least limit that keeps a compacted transcript under itself.
@@ -389,9 +417,7 @@ class Compactor:
         transcript, the note at its cap, and the kept tail. A leading note is
         replaced by the new one, so it is not counted.
         """
-        split = split_tail(
-            messages, keep_chat=self._keep_chat, keep_recent=self._keep_recent
-        )
+        split = self._split(messages)
         kept = split.kept if split else messages
         if kept and is_note(kept[0]):
             kept = kept[1:]
@@ -401,6 +427,63 @@ class Compactor:
             + estimate_tokens(trim_messages(kept, self._trim_tool_tokens))
         )
         return math.ceil(tokens / 1000) * 1000
+
+    async def room(
+        self,
+        messages: list[dict[str, Any]],
+        model: str | None,
+        overhead: int,
+        own_limit: int | float | None,
+        thread: tuple[str, str],
+    ) -> Room:
+        """Measure a transcript against whichever of its limits is nearer.
+
+        Args:
+            messages: The thread's transcript.
+            model: The thread's model, as :meth:`usage` takes it.
+            overhead: Tokens sent besides the transcript.
+            own_limit: The chat's own limit, if it has one.
+            thread: ``(thread_key, channel)``, for the message budget.
+        """
+        total, limit = await self.usage(messages, model, overhead, own_limit)
+        budget = self._budget_of(thread)
+        if budget:
+            counted = message_tokens(messages)
+            # Over a budget that won't shorten it, it would read full for good.
+            stuck = counted >= budget and not _folds(self._split(messages), budget)
+            if counted * limit.tokens > total * budget and not stuck:
+                return Room(counted, budget, total)
+        return Room(total, limit.tokens, total)
+
+    async def fitting(
+        self,
+        models: Iterable[str],
+        messages: list[dict[str, Any]],
+        overhead: int,
+        own_limit: int | float | None,
+    ) -> set[str]:
+        """Pick the models that take a transcript without shortening it.
+
+        Args:
+            models: The model names to choose from.
+            messages: The thread's transcript.
+            overhead: Tokens sent besides the transcript.
+            own_limit: The chat's own limit, if it has one.
+        """
+        # As :meth:`usage` compares them, but measured once for all the models.
+        floor = self._floor(messages, overhead)
+        used = estimate_tokens(messages) + overhead
+        return {
+            model
+            for model in models
+            if used < (await self._limit(model, floor, own_limit)).tokens
+        }
+
+    def _budget_of(self, thread: tuple[str, str] | None) -> int:
+        """The thread's message budget; 0 for none."""
+        if thread is None or self._budgeted is None or self._message_budget <= 0:
+            return 0
+        return self._message_budget if self._budgeted(*thread) else 0
 
     async def _due(
         self,
@@ -412,14 +495,9 @@ class Compactor:
         own_limit: int | float | None = None,
     ) -> bool:
         if (
-            self._message_budget > 0
-            and thread is not None
-            and self._budgeted is not None
-            and self._budgeted(*thread)
-            and message_tokens(messages) >= self._message_budget
-            # Only when there is real history to fold: a kept tail that alone
-            # passes the budget would otherwise re-summarize every turn.
-            and message_tokens(split.old) >= self._message_budget // 4
+            (budget := self._budget_of(thread))
+            and message_tokens(messages) >= budget
+            and _folds(split, budget)
         ):
             return True
         used, limit = await self.usage(messages, model, overhead, own_limit)

@@ -63,6 +63,10 @@ class ObserverHub:
         # ponytail: O(n) scan over connected clients; fine at LAN single-owner scale
         return thread in self._watchers.values()
 
+    def watched(self) -> set[str]:
+        """Return the threads some connected client has as its focused buffer."""
+        return {thread for thread in self._watchers.values() if thread is not None}
+
     def to_watchers(self, thread: str, frame: Frame) -> None:
         """Deliver a rich frame only to the clients watching a thread.
 

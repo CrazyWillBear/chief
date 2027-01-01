@@ -47,6 +47,7 @@ def build_live_routes(
     approvals: ApprovalBroker,
     busy: Callable[[str], bool],
     store: MessageStore,
+    on_open: Callable[[str, asyncio.Queue[Frame]], None] | None = None,
 ) -> list[Route]:
     """Build the ``/approve``, ``/events`` and ``/read`` routes.
 
@@ -54,7 +55,8 @@ def build_live_routes(
     second, too-late or unknown answer is a no-op reported as 409. ``/events``
     streams hub frames over SSE and replays the thread's open cards to a
     late-joining watcher. A watched thread's stream opens with a ``status`` frame
-    saying whether a turn is running, repeated whenever the stream goes quiet.
+    saying whether a turn is running, repeated whenever the stream goes quiet, and
+    is then given to ``on_open`` for what else the page shows of the chat.
     ``/read`` marks the posted thread read up to now.
 
     Args:
@@ -62,6 +64,7 @@ def build_live_routes(
         approvals: Broker holding the cards awaiting an answer.
         busy: Tells whether a thread has a turn running.
         store: Holds the read marks ``/read`` moves.
+        on_open: Given a watched thread and its stream's queue.
 
     Returns:
         The three routes.
@@ -99,6 +102,8 @@ def build_live_routes(
             queue.put_nowait(status())
             for card in approvals.pending(thread):
                 queue.put_nowait(card_frame(card))
+            if on_open is not None:
+                on_open(thread, queue)
 
         async def stream() -> AsyncIterator[str]:
             try:

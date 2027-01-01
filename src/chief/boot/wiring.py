@@ -76,6 +76,7 @@ from chief.web.chat_names import ChatNames
 from chief.web.classifier_page import ClassifierPage
 from chief.web.classifier_routes import build_classifier_routes
 from chief.web.classifier_view import ClassifierView
+from chief.web.composer import Composer
 from chief.web.general_routes import build_general_routes
 from chief.web.live import mark_chat_read
 from chief.web.permission_group_routes import build_permission_group_routes
@@ -144,6 +145,7 @@ class Adapters:
     imessage: IMessageAdapter | None
     web_adapter: WebAdapter
     web_server: WebServer | None
+    composer: Composer | None
 
 
 def build_compactor(config: Config, provider: Provider) -> Compactor:
@@ -347,6 +349,7 @@ def build_adapters(
     web_adapter = WebAdapter(core.hub)
     dispatcher.register(web_adapter)
     web_server: WebServer | None = None
+    composer: Composer | None = None
     if config.web_password:
         audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
 
@@ -359,6 +362,11 @@ def build_adapters(
             [db for db in chat_dbs if db] if config.imessage_enabled else [],
             contacts_roster(config),
         )
+        composer = Composer(core.hub, core.manager, pool, approvals, commands.models)
+        pool.set_on_update(composer.subagents_changed)
+        core.cards.also_on_change(composer.subagents_changed)
+        core.manager.set_on_busy(lambda _thread: composer.changed())
+        core.manager.set_on_tuned(composer.changed)
         web_app = build_web_app(
             Auth(config.web_password, load_or_create_secret()),
             web_adapter,
@@ -412,6 +420,7 @@ def build_adapters(
                 *build_classifier_settings(config, core, audit),
             ],
             chat_names=chat_names,
+            composer=composer,
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
-    return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server)
+    return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server, composer)

@@ -77,11 +77,7 @@ def build_general_routes(
         if await manager.channel(thread) is None:
             return PlainTextResponse("unknown chat", status_code=404)
         # A loaded chat goes by what it holds: a hand edit reaches it later.
-        session = manager.peek(thread)
-        stored = session.model_override if session else manager.files.model(thread)
-        own_model = manager.defaults.own(stored, thread)
-        own_effort = session.effort if session else manager.files.effort(thread)
-        model = own_model or manager.default_model
+        own_model, model, own_effort = models.chat(thread, manager.peek(thread))
         effort, source = models.effort(own_effort, model)
         return JSONResponse(
             {

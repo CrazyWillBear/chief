@@ -100,6 +100,10 @@ class SubagentPool:
         self._read_instructions = instructions_reader
         self._restarting = restarting
         self._runs: dict[str, SubagentRun] = {}
+        # What a chat's page lists, in start order: the live runs, and the ended
+        # ones until the owner's next message there.
+        self._listed: dict[str, SubagentRun] = {}
+        self._on_update: Callable[[str], None] = lambda parent_key: None
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._on_change: Callable[[str], None] = lambda parent_key: None
 
@@ -113,6 +117,36 @@ class SubagentPool:
             callback: Called with the parent thread key of the run that changed.
         """
         self._on_change = callback
+
+    def set_on_update(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when anything a listed run shows has changed.
+
+        Args:
+            callback: Called with the parent thread key of the run.
+        """
+        self._on_update = callback
+
+    def listed(self, parent: str) -> list[SubagentRun]:
+        """List a chat's runs, ended ones too, in the order they started.
+
+        Args:
+            parent: Thread key.
+        """
+        return [r for r in self._listed.values() if r.parent_key == parent]
+
+    def forget_ended(self, parent: str) -> None:
+        """Take a chat's ended runs off its list.
+
+        Args:
+            parent: Thread key.
+        """
+        self._unlist([r for r in self.listed(parent) if r.outcome is not None])
+
+    def _unlist(self, runs: list[SubagentRun]) -> None:
+        for run in runs:
+            del self._listed[run.id]
+        if runs:
+            self._on_update(runs[0].parent_key)
 
     async def spawn(
         self,
@@ -163,6 +197,7 @@ class SubagentPool:
                 user_message(task, sender="agent"),
             ],
             groups=groups,
+            changed=lambda: self._on_update(parent_key),
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id)
         tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
@@ -170,7 +205,7 @@ class SubagentPool:
         if wait:
             waiter = asyncio.get_running_loop().create_future()
             run.waiter = waiter
-        self._runs[run.id] = run
+        self._runs[run.id] = self._listed[run.id] = run
         self._on_change(parent_key)
         job = asyncio.get_running_loop().create_task(
             drive(run, tools, self._deps, self._result, lambda: self.idle_timeout)
@@ -230,9 +265,14 @@ class SubagentPool:
             old: The group's name until now.
             new: Its name from now on.
         """
-        for run in self._runs.values():
+        chats = set()
+        for run in self._listed.values():
             for names in run.groups:
-                names[:] = [new if name == old else name for name in names]
+                if old in names:
+                    names[:] = [new if name == old else name for name in names]
+                    chats.add(run.parent_key)
+        for parent_key in chats:
+            self._on_update(parent_key)
 
     def deliver(self, run_id: str, text: str) -> None:
         """Hand a message to a run, stamped now as it arrives.
@@ -291,6 +331,8 @@ class SubagentPool:
     def cancel_children(self, parent_key: str) -> None:
         """Silently cancel a wiped parent's runs (orphans have no one to tell).
 
+        Its list is emptied too.
+
         Args:
             parent_key: Thread key of the wiped parent.
         """
@@ -302,6 +344,7 @@ class SubagentPool:
                 reason="parent wiped",
             )
             self._tasks[run.id].cancel()
+        self._unlist(self.listed(parent_key))
 
     def snapshot_for_restart(self) -> list[dict[str, Any]]:
         """Build one notice per live run, for each parent to hear after a reboot."""
@@ -348,4 +391,8 @@ class SubagentPool:
         run = self._runs.pop(run_id, None)
         self._tasks.pop(run_id, None)
         if run is not None:
+            run.close("cancelled")  # cut off before its loop could say how
+            # Only now: until here a restart's notice reads the transcript. The
+            # run stays listed until the owner writes, however many there are.
+            run.shed()
             self._on_change(run.parent_key)

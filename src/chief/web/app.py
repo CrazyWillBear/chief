@@ -31,6 +31,7 @@ from chief.web.adapter import WebAdapter
 from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
 from chief.web.chat_names import ChatNames
+from chief.web.composer import Composer
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes, readable_override
@@ -71,6 +72,7 @@ def build_web_app(
     squad_routes: Sequence[Route] = (),
     settings_routes: Sequence[Route] = (),
     chat_names: ChatNames | None = None,
+    composer: Composer | None = None,
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -105,6 +107,8 @@ def build_web_app(
             behind the login.
         chat_names: Names the iMessage rows of ``/sessions`` (a ``name`` field
             where it has one); omitted, the rows keep their ids.
+        composer: Sends a watched chat's message box frames, and cancels its
+            subagents; omitted, there are neither.
 
     Returns:
         The ASGI app.
@@ -309,7 +313,14 @@ def build_web_app(
                     Route("/history/older", history_older),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),
-                    *build_live_routes(hub, approvals, busy, store),
+                    *build_live_routes(
+                        hub,
+                        approvals,
+                        busy,
+                        store,
+                        composer.opened if composer else None,
+                    ),
+                    *(composer.routes() if composer else []),
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
                     *squad_routes,
