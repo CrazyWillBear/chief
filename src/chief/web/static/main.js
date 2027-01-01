@@ -76,9 +76,9 @@ function notice(text, kind, undo){
 }
 
 /* a yes/no dialog; resolves to the button the owner chose: "ok", "keep" (a schedules
-   question's No), or "" for Cancel. schedules is {question, list}: it asks what happens
+   question's No), or "" for Cancel, which `keep` words. schedules is {question, list}: it asks what happens
    to them, Yes being the answer that is focused */
-function ask(title, body, action, schedules = null){
+function ask(title, body, action, schedules = null, keep = "Cancel"){
   const d = el("ask");
   el("ask-title").textContent = title; el("ask-body").textContent = body;
   el("ask-schedules").hidden = !schedules; el("ask-no").hidden = !schedules;
@@ -88,6 +88,7 @@ function ask(title, body, action, schedules = null){
     el("ask-list").textContent = schedules.list;
   }
   el("ask-ok").textContent = schedules ? "Yes" : action;
+  el("ask-cancel").textContent = keep;
   d.returnValue = ""; d.showModal();
   if (schedules) el("ask-ok").focus();
   return new Promise((done) => {
@@ -103,9 +104,7 @@ function renderHeader(){
   el("title").textContent = threadTitle(state.current);
   el("title").title = s && s.channel !== "web" ? state.current : "";
   document.title = threadTitle(state.current) + " \u2013 Chief";
-  el("model").textContent = done ? "Finished in " + done.squad
-    : (s && s.model) || "Default model";
-  el("model").classList.toggle("spare", !done);
+  el("model").textContent = done ? "Finished in " + done.squad : "";
 }
 
 /* the message box, and whom it writes to: the squad, its leader or the open chat. A
@@ -121,6 +120,7 @@ function renderComposer(){
     : lead || "Message chief";
   input.setAttribute("aria-label",
     state.group ? `Message squad ${state.page}` : lead || "Message");
+  placeBox(others, done);
   showWakes();
 }
 

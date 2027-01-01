@@ -1,6 +1,5 @@
 /* The settings page's General tab: the default model, the default effort and when chats
-   are shortened, each saved on its own. Also the line in a chat's settings that says
-   what the chat runs on. */
+   are shortened, each saved on its own. */
 const GENERAL = ["model", "effort", "limit"];
 
 /* a field shows the saved value, but keeps what was typed since the last one */
@@ -35,12 +34,3 @@ for (const name of GENERAL)
   };
 
 wireTabs(el("st-tabs"), openTab);
-
-/* drawn with the chat's settings panel */
-async function loadRuns(tk){
-  const line = el("pol-runs");
-  if (line.dataset.thread !== tk) line.textContent = "";
-  line.dataset.thread = tk;
-  const runs = await getJSON("/general/chat?thread=" + encodeURIComponent(tk));
-  if (runs && tk === state.current) line.textContent = chatRuns(runs);
-}

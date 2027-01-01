@@ -493,8 +493,8 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #rank{display:flex; align-items:center; gap:.3rem; min-width:0; padding:.1rem .2rem;
   margin-left:-.2rem; font-size:.8rem; color:var(--muted); border-radius:8px;}
 #rank:hover{color:var(--ink);}
-#rank .swatch{width:.6rem; height:.6rem;}
-#rank .ringed{width:.5rem; height:.5rem; margin:.25rem;
+:is(#rank,.hp-lists) .swatch{width:.6rem; height:.6rem;}
+:is(#rank,.hp-lists) .ringed{width:.5rem; height:.5rem; margin:.25rem;
   box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--group);}
 .rank-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 #unsaved{position:absolute; left:50%; bottom:-.35rem; transform:translateX(-50%);
@@ -570,7 +570,6 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
 @media (max-width:760px){
   #topbar{padding:.5rem .75rem;}
   #dock{padding:0 .75rem .75rem;}
-  #model.spare{display:none;}
   /* the panel takes the whole screen; a notice still shows, over it */
   #pane.with-panel{display:flex;}
   #chat-panel{position:fixed; inset:0; z-index:8; border:0;}

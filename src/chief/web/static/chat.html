@@ -166,7 +166,18 @@
       <div id="readonly" hidden>You can read this group chat here, but not reply.
         Ask chief to message it for you.</div>
       <div id="finishedonly" hidden>This session finished its job. You can read it here
-        until it is deleted, a week after it finished.</div>
+        until it is deleted, a week after it finished.<p id="finished-model" class="quiet"></p></div>
+      <div id="shelf">
+        <button id="bar" class="hp-bar" type="button" aria-expanded="false" aria-controls="sheet" hidden>
+          <span id="bar-marks" class="hp-icons" aria-hidden="true"></span
+          ><span class="words"><span id="bar-head"></span><strong id="bar-attention"></strong></span
+          ><span class="chev" aria-hidden="true"></span></button>
+      </div>
+      <div id="sheet" role="region" aria-label="Subagents" hidden>
+        <div class="hp-head"><h2>Subagents</h2><button id="shut" class="link" type="button">Close</button></div>
+        <ul id="runs" class="hp-list" aria-label="Subagents"></ul>
+        <p id="runs-foot"></p>
+      </div>
       <form id="f" autocomplete="off">
         <ul id="complete" class="complete" role="listbox" aria-label="Commands" hidden></ul>
         <ul id="sp-names" class="complete" role="listbox" aria-label="Names" hidden></ul>
@@ -176,6 +187,14 @@
         <button id="sendbtn" class="magnet" type="submit" aria-label="Send" title="Send">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path
             d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+        <div id="cbar" role="group" aria-label="This chat" class="waiting">
+          <button id="mbtn" class="cbtn" type="button" popovertarget="mm" aria-haspopup="dialog">
+            <span class="two"><span class="l1"></span><span class="l2"></span></span
+            ><span class="chev" aria-hidden="true"></span></button>
+          <button id="rbtn" class="cbtn room" type="button" popovertarget="rm" aria-haspopup="dialog">
+            <span class="two"><span class="l1"></span><span class="l2 gauge"><span class="meter" aria-hidden="true"><i></i></span><span class="soon"></span></span></span
+            ><span class="chev" aria-hidden="true"></span></button>
+        </div>
       </form>
       <p id="sp-wakes"></p>
     </div>
@@ -316,6 +335,7 @@
                 aria-describedby="cp-limit-note"></label></form>
             <p id="cp-limit-note" class="meta">How many tokens this chat may hold before chief
               shortens it, such as 100k, or 40% of what the model can hold.</p>
+            <p id="cp-room" class="meta"></p>
           </section>
           <section aria-labelledby="cp-asking-h" data-file>
             <h3 id="cp-asking-h">Asking you first</h3>
@@ -371,11 +391,13 @@
     </aside>
   </section>
 </div>
+<div id="mm" class="pop" popover role="dialog" aria-label="Model and effort" tabindex="-1"></div>
+<div id="rm" class="pop" popover role="dialog" aria-labelledby="room-head" tabindex="-1"></div>
 <dialog id="ask"><form method="dialog">
   <h2 id="ask-title"></h2><p id="ask-body"></p>
   <div id="ask-schedules" hidden><p id="ask-question"></p>
     <details id="ask-more"><summary>What runs, and when</summary><p id="ask-list"></p></details></div>
-  <div class="row"><button class="box" value="">Cancel</button>
+  <div class="row"><button class="box" id="ask-cancel" value="">Cancel</button>
     <button value="keep" class="box" id="ask-no" hidden>No</button>
     <button value="ok" class="box on" id="ask-ok"></button></div>
 </form></dialog>

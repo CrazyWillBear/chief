@@ -28,7 +28,7 @@ function toBottom(){
 function working(label){
   const changed = isWorking() !== !!label;
   el("working").hidden = !label; if (label) el("working-label").textContent = label;
-  if (changed) renderPending();  /* only a running turn can be interrupted */
+  if (changed){ renderPending(); turnChanged(); }  /* only a running turn can be interrupted */
 }
 const isWorking = () => !el("working").hidden;
 
@@ -192,7 +192,7 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("online", checkStale);
 
 function openThread(tk){
-  log.replaceChildren(); resetOlder(null, null);
+  log.replaceChildren(); resetOlder(null, null); resetBox(tk);
   finals = []; live = null; liveThink = null; pinned = true;
   working(null); renderPending();
   if (sessionOf(tk)?.draft) showEmpty();
@@ -211,12 +211,15 @@ function onFrame(f){
   if (f.type === "order"){ showOrder(f.order); return; }
   if (f.type === "session_status"){ setStatus(f.thread, f); return; }
   if (f.thread !== state.current) return;
+  /* what the message box shows is no part of the transcript: it waits for nothing */
+  if (f.type === "composer"){ onComposer(f); return; }
+  if (f.type === "subagents"){ onRuns(f.subagents); return; }
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){
-    addApproval(f);
+    addApproval(f); drawRuns();
     if (isWorking()) working("Waiting for your answer");
   } else if (f.type === "approval_resolved"){
-    resolveApproval(f.id); if (isWorking()) working("Working");
+    resolveApproval(f.id); drawRuns(); if (isWorking()) working("Working");
   }
   else if (held) held.push(f);
   else {

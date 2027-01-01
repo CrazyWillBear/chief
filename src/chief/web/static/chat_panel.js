@@ -26,7 +26,7 @@ function fitPage(){
   document.documentElement.classList.toggle("narrow", narrow);
   if (!narrow) closeDrawer();
   for (const id of ["buffers", "topbar", "sp-waiting", "scroll", "squadpage", "jump",
-    "sp-jump", "f"])
+    "sp-jump", "shelf", "sheet", "cbar", "f"])
     el(id).inert = covers;
 }
 phone.onchange = tight.onchange = fitPage;
@@ -146,7 +146,8 @@ async function loadPanel(redraw = false){
   const sig = JSON.stringify([panelView, state.models, threadTitle(thread),
     !!sessionOf(thread)?.shielded]);
   if (sig === panelSig && !panelStale) return;
-  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel(); loadRuns(thread);
+  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel();
+  drawRuns();  /* its tool lists take their colors from the groups just read */
 }
 
 /* the pill at the panel's end; `undo` puts back what was done */

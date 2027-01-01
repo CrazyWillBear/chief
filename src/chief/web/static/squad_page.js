@@ -110,7 +110,6 @@ function pageHeader(){
   el("model").textContent = squad
     ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
       .filter(Boolean).join(" \u00b7 ") : "";
-  el("model").classList.remove("spare");
   el("sp-stop").hidden = false;
 }
 
