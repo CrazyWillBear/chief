@@ -12,6 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from typing import Any
 
 from chief.agent.loop import run_turn
 from chief.agent.turn_budget import SpendStop
@@ -116,16 +117,25 @@ async def drive(
         idle_timeout: Returns the idle limit in seconds, read when the run goes
             idle so a retune applies.
     """
+
+    async def committed(_message: dict[str, Any]) -> None:
+        run.changed()  # what it last said, and what that call cost
+
+    async def end(outcome: str, text: str) -> None:
+        run.close(outcome)
+        await report(run, text)
+
     try:
         while True:
             if await deps.stopped(run.parent_key):
-                return await report(run, run.ended("stopped with its squad"))
+                return await end("squad", run.ended("stopped with its squad"))
             status = await deps.budget.status() if deps.budget is not None else None
             model = _model(run, deps, status)
             spend = SpendStop(status)
 
             async def spent(usage: Usage, spend: SpendStop = spend) -> None:
                 # Recorded per call, so a cancel loses nothing.
+                run.usage = run.usage + usage
                 if deps.budget is not None:
                     charged = await deps.charged_to(run.parent_key)
                     key = f"subagent:{run.agent.name}"
@@ -140,45 +150,48 @@ async def drive(
                 )
 
             if model is None:
-                return await report(run, run.ended("stopped: budget exhausted"))
+                return await end("budget", run.ended("stopped: budget exhausted"))
+            run.model = model
+            run.set_state("queued")
             async with _slot(run, deps):  # held only while a turn runs, never idle
-                run.running = True
-                try:
-                    result = await run_turn(
-                        provider=deps.provider,
-                        model=model,
-                        effort=run.agent.effort or deps.default_effort(model),
-                        messages=run.messages,
-                        tools=tools,
-                        on_delta=_drop_delta,
-                        post_tool=deps.post_tool,
-                        injections=run,
-                        stop=stop,
-                        on_usage=spent,
-                        undelivered=True,  # the parent reads only the final reply
-                    )
-                finally:
-                    run.running = False
+                run.set_state("working")
+                result = await run_turn(
+                    provider=deps.provider,
+                    model=model,
+                    effort=run.agent.effort or deps.default_effort(model),
+                    messages=run.messages,
+                    tools=tools,
+                    on_delta=_drop_delta,
+                    post_tool=deps.post_tool,
+                    on_commit=committed,
+                    injections=run,
+                    stop=stop,
+                    on_usage=spent,
+                    undelivered=True,  # the parent reads only the final reply
+                )
             if run.finished_result is not None:
-                return await report(run, strip_tags(run.finished_result))
+                return await end("finished", strip_tags(run.finished_result))
             cut = run.messages[-1].get("role") != "assistant"
             if cut and (spend.stop() or await deps.stopped(run.parent_key)):
                 # A stop cut the turn off after a tool batch (a final answer that
                 # spent the rest is still delivered): downgrade, or end as stopped.
                 continue
             if not run.inbox and not run.messaged_parent:
-                return await report(run, result.text)
+                # Only chief's own text says the turn ran out of tool calls.
+                how = "failed" if result.from_host else "finished"
+                return await end(how, result.text)
             timeout = idle_timeout()
             if not await _await_message(run, timeout):
-                return await report(run, run.ended(f"killed: idle {_span(timeout)}"))
+                how = run.ended(f"killed: idle {_span(timeout)}")
+                return await end("timed_out", how)
             run.messages.extend(await run.take())
     except asyncio.CancelledError:
         if run.cancelled_by is not None:
-            await report(run, run.ended(f"cancelled by {run.cancelled_by}"))
+            await end("cancelled", run.ended(f"cancelled by {run.cancelled_by}"))
         raise
     except Exception as exc:  # a dead provider must still reach the parent
         logger.exception("subagent %s failed", run.id)
-        await report(run, run.ended(f"failed: {exc}"))
+        await end("failed", run.ended(f"failed: {exc}"))
 
 
 def _slot(run: SubagentRun, deps: RunDeps) -> AbstractAsyncContextManager[object]:
@@ -203,6 +216,7 @@ async def _await_message(run: SubagentRun, timeout: float) -> bool:
     """Wait (idle) for a message; False when the idle timeout passes first."""
     if run.inbox:
         return True
+    run.set_state("asked")
     run.wake.clear()
     try:
         await asyncio.wait_for(run.wake.wait(), timeout)

@@ -721,7 +721,7 @@ async def test_a_subagent_stamps_its_messages_the_same_idle_or_mid_turn(
         run.messaged_parent = True  # it idles after a turn instead of finishing
         pool.deliver(run.id, "mid-turn note")
         provider.gate.set()
-        await until(lambda: not run.running)  # took the note, answered, now idle
+        await until(lambda: run.state == "asked")  # took the note, answered, idle
         pool.deliver(run.id, "idle note")
         await until(lambda: len(provider.calls) == 3)  # woke and ran again
     finally:

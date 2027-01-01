@@ -138,6 +138,7 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
         into(reports),
         lambda: 60,
     )
+    assert run.outcome == "budget"
     assert provider.calls == []
     assert reports[0].startswith("stopped: budget exhausted")
 
@@ -312,3 +313,35 @@ async def test_a_run_whose_model_is_missing_runs_on_the_default(
     await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
     assert provider.models == ["m"] and reports == ["done"]
     assert run.agent.model == "gone"
+
+
+@pytest.mark.parametrize(
+    ("script", "stopped", "outcome"),
+    [
+        ([text_turn("done")], False, "finished"),
+        ([tool_turn("finish", {"result": "done"})], False, "finished"),
+        ([RuntimeError("no backend")], False, "failed"),
+        ([], True, "squad"),
+    ],
+)
+async def test_how_a_run_ended_is_kept_as_a_code(
+    script: list[Any], stopped: bool, outcome: str
+) -> None:
+    async def is_stopped(parent: str) -> bool:
+        return stopped
+
+    run = make_run()
+    deps = RunDeps(
+        FakeProvider(script), lambda: "m", asyncio.Semaphore(1), stopped=is_stopped
+    )
+    tools = RunTools(ToolRegistry(), run)
+    await drive(run, tools, deps, into([]), lambda: 60)
+    assert (run.outcome, run.ended_at is not None) == (outcome, True)
+
+
+async def test_a_run_that_waits_too_long_for_its_answer_ran_out_of_time() -> None:
+    run = make_run()
+    run.messaged_parent = True
+    deps = RunDeps(FakeProvider([text_turn("?")]), lambda: "m", asyncio.Semaphore(1))
+    await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 0.01)
+    assert run.outcome == "timed_out"
