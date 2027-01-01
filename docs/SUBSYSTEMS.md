@@ -403,6 +403,24 @@ or a tool call starts or ends, and when a turn has read mail or posts, so an ope
 page re-reads. The hub sends it only for squad sessions (`boot/squads.py` `seen`): any
 other would reach every client.
 
+### The message box and the line above it
+
+`static/composer.js` draws the two controls under the typed text from the `composer`
+frame: the model with its effort, and how much room the chat has left (the bar fills as
+the room is used, and at 10% or less it says "shortens soon"). Each opens a `popover`.
+A change of model or effort goes to `/settings/model` or `/settings/effort`, the routes
+the side panel uses, and both are drawn from the frames, so they agree. Shortening asks
+once, then posts `/settings/compact`. A chat that is not made yet shows the defaults
+(`GET /general`) and an unknown room; a finished chat says what it ran on as plain text;
+one that can only be read keeps both controls under its note.
+
+`static/subagents.js` draws the line above the box and the list it opens from the
+`subagents` frame. A row is built once and then only rewritten, so the list keeps its
+order, its open rows and the focus. Everything a subagent wrote is set as text. Cancel
+asks once and is gone as soon as the run has an `outcome`. A card asked by a subagent
+names it, from the frame's `subagent`. A squad's group chat has neither. What both say
+is worked out in `static/composer_pure.js`.
+
 ### Message box frames
 
 `web/composer.py` sends two more frames to the pages watching a chat, both when its
