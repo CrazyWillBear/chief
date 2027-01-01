@@ -1,4 +1,4 @@
-"""Routes behind the Settings page's General tab, and a chat's line about them.
+"""Routes behind the Settings page's General tab.
 
 The tab reads and saves the default model, the default effort and when chats are
 shortened. A refused save is a 409 with its reason, and has changed nothing.
@@ -27,12 +27,12 @@ def build_general_routes(
     """Build the routes that read and save the defaults.
 
     Args:
-        manager: Holds the live defaults and knows the chats.
+        manager: Holds the live defaults.
         models: Saves the default model and effort.
         limits: Saves when chats are shortened.
 
     Returns:
-        ``GET /general``, ``GET /general/chat`` and a ``POST`` route per default.
+        ``GET /general`` and a ``POST`` route per default.
     """
 
     async def show(request: Request) -> Response:
@@ -71,24 +71,6 @@ def build_general_routes(
             "followers": chats - own,
         }
 
-    async def show_chat(request: Request) -> Response:
-        """What one chat runs on, and whether it follows the defaults."""
-        thread = request.query_params.get("thread", "")
-        if await manager.channel(thread) is None:
-            return PlainTextResponse("unknown chat", status_code=404)
-        # A loaded chat goes by what it holds: a hand edit reaches it later.
-        own_model, model, own_effort = models.chat(thread, manager.peek(thread))
-        effort, source = models.effort(own_effort, model)
-        return JSONResponse(
-            {
-                "model": model,
-                "follows": own_model is None,
-                "effort": effort,
-                "source": source,
-                "sent": models.takes_effort(model),
-            }
-        )
-
     async def save_model(body: dict[str, Any]) -> str | None:
         return models.save_model(text_of(body, "model"))
 
@@ -106,7 +88,6 @@ def build_general_routes(
 
     return [
         Route("/general", show, methods=["GET"]),
-        Route("/general/chat", show_chat, methods=["GET"]),
         Route("/general/model", _saving(save_model), methods=["POST"]),
         Route("/general/effort", _saving(save_effort), methods=["POST"]),
         Route("/general/limit", _saving(save_limit), methods=["POST"]),

@@ -41,12 +41,6 @@ async def _read(page: Page) -> dict[str, Any]:
     return body
 
 
-async def _chat(page: Page, thread: str) -> dict[str, Any]:
-    params = {"thread": thread}
-    body: dict[str, Any] = (await page[0].get("/general/chat", params=params)).json()
-    return body
-
-
 async def test_the_tab_shows_each_default_and_how_many_chats_follow_it(
     store: MessageStore, home: Path
 ) -> None:
@@ -172,36 +166,3 @@ async def test_a_default_model_without_effort_levels_is_said_to_be_sent_none(
     await page[0].post("/general/effort", json={"effort": "high"})
     effort = (await _read(page))["effort"]
     assert (effort["value"], effort["sent"]) == ("high", False)
-
-
-async def test_a_chat_says_what_it_runs_on_and_whether_that_is_the_default(
-    store: MessageStore, home: Path
-) -> None:
-    page = _page(store, home)
-    _, manager = page
-    manager.defaults.effort = "high"
-    await manager.get_or_create("web:plain", "web")
-    await manager.set_model("web:quick", "web", "haiku")
-    await store.ensure_session("web:asleep", "web")  # not loaded: its file says it
-    manager.files.set("web:asleep", "effort", "low")
-
-    runs = {"model": "m", "follows": True, "sent": True}
-    assert await _chat(page, "web:plain") == {
-        **runs,
-        "effort": "high",
-        "source": "default",
-    }
-    assert await _chat(page, "web:asleep") == {
-        **runs,
-        "effort": "low",
-        "source": "chat",
-    }
-    assert await _chat(page, "web:quick") == {
-        "model": "haiku",
-        "follows": False,
-        "effort": "low",
-        "source": "config",
-        "sent": True,
-    }
-    unknown = await page[0].get("/general/chat", params={"thread": "web:x"})
-    assert unknown.status_code == 404
