@@ -110,9 +110,8 @@ async def login(page: Page, base_url: str) -> None:
     await page.goto(base_url)
     await page.fill("input[name=password]", PASSWORD)
     await page.click("button")
-    # The page's markup shows before its script has run, and a click until then is
-    # lost. The stream opens only once the script has loaded the first chat.
-    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    # The page's markup shows before its script has run, and a click until then is lost.
+    await page.wait_for_function("typeof loadSessions === 'function'")
 
 
 async def open_settings(page: Page) -> None:

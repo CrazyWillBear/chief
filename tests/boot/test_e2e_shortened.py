@@ -274,5 +274,6 @@ async def test_the_line_sentence_wraps_on_a_narrow_screen(
     page = await signed_in(browser, base_url)
     await expect(page.locator(".shortened")).to_have_count(1)
     await page.set_viewport_size({"width": 320, "height": 700})
-    label = page.locator(".shortened .label").first
-    assert await label.evaluate("e => e.scrollWidth <= e.clientWidth")
+    # The page takes a frame to lay itself out at the new width.
+    label = await page.locator(".shortened .label").first.element_handle()
+    await page.wait_for_function("e => e.scrollWidth <= e.clientWidth", arg=label)
