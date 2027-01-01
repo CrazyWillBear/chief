@@ -319,7 +319,9 @@ def build_squads(
         )
 
     routes = [
-        *build_squad_routes(service, model_aliases, approvals, carded_less, known),
+        *build_squad_routes(
+            service, model_aliases, approvals, carded_less, board, known
+        ),
         *build_order_routes(
             SidebarOrder(factory),
             service,

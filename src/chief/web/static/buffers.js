@@ -80,15 +80,21 @@ function squadRow(name){
   return li;
 }
 
-/* the header's stopped mark, as the squad's latest state says, and what a fold hides:
-   its chats' statuses, news in them, and the chat on screen */
+/* whether a chat's own row is the open one; a squad that is open has its header marked */
+const chatOpen = (tk) => tk === state.current && !covered() && !state.page;
+
+/* the header's stopped mark and news in its group chat, as the squad's latest state says,
+   and what a fold hides: its chats' statuses, news in them, and the chat on screen */
 function squadHead(li, squad){
-  const [fold, , , icons, rest, stopped, dot, sr] = li.children, away = isFolded(squad);
+  const [fold, name, , icons, rest, stopped, dot, sr] = li.children, away = isFolded(squad);
   const chats = [squad.leader, ...squad.members];
-  const news = away && chats.some((tk) => unread.has(tk));
-  const here = away && !covered() && chats.includes(state.current);
+  const open = state.page === squad.name;
+  const news = (squad.unread && !(open && groupOnScreen()))
+    || (away && chats.some((tk) => unread.has(tk)));
+  const here = away && chats.some(chatOpen);
+  markOpen(name, open); li.classList.toggle("unread", news);
   fold.setAttribute("aria-expanded", String(!away));
-  dot.hidden = !news; li.classList.toggle("here", here);
+  dot.hidden = !news; li.classList.toggle("here", here || open);
   sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
     .filter(Boolean).join(". ");
   paintStack(icons, rest, away ? byUrgency(chats, statusOf) : []);
@@ -99,7 +105,7 @@ function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
   const [icon, check, name, , when, sr] = open.children;
   const [x, pin, more] = acts.children;
-  const title = threadTitle(s.thread), here = s.thread === state.current && !covered();
+  const title = threadTitle(s.thread), here = chatOpen(s.thread);
   const isNew = unread.has(s.thread);
   const member = !!squad && squad.leader !== s.thread;
   const role = squad ? (member ? "Squad member" : "Squad leader") : "";
@@ -185,7 +191,7 @@ function renderFinished(){
   summary.textContent = `Finished (${state.finished.length})`;
   placeRows(list, state.finished.map((f) => {
     const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
-    const here = f.thread === state.current && !covered();
+    const here = chatOpen(f.thread);
     [threadTitle(f.thread), agoAt(f.at, Date.now()),
       f.squad + (f.shielded ? " \u00b7 guarded" : "")]
       .forEach((text, i) => { open.children[i].textContent = text; });
@@ -333,7 +339,7 @@ async function fetchSessions(){
     if (open && open.name !== state.page){  /* renamed: follow it */
       state.page = open.name; refreshPage();
     }
-    /* a squad deleted under the open page: its page goes, and the chat shows */
+    /* the open squad was deleted: it goes, and the chat under it shows */
     if (state.page && !open){
       notice(`${state.page} was deleted.`); closePage(); fillOlder();
       if (onScreen(state.current) && isCurrent()) seen(state.current);
@@ -356,6 +362,8 @@ async function fetchSessions(){
     else if (isCurrent()) seen(s.thread);
   });
   /* a chat gone from behind a page waits there: a switch would close the page */
+  const squad = state.page && state.squads.find((g) => g.key === state.pageKey);
+  if (squad && middleMoved(squad)){ leaveChat(); showMiddle(squad); }
   if (covered() || sessionOf(state.current) || finishedOf(state.current)){
     renderHeader(); renderBuffers(); loadPanel();
   }  /* Main for a chat that is gone; the newest web chat on first load */

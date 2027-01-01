@@ -7,7 +7,7 @@ marked ``browser`` like the other e2e tests.
 import asyncio
 
 import pytest
-from playwright.async_api import Browser, Page, expect
+from playwright.async_api import Browser, Page, Route, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
@@ -15,6 +15,8 @@ from chief.recipients import Recipients
 from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
     _crew,
+    _posts,
+    _row,
     _seed,
     _squad,
     _squads,
@@ -71,7 +73,10 @@ async def test_the_squad_page_calls_its_posts_the_group_chat(
     app, base_url = live
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    await expect(page.get_by_role("tabpanel", name="Group chat")).to_be_visible()
+    await expect(page.get_by_role("region", name="Group chat")).to_be_visible()
+    box = page.get_by_role("textbox", name="Message squad crew")
+    await expect(box).to_be_focused()
+    await expect(page.locator("#scroll")).to_be_hidden()
 
 
 async def test_typing_an_at_sign_offers_the_squads_names_by_keyboard(
@@ -80,7 +85,7 @@ async def test_typing_an_at_sign_offers_the_squads_names_by_keyboard(
     app, base_url = live
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    box, names = page.locator("#sp-post"), page.locator("#sp-names")
+    box, names = page.locator("#input"), page.locator("#sp-names")
     lit = names.locator(".sel")
 
     await box.press_sequentially("ask @")
@@ -110,7 +115,7 @@ async def test_typing_an_at_sign_offers_the_squads_names_by_keyboard(
     await expect(names).to_be_visible()
     await box.press("Escape")
     await expect(names).to_be_hidden()
-    await box.press("Enter")  # with nothing offered, a new line as ever
+    await box.press("Shift+Enter")  # a new line, as in a chat
     await expect(box).to_have_value("ask @gamma ray and @alpha @b\n")
 
 
@@ -120,7 +125,7 @@ async def test_a_name_is_completed_in_the_middle_of_a_message(
     app, base_url = live
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    box = page.locator("#sp-post")
+    box = page.locator("#input")
     await box.fill("ask  first")
     await box.press("Home")
     for _ in "ask ":
@@ -143,7 +148,7 @@ async def test_on_a_phone_a_tap_picks_a_name(
     await login(page, base_url)
     await page.locator("#menu").tap()
     await _open_crew(app, page)
-    box = page.locator("#sp-post")
+    box = page.locator("#input")
     await box.tap()
     await box.press_sequentially("@")
     await page.locator("#sp-names li", has_text="gamma ray").tap()
@@ -151,6 +156,134 @@ async def test_on_a_phone_a_tap_picks_a_name(
     await expect(box).to_be_focused()
     await expect(page.locator("#sp-names")).to_be_hidden()
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+async def test_older_posts_load_on_scrolling_up_and_new_ones_follow_from_the_end(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, ALPHA, BETA)
+    await _crew(app)
+    await _posts(app, *((ALPHA, f"post {n}") for n in range(80)))
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    posts, box = page.locator("#sp-posts li"), page.locator("#squadpage")
+    await expect(posts).to_have_count(50)
+    at_end = "e => e.scrollHeight - e.scrollTop - e.clientHeight < 48"
+    assert await box.evaluate(at_end)
+
+    # Let the reads a page makes as it opens land, so none moves the view mid-scroll.
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await page.evaluate("sessionsLoad")
+    await page.wait_for_function("!pageFlight")
+
+    # The post at the top of the view stays where it was as older ones come in.
+    first = posts.filter(has_text="post 30")
+    await box.evaluate("e => { e.scrollTop = 100; }")
+    before = await first.bounding_box()
+    await expect(posts).to_have_count(80)
+    after = await first.bounding_box()
+    assert before and after
+    assert after["y"] == pytest.approx(before["y"], abs=1)
+
+    jump = page.locator("#sp-jump")
+    await expect(jump).to_be_hidden()
+    await _posts(app, (ALPHA, "news"))
+    await page.evaluate("refreshPage()")
+    await expect(posts.last).to_contain_text("news")
+    await expect(jump).to_be_visible()
+    assert not await box.evaluate(at_end)
+
+    await jump.click()
+    assert await box.evaluate(at_end)
+    await expect(jump).to_be_hidden()
+    await _posts(app, (ALPHA, "more news"))
+    await page.evaluate("refreshPage()")
+    await expect(posts.last).to_contain_text("more news")
+    assert await box.evaluate(at_end)
+
+
+async def test_unsent_text_stays_with_its_chat_or_its_group_chat(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, ALPHA, BETA)
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    alpha, crew = _row(page, "alpha").locator(".open"), _squad(page, "crew")
+    box = page.locator("#input")
+    await alpha.click()
+    await box.fill("for alpha alone")
+
+    await crew.locator(".squad-name").click()
+    await expect(box).to_have_value("")
+    await box.fill("for the group")
+    await alpha.click()
+    await expect(box).to_have_value("for alpha alone")
+    await crew.locator(".squad-name").click()
+    await expect(box).to_have_value("for the group")
+
+    async def refuse(route: Route) -> None:
+        await route.fulfill(status=409, body="not now")
+
+    await page.route("**/squads/post", refuse)
+    await box.press("Enter")
+    await expect(page.locator("#toast")).to_have_text("Not sent: not now")
+    await expect(box).to_have_value("for the group")
+
+
+async def test_a_squad_whose_members_cant_talk_opens_its_leaders_chat(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, ALPHA, BETA)
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).set_members_talk(crew.id, False)
+    provider.route("LEAD-ME", [text_turn("on it")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    title, box = page.locator("#title"), page.locator("#input")
+    await expect(title).to_have_text("Squad crew")
+    await expect(page.locator("#squadpage")).to_be_hidden()
+    await expect(box).to_have_accessible_name("Message beta, who leads crew")
+    await expect(box).to_be_focused()
+    await expect(page.locator("#sp-wakes")).to_contain_text(
+        "Goes to beta, who leads crew."
+    )
+    await page.locator("#policy-btn").click()
+    await expect(page.locator("#cp-title")).to_have_text("Squad crew")
+    await expect(page.locator("#cp-squad")).to_be_visible()
+
+    await box.fill("LEAD-ME")
+    await box.press("Enter")
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: on it")
+
+    await page.locator("#sp-stop").click()  # what waits shows here too
+    await expect(page.locator("#sp-stopped")).to_be_visible()
+
+    await _row(page, "beta").locator(".open").click()
+    await expect(title).to_have_text("beta")
+    await expect(box).to_have_accessible_name("Message")
+    await expect(page.locator("#sp-wakes")).to_be_empty()
+    await expect(page.locator("#cp-title")).to_have_text("beta")
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: on it")
+
+    # A new leader and a delete are followed while the squad is open.
+    await _squad(page, "crew").locator(".squad-name").click()
+    reply = await page.request.post(
+        f"{base_url}/squads/leader", data={"squad": "crew", "session": "alpha"}
+    )
+    assert reply.ok
+    await expect(box).to_have_accessible_name("Message alpha, who leads crew")
+    reply = await page.request.post(f"{base_url}/squads/delete", data={"squad": "crew"})
+    assert reply.ok
+    await expect(title).to_have_text("alpha")
+    await expect(box).to_have_accessible_name("Message")
+    await expect(page.locator("#cp-title")).to_have_text("alpha")
 
 
 async def test_the_composer_still_completes_a_slash_command(
@@ -188,7 +321,7 @@ async def test_the_box_says_who_a_message_will_wake_before_it_is_sent(
     provider.route("PING", [text_turn("ok")] * 3)
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    box, hint = page.locator("#sp-post"), page.locator("#sp-wakes")
+    box, hint = page.locator("#input"), page.locator("#sp-wakes")
     await expect(hint).to_have_text("This will wake beta (the leader).")
     await box.press_sequentially("PING @al")
     await box.press("Enter")
@@ -201,7 +334,7 @@ async def test_the_box_says_who_a_message_will_wake_before_it_is_sent(
     await expect(hint).to_contain_text("@bob is not in this squad")
 
     await box.fill("PING @alpha")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#sendbtn").click()
     await expect(box).to_have_value("")
     await expect(hint).to_have_text("This will wake beta (the leader).")
 
@@ -214,8 +347,8 @@ async def test_names_in_posts_stand_out_and_the_rest_is_plain_text(
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
     text = "PING @gamma ray **see @alpha** `@beta` me@beta <b>@everyone</b>"
-    await page.locator("#sp-post").fill(text)
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill(text)
+    await page.locator("#sendbtn").click()
     post = page.locator("#sp-posts li")
     await expect(post).to_contain_text("<b>@everyone</b>")
     await expect(post.locator(".mention")).to_have_text(
@@ -239,8 +372,8 @@ async def test_the_owners_posts_say_you_and_a_sessions_say_its_name(
     await _open_page(page)
     writers = page.locator("#sp-posts .meta")
 
-    await page.locator("#sp-post").fill("hello all")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill("hello all")
+    await page.locator("#sendbtn").click()
     await expect(writers).to_have_text(["You, just now"])
     for count, thread in enumerate((ALPHA, "web:the owner"), start=2):
         await app.dispatcher.handle(Message("web", SYSTEM, thread, "PING"))
@@ -260,8 +393,8 @@ async def test_a_woken_session_shows_as_working_on_an_answer_until_it_posts(
     provider.route("PING", [answer, text_turn("done")])
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    await page.locator("#sp-post").fill("@alpha PING are you there?")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill("@alpha PING are you there?")
+    await page.locator("#sendbtn").click()
 
     asked = page.locator("#sp-posts li", has_text="PING")
     await expect(asked.locator(".answering")).to_have_text(
@@ -298,8 +431,8 @@ async def test_a_session_at_work_is_marked_once_it_has_read_the_message(
         app.dispatcher.handle(Message("web", SYSTEM, ALPHA, "BUSY"))
     )
     await at_call(provider, 1)
-    await page.locator("#sp-post").fill("@alpha are you there?")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill("@alpha are you there?")
+    await page.locator("#sendbtn").click()
     mark = page.locator("#sp-posts li .answering")
     await expect(mark).to_have_count(1)
     await _shows_working(page, ALPHA)

@@ -70,7 +70,7 @@ made.
 | `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`; one of the owner's own also takes `body` (its question), `answers` and `yes`, refused when a watch would then fire on something else. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
 | `POST /classifiers/restore`, `/keep` | `{file, version}`: lay down chief's wording, keeping a copy, or keep the owner's through an update |
 | `POST /classifiers/create`, `/delete` | the owner's own classifiers. `delete` answers 200 with a question that names its watches until `agreed` holds it, then deletes them too |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, members_talk, made, stopped, waiting}], finished: [{thread, squad, at, shielded}], problems, proxied, outside}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner; `problems` maps a thread to why it can't `lead`, `join` a squad whose members talk, or `join_closed` one whose members don't; each squad also says whether it has `instructions`, and `proxied` and `outside` list the chats with a proxy and those with other people, which the sidebar warns of before a drop |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, members_talk, made, stopped, waiting, unread}], finished: [{thread, squad, at, shielded}], problems, proxied, outside}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner, `unread` whether its group chat has a session's post the owner has not read (see [Read marks](#read-marks)); `problems` maps a thread to why it can't `lead`, `join` a squad whose members talk, or `join_closed` one whose members don't; each squad also says whether it has `instructions`, and `proxied` and `outside` list the chats with a proxy and those with other people, which the sidebar warns of before a drop |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, `permission_groups` (each `{name, chosen, missing}`), repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, before?, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new, just before the member `before` or last; `message` starts its first turn, and a `temporary` one needs it |
@@ -79,6 +79,7 @@ made.
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?, keep_commands?, schedules?}`: delete the squad and its Instructions.md; `sessions` also deletes the chats made for it, except guarded ones, which the reply names; `keep_commands` keeps their commands running; `schedules` as for `POST /delete`, checked for every chat before anything is deleted |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
+| `POST /squads/read` | `{squad, post}`: the owner has read the group chat up to the post with that id |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
 | `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list clears them. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
@@ -259,7 +260,7 @@ calls, squad group context, a failed or unconfirmed text, text that went nowhere
 A new chat starts at the epoch, so its first message counts; a chat that predates the
 mark is marked read at boot (`start_read_marks`).
 
-The owner reads a chat when it is open in a visible tab with no squad page over it: once
+The owner reads a chat when it is open in a visible tab with no group chat or settings page over it: once
 its history shows after opening it, on clicking it again, on leaving it for another chat,
 when news arrives in it, and when its tab comes back into view with news waiting. None of
 these counts while the page is behind (`isCurrent` in `main.js`: its stream is down or
@@ -273,6 +274,13 @@ chief, which counts as read up to when it was sent. Neither moves it past a text
 still holds for a closed desktop; that text is news from when it was held, and reading the
 chat on the page clears it. The page never guesses the dot from a `tick` or a `read`
 frame: it refetches `GET /sessions` and uses its `unread`.
+
+A squad's group chat has a mark of its own: `squads.owner_read`, the last post the owner has
+read (`BoardStore.set_owner_read`), also only moved forward. News is a session's post after
+it, never the owner's own. The page posts `POST /squads/read` with the newest post it has
+painted while the group chat is on screen, so a post it has yet to show stays unread. A
+mark that passes news sends a `squads` frame, and every open tab refetches `GET /squads`.
+Like a chat, a squad from before the mark counts as read at boot.
 
 ### Guarded sessions
 
@@ -298,18 +306,31 @@ owner has unguarded holds `false` and is left alone.
 
 ### Squad page
 
-Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) shows its
-page in place of the chat; `switchTo` returns to the chat, which stays under the page.
-The page reads `GET /squads/page` and re-reads on the `squads` frame, on a member's
-`activity` and `tick`. Its sections: the state line (Stopped, with Stop or Resume);
-Members (each with the status and reason its sidebar row has; each links to its thread;
-finished temporary sessions are folded below, read-only); Tasks
-(columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
-a task opens to its result and notes, newest last, and its form adds a note);
-Group chat (posts, the owner's post form, older posts 50 at a time; no tab while members
-talk is off); Settings (the [members talk](#members-talk) switch, the starting permission groups, the squad's Instructions.md, repo,
-how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
-"Stopped" tag on the squad.
+Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) puts its group
+chat in the middle, with the chat's own message box, and makes the side panel the squad's.
+A squad whose members can't talk to each other has no group chat: its leader's chat is in
+the middle instead, and the box, and a line under it, name the leader as the receiver.
+`switchTo` returns to a chat, and the panel with it; the panel stays open or shut from one
+to the other. The page reads `GET /squads/page` and re-reads on the `squads` frame, on a
+member's `activity` and `tick`.
+
+- **Top bar:** the squad's name, its leader and spend, and Stop or Resume.
+- **Waiting on you**, between the top bar and the chat, so it shows with the panel shut:
+  why the squad is stopped, mail the wake limit holds, members an error ended, paused
+  pairs and open cards. In the leader's chat its own cards and error are left to the chat.
+- **Group chat:** posts as chat rows; scrolling up loads older ones 50 at a time, and a new
+  one is followed only from the bottom.
+- **Panel**, under tabs: Tasks (columns by status, Waiting shown once there are tasks,
+  Cancelled only when one exists; a task opens to its result and notes, newest last, and
+  its form adds a note); Members (each with the status and reason its sidebar row has; each
+  links to its thread; finished temporary sessions are folded below, read-only); Direct
+  messages; Settings (the [members talk](#members-talk) switch, the starting permission
+  groups, the squad's Instructions.md, repo, how-work-lands note, spending limit, and the
+  leader's proxy).
+
+The sidebar shows a "Stopped" tag on the squad, and a dot for a group chat with news.
+The message box keeps one unsent text for the chats and one for each group chat
+(`useBox`, `static/send.js`), so words meant for one session are never posted to a group.
 
 **Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
 

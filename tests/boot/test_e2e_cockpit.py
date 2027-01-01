@@ -132,7 +132,17 @@ async def test_cockpit_live_mirror_tools_and_controls(
         # non-owner thread — and the reply stays in the cockpit, never sent to
         # the non-owner (PRD #308's non-owner output rule).
         await _focus(page, app, PEER)
+        # Another chat opening while the guard asks sends nothing and keeps the draft.
         await page.fill("#input", "you around?")
+        await page.press("#input", "Enter")
+        await expect(dialog).to_contain_text(PEER)
+        await page.evaluate("showChat('cli:home')")
+        await dialog.get_by_role("button", name="Send to chief").click()
+        await expect(dialog).to_be_hidden()
+        await _focus(page, app, PEER)
+        await expect(page.locator("#input")).to_have_value("you around?")
+        await expect(log.locator(".msg.owner", has_text="you around?")).to_have_count(0)
+
         await page.press("#input", "Enter")
         await expect(dialog).to_contain_text(PEER)
         await expect(dialog).to_contain_text("iMessage")

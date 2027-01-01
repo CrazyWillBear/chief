@@ -13,6 +13,7 @@ from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
 from chief.budget import Budget
 from chief.peers.envelope import direct_row
+from chief.persistence.board import BoardStore
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
@@ -694,3 +695,51 @@ async def test_the_page_reads_only_the_newest_direct_messages_its_limit_allows(
         page = await page_of(client, posts="2")
         assert [row["text"] for row in page["direct"]] == ["1", "2"]
         assert page["direct_older"] is True
+
+
+async def test_the_owner_reads_a_group_chat_up_to_a_post(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async def unread() -> bool:
+        [squad] = (await client.get("/squads")).json()["squads"]
+        return bool(squad["unread"])
+
+    async def read(post: str, squad: str = "squad-1") -> httpx.Response:
+        return await client.post("/squads/read", json={"squad": squad, "post": post})
+
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        [squad] = await SquadStore(app.store._factory).all()
+        board = BoardStore(app.store._factory)
+        for key in ("p-1", "p-2"):
+            row = SquadPostRow(
+                key=key,
+                squad_id=squad.id,
+                author="web:a",
+                label="peer",
+                text=key,
+                created_at=1.0,
+            )
+            await board.insert(row, {})
+        assert await unread()
+        assert (await read("p-1")).status_code == 200
+        assert await unread()
+        await read("p-2")
+        assert not await unread()
+        assert (await read("p-2", "gone")).status_code == 409
+
+        await board.insert(
+            SquadPostRow(
+                key="p-3",
+                squad_id=squad.id,
+                author="web:a",
+                label="peer",
+                text="late",
+                created_at=2.0,
+            ),
+            {},
+        )
+        # with members talk off there is no group chat to read
+        body = {"squad": "squad-1", "talk": False}
+        await client.post("/squads/members-talk", json=body)
+        assert not await unread()

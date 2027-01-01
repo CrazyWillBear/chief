@@ -123,22 +123,54 @@ details[open]::details-content{height:auto; opacity:1;}
 .md th{font-weight:700;}
 .md del{color:var(--muted);}
 
-/* the squad page or the settings page takes the chat's place: the log and composer step aside, a notice stays */
-#pane.on-page #scroll, #pane.on-page #dock > :not(#toast){display:none !important;}
+/* a squad's group chat takes the log's place; the settings page takes the composer's too,
+   and a notice stays */
+:is(#pane.on-page,#pane.on-group) #scroll, #pane.on-page #dock > :not(#toast),
+.on-group #jump, #pane:not(.on-group) #sp-jump{display:none !important;}
 :is(#squadpage,#settingspage){flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
   scrollbar-gutter:stable both-edges; overflow-wrap:anywhere;}
-:is(#squadpage,#settingspage) > *{max-width:var(--column); margin:0 auto 1.8rem;}
-:is(#squadpage,#settingspage,.pg-dialog) :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
+#settingspage > *{max-width:var(--column); margin:0 auto 1.8rem;}
+#squadpage{padding-bottom:1rem; position:relative;}
+#squadpage > *{max-width:var(--column); margin:0 auto;}
+#sp-older{display:block; margin-bottom:1.1rem;}
+#sp-posts{list-style:none; padding:0; display:flex; flex-direction:column; gap:1.1rem;}
+#sp-posts .meta{margin-bottom:.2rem;}
+#sp-posts .owner :is(.meta,.answering){text-align:right;}
+/* the owner's posts look as their messages in a chat do; what is in one takes its ink */
+#sp-posts .owner .md{padding:.5rem 1rem; border-radius:12px; background:var(--ink);
+  color:var(--page);}
+#sp-posts .owner .md :is(a,.link,blockquote){color:inherit; text-decoration:underline;}
+#sp-posts .owner .md :is(code,pre){border-color:currentColor;}
+#sp-posts .owner .mention{background:none; text-decoration:underline;}
+:is(#sp-older,#sp-posts .answering:empty)[hidden], #sp-posts .answering:empty{display:none;}
+:is(#squadpage,#cp-squad,#settingspage,.pg-dialog) :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
 #squadpage .quiet{color:var(--muted);}
-#squadpage .link{background:none; border:0; font:inherit; text-align:left; cursor:pointer;}
+:is(#squadpage,#cp-squad,#sp-waiting) .link{background:none; border:0; font:inherit; text-align:left; cursor:pointer;}
+#cp-squad{overflow-wrap:anywhere;}
+#cp-squad .sp-list li > .link{flex:0 1 auto; min-width:0;}  /* a long name wraps */
 .sp-part > h3{font-size:1rem; margin-bottom:.5rem;}
-#sp-waiting{border-left:4px solid var(--ink); padding-left:.9rem;}
+/* what waits on the owner, between the top bar and the chat */
+#sp-waiting{flex:none; width:calc(100% - 3rem); max-width:var(--column); max-height:45dvh;
+  margin:.6rem auto .2rem; overflow-y:auto; border-left:4px solid var(--ink);
+  padding:.1rem .3rem .1rem .9rem; font-size:.94rem; overflow-wrap:anywhere;
+  /* a shade at an edge with more behind it; the first two scroll along and hide it */
+  background:linear-gradient(var(--page) 40%,transparent) top/100% 2.5rem no-repeat local,
+    linear-gradient(transparent,var(--page) 60%) bottom/100% 2.5rem no-repeat local,
+    linear-gradient(var(--muted),transparent) top/100% .8rem no-repeat scroll,
+    linear-gradient(transparent,var(--muted)) bottom/100% .8rem no-repeat scroll;}
+#sp-waiting > * + *{margin-top:.45rem;}
+#sp-waiting h2{font-size:1rem;}
+#sp-wakes{padding:.35rem 1.2rem 0; font-size:.82rem; line-height:1.4; color:var(--muted);
+  overflow-wrap:anywhere;}
+#sp-wakes:empty{display:none;}
 #sp-waiting .sp-list li{display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .7rem;}
 /* each card fills the row; its Open link sits on the line below */
 #sp-waiting #sp-cards li{display:block;}
 .sp-tabs{display:flex; gap:.25rem; overflow-x:auto; box-shadow:inset 0 -2px var(--soft);
   margin-bottom:0;}
-:is(#squadpage,#settingspage) > [role=tabpanel]{margin-top:.9rem;}
+:is(#cp-squad,#settingspage) > [role=tabpanel]{margin-top:.9rem;}
+#sp-tabs [role=tab]{padding:.5rem .55rem; font-size:.92rem;}
+#cp-squad .meta + .sp-tabs{margin-top:.4rem;}
 .sp-tabs [role=tab]{background:none; border:0; border-radius:0;
   border-bottom:3px solid transparent; padding:.5rem .8rem;
   font:inherit; color:var(--muted); white-space:nowrap; cursor:pointer;}
@@ -158,7 +190,7 @@ details[open]::details-content{height:auto; opacity:1;}
 .col summary + .sp-list{margin-top:.5rem;}
 #sp-columns{margin-top:.75rem; display:grid;
   grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:1rem; align-items:start;}
-.col h4{font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em;
+#cp-squad .col h4{font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em;
   margin:0 0 .5rem;}
 .task{border:2px solid var(--soft); border-radius:12px; padding:.5rem .7rem;}
 .task .meta{margin-top:.2rem;}
@@ -175,7 +207,6 @@ details[open]::details-content{height:auto; opacity:1;}
 .sp-form label.check{display:flex; align-items:center; justify-content:flex-start;
   gap:.5rem; padding:.2rem 0; overflow-wrap:anywhere;}
 #sp-instructions{width:100%;}
-.sp-say{position:relative;}
 .mention{font-weight:700; background:var(--soft); border-radius:5px;
   padding:.05em .25em;}
 .sp-form .box{justify-self:start;}

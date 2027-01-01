@@ -255,14 +255,14 @@ async def test_older_rows_load_when_the_chat_comes_back_from_the_squad_page(
     page = await signed_in(browser, base_url)
     await expect(page.get_by_text("m299", exact=True)).to_have_count(1)
 
-    # the squad page hides the chat: its scroller has no height, so nothing loads
+    # a squad's group chat hides the chat: its scroller has no height, so nothing loads
     await page.evaluate(
-        "el('pane').classList.add('on-page'); openThread(state.current)"
+        "el('pane').classList.add('on-group'); openThread(state.current)"
     )
     await expect(page.locator(".shortened")).to_have_count(1)
     await expect(page.get_by_text("m297", exact=True)).to_have_count(0)
 
-    await page.evaluate("state.page = 'x'; switchTo(state.current)")
+    await page.evaluate("state.page = 'x'; state.group = true; switchTo(state.current)")
     await expect(page.get_by_text("m297", exact=True)).to_have_count(1)
 
 

@@ -9,6 +9,21 @@ function fitInput(){
 }
 input.addEventListener("input", fitInput);
 
+/* the message box holds one text for the chats and one for each squad's group chat, so
+   words meant for a session are never posted to a group. The chats' is under "" */
+const boxTexts = {};
+let boxFor = "";
+const boxText = (owner) => owner === boxFor ? input.value : boxTexts[owner] ?? "";
+function setBoxText(owner, text){
+  if (owner !== boxFor){ boxTexts[owner] = text; return; }
+  input.value = text; fitInput(); showWakes();
+}
+function useBox(owner){
+  if (owner === boxFor) return;
+  commandPop.hide(); namePop.hide();
+  boxTexts[boxFor] = input.value; boxFor = owner; setBoxText(owner, boxTexts[owner] ?? "");
+}
+
 function renderPending(){
   const list = pending[state.current] || [], next = nextQueued(list);
   el("queued").replaceChildren(...list.map((p) => {
@@ -50,14 +65,17 @@ function onInbound(f){
 }
 
 async function send(interrupt){
-  if (commandPop.take()) return;
+  if (commandPop.take() || namePop.take()) return;
+  if (state.group) return postToGroup();
   const text = input.value.trim(); if (!text || input.disabled) return;
-  const s = sessionOf(state.current);
+  const chat = state.current, box = boxFor, s = sessionOf(chat);
   if (s && s.send_guard && !await ask(
     `Send in ${threadTitle(s.thread)}\u2019s chat?`,
     `This is a chat with someone else on ${CHANNEL_NAMES[s.channel] || s.channel}. ` +
     "Your message goes to chief, and chief\u2019s reply shows only here. Nothing " +
     "reaches them unless chief messages them itself.", "Send to chief")) return;
+  /* the page can move to another chat while it asks */
+  if (state.group || state.current !== chat || boxFor !== box) return;
   const tk = nameDraft(text);
   /* a slash command is answered at once and never stored: show it now (its
      answer can beat this request's reply) as a client-only row */
@@ -87,7 +105,7 @@ async function send(interrupt){
     }
     if (!outcome){                              /* failed: keep the draft */
       if (cmd) dropEph(tk, cmd);
-      if (!input.value){ input.value = text; fitInput(); }
+      if (!boxText("")) setBoxText("", text);
       notice(`Not sent: ${reason || "server error"}.`, "bad");
       loadSessions();  /* the chat may have joined a squad since */
     }
@@ -100,7 +118,7 @@ el("f").onsubmit = (e) => { e.preventDefault(); send(TOUCH); };
 input.addEventListener("keydown", (e) => {
   const act = composerKey(e, TOUCH); if (!act) return;
   e.preventDefault();
-  if (act === "interrupt" && !TOUCH && !input.value.trim()){
+  if (act === "interrupt" && !TOUCH && !state.group && !input.value.trim()){
     const next = nextQueued(pending[state.current] || []); if (next) sendNow(next);
   } else send(act === "interrupt");
 });

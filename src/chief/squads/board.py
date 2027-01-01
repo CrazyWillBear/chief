@@ -136,6 +136,23 @@ class Board:
         posts = await self._store.page(squad_id, limit + 1) or []
         return posts[-limit:], len(posts) > limit
 
+    async def owner_unread(self) -> set[int]:
+        """List the squads with posts the owner has not read, by row id."""
+        return await self._store.owner_unread()
+
+    async def read_by_owner(self, squad: str, post_id: str) -> None:
+        """Mark a squad's group chat read by the owner, up to a post.
+
+        Args:
+            squad: The squad's name.
+            post_id: The newest post the owner has seen.
+
+        Raises:
+            SquadError: If there is no such squad.
+        """
+        found = find(await self._squads.all(), squad)
+        await self._store.set_owner_read(found.id, post_id)
+
     async def _post(
         self, text: str, *, author: str | None = None, squad_name: str = ""
     ) -> str:

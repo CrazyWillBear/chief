@@ -202,6 +202,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .squad .dot{background:var(--link); margin:0; flex:none;}
 .squad.here .squad-name{padding:.1rem .45rem; border-radius:8px; background:var(--ink);
   color:var(--page);}
+.squad.unread .squad-name{color:var(--ink);}
 /* the row being moved, and where it would go: a line above or below a row, or a box
    around one, dashed until the drag has paused on it */
 #buflist li.moving{outline:2px dashed var(--line); outline-offset:-2px;
@@ -292,9 +293,12 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
    The panel stands in the corner the icon is in, which keeps its place over it. It is
    not positioned itself, so the icon paints above it without a z-index: that would
    make a stacking context, and the magnet's blend needs none */
-#pane.with-panel{display:grid; grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 23.5rem;}
-.with-panel :is(#topbar,#scroll,#dock){grid-column:1;}
-#chat-panel{grid-area:1/2/4/3; display:flex; flex-direction:column; min-width:0; min-height:0;
+#pane.with-panel{display:grid; grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr) 23.5rem;}
+.with-panel #topbar{grid-area:1/1;}
+.with-panel #sp-waiting{grid-area:2/1;}
+.with-panel :is(#scroll,#squadpage){grid-area:3/1;}
+.with-panel #dock{grid-area:4/1;}
+#chat-panel{grid-area:1/2/5/3; display:flex; flex-direction:column; min-width:0; min-height:0;
   background:var(--page); border-left:2px solid var(--soft); line-height:1.4;}
 /* no top: it stays at the height the header's own row would give it */
 .with-panel #policy-btn{position:absolute; right:1.25rem;}
@@ -513,7 +517,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
   border:2px solid var(--line); background:var(--page);}
 #toast{white-space:pre-line; overflow-wrap:anywhere;}  /* a reply may have lines */
 #toast.bad{color:var(--bad); border-color:currentColor;}
-#jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
+.jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
   background:var(--page); padding:.4rem 1.1rem;}
 .complete{position:absolute; left:-2px; bottom:calc(100% + .6rem); min-width:15rem;
   max-width:calc(100% + 4px); max-height:17rem; overflow-y:auto; list-style:none; padding:.35rem;
@@ -566,7 +570,7 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
 @media (max-width:760px){
   #topbar{padding:.5rem .75rem;}
   #dock{padding:0 .75rem .75rem;}
-  #pane:not(.on-page) #model.spare{display:none;}
+  #model.spare{display:none;}
   /* the panel takes the whole screen; a notice still shows, over it */
   #pane.with-panel{display:flex;}
   #chat-panel{position:fixed; inset:0; z-index:8; border:0;}

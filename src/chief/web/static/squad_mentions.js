@@ -1,33 +1,25 @@
+/* The message box while a squad is open: typing "@" in its group chat offers the squad's
+   sessions and everyone, and a line under the box says who the message will wake. */
 
-/* The squad page's message box: typing "@" offers the squad's sessions and everyone,
-   and a line under the box says who the message will wake. */
+const nameOffers = () => state.group && pageView
+  && mentionOffers(input.value.slice(0, input.selectionStart), pageView.members);
+const namePop = completion(input, el("sp-names"), () => {
+  const found = nameOffers();
+  return {matches: found?.names ?? [], typed: found?.typed.length};
+}, (name) => {
+  const found = nameOffers();  /* the caret may have moved since they were shown */
+  if (!found) return false;
+  input.setRangeText(`@${name} `, found.at, input.selectionStart, "end");
+  fitInput(); showWakes();
+  return true;
+});
+input.addEventListener("input", showWakes);
 
-/* hooks the offers and that line to the box. Enter picks an offer, and is a new line
-   when none show */
-function offerNames(box){
-  const offers = () => pageView
-    && mentionOffers(box.value.slice(0, box.selectionStart), pageView.members);
-  const pop = completion(box, el("sp-names"), () => {
-    const found = offers();
-    return {matches: found?.names ?? [], typed: found?.typed.length};
-  }, (name) => {
-    const found = offers();  /* the caret may have moved since they were shown */
-    if (!found) return false;
-    box.setRangeText(`@${name} `, found.at, box.selectionStart, "end");
-    showWakes();
-    return true;
-  });
-  box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.isComposing && pop.take()) e.preventDefault();
-  });
-  box.addEventListener("input", showWakes);
-  /* a form's reset event comes before its fields change */
-  box.form.addEventListener("reset", () => queueMicrotask(showWakes));
-}
-
-/* empty until the squad is read: nobody is known yet */
+/* empty for a plain chat, and until the squad is read: nobody is known yet */
 function showWakes(){
-  el("sp-wakes").textContent = pageView
-    ? wakeHint(el("sp-post").value, pageView.members, (m) => chatNames.get(m.thread) ?? m.name)
-    : "";
+  const shown = (m) => chatNames.get(m.thread) ?? m.name;
+  el("sp-wakes").textContent = !state.page ? ""
+    : !state.group ? `Goes to ${threadTitle(state.current)}, who leads ${state.page}. `
+      + "Its members can\u2019t talk to each other, so there is no group chat."
+    : pageView ? wakeHint(input.value, pageView.members, shown) : "";
 }

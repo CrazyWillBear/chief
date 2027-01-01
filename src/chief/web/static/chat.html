@@ -49,6 +49,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path class="orb"/><g class="rays"
           ><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42"/></g></svg>
       </button>
+      <button id="sp-stop" class="box" type="button" hidden></button>
       <button class="magnet" id="policy-btn" type="button"
         aria-controls="chat-panel" aria-expanded="false" hidden>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path
@@ -56,8 +57,16 @@
           cx="8" cy="14" r="2"/></svg>
         <span id="unsaved" hidden>Not saved</span>
       </button>
-        <button id="sp-stop" class="box" type="button" hidden></button>
     </header>
+    <section id="sp-waiting" aria-label="Waiting on you" hidden>
+      <h2>Waiting on you</h2>
+      <p id="sp-stopped" hidden><span></span>
+        <button id="sp-raise" class="link" type="button">Change the limit</button></p>
+      <p id="sp-mail-waiting" hidden></p>
+      <ul id="sp-failed" class="sp-list" hidden></ul>
+      <ul id="sp-paused" class="sp-list" hidden></ul>
+      <ul id="sp-cards" class="sp-list" hidden></ul>
+    </section>
     <div id="scroll">
       <div id="older"></div>
       <div id="log"></div>
@@ -65,97 +74,10 @@
         ><span id="working-label"></span></div>
       <div id="queued"></div>
     </div>
-    <section id="squadpage" hidden aria-label="Squad page">
-      <p id="sp-outside-spend" class="meta" hidden></p>
-      <p id="sp-mail-waiting" class="meta" hidden></p>
-      <section id="sp-waiting" class="sp-part" aria-label="Waiting on you" hidden>
-        <h3>Waiting on you</h3>
-        <ul id="sp-paused" class="sp-list" hidden></ul>
-        <ul id="sp-cards" class="sp-list" hidden></ul>
-      </section>
-      <section class="sp-part">
-        <div class="sp-bar"><h3>Tasks</h3>
-          <button id="sp-newtask" class="box" type="button">New task</button></div>
-        <div id="sp-columns"></div>
-      </section>
-      <div id="sp-tabs" class="sp-tabs" role="tablist" aria-label="Squad sections">
-        <button id="sp-tab-posts" type="button" role="tab" data-tab="posts" aria-controls="sp-panel-posts" aria-selected="true">Group chat</button>
-        <button id="sp-tab-direct" type="button" role="tab" data-tab="direct" aria-controls="sp-panel-direct" aria-selected="false" tabindex="-1">Direct messages</button>
-        <button id="sp-tab-members" type="button" role="tab" data-tab="members" aria-controls="sp-panel-members" aria-selected="false" tabindex="-1">Members</button>
-        <button id="sp-tab-settings" type="button" role="tab" data-tab="settings" aria-controls="sp-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
-      </div>
-      <section id="sp-panel-posts" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-posts">
-        <ol id="sp-posts" class="sp-list"></ol>
-        <button id="sp-older" class="link" type="button" hidden>Show older posts</button>
-        <form id="sp-post-form" class="sp-form">
-          <div class="sp-say">
-            <label>Post to the squad <textarea id="sp-post" rows="2" placeholder="Type @ to name a session"
-              aria-autocomplete="list" aria-controls="sp-names"
-              aria-describedby="sp-wakes"></textarea></label>
-            <ul id="sp-names" class="complete" role="listbox" aria-label="Names" hidden></ul>
-          </div>
-          <p id="sp-wakes" class="meta"></p>
-          <button class="box on" type="submit">Post</button>
-        </form>
-      </section>
-      <section id="sp-panel-direct" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-direct" hidden>
-        <p id="sp-direct-empty" class="meta" hidden>No direct messages yet.</p>
-        <ol id="sp-direct" class="sp-list"></ol>
-        <button id="sp-direct-older" class="link" type="button" hidden>Show older messages</button>
-      </section>
-      <section id="sp-panel-members" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-members" hidden>
-        <ul id="sp-members" class="sp-list"></ul>
-        <details id="sp-finished" hidden><summary></summary><ul class="sp-list"></ul></details>
-      </section>
-      <section id="sp-panel-settings" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-settings" hidden>
-        <form id="sp-talk-form" class="sp-form">
-          <label class="sp-switch">Members can talk to each other
-            <input type="checkbox" class="switch" id="sp-talk" checked></label>
-          <p class="meta">Off: members reach only the leader, and there is no group chat.
-            An iMessage chat with someone else can be a member only while this is off.
-            Turning it off drops whatever is unread there or between members. What
-            members have already read stays in their chats.</p>
-        </form>
-        <form id="sp-groups-form" class="sp-form">
-          <fieldset>
-            <legend>Starting permission groups</legend>
-            <div id="sp-groups"></div>
-          </fieldset>
-          <p id="sp-groups-problem" class="meta" hidden>New members are refused until you
-            untick what no longer exists, or restore it.</p>
-          <p class="meta">For new members only. Those in the squad now, and a chat you
-            already have and add, keep what they have. A tool is offered if any ticked
-            group allows it. A member an agent makes gets only the ticked groups its maker
-            has too, plus what the maker has switched off. With none ticked, one you make
-            gets every tool and an agent's gets what its maker has.</p>
-          <button class="box" type="submit">Save permission groups</button>
-        </form>
-        <form id="sp-instructions-form" class="sp-form">
-          <label>Instructions for the squad
-            <textarea id="sp-instructions" rows="8" autocomplete="off"></textarea></label>
-          <p id="sp-instructions-problem" class="meta" hidden></p>
-          <p id="sp-instructions-outside" class="meta" hidden>A member's chat has other
-            people in it. That chat gets this text too and could be talked into repeating
-            it, so put nothing private here.</p>
-          <p class="meta">The leader and every member read this on each turn, up to
-            8000 characters. An agent needs your approval to change it.</p>
-          <button class="box" type="submit">Save instructions</button>
-        </form>
-        <form id="sp-repo-form" class="sp-form">
-          <label>Repo folder <input id="sp-repo" autocomplete="off"></label>
-          <label>How work lands <input id="sp-landing" autocomplete="off"></label>
-          <button class="box" type="submit">Save repo</button>
-        </form>
-        <form id="sp-limit-form" class="sp-form">
-          <label>Spending limit in dollars <input id="sp-limit" inputmode="decimal"
-            autocomplete="off"></label>
-          <button class="box" type="submit">Save limit</button>
-        </form>
-        <form id="sp-proxy-form" class="sp-form" hidden>
-          <label>Reach me through <select id="sp-proxy"></select></label>
-          <button class="box" type="submit">Save proxy</button>
-        </form>
-      </section>
+    <section id="squadpage" hidden aria-label="Group chat">
+      <button id="sp-older" class="link" type="button" hidden>Show older messages</button>
+      <p id="sp-none" class="quiet" hidden>No messages yet. What you write here, everyone in the squad can read.</p>
+      <ol id="sp-posts"></ol>
     </section>
     <section id="settingspage" hidden aria-label="Settings">
       <div id="st-tabs" class="sp-tabs" role="tablist" aria-label="Settings sections">
@@ -238,7 +160,8 @@
       </div>
     </div>
     <div id="dock">
-      <button id="jump" class="box" type="button" hidden>New messages below</button>
+      <button id="jump" class="box jump" type="button" hidden>New messages below</button>
+      <button id="sp-jump" class="box jump" type="button" hidden>New messages below</button>
       <div id="toast" role="status" aria-live="polite" hidden></div>
       <div id="readonly" hidden>You can read this group chat here, but not reply.
         Ask chief to message it for you.</div>
@@ -246,12 +169,15 @@
         until it is deleted, a week after it finished.</div>
       <form id="f" autocomplete="off">
         <ul id="complete" class="complete" role="listbox" aria-label="Commands" hidden></ul>
+        <ul id="sp-names" class="complete" role="listbox" aria-label="Names" hidden></ul>
         <textarea id="input" name="text" rows="1" aria-label="Message"
-          aria-autocomplete="list" aria-controls="complete" placeholder="Message chief" autofocus></textarea>
+          aria-autocomplete="list" aria-controls="complete sp-names"
+          aria-describedby="sp-wakes" placeholder="Message chief" autofocus></textarea>
         <button id="sendbtn" class="magnet" type="submit" aria-label="Send" title="Send">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path
             d="M10 16V4M5 9l5-5 5 5"/></svg></button>
       </form>
+      <p id="sp-wakes"></p>
     </div>
     <aside id="chat-panel" hidden>
       <div class="cp-head" data-file>
@@ -267,6 +193,77 @@
       <div id="cp-body">
         <p id="cp-none" class="meta" hidden></p>
         <div id="cp-notices" class="cp-notices"></div>
+        <div id="cp-squad" hidden>
+          <p id="sp-outside-spend" class="meta" hidden></p>
+          <div id="sp-tabs" class="sp-tabs" role="tablist" aria-label="Squad sections">
+            <button id="sp-tab-tasks" type="button" role="tab" data-tab="tasks" aria-controls="sp-panel-tasks" aria-selected="true">Tasks</button>
+            <button id="sp-tab-members" type="button" role="tab" data-tab="members" aria-controls="sp-panel-members" aria-selected="false" tabindex="-1">Members</button>
+            <button id="sp-tab-direct" type="button" role="tab" data-tab="direct" aria-controls="sp-panel-direct" aria-selected="false" tabindex="-1">Direct messages</button>
+            <button id="sp-tab-settings" type="button" role="tab" data-tab="settings" aria-controls="sp-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
+          </div>
+          <section id="sp-panel-tasks" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-tasks">
+            <button id="sp-newtask" class="box" type="button">New task</button>
+            <div id="sp-columns"></div>
+          </section>
+          <section id="sp-panel-direct" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-direct" hidden>
+            <p id="sp-direct-empty" class="meta" hidden>No direct messages yet.</p>
+            <ol id="sp-direct" class="sp-list"></ol>
+            <button id="sp-direct-older" class="link" type="button" hidden>Show older messages</button>
+          </section>
+          <section id="sp-panel-members" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-members" hidden>
+            <ul id="sp-members" class="sp-list"></ul>
+            <details id="sp-finished" hidden><summary></summary><ul class="sp-list"></ul></details>
+          </section>
+          <section id="sp-panel-settings" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-settings" hidden>
+            <form id="sp-talk-form" class="sp-form">
+              <label class="sp-switch">Members can talk to each other
+                <input type="checkbox" class="switch" id="sp-talk" checked></label>
+              <p class="meta">Off: members reach only the leader, and there is no group chat.
+                An iMessage chat with someone else can be a member only while this is off.
+                Turning it off drops whatever is unread there or between members. What
+                members have already read stays in their chats.</p>
+            </form>
+            <form id="sp-groups-form" class="sp-form">
+              <fieldset>
+                <legend>Starting permission groups</legend>
+                <div id="sp-groups"></div>
+              </fieldset>
+              <p id="sp-groups-problem" class="meta" hidden>New members are refused until you
+                untick what no longer exists, or restore it.</p>
+              <p class="meta">For new members only. Those in the squad now, and a chat you
+                already have and add, keep what they have. A tool is offered if any ticked
+                group allows it. A member an agent makes gets only the ticked groups its maker
+                has too, plus what the maker has switched off. With none ticked, one you make
+                gets every tool and an agent's gets what its maker has.</p>
+              <button class="box" type="submit">Save permission groups</button>
+            </form>
+            <form id="sp-instructions-form" class="sp-form">
+              <label>Instructions for the squad
+                <textarea id="sp-instructions" rows="8" autocomplete="off"></textarea></label>
+              <p id="sp-instructions-problem" class="meta" hidden></p>
+              <p id="sp-instructions-outside" class="meta" hidden>A member's chat has other
+                people in it. That chat gets this text too and could be talked into repeating
+                it, so put nothing private here.</p>
+              <p class="meta">The leader and every member read this on each turn, up to
+                8000 characters. An agent needs your approval to change it.</p>
+              <button class="box" type="submit">Save instructions</button>
+            </form>
+            <form id="sp-repo-form" class="sp-form">
+              <label>Repo folder <input id="sp-repo" autocomplete="off"></label>
+              <label>How work lands <input id="sp-landing" autocomplete="off"></label>
+              <button class="box" type="submit">Save repo</button>
+            </form>
+            <form id="sp-limit-form" class="sp-form">
+              <label>Spending limit in dollars <input id="sp-limit" inputmode="decimal"
+                autocomplete="off"></label>
+              <button class="box" type="submit">Save limit</button>
+            </form>
+            <form id="sp-proxy-form" class="sp-form" hidden>
+              <label>Reach me through <select id="sp-proxy"></select></label>
+              <button class="box" type="submit">Save proxy</button>
+            </form>
+          </section>
+        </div>
         <div id="cp-main">
           <section aria-labelledby="cp-groups-h" data-file>
             <h3 id="cp-groups-h" tabindex="-1">Permission groups</h3>
