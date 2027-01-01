@@ -428,6 +428,7 @@ async def test_a_database_from_before_gains_what_it_lacks_and_keeps_its_rows(
     async with engine.begin() as conn:
         for statement in [f"DROP INDEX {MODEL_INDEX}", *lacks]:
             await conn.execute(text(statement))
+        await conn.execute(text("PRAGMA user_version = 0"))  # from before versions
 
     await init_schema(engine)
     await init_schema(engine)  # the next boot finds it there

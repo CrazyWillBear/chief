@@ -11,8 +11,8 @@ this. Only add a rule here when it differs from, or isn't covered by, the global
 
 ## Run story (host-native)
 
-Core runs natively on this machine — no containers, no migrations (the schema is
-created at boot). Fresh-machine setup is the one-liner (`bootstrap.sh` →
+Core runs natively on this machine — no containers; the database is made, and upgraded,
+at boot (a change to the models needs a step, `docs/OPERATIONS.md`). Fresh-machine setup is the one-liner (`bootstrap.sh` →
 `install.sh`, README.md; `--no-service` / `--no-launch` / `--non-interactive`,
 the last Linux only; reruns are safe). Chief **always** runs as its own system
 account, with its own Apple ID if it uses iMessage: the installer creates the

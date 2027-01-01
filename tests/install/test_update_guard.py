@@ -1,10 +1,12 @@
 """The boot guard: a release that never gets healthy is backed out, for real."""
 
 import json
+import sqlite3
 import stat
 import sys
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,7 +19,12 @@ from chief.home import code_dir
 from chief.install import checkout, update_guard
 from chief.install.update import update
 from chief.persistence import private_files
-from chief.persistence.state_dir import database_file, enter_state_dir
+from chief.persistence.state_dir import (
+    copy_database,
+    database_file,
+    enter_state_dir,
+    upgrade_copy,
+)
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.restart.notice import (
     NOTICE_TTL_SECONDS,
@@ -613,3 +620,148 @@ def test_no_test_shares_the_checkouts_update_lock_with_another_run() -> None:
     git_dir = Path(checkout.git(code_dir(), "rev-parse", "--absolute-git-dir").strip())
     lock = update_guard.update_lock_file(code_dir())
     assert lock is not None and not lock.is_relative_to(git_dir)
+
+
+def _put(db: Path, value: str) -> None:
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS t (v TEXT)")
+        conn.execute("DELETE FROM t")
+        conn.execute("INSERT INTO t VALUES (?)", (value,))
+        conn.commit()
+
+
+def _held(db: Path) -> str:
+    with closing(sqlite3.connect(db)) as conn:
+        return str(conn.execute("SELECT v FROM t").fetchone()[0])
+
+
+def _upgraded(switched: Switched, *, noted: bool = True) -> Path:
+    """The new release's first boot saved a copy, then changed the database."""
+    db = switched.instance / "data" / "state" / "chief.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    _put(db, "before")
+    copy_database(db, upgrade_copy(db), mode=0o600)
+    switched.boot()
+    if noted:
+        update_guard.note_upgrading(switched.box)
+    _put(db, "after")
+    return db
+
+
+def _sidecars(db: Path) -> list[Path]:
+    return [db.with_name(db.name + end) for end in ("-journal", "-wal", "-shm")]
+
+
+def test_a_revert_puts_the_database_back(switched: Switched) -> None:
+    db = _upgraded(switched)
+    data = switched.instance / "data"
+    write_restart_notice(data, RestartNotice("web", "web:1", "update to v0.4.0"))
+
+    def sync(repo: Path) -> str | None:
+        _put(db, "written while the revert synced")  # by a boot that only hangs
+        for sidecar in _sidecars(db):
+            sidecar.write_bytes(b"the newer database's")
+        return None
+
+    switched.sync = sync  # type: ignore[assignment]
+    switched.boot()
+
+    assert not any(sidecar.exists() for sidecar in _sidecars(db))
+    assert _held(db) == "before"
+    assert upgrade_copy(db).exists()
+    notice = take_restart_notice(data)
+    assert notice is not None and "database" not in notice.reason
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_revert_that_dies_in_its_sync_has_already_put_the_database_back(
+    switched: Switched,
+) -> None:
+    db = _upgraded(switched)
+
+    def sync(repo: Path) -> str | None:
+        raise RuntimeError("chief died")
+
+    switched.sync = sync  # type: ignore[assignment]
+    with pytest.raises(RuntimeError, match="chief died"):
+        switched.boot()
+
+    assert _held(db) == "before"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_revert_leaves_a_database_this_trial_ran_no_step_on(
+    switched: Switched,
+) -> None:
+    db = _upgraded(switched, noted=False)
+
+    switched.boot()
+
+    assert _held(db) == "after"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_the_copy_of_an_accepted_upgrade_is_never_put_back(
+    switched: Switched, upstream: Path
+) -> None:
+    db = _upgraded(switched)
+    update_guard.mark_healthy(switched.instance, switched.box)
+    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    update(
+        repo_dir=switched.box,
+        source=str(upstream),
+        say=lambda _: None,
+        sync=SyncSpy(),
+    )
+
+    switched.boot()
+    switched.boot()
+
+    assert _head(switched.box) == switched.target
+    assert _held(db) == "after"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_database_that_cannot_be_put_back_does_not_stop_the_revert(
+    switched: Switched, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = _upgraded(switched)
+    upgrade_copy(db).unlink()
+    data = switched.instance / "data"
+    write_restart_notice(data, RestartNotice("web", "web:1", "update to v0.4.0"))
+
+    switched.boot()
+
+    assert _head(switched.box) == switched.previous
+    assert switched.restarts == [True]
+    assert _held(db) == "after"
+    notice = take_restart_notice(data)
+    assert notice is not None and "database could not be put back" in notice.reason
+    assert "database could not be put back" in caplog.text
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_revert_cut_short_before_the_database_still_puts_it_back(
+    switched: Switched,
+) -> None:
+    db = _upgraded(switched)
+    git(switched.box, "reset", "-q", "--hard", switched.previous)
+
+    switched.boot()  # the older code, as the checkout is
+
+    assert _held(db) == "before"
+    assert not switched.marker.exists()
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_no_step_starts_while_chief_goes_back(
+    switched: Switched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(update_guard, "_LOOK_SECONDS", 0.1)
+    switched.boot()
+
+    with update_guard.update_lock(switched.marker, 0):
+        with pytest.raises(RuntimeError, match="no upgrade step"):
+            update_guard.note_upgrading(switched.box)
+
+    update_guard.mark_healthy(switched.instance, switched.box)

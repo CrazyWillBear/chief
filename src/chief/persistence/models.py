@@ -1,4 +1,4 @@
-"""SQLAlchemy schema. Fresh v2 schema — created with ``create_all``, no Alembic."""
+"""SQLAlchemy schema. A change here needs a step in ``persistence/steps.py``."""
 
 from collections.abc import Mapping
 from datetime import UTC, datetime

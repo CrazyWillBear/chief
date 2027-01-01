@@ -10,9 +10,16 @@ import pytest
 
 import chief.boot.wiring
 from chief.adapters.imessage import IMessageAdapter
+from chief.boot.app import build_app
 from chief.gate_text import pending_text
 from tests.adapters.test_imessage import OWNER, FakeStore
-from tests.boot.test_app import DAILY_CHECKIN, boot, carding_config, shutdown
+from tests.boot.test_app import (
+    DAILY_CHECKIN,
+    boot,
+    carding_config,
+    make_config,
+    shutdown,
+)
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
 ONCE_TAPBACK = 2001  # 👍
@@ -47,6 +54,36 @@ def fake_messages(
         chief.boot.wiring, "IMessageAdapter", partial(IMessageAdapter, run_jxa=run_jxa)
     )
     return store, sent
+
+
+async def test_imessage_is_read_only_once_the_rest_of_the_boot_is_up(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _ = fake_messages(tmp_path, monkeypatch)
+    config = make_config(
+        tmp_path, sock_path, imessage_enabled=True, imessage_db_path=store.path
+    )
+    app = await build_app(config, provider=FakeProvider([]))
+    assert app.imessage_adapter is not None
+    order: list[str] = []
+
+    async def check() -> None:
+        order.append("check")
+
+    async def connect(*_: object) -> None:
+        order.append("mcp")
+
+    async def read() -> None:
+        order.append("imessage")
+
+    app.boot_checks = (check,)
+    monkeypatch.setattr(app.mcp_manager, "connect_boot", connect)
+    monkeypatch.setattr(app.imessage_adapter, "start", read)
+    try:
+        await app.start()
+        assert order == ["check", "mcp", "imessage"]
+    finally:
+        await app.stop()
 
 
 @pytest.mark.parametrize(

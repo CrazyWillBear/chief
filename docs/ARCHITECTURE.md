@@ -30,8 +30,8 @@ Working rules live in [`CLAUDE.md`](../CLAUDE.md); code conventions in
 ## The shape of the thing
 
 A minimal core — agent loop, sessions, events, gate, budget — plus installable
-packages for everything else. Core runs natively on the host: no containers, no
-migrations (the schema is created at boot).
+packages for everything else. Core runs natively on the host: no containers; the
+database is made, and upgraded, at boot.
 
 ```
 adapters ──→ Dispatcher ──→ Session ──→ agent loop ──→ tools ──→ reply
@@ -53,7 +53,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   into as it starts (`src/chief/home.py`); the relative paths below are under
   it. Layout: [CONFIG.md](./CONFIG.md#on-disk-layout).
 - **Sessions / transcripts** — sqlite at `data/state/chief.db`. Schema (`SessionRow`,
-  `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
+  `MessageRow`) in `src/chief/persistence/models.py`, changed only with a numbered step
+  in `persistence/steps.py`
+  ([OPERATIONS.md](./OPERATIONS.md#database-upgrades)); every read/write op is a
   method on `MessageStore` in `src/chief/persistence/store.py` (its base
   classes: a chat's schedules in `persistence/chat_schedules.py`, unread mail in
   `persistence/mail.py`, the per-thread settings columns in

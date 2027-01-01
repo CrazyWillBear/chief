@@ -206,6 +206,7 @@ def _edit_open_cards_db(home: Path, sql: str) -> None:
             )
             if found.fetchone():
                 conn.execute(sql)
+                conn.execute("PRAGMA user_version = 0")  # as an old release left it
                 conn.commit()
                 return
     raise AssertionError("no database holds open_cards")

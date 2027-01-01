@@ -54,6 +54,7 @@ async def test_an_older_database_gains_the_repo_columns(
     async with engine.begin() as conn:
         for column in ("repo", "landing"):
             await conn.execute(text(f"ALTER TABLE squads DROP COLUMN {column}"))
+        await conn.execute(text("PRAGMA user_version = 0"))  # from before versions
     await init_schema(engine)
     [stored] = await squads.all()
     assert (stored.name, stored.repo, stored.landing) == ("site", None, None)

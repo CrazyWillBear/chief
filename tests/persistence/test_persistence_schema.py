@@ -1,32 +1,29 @@
-"""Schema-init reconciles additive columns on an existing database.
+"""Schema-init brings an existing database up to what the models declare.
 
-``create_all`` only creates absent tables; it never alters an existing one. An
-in-place update that adds a column to a model would then be missing
-from a database created before the change and crash every query against it
-(the mini's ``schedules.command`` crash, 2026-07-20). ``init_schema`` must add
-back the safe (nullable) columns so an additive change survives without a reset.
+``create_all`` only creates absent tables; it never alters an existing one. A
+database from before versions gets its missing (nullable) columns added, up to the
+frozen baseline; every later change is a step in ``persistence/steps.py``.
 """
 
 import importlib
+import sqlite3
 import subprocess
 import sys
 from collections.abc import AsyncIterator
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import pytest
-from sqlalchemy import (
-    Connection,
-    MetaData,
-    UniqueConstraint,
-    insert,
-    inspect,
-    text,
-)
+from sqlalchemy import Connection, MetaData, insert, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.home import code_dir
+from chief.persistence import steps
 from chief.persistence.db import (
+    BASELINE,
     SchemaDrift,
     init_schema,
     make_engine,
@@ -226,6 +223,7 @@ async def test_an_older_squad_keeps_its_members_and_nothing_is_arranged(
     async with engine.begin() as conn:  # as the release before left it
         await conn.execute(text("ALTER TABLE squad_members DROP COLUMN place"))
         await conn.execute(text("DROP TABLE sidebar_places"))
+        await conn.execute(text("PRAGMA user_version = 0"))
 
     await init_schema(engine)
     [stored] = await SquadStore(factory).all()
@@ -290,8 +288,10 @@ async def test_an_accepted_release_still_boots_on_a_column_it_cannot_add(
     await engine.dispose()
 
 
-def _released_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MetaData:
-    """The tables as the newest release behind this commit declares them."""
+def _released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> ModuleType | None:
+    """``persistence/<name>.py`` as the newest release behind this commit has it."""
 
     def git(*args: str) -> str:
         done = subprocess.run(
@@ -305,66 +305,100 @@ def _released_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MetaD
         return done.stdout
 
     tag = git("describe", "--tags", "--abbrev=0", "--match", "v*").strip()
-    source = tmp_path / "released_models.py"
-    source.write_text(git("show", f"{tag}:src/chief/persistence/models.py"))
+    path = f"src/chief/persistence/{name}.py"
+    if not git("ls-tree", "--name-only", tag, path):
+        return None
+    source = tmp_path / f"released_{name}.py"
+    source.write_text(git("show", f"{tag}:{path}"))
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.delitem(sys.modules, source.stem, raising=False)
-    metadata = importlib.import_module(source.stem).Base.metadata
+    return importlib.import_module(source.stem)
+
+
+def _released_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MetaData:
+    models = _released(tmp_path, monkeypatch, "models")
+    assert models is not None
+    metadata = models.Base.metadata
     assert isinstance(metadata, MetaData)
     return metadata
 
 
-#: Tables and ``table.column`` names removed on purpose since the last release.
-DROPPED: set[str] = set()
+def _shape(conn: Connection) -> dict[str, object]:
+    """What a database's tables are made of, however they came to be."""
+
+    def ask(query: str) -> list[Any]:
+        return list(conn.exec_driver_sql(query).mappings())
+
+    shape: dict[str, object] = {}
+    for table in ask("SELECT name, sql FROM sqlite_master WHERE type = 'table'"):
+        name = table["name"]
+        # By name: a step adds a column at the end, wherever the model has it.
+        shape[name] = {
+            c["name"]: (c["type"], c["notnull"], c["pk"])
+            for c in ask(f'PRAGMA table_info("{name}")')
+        }
+        shape[f"{name}: never reuses an id"] = "AUTOINCREMENT" in table["sql"]
+        shape[f"{name}: foreign keys"] = sorted(
+            tuple(v for k, v in key.items() if k not in ("id", "seq"))
+            for key in ask(f'PRAGMA foreign_key_list("{name}")')
+        )
+        indexes = []
+        for index in ask(f'PRAGMA index_list("{name}")'):
+            on = [c["name"] for c in ask(f'PRAGMA index_info("{index["name"]}")')]
+            made = ask(f"SELECT sql FROM sqlite_master WHERE name = '{index['name']}'")
+            sql = made[0]["sql"] if made else None  # None: made by the table's rules
+            condition = sql.partition(" WHERE ")[2] if sql else ""
+            indexes.append(
+                (index["name"] if sql else "", index["unique"], on, condition)
+            )
+        shape[f"{name}: indexes"] = sorted(indexes)
+    return shape
 
 
-def _broken(conn: Connection) -> list[str]:
-    """What the current models cannot use in an upgraded database."""
-    database = inspect(conn)
-    broken = []
-    for table in database.get_table_names():
-        model = Base.metadata.tables.get(table)
-        if model is None:
-            broken += [table] if table not in DROPPED else []
-            continue
-        for column in database.get_columns(table):
-            name = f"{table}.{column['name']}"
-            mapped = model.columns.get(column["name"])
-            if mapped is None:
-                # Left in place, a required one fails every insert.
-                if name not in DROPPED or not column["nullable"]:
-                    broken.append(name)
-            elif str(mapped.type.compile(conn.dialect)) != str(column["type"]) or (
-                mapped.nullable and not column["nullable"]
-            ):
-                broken.append(name)
-        # Boot adds no unique rule, and only the one index it names.
-        indexes = {index["name"] for index in database.get_indexes(table)}
-        broken += [str(i.name) for i in model.indexes if i.name not in indexes]
-        rules = [set(r["column_names"]) for r in database.get_unique_constraints(table)]
-        broken += [
-            f"{table} unique {sorted(rule.columns.keys())}"
-            for rule in model.constraints
-            if isinstance(rule, UniqueConstraint)
-            and set(rule.columns.keys()) not in rules
-        ]
-    return broken
+async def _new_shape(tmp_path: Path) -> dict[str, object]:
+    engine = make_engine(tmp_path / "new.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        shape = await conn.run_sync(_shape)
+    await engine.dispose()
+    return shape
+
+
+async def test_the_baseline_and_every_step_make_what_the_models_make(
+    tmp_path: Path,
+) -> None:
+    """If this fails: a change to the models needs a step in persistence/steps.py.
+
+    A new table too: a later step may then count on finding it.
+    """
+    assert [number for number, _ in steps.STEPS] == [*range(2, 2 + len(steps.STEPS))]
+    path = tmp_path / "baseline.db"
+    with closing(sqlite3.connect(path)) as base:
+        base.executescript(BASELINE.read_text())
+    engine = make_engine(path)
+    async with engine.begin() as conn:
+        for _, step in steps.STEPS:
+            await conn.run_sync(step)
+        upgraded = await conn.run_sync(_shape)
+    await engine.dispose()
+    assert upgraded == await _new_shape(tmp_path)
 
 
 async def test_a_database_from_the_last_release_works_with_these_models(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """If this fails: new columns must be nullable, old ones and tables stay as is.
-
-    List one removed on purpose in ``DROPPED``.
-    """
     released = _released_metadata(tmp_path, monkeypatch)
+    upgrades = _released(tmp_path, monkeypatch, "steps")
     engine = make_engine(tmp_path / "released.db")
     async with engine.begin() as conn:
         await conn.run_sync(released.create_all)
+        # As that release stamped it; one from before versions stamped nothing.
+        if upgrades is not None:
+            number = upgrades.STEPS[-1][0] if upgrades.STEPS else 1
+            await conn.execute(text(f"PRAGMA user_version = {number}"))
     await init_schema(engine, on_trial=True)
     async with engine.begin() as conn:
-        assert await conn.run_sync(_broken) == []
+        assert await conn.run_sync(_shape) == await _new_shape(tmp_path)
     await engine.dispose()
 
 
@@ -392,45 +426,28 @@ async def test_the_last_release_still_works_on_a_database_from_these_models(
 
 
 @pytest.mark.parametrize(
-    ("statement", "broken"),
+    "statement",
     [
-        pytest.param(
-            "ALTER TABLE peer_messages RENAME reply_to TO old_name",
-            "peer_messages.old_name",
-            id="renamed column",
-        ),
-        pytest.param("ALTER TABLE spend RENAME TO costs", "costs", id="renamed table"),
-        pytest.param(
-            "ALTER TABLE spend DROP COLUMN cost; ALTER TABLE spend ADD cost VARCHAR",
-            "spend.cost",
-            id="new type",
-        ),
-        pytest.param(
-            "ALTER TABLE spend DROP COLUMN squad; "
-            "ALTER TABLE spend ADD squad VARCHAR NOT NULL DEFAULT ''",
-            "spend.squad",
-            id="now optional",
-        ),
-        pytest.param(
-            "DROP INDEX ix_peer_messages_recipient",
-            "ix_peer_messages_recipient",
-            id="new index",
-        ),
-        pytest.param(
-            "DROP TABLE squads; CREATE TABLE squads (name VARCHAR NOT NULL)",
-            "squads unique ['name']",
-            id="new unique rule",
-        ),
+        "ALTER TABLE peer_messages RENAME reply_to TO old_name",
+        "ALTER TABLE spend RENAME TO costs",
+        "ALTER TABLE spend DROP COLUMN cost; ALTER TABLE spend ADD cost VARCHAR",
+        "ALTER TABLE spend DROP COLUMN squad",
+        "ALTER TABLE spend DROP COLUMN squad; "
+        "ALTER TABLE spend ADD squad VARCHAR NOT NULL DEFAULT ''",
+        "DROP INDEX ix_peer_messages_recipient",
+        "DROP INDEX ix_messages_model_view; "
+        "CREATE INDEX ix_messages_model_view ON messages (thread_key)",
+        "CREATE UNIQUE INDEX one_name ON squads (repo)",
+        "DROP TABLE sidebar_places",
     ],
 )
-async def test_the_release_check_sees_what_the_models_cannot_use(
-    tmp_path: Path, statement: str, broken: str
+async def test_the_comparison_sees_a_change_made_without_a_step(
+    tmp_path: Path, statement: str
 ) -> None:
     engine = make_engine(tmp_path / "old.db")
     await init_schema(engine)
     async with engine.begin() as conn:
-        assert await conn.run_sync(_broken) == []
-        for step in statement.split("; "):
-            await conn.execute(text(step))
-        assert broken in await conn.run_sync(_broken)
+        for one in statement.split("; "):
+            await conn.execute(text(one))
+        assert await conn.run_sync(_shape) != await _new_shape(tmp_path)
     await engine.dispose()
