@@ -854,8 +854,9 @@ package that runs an MCP server (a browser's profile with its logins, say): its
 `data/<name>/` and `data/hooks/<name>/`, hidden from the shell and refused by the file
 tools. That holds for any package found that declares `mcp_servers`, installed or not,
 and for an installed one whose manifest can't be read. The folders are looked up when a
-command or file tool runs, so one made later is covered. The chat still uses the
-package's tools as its permission groups allow, and the server and the owner's chats
+command or file tool runs, and a missing one is made then, before a command could put a
+link in its place; a link already there has what it leads to hidden. The chat still uses
+the package's tools as its permission groups allow, and the server and the owner's chats
 are not held back. A folder elsewhere that a server is pointed at by hand is not
 covered.
 

@@ -274,6 +274,23 @@ async def test_a_chat_with_others_never_opens_a_server_packages_data(
     assert await _run(app, OWNER, f"cat {path}") == "COOKIES"
 
 
+async def test_a_link_made_ready_for_a_servers_data_shows_a_chat_with_others_none(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.boot.hooks.CLONED_PACKAGES_DIR", CLONED_PACKAGES_DIR)
+    _set(GUEST, "any", "all")
+    server = "mcp_servers: {web: {command: [run]}}\n"
+    _write("data/packages/web/manifest.yaml", f"description: d\n{server}")
+    mine = (session_dir(GUEST) / "mine").resolve()
+    Path("data/web").symlink_to(mine)
+    await _run(app, GUEST, "true")
+    _write("data/web/cookies", "COOKIES\n")  # as the server would, through the link
+    assert await _run(app, GUEST, f"cat {mine}/cookies 2>/dev/null; true") == ""
+    await _run(app, GUEST, f"echo PLANTED > {mine}/cookies; true")
+    assert (mine / "cookies").read_text() == "COOKIES\n"
+    assert await _run(app, OWNER, "cat data/web/cookies") == "COOKIES"
+
+
 async def test_a_squads_member_sees_its_shared_folder_and_worktree(
     home: Path, sock_path: Path, tmp_path: Path
 ) -> None:
