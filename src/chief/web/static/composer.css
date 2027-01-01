@@ -1,3 +1,29 @@
+/* ---- the message box, and what stands around it ---- */
+#dock{position:relative; width:100%; max-width:calc(var(--column) + 3rem);
+  margin:0 auto; padding:0 1.5rem .5rem;}
+#f{position:relative; display:flex; align-items:flex-end; gap:.5rem;
+  padding:.35rem .4rem .35rem 1.1rem; border:2px solid var(--line); border-radius:12px;
+  transition:border-color .3s;}
+#f:focus-within{border-color:var(--ink);}
+#input{flex:1; min-width:0; resize:none; border:0; outline:0; background:none;
+  padding:.55rem 0; line-height:1.5; max-height:40vh;}
+#input::placeholder{color:var(--muted); opacity:1;}
+/* something to send: the circle stays filled, and still leans */
+#f:has(#input:not(:placeholder-shown)) #sendbtn::before{
+  transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
+#readonly,#finishedonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
+  border:2px solid var(--line); background:var(--page);}
+#toast{white-space:pre-line; overflow-wrap:anywhere;}  /* a reply may have lines */
+#toast.bad{color:var(--bad); border-color:currentColor;}
+.jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
+  background:var(--page); padding:.4rem 1.1rem;}
+.complete{position:absolute; left:-2px; bottom:calc(100% + .6rem); min-width:15rem;
+  max-width:calc(100% + 4px); max-height:17rem; overflow-y:auto; list-style:none; padding:.35rem;
+  background:var(--page); border:2px solid var(--line); border-radius:12px; z-index:5;}
+.complete li{padding:.35rem .7rem; border-radius:7px; cursor:pointer; overflow-wrap:anywhere;}
+.complete .hit{font-weight:700;}
+.complete .sel{background:var(--ink); color:var(--page);}
+
 /* ---- the chat's model, effort and room, in the message box ---- */
 #f{flex-wrap:wrap; row-gap:0;}
 #f:has(> #cbar:not([hidden])){padding-bottom:.25rem;}
@@ -67,7 +93,7 @@
 .hp-icons .icon{width:1.6rem; height:1.6rem;}
 .hp-icons .face{width:1.1rem; height:1.1rem; font-size:.62rem;}
 .icon[data-status="done"] .ring{display:none;}
-.icon[data-status="done"] .face{background:none; border:2px solid var(--soft);}
+.icon[data-status="done"] .face{background:none; border:2px solid var(--line);}
 .icon[data-status="done"] .face svg{width:.75rem; height:.75rem; stroke-width:2.8;}
 
 /* the list it opens upward */
@@ -115,6 +141,7 @@
 #pane.on-group :is(#cbar,#shelf,#sheet){display:none;}
 
 @media (max-width:760px){
+  #dock{padding:0 .75rem .75rem;}
   #sheet{left:.75rem; right:.75rem; max-height:min(32rem,calc(100dvh - 14rem));}
   .hp-sum{min-height:3.75rem; gap:0 .6rem; padding-inline:.25rem;}
   .hp-task{white-space:normal; display:-webkit-box; -webkit-line-clamp:2;
@@ -129,6 +156,7 @@
   .pop::backdrop{background:rgb(0 0 0/.45);}
   .meter{width:2.4rem;}
   .cbtn{gap:.4rem; padding-inline:.45rem;}
+  .cbtn .l2{white-space:normal;}  /* what a chat follows is never cut */
 }
 @media (max-width:760px),(hover:none){
   .hp-bar,.cbtn,.mm-row,#sheet button,.pop :is(button,.set-state){min-height:44px;}
