@@ -761,6 +761,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         hub=core.hub,
         web_adapter=adapters.web_adapter,
         web_server=adapters.web_server,
+        composer=adapters.composer,
         mcp_manager=mcp_manager,
         mcp_configs=mcp_configs,
         imessage_adapter=adapters.imessage,

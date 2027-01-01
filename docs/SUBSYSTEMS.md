@@ -33,7 +33,8 @@ and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
 `web/settings_view.py`),
 `/classifiers*` by `web/classifier_routes.py`,
 `/squads*` and `/proxy` by `web/squad_routes.py`, the squad page's read and writes by
-`web/squad_page_routes.py`, all spliced in (#267, #265, keeps `app.py` under the
+`web/squad_page_routes.py`, `/subagents/cancel` by `web/composer.py` (which also sends
+the [message box frames](#message-box-frames)), all spliced in (#267, #265, keeps `app.py` under the
 file-length cap):
 
 The chat's settings panel (`static/chat_panel*.js`) opens beside the chat from the
@@ -61,7 +62,8 @@ made.
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
 | `GET /settings` | `?thread=`: all a chat's settings panel shows: `notices` (what is wrong in its file and how to fix it), `finished`, `other_people`, `name` (the owner's own, else null), `made_by`, `squad`, `groups` (its permission groups, each `{name, missing}`), `steer` (`{group, words}` for each group that lets other people steer something, `{tool, words}` for each tool set to On here by itself), `tools` (each `{name, group, state: on\|ask\|off, base, holder, editable, fixed, note, groups, packaged, sends, changed}`: `group` is `Built in` or the MCP server, `groups` give it here (`packaged`: none does, and a package does), `base` is its state where the chat says nothing of it, `sends` marks Message another chat where other people write, `changed` was set in this chat, `holder` is the session that took an off tool or `owner`, `fixed` a reporting tool, always on), `services_off` (MCP servers off as a whole, each with who took it), `permissions` (`{chats, internet, files}`, each `{set, now, from}`: the chat's own setting, what counts now, and the groups that widen it; `internet` also has `unset`, why, where `shell.sandbox` is false), `instructions` (`{text, problem}`), `model`, `default_model`, `effort`, `autocompact`, `always_here`, `ask_rules`, `auto`, `locked` (its file can't be used); 404 for an unknown chat |
-| `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
+| `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `compact` (shorten now, as `/compact`: 200 with what it answers, "nothing to compact" included; 409 while a reply runs or when it failed), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
+| `POST /subagents/cancel` | `{thread, id}`: cancel one of that chat's running subagents; 404 for an id that is not running or is another chat's |
 | `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
 | `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
@@ -380,6 +382,30 @@ or a tool call starts or ends, and when a turn has read mail or posts, so an ope
 page re-reads. The hub sends it only for squad sessions (`boot/squads.py` `seen`): any
 other would reach every client.
 
+### Message box frames
+
+`web/composer.py` sends two more frames to the pages watching a chat, both when its
+stream opens and then only when they differ from the last sent. They reach the owner's
+signed-in page alone, never a chat or a subagent.
+
+- `composer`: `{thread, model, default_model, running, spent, effort, effort_now,
+  effort_source, effort_sent, models, room, finished}`. `model` and `effort` are the
+  chat's own, null when it follows the default; `running` is what a turn would run on
+  (the downgrade once `spent`, null when a spent budget refuses turns); `effort_now` and
+  `effort_source` are as in `GET /general/chat`; `models` is `[{name, effort, fits}]`,
+  `effort` false for one sent none, `fits` false when this chat would be shortened
+  before running on it; `room` is `{used, limit}` in tokens against whichever of the
+  chat's two limits is nearer (`Compactor.room`), null for a new or finished chat. It
+  is read again when any chat's turn lock is taken or let go, and when a model, effort
+  or limit is set (`SessionManager.set_on_tuned`).
+- `subagents`: `{thread, subagents}`, the chat's runs in the order they started:
+  `{id, name, task, status, outcome, started, ended, model, effort, groups,
+  last_message, tokens, cost}`, times in epoch seconds. `status` is `needs_ok` while a
+  card of the run waits on the owner, else `outcome` once it ended, else `queued`,
+  `working` or `asked`. `outcome` is `finished`, `failed`, `timed_out`, `cancelled`,
+  `budget` or `squad`. An ended run stays until the owner's next message in the chat
+  (not a slash command), a clear or delete, or a restart; none of this is stored.
+
 ### Approvals surface
 
 Cards mirror to the dashboard (#267). `card_surface` sends the question on the
@@ -387,7 +413,7 @@ channel of the thread the card shows in (its own, a squad member's leader's, or 
 proxy's) *and* calls `dispatcher.tapped()` with an `approval` frame (with the card's
 `id` and, from `card_frame.py`, the parts the web card shows: `tool`, `title`, `args` as
 name and text pairs, `note`, `always`, and for a `reply` `to`, its chat, which the page
-names as the sidebar does), so a client tapped into that thread renders it
+names as the sidebar does, and for a subagent's call `subagent`, its `{id, name}`), so a client tapped into that thread renders it
 as a card with approve/always/deny buttons and a reason field — not as ordinary chat
 text. A button `POST`s `/approve` (`{id, answer, reason}`), which calls
 `ApprovalBroker.answer`: first answer wins and the loser gets a no-op (409).

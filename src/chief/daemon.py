@@ -37,6 +37,7 @@ from chief.subagents.pool import SubagentPool
 from chief.subagents.slots import MemberSlots
 from chief.tools.shell.service import ShellService
 from chief.web.adapter import WebAdapter
+from chief.web.composer import Composer
 from chief.web.server import WebServer
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ class App:
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
+    composer: Composer | None = None
     #: Only while chief's desktop is closed.
     give_way: GiveWay | None = None
     #: A shutdown cancels its wait or pending restart for good.
@@ -149,6 +151,8 @@ class App:
         await self.sessions.aclose()
         # Its updates read and write the database, so they end before the engine does.
         await self.statuses.aclose()
+        if self.composer is not None:
+            await self.composer.aclose()
         await self.worktrees.aclose()  # it writes to leaders through the peers
         await self.mcp_manager.stop()
         # End every web UI /events stream BEFORE stopping the web server: its
