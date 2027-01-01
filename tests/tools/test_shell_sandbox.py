@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from contextlib import closing
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -45,7 +46,7 @@ from chief.tools.shell.sandbox import (
     sandbox_prefix,
 )
 from chief.tools.shell.service import ShellService, register_shell_tool
-from chief.tools.shell.walls import renamable_ancestors
+from chief.tools.shell.walls import Walls, renamable_ancestors
 
 
 def _which(name: str) -> str:
@@ -301,6 +302,58 @@ def test_macos_prefix_walls(tmp_path: Path) -> None:
     assert f"A0={renamable_ancestors([tmp_path / 'code'])[0]}" in prefix
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_the_walls_of_the_owners_chats_are_these_and_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    # Byte for byte: what is walled for other people's chats must not reach these.
+    _resolvers(monkeypatch)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(
+        "chief.tools.shell.walls.renamable_ancestors", lambda walled: []
+    )
+    home = tmp_path.resolve()
+    hidden, kept, sock = home / "secrets", home / "kept", home / "s.sock"
+    hidden.mkdir()
+    kept.mkdir()
+    sock.touch()
+
+    prefix = sandbox_prefix(
+        (hidden,), (sock,), ("KEY",), platform, _which, read_only=(kept,)
+    )
+
+    mark = ("/usr/bin/env", "-u", "KEY", "CHIEF_SANDBOXED=1", "UV_NO_SYNC=1")
+    linux = (
+        "/usr/bin/bwrap",
+        *("--dev-bind", "/", "/", "--unshare-pid", "--unshare-net"),
+        *("--die-with-parent", "--proc", "/proc"),
+        *("--ro-bind", str(kept), str(kept)),
+        *("--tmpfs", str(hidden), "--remount-ro", str(hidden)),
+        *("--ro-bind", "/dev/null", str(sock)),
+        "--",
+    )
+    darwin = (
+        "/usr/bin/sandbox-exec",
+        *("-D", f"P0={hidden}", "-D", f"S0={sock}", "-D", f"R0={kept}"),
+        "-p",
+        "(version 1)(allow default)"
+        '(deny file-read-data file-write* file-link file-clone (subpath (param "P0")))'
+        "(deny signal (target others))"
+        "(deny mach-priv-task-port (target others))"
+        "(allow mach-priv-task-port (target same-sandbox))"
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
+        "(deny process-info-pidinfo)"
+        "(allow process-info-pidinfo (target same-sandbox))"
+        "(deny job-creation)"
+        '(deny file-write* file-link (subpath (param "R0")))'
+        "(deny network-outbound)"
+        '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
+        "(deny appleevent-send)(deny lsopen)"
+        '(deny network-outbound (remote unix-socket (path-literal (param "S0"))))',
+    )
+    assert prefix == (*mark, *(linux if platform == "linux" else darwin))
+
+
 def test_renamable_ancestors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     code, inst = home / "code", home / "inst"
@@ -485,31 +538,136 @@ async def test_a_guest_shell_cannot_read_what_is_hidden_from_it(
     folder.mkdir()
     note = folder / "note.md"
     note.write_text("VAULT-SECRET")
-    sandbox = await probe_sandbox(
-        tmp_path / "secrets", (), (), (), True, guest_hidden=lambda: (folder,)
-    )
-    require_sandbox(sandbox)
-    assert sandbox.guest_walls is not None
-    guest = sandbox.guest_walls()
-    assert guest is not None and guest.own_argv is not None
-
-    def read(argv: tuple[str, ...]) -> str:
-        done = subprocess.run(
-            [*argv, "-c", f"cat {shlex.quote(str(note))}"],
-            capture_output=True,
-            check=False,
-        )
-        return done.stdout.decode(errors="replace")
-
-    assert "VAULT-SECRET" in read(sandbox.argv)  # the owner's shell still reads it
-    assert "VAULT-SECRET" not in read(guest.argv)
-    assert "VAULT-SECRET" not in read(guest.own_argv)
-
-
-async def test_without_guest_hidden_there_are_no_guest_walls(tmp_path: Path) -> None:
     sandbox = await probe_sandbox(tmp_path / "secrets", (), (), (), True)
     require_sandbox(sandbox)
-    assert sandbox.guest_walls is None
+    assert sandbox.guest_walls is not None
+    guest = sandbox.guest_walls(Walls((folder,)))
+    assert guest.own_argv is not None
+
+    assert "VAULT-SECRET" in _cat(sandbox.argv, note)  # the owner's still reads it
+    assert "VAULT-SECRET" not in _cat(guest.argv, note)
+    assert "VAULT-SECRET" not in _cat(guest.own_argv, note)
+
+
+def _cat(argv: tuple[str, ...], *paths: Path | str) -> str:
+    command = "cat " + " ".join(shlex.quote(str(p)) for p in paths) + " 2>/dev/null"
+    done = subprocess.run([*argv, "-c", command], capture_output=True, check=False)
+    return done.stdout.decode(errors="replace")
+
+
+def _view(tmp_path: Path) -> Path:
+    """An instance with a file, a folder of two chats and a link out of one."""
+    root = tmp_path.resolve() / "home"
+    for chat in ("mine", "other"):
+        (root / "sessions" / chat).mkdir(parents=True)
+        (root / "sessions" / chat / "note").write_text(f"{chat.upper()} ")
+    (root / "config.yaml").write_text("CONFIG ")
+    (root / "skills").mkdir()
+    (root / "skills" / "link").symlink_to(root / "config.yaml")
+    (root / "way").symlink_to("sessions/other")
+    return root
+
+
+async def test_live_a_closed_folder_shows_its_named_entries_alone(
+    tmp_path: Path,
+) -> None:
+    root = _view(tmp_path)
+    sandbox = await probe_sandbox(tmp_path / "secrets", (), (), (), True)
+    require_sandbox(sandbox)
+    assert sandbox.guest_walls is not None
+    mine = root / "sessions" / "mine"
+    shown = (mine, root / "skills", root / "way", root / "way" / "note")
+    argv = sandbox.guest_walls(Walls(closed=root, shown=shown)).argv
+    every = (
+        mine / "note",
+        root / "config.yaml",
+        root / "sessions" / "other" / "note",
+        f"{mine}/../other/note",
+        root / "way" / "note",
+        root / "skills" / "link",
+    )
+
+    assert _cat(argv, *every) == "MINE "
+    # Made or replaced after the shell began, under a path it does not see.
+    later = subprocess.Popen(
+        [*argv, "-c", f"read go; cat {root}/config.yaml {root}/later 2>/dev/null"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    (root / "later").write_text("LATER ")
+    (root / "new").write_text("REPLACED ")
+    (root / "new").replace(root / "config.yaml")
+    assert later.communicate(b"go\n", timeout=10)[0] == b""
+
+
+def _linux(tmp_path: Path, **walls: Any) -> tuple[str, ...]:
+    return sandbox_prefix(walls.pop("hidden", ()), (), (), "linux", _which, **walls)
+
+
+def test_linux_prefix_closes_a_folder_but_for_what_is_shown(tmp_path: Path) -> None:
+    root = _view(tmp_path)
+    mine, sessions = root / "sessions" / "mine", root / "sessions"
+
+    prefix = _linux(
+        tmp_path,
+        hidden=(root / "config.yaml",),
+        read_only=(sessions, root / "config.yaml"),
+        closed=root,
+        shown=(mine, root / "way", root / "way" / "note", root / "gone", tmp_path),
+    )
+
+    args = " ".join(prefix)
+    assert f"--tmpfs {root} " in args
+    assert f"--bind-try {mine} {mine}" in args
+    assert f"--symlink sessions/other {root / 'way'}" in args
+    # Read-only as before, and nothing puts back what is not shown.
+    assert f"--ro-bind {mine} {mine}" in args
+    assert f"--ro-bind {sessions} {sessions}" not in args and "config.yaml" not in args
+    # Through a link, missing, or outside the folder: left out.
+    assert str(root / "way" / "note") not in args and "gone" not in args
+    assert prefix[-3:] == ("--remount-ro", str(root), "--")
+
+
+def test_linux_prefix_closes_a_folder_inside_a_read_only_one(tmp_path: Path) -> None:
+    root = _view(tmp_path)
+    mine = root / "sessions" / "mine"
+
+    prefix = _linux(tmp_path, read_only=(root.parent,), closed=root, shown=(mine,))
+
+    args = " ".join(prefix)
+    # Bound after, the outer folder would put back all that is in the closed one.
+    outer = f"--ro-bind {root.parent} {root.parent} "
+    assert args.index(outer) < args.index(f"--tmpfs {root} ")
+    assert f"--ro-bind {mine} {mine}" in args
+
+
+def test_macos_prefix_closes_a_folder_but_for_what_is_shown(tmp_path: Path) -> None:
+    root = _view(tmp_path)
+    mine = root / "sessions" / "mine"
+
+    prefix = sandbox_prefix(
+        (root / "config.yaml",),
+        (),
+        (),
+        "darwin",
+        _which,
+        read_only=(root / "sessions",),
+        closed=root,
+        shown=(mine, root / "way" / "note"),
+    )
+
+    profile = prefix[-1]
+    assert f"C0={root}" in prefix and f"O0={mine}" in prefix
+    assert not any(a.startswith("O1=") for a in prefix)
+    opened = "file-read-data file-write* file-link file-clone"
+    order = [
+        profile.index(f'(deny {opened} (subpath (param "C0")))'),
+        profile.index(f'(allow {opened} (subpath (param "O0")))'),
+        profile.index('(allow file-read-data (literal (param "C0")))'),
+        profile.index(f'(deny {opened} (subpath (param "P0")))'),
+        profile.index('(deny file-write* file-link (subpath (param "R0")))'),
+    ]
+    assert order == sorted(order)
 
 
 def _service(

@@ -10,7 +10,7 @@ from chief.hooks.context import SquadSeat
 from chief.provider.base import ToolCall
 from chief.tools.nofollow import real_path
 
-_SHARED_DIR = Path("data/squads")
+SHARED_DIR = Path("data/squads")
 logger = logging.getLogger(__name__)
 
 
@@ -25,7 +25,7 @@ def shared_dir(squad_key: str) -> Path:
     Args:
         squad_key: The squad's ``Squad.key``.
     """
-    return chief_home() / _SHARED_DIR / folder_name(squad_key)
+    return chief_home() / SHARED_DIR / folder_name(squad_key)
 
 
 def make_shared_dir(squad_key: str) -> None:
@@ -50,7 +50,7 @@ def own_shared_dir(seat: SquadSeat) -> Path:
     Args:
         seat: The thread's squad.
     """
-    return real_path(chief_home()) / _SHARED_DIR / folder_name(seat.key)
+    return real_path(chief_home()) / SHARED_DIR / folder_name(seat.key)
 
 
 def in_shared_folder(seat: SquadSeat | None, call: ToolCall) -> bool:

@@ -130,7 +130,8 @@ A leader's post in the group chat is `lead` only for the members it mentions
   **The switch does not stop a schedule or monitor that a member aimed at another, or set on web
   chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
   or a shell can still read other chats' files, the shared folder and another member's
-  branch, as before; only a text chat, which has neither, is closed. **That the leader
+  branch (one with other people in its chat: the shared folder and the branch, and other
+  chats' files only with `files: any`); only a text chat, which has neither, is closed. **That the leader
   passes nothing from one member to another is a rule in its prompt, not a lock:** it
   has read what its members wrote, and no card stands between it and a send.
 - **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
@@ -791,14 +792,16 @@ it in the panel or the file, and an agent's write to that file is always the own
 ### Files a chat can reach — `permissions.py`, `boot/reach.py`, `gate.py`
 
 `permissions: {files: own|any}`, on a permission group or in a chat's own Settings.yaml,
-says what `read_file`, `write_file` and `edit_file` reach, for the chat's subagents too:
+says what `read_file`, `write_file` and `edit_file` reach, and, where other people write,
+what of the instance the shell sees, for the chat's subagents too:
 
 - `own`: the chat's folder (`data/sessions/<chat>/`) and, in a squad, its worktree, a
   leader's too. A chat of the owner's also keeps the squad's shared folder. Anything
   else is refused without a card, the main checkout of the squad's repo included.
 - `any`: every file chief's account can, less `secrets/`, the blocked paths, `/proc` and
   what holds other chats' messages (`chats` decides that). Other chats' settings are readable.
-  Where other people write, packages' private folders (below) are refused too.
+  Where other people write, `config.yaml`, its copies (`config-history/` too) and
+  packages' private folders (below) are refused too.
 
 The default is `any` in the owner's own chats and `own` where other people write. The
 chat's own entry beats its groups, and groups only give. A bad entry, or a settings file
@@ -817,10 +820,39 @@ has lost `any` meanwhile. Such a chat never writes its own `Settings.yaml` or
 blocked paths, auto mode's records or `/proc`: that is refused without a card, as the
 card would tell which names exist there. The owner's chats may store a new secret.
 
-It covers those three file tools alone. A chat that has the `shell` reads and writes what
-the sandbox lets it, whatever is set here. MCP servers and the tools of packages open files
-as they are built to, and `rollback` restores the instance's files; which of these a chat
-has is up to its permission groups.
+In the owner's chats it covers those three file tools alone: their `shell` reads and
+writes what the sandbox lets it, whatever is set here. MCP servers and the tools of
+packages open files as they are built to, and `rollback` restores the instance's files;
+which of these a chat has is up to its permission groups.
+
+#### What the shell of a chat with other people sees
+
+The shell and the file tools ask one function (`boot/reach.py`) what the chat reaches;
+`boot/walls.py` (`guest_walls`) turns the answer into walls. The sandbox shows of the
+instance only named entries of its top folder, under an empty read-only one, so what
+turns up there later stays unseen. `secrets/`, `state/`, `config.yaml`, its copies and
+`config-history/` are hidden whatever is set. `skills/` and `agents/`, which the daemon
+loads, and the squad's shared folder, which the file tools there don't write without a
+card, are read-only there whatever is set (`classifiers/` is to every shell). Neither
+loader follows a link out of its folder.
+
+- **`own`** sees the chat's own folder, its squad's shared folder, its worktree, and what
+  commands run from: `skills/`, `agents/`, `classifiers/`, the package folders
+  (`packages/`, `data/packages/`), `data/installed.yaml`, the `data/<name>/` of each
+  installed package whose manifest declares no `mcp_servers`, and the watchers'
+  `data/watcher-state/`. A chat with `chats: all` also
+  sees `data/audit.jsonl` and `data/chief.log`. Nothing else of the instance is there:
+  no other chat's or squad's files, `contacts.yaml`, `data/memory/`, attachments or
+  `data/hooks/`. A place of those that links out of the instance is hidden where it
+  leads. The `data/<name>/` of a package with an MCP server (a browser's profile, say),
+  or with a manifest that can't be read, is not there; one that is there is shown whole.
+- **`any`** sees the whole instance but for what is hidden whatever is set, the private
+  folders, and, by `chats`, what quotes other chats. It can't add entries to the top
+  folder.
+
+A shell starts anew with its next command when what it may see changes. `chief-pkg` there
+takes `packages_dir` from `CHIEF_PACKAGES_DIR`, and its `verify` says it can't check
+`config.yaml`.
 
 ### Internet from the terminal — `permissions.py`, `gate.py`
 
@@ -903,10 +935,11 @@ instance's git history, whose older commits quote messages, `data/audit.jsonl`,
 `data/chief.log` (on Linux the journal), the owner's photos and, on a Mac, Messages'
 own folder. The shell and the file tools show them only to a chat with `all`. A chat
 that loses `all` gets a new shell with its next command; until then, a program left
-running in the old one can still read them. Not covered: the notes in `data/memory/`,
-squads' shared files, other chats' settings and instructions, and what an agent saved
-elsewhere itself. Nor is this: every chat can write skills and scripts in the instance,
-so one held to `own` can change a script that a chat with `all`, or its scheduled
+running in the old one can still read them. Not covered by `chats`, which `files`
+decides (above): the notes in `data/memory/`, squads' shared files, other chats'
+settings and instructions, and what an agent saved elsewhere itself. Nor is this: the
+shell of an owner's chat, and of a chat with other people and `any`, can write scripts in
+the instance, so one can change a script that a chat with `all`, or its scheduled
 command, runs later with its own rights.
 
 A package can name folders of its own as private: `private_folder_keys` in its manifest
@@ -1512,8 +1545,8 @@ does not keep the model out, so two mechanisms do:
   chief**, as with `update.source`.
 - **Squad git is boxed** (`squads/repo_git.py`): a squad's repo has its own config,
   filters and hooks, which members can edit, so every git command the daemon runs there
-  goes through the shell's offline sandbox, with hooks and fsmonitor off. With no
-  working sandbox it does not run at all. What it prints is capped (git is killed past
+  goes through the shell's offline sandbox, with hooks and fsmonitor off, and of the
+  instance it has `worktrees/` alone. With no working sandbox it does not run at all. What it prints is capped (git is killed past
   4 MB), and an error repeats only the last 500 characters, framed as untrusted.
 - **The instance git is boxed** (`GitBox`, `tools/shell/sandbox.py`): it works
   on files the shell can swap under it, so it runs inside the shell's sandbox.
@@ -1608,9 +1641,10 @@ Limits:
   if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and the blocked folders, and secret env vars
   other than the three above (a backend's `api_key_env`), are readable. So is a
-  key in an MCP server's `env`: the shell may read `config.yaml`. That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
-  open because agents work through `gh` and `claude`. Log chief into GitHub with
-  a fine-grained token for only the repos it works on.
+  key in an MCP server's `env`: the shell of an owner's chat may read `config.yaml`.
+  That includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
+  open because agents work through `gh` and `claude`. Log chief into GitHub with a
+  fine-grained token for only the repos it works on.
 - A login folder created after boot is readable until the next restart. If one is
   a symlink, the real folder is hidden, but the shell can delete or repoint the
   link, and the next boot then misses that folder: list the real one in

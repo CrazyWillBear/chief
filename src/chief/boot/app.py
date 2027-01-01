@@ -11,6 +11,7 @@ Tests boot exactly this wiring with only the provider swapped for the
 deterministic fake (the one scripted fake CI allows, PRD #183).
 """
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from functools import partial
@@ -39,7 +40,7 @@ from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.autocompact_command import AutocompactCommand
 from chief.boot.chats import build_chats
-from chief.boot.hooks import build_hooks, package_private_folders
+from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.monitors import build_monitors
 from chief.boot.peers import build_peers
@@ -51,7 +52,8 @@ from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import (
     core_rules,
-    guest_hidden,
+    guest_private,
+    guest_walls,
     prepare_hidden,
     prepare_read_only,
     private_paths,
@@ -132,10 +134,12 @@ from chief.subagents import SubagentScope
 from chief.subagents.passable import PassableGroups
 from chief.told import ToldNames
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
+from chief.tools.files import Reach
 from chief.tools.nofollow import real_path
 from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
 from chief.tools.shell.service import ShellKey, ShellService
+from chief.tools.shell.walls import Walls
 
 logger = logging.getLogger(__name__)
 
@@ -275,13 +279,14 @@ async def _build_agent_core(
             return "ask"
         return permissions(channel, thread_key).internet or "ask"
 
+    closed_to_guests = partial(guest_private, config, Path.cwd())
     reach = file_reach(
         Path.cwd(),
         permissions,
         audience,
         lambda: manager.squads,
         closed,
-        partial(package_private_folders, config, Path.cwd()),
+        closed_to_guests,
     )
     beyond, outside = write_rules(reach, gate.policy.rules)
 
@@ -397,19 +402,26 @@ async def _build_agent_core(
             return None
         return permissions(channel, thread_key).chats == "all"
 
-    async def has_guests(key: ShellKey) -> bool:
+    async def walls_of(key: ShellKey) -> Walls | None:
         # A command's shell is its maker's, though that chat may be gone: its row
         # still names the channel and thread.
-        if key.schedule is not None:
-            row = await cron.find(key.schedule)
-            return row is None or not audience(row.wake_channel, row.wake_thread)
-        if key.thread is None:
-            return True
-        channel = await manager.channel(key.thread)
-        return channel is None or not audience(channel, key.thread)
+        row = None if key.schedule is None else await cron.find(key.schedule)
+        if row is not None and audience(row.wake_channel, row.wake_thread):
+            return None
+        thread, found = key.thread, None
+        channel = None if thread is None else await manager.channel(thread)
+        if thread is not None and channel is not None:
+            if key.schedule is None and audience(channel, thread):
+                return None
+            found = await reach(ToolContext(thread, channel))
+        if found is None or not found.guests:
+            # Nobody to ask: it sees no folder of any chat.
+            private_now = await asyncio.to_thread(closed_to_guests)
+            found = Reach(anywhere=False, guests=True, private=private_now)
+        return await asyncio.to_thread(guest_walls, config, Path.cwd(), found)
 
     shell_service.reads_all = reads_all_chats
-    shell_service.has_guests = has_guests
+    shell_service.walls_of = walls_of
     shell_service.answer = ChatHistory(factory, reads_all_chats).answer
     dispatcher = Dispatcher(
         manager,
@@ -517,12 +529,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     sealed = prepare_hidden(config, root)
     private = private_paths(config, root)
     blocked, sandbox, shell_service = await build_shell(
-        config,
-        root,
-        read_only,
-        sealed,
-        private,
-        guest_hidden=partial(guest_hidden, config, root),
+        config, root, read_only, sealed, private
     )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's

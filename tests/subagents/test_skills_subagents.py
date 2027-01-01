@@ -688,3 +688,27 @@ def test_an_agent_file_whose_group_cannot_be_changed_is_left_alone(
             agents.set_groups(path, ["yours"])
         assert path.read_text() == before
     assert link.is_symlink()
+
+
+def test_a_skill_or_agent_linked_out_of_its_folder_is_refused(tmp_path: Path) -> None:
+    skills, agents = tmp_path / "skills", tmp_path / "agents"
+    outside = tmp_path / "outside.md"
+    outside.write_text("---\nname: out\ndescription: d\n---\nSECRET\n")
+    (skills / "out").mkdir(parents=True)
+    (skills / "out" / "SKILL.md").symlink_to(outside)
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "SKILL.md").write_text(outside.read_text())
+    (skills / "folder").symlink_to(tmp_path / "elsewhere")
+    agents.mkdir()
+    (agents / "out.md").symlink_to(outside)
+
+    assert SkillLibrary(skills).scan() == []
+    assert AgentRegistry(agents).scan() == []
+
+
+def test_a_link_that_stays_in_its_folder_still_loads(tmp_path: Path) -> None:
+    write_skill(tmp_path / "kept", "wave", "Wave hello.")
+    (tmp_path / "skills").symlink_to(tmp_path / "kept")
+    (tmp_path / "kept" / "again").symlink_to(tmp_path / "kept" / "wave")
+
+    assert [s.name for s in SkillLibrary(tmp_path / "skills").scan()] == ["wave"] * 2

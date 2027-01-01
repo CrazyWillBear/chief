@@ -35,6 +35,7 @@ from chief.tools.shell.service import (
     _format_shell_result,
     register_shell_tool,
 )
+from chief.tools.shell.walls import Walls
 
 
 @pytest.fixture
@@ -497,10 +498,10 @@ async def test_a_chat_with_guests_runs_in_the_guest_walls(
     async def reads_all(thread: str) -> bool:
         return not own
 
-    async def has_guests(key: ShellKey) -> bool:
-        return guests
+    async def walls_of(key: ShellKey) -> Walls | None:
+        return Walls() if guests else None
 
-    service = _guest_service(tmp_path, walls, reads_all, has_guests)
+    service = _guest_service(tmp_path, walls, reads_all, walls_of)
     where = "guest " if guests else ""
     prefix = f"{where}own " if own else where
     here = str(tmp_path)
@@ -510,12 +511,22 @@ async def test_a_chat_with_guests_runs_in_the_guest_walls(
     await service.aclose()
 
 
-async def test_a_shell_nobody_can_place_gets_the_guest_own_walls(
+async def test_a_shell_nobody_places_sees_nothing_of_the_workspace(
     tmp_path: Path,
 ) -> None:
+    built: list[Walls] = []
     service = _guest_service(tmp_path, _walls, None, None)
+    guest = service.guest_walls
+    assert guest is not None
+
+    def record(found: Walls) -> Sandbox:
+        built.append(found)
+        return guest(found)
+
+    service.guest_walls = record
     stdout = (await service.run(ShellKey(None), "echo $WALLS"))["stdout"]
     assert stdout == "guest own offline"
+    assert built == [Walls(closed=tmp_path)]
     await service.aclose()
 
 
@@ -527,7 +538,7 @@ def _guest_service(
     tmp_path: Path,
     walls: Callable[[str], tuple[str, ...]],
     reads_all: ReadsAll | None,
-    has_guests: Callable[[ShellKey], Awaitable[bool]] | None,
+    walls_of: Callable[[ShellKey], Awaitable[Walls | None]] | None,
 ) -> ShellService:
     """A service whose owner and guest walls each name themselves in ``$WALLS``."""
     guest = Sandbox(
@@ -550,8 +561,8 @@ def _guest_service(
         own_network_argv=walls("own apps"),
         own_internet_argv=walls("own internet"),
         reads_all=reads_all,
-        guest_walls=lambda: guest,
-        has_guests=has_guests,
+        guest_walls=lambda found: guest,
+        walls_of=walls_of,
     )
 
 
