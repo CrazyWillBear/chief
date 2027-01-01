@@ -118,3 +118,14 @@ async def test_a_tail_that_alone_passes_the_budget_does_not_thrash() -> None:
         is None
     )
     assert provider.calls == []
+
+
+async def test_the_room_of_a_shared_thread_is_to_its_nearer_limit() -> None:
+    messages = chat(20)
+    counted = message_tokens(messages)
+    compactor = budgeted(FakeProvider([]), counted * 2)
+    shared_room = await compactor.room(messages, "m", 100, None, ("chat123", "x"))
+    own_room = await compactor.room(messages, "m", 100, None, ("+1555", "x"))
+
+    assert shared_room == (counted, counted * 2, counted + 100)
+    assert own_room == (counted + 100, 9_500_000, counted + 100)  # the window

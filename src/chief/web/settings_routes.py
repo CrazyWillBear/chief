@@ -257,6 +257,12 @@ def build_settings_routes(
             raise HTTPException(400, BAD_LIMIT)
         return await set_chat_limit(manager, chat.thread, chat.channel, setting)
 
+    async def compact(chat: _Chat, body: Body) -> str:
+        result = await manager.compact(chat.thread)
+        if result.status in ("busy", "failed"):
+            raise HTTPException(409, result.message)
+        return result.message
+
     async def forget(chat: _Chat, body: Body) -> None:
         which = body.get("list")
         if which not in RULE_LISTS:
@@ -278,6 +284,7 @@ def build_settings_routes(
         "model": model,
         "effort": effort,
         "autocompact": autocompact,
+        "compact": compact,
         "forget": forget,
         "auto": auto,
     }

@@ -146,6 +146,7 @@ def build_apply_settings(
             _refill(config.stream_channel_defaults, now.stream_channel_defaults)
         if "typesafe_screen_threshold" in changed:
             core.screen.set_threshold(now.typesafe_screen_threshold)
+        core.manager.retuned()  # open pages show what chats run on
 
     async def reschedule(new: Config) -> None:
         # Autonomy waits for a restart, but says whether a start makes the row.

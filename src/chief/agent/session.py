@@ -24,6 +24,7 @@ from chief.agent.compaction import (
     Compactor,
     CompactResult,
     Limit,
+    Room,
     Shortened,
     announce,
     estimate_tokens,
@@ -57,7 +58,7 @@ from chief.agent.turn_budget import (
     settle_budget,
 )
 from chief.agent.turn_lock import TurnLock
-from chief.budget import Budget, BudgetState
+from chief.budget import Budget, BudgetState, BudgetStatus
 from chief.hooks import (
     HookRegistry,
     TurnContext,
@@ -352,6 +353,18 @@ class Session:
             return self.model_override
         own = self._defaults.own(self.model_override, self.thread_key)
         return own or self._defaults.model
+
+    async def turn_model(self) -> tuple[str | None, BudgetStatus | None]:
+        """Say what a turn would run on now, with the budget that says so.
+
+        Returns:
+            The model, or None where a spent budget refuses the turn; and the
+            budget's status, if there is a budget.
+        """
+        status = await self._budget.status() if self._budget else None
+        if status is None or status.state is not BudgetState.EXHAUSTED:
+            return self.model, status
+        return (self._defaults.over_budget_model() if self._defaults else None), status
 
     @property
     def busy(self) -> bool:
@@ -737,13 +750,10 @@ class Session:
             if ticket is not None:
                 ticket.started()
             return TurnResult(text=held, from_host=True)
-        model = self.model
-        status = await self._budget.status() if self._budget else None
-        if status is not None and status.state is BudgetState.EXHAUSTED:
-            over = self._defaults.over_budget_model() if self._defaults else None
-            if over is None:
-                return await refuse_over_budget(self._commit, opening, status)
-            model = over
+        model, status = await self.turn_model()
+        if model is None:
+            assert status is not None  # only a spent budget refuses
+            return await refuse_over_budget(self._commit, opening, status)
         spend = SpendStop(status)
         on_usage = self._on_usage(spend, woken_by)
         await self._maybe_compact(on_usage, on_compact)
@@ -1075,6 +1085,32 @@ class Session:
         return await self._compactor.usage(
             self._messages, self.model, self._overhead, own_limit=own_limit
         )
+
+    async def room(self) -> Room | None:
+        """Measure how near the chat is to being shortened.
+
+        Returns:
+            The measure, or None for a chat with nothing in it, or without
+            compaction.
+        """
+        if self._compactor is None or not self._messages:
+            return None
+        return await self._compactor.room(
+            self._messages,
+            self.model,
+            self._overhead,
+            self._limit_reader(),
+            (self.thread_key, self._origin_channel or ""),
+        )
+
+    async def fits(self, tokens: int, model: str) -> bool:
+        """Say whether ``model`` takes that many tokens without a shortening.
+
+        Args:
+            tokens: All a call sends, as :meth:`room` measured it.
+            model: The model name.
+        """
+        return self._compactor is None or await self._compactor.fits(tokens, model)
 
     async def context(self) -> str:
         """Describe context usage in one line, for the ``/context`` command.

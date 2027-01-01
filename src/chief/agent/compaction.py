@@ -32,7 +32,7 @@ import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from chief.agent.compaction_keep import (
     Split,
@@ -85,6 +85,18 @@ def limit_tokens(limit: int | float, window: int) -> int:
         The tokens the setting asks for, before the cap and the floor.
     """
     return round(limit * window) if isinstance(limit, float) else limit
+
+
+class Room(NamedTuple):
+    """How near a transcript is to being shortened, in tokens.
+
+    ``used`` and ``limit`` measure the nearer of the chat's limits; ``total`` is
+    all a call sends, whichever limit that is.
+    """
+
+    used: int
+    limit: int
+    total: int
 
 
 @dataclass(frozen=True)
@@ -402,6 +414,46 @@ class Compactor:
         )
         return math.ceil(tokens / 1000) * 1000
 
+    async def room(
+        self,
+        messages: list[dict[str, Any]],
+        model: str | None,
+        overhead: int,
+        own_limit: int | float | None,
+        thread: tuple[str, str],
+    ) -> Room:
+        """Measure a transcript against whichever of its limits is nearer.
+
+        Args:
+            messages: The thread's transcript.
+            model: The thread's model, as :meth:`usage` takes it.
+            overhead: Tokens sent besides the transcript.
+            own_limit: The chat's own limit, if it has one.
+            thread: ``(thread_key, channel)``, for the message budget.
+        """
+        total, limit = await self.usage(messages, model, overhead, own_limit)
+        budget = self._budget_of(thread)
+        if budget and (counted := message_tokens(messages)) * limit.tokens > (
+            total * budget
+        ):
+            return Room(counted, budget, total)
+        return Room(total, limit.tokens, total)
+
+    async def fits(self, tokens: int, model: str) -> bool:
+        """Say whether a model's window takes a transcript without shortening it.
+
+        Args:
+            tokens: All a call sends.
+            model: The model name.
+        """
+        return tokens < _safe_tokens(await self._resolver.resolve(model))
+
+    def _budget_of(self, thread: tuple[str, str] | None) -> int:
+        """The thread's message budget; 0 for none."""
+        if thread is None or self._budgeted is None or self._message_budget <= 0:
+            return 0
+        return self._message_budget if self._budgeted(*thread) else 0
+
     async def _due(
         self,
         messages: list[dict[str, Any]],
@@ -412,14 +464,11 @@ class Compactor:
         own_limit: int | float | None = None,
     ) -> bool:
         if (
-            self._message_budget > 0
-            and thread is not None
-            and self._budgeted is not None
-            and self._budgeted(*thread)
-            and message_tokens(messages) >= self._message_budget
+            (budget := self._budget_of(thread))
+            and message_tokens(messages) >= budget
             # Only when there is real history to fold: a kept tail that alone
             # passes the budget would otherwise re-summarize every turn.
-            and message_tokens(split.old) >= self._message_budget // 4
+            and message_tokens(split.old) >= budget // 4
         ):
             return True
         used, limit = await self.usage(messages, model, overhead, own_limit)
