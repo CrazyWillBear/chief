@@ -131,7 +131,7 @@ function runRow(){
 
 function drawRuns(){
   /* the line keeps its room with none, so nothing moves as they come and go */
-  el("shelf").hidden = !!boxState?.finished && !runs.length;
+  el("shelf").hidden = boxFinished() && !runs.length;
   bar.hidden = !runs.length;
   if (!runs.length) showRuns(false);
   for (const id of runRows.keys())

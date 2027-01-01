@@ -24,6 +24,7 @@
 .meter.unknown{border-style:dashed;}
 .cbtn.room:has(.meter.low) :is(.l1,.l2){color:var(--need); font-weight:700;}
 #finished-model:empty{display:none;}
+#cp-room{margin-top:.5rem;}
 
 /* the popover of each */
 .pop{position:fixed; margin:0; width:21rem; max-width:calc(100vw - 1rem);
@@ -55,13 +56,13 @@
 .hp-bar{display:flex; align-items:center; gap:.5rem; max-width:100%; min-height:2.75rem;
   padding:0 .8rem 0 .25rem; border-radius:12px; text-align:left;}
 .hp-bar:hover{background:var(--soft);}
-.hp-bar .words{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  font-size:.94rem;}
+/* the sentence is never cut: with many marks it takes a second line */
+.hp-bar .words{min-width:0; font-size:.94rem; line-height:1.2;}
 .hp-bar .words strong{color:var(--ink);}
 .hp-bar .chev{margin-top:.2rem; transform:rotate(45deg);}
 .hp-bar[aria-expanded="true"] .chev{margin-top:-.2rem; transform:rotate(225deg);}
 /* the room around the marks holds their badges, which the clip would cut */
-.hp-icons{display:flex; gap:.2rem; flex:0 1 auto; min-width:0; overflow:hidden;
+.hp-icons{display:flex; gap:.2rem; flex:none; max-width:55%; overflow:hidden;
   padding:.3rem .35rem .3rem .25rem;}
 .hp-icons .icon{width:1.6rem; height:1.6rem;}
 .hp-icons .face{width:1.1rem; height:1.1rem; font-size:.62rem;}
@@ -122,13 +123,12 @@
   .hp-more{padding-left:.25rem;}
   .hp-bar .hp-icons .icon:nth-child(n+4){display:none;}
   .hp-bar{padding-right:.4rem;}
-  .hp-bar .words{white-space:normal; font-size:.85rem; line-height:1.2;}
+  .hp-bar .words{font-size:.85rem;}
   .pop{inset:auto 0 0 0; width:100%; max-width:100%; max-height:85dvh;
     border-radius:12px 12px 0 0;}
   .pop::backdrop{background:rgb(0 0 0/.45);}
   .meter{width:2.4rem;}
   .cbtn{gap:.4rem; padding-inline:.45rem;}
-  .cbtn.room .meter.low{display:none;}  /* its words need the room */
 }
 @media (max-width:760px),(hover:none){
   .hp-bar,.cbtn,.mm-row,#sheet button,.pop :is(button,.set-state){min-height:44px;}

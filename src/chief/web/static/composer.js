@@ -57,11 +57,14 @@ function paintMeter(meter, left){
 const roomSizes = ({used, limit}) =>
   `About ${shortTokens(used)} now. Shortens at ${shortTokens(limit)}.`;
 
+/* a chat that finishes while it is open gets no new frame, but the page's list says so */
+const boxFinished = () => !!finishedOf(state.current) || !!boxState?.finished;
+
 function drawBox(){
-  const f = boxState, finished = !!f?.finished;
+  const f = boxState, finished = boxFinished();
   cbar.hidden = finished;
   cbar.classList.toggle("waiting", !f);  /* it keeps its room until the frame is here */
-  el("finished-model").textContent = finished
+  el("finished-model").textContent = f && finished
     ? `It used ${modelLine(f).name}, ${effortWords(f)}.` : "";
   drawPanelLines(); drawRuns();
   if (!f) return;
@@ -86,7 +89,7 @@ function drawPanelLines(){
   el("pol-runs").textContent = f ? chatRuns({model: modelLine(f).name, follows: !f.model,
     effort: f.effort_now, source: f.effort_source, sent: f.effort_sent})
     + (f.spent ? "\nThe spending budget is spent." : "") : "";
-  el("cp-room").textContent = !f || f.finished ? ""
+  el("cp-room").textContent = !f || boxFinished() ? ""
     : f.room ? `${roomWords(roomLeft(f.room))}. ${roomSizes(f.room)}` : `${roomWords(null)}.`;
 }
 
@@ -201,18 +204,19 @@ for (const [pop, button, draw, first] of [
   [modelMenu, modelButton, drawMenu, "input:checked"],
   [roomPop, roomButton, drawRoom, ".box:not(:disabled)"]]){
   pop.addEventListener("beforetoggle", (e) => {
-    if (e.newState !== "open") return;
+    const opening = e.newState === "open";
+    button.setAttribute("aria-expanded", String(opening));
+    if (!opening) return;
     delete pop.dataset.drawn; draw();
-  });
-  pop.addEventListener("toggle", (e) => {
-    button.setAttribute("aria-expanded", String(e.newState === "open"));
-    if (e.newState !== "open") return;
-    if (phone.matches) pop.removeAttribute("style");
-    else {
-      const r = button.getBoundingClientRect(), below = r.bottom + 6;
-      placePopover(pop, r.left, below + pop.offsetHeight > innerHeight
-        ? r.top - pop.offsetHeight - 6 : below);
-    }
-    (pop.querySelector(first) || pop).focus();
+    /* once it is shown, and before it is painted, so it never shows out of place */
+    requestAnimationFrame(() => {
+      if (phone.matches) pop.removeAttribute("style");
+      else {
+        const r = button.getBoundingClientRect(), below = r.bottom + 6;
+        placePopover(pop, r.left, below + pop.offsetHeight > innerHeight
+          ? r.top - pop.offsetHeight - 6 : below);
+      }
+      (pop.querySelector(first) || pop).focus();
+    });
   });
 }

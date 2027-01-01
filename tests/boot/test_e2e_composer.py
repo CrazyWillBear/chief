@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
+from playwright.async_api import (
+    Browser,
+    FloatRect,
+    Locator,
+    Page,
+    ViewportSize,
+    expect,
+)
 
 from chief.adapters.base import Message
 from chief.boot.app import App
@@ -139,10 +146,15 @@ def _row(page: Page, task: str) -> Locator:
     return page.locator("#sheet .hp-row", has_text=task)
 
 
-async def _box(page: Page, selector: str) -> dict[str, float]:
+async def _effort(menu: Locator, level: str) -> None:
+    """Press an effort's pill, as the owner does: the radio itself is unseen."""
+    await menu.locator(".set-state").get_by_text(level, exact=True).click()
+
+
+async def _box(page: Page, selector: str) -> FloatRect:
     found = await page.locator(selector).bounding_box()
     assert found
-    return dict(found)
+    return found
 
 
 async def test_model_and_effort_change_at_the_box_and_in_the_panel_alike(
@@ -158,7 +170,7 @@ async def test_model_and_effort_change_at_the_box_and_in_the_panel_alike(
         menu = page.get_by_role("dialog", name="Model and effort")
         await expect(menu.get_by_role("radio", checked=True).first).to_be_focused()
         await expect(menu).to_contain_text("Default (test-model)")
-        await menu.get_by_role("radio", name="High", exact=True).check(force=True)
+        await _effort(menu, "High")
         await expect(button).to_contain_text("This chat only, high effort")
         # Drawn again with the change: still open, the choice still under the hand.
         await expect(menu.get_by_role("radio", name="High", exact=True)).to_be_focused()
@@ -235,7 +247,7 @@ async def test_a_change_during_a_reply_counts_from_the_next_one(
         await button.click()
         menu = page.get_by_role("dialog", name="Model and effort")
         await expect(menu).to_contain_text("keeps what it started with")
-        await menu.get_by_role("radio", name="Low").check(force=True)
+        await _effort(menu, "Low")
         await expect(button).to_contain_text("From the next reply")
         await page.keyboard.press("Escape")
         await page.fill("#input", "half a thought")
@@ -450,13 +462,51 @@ async def test_a_squads_group_chat_has_none_of_it(cockpit: Open) -> None:
         await expect(page.locator("#shelf")).to_be_visible()
 
 
-async def test_a_finished_chat_shows_its_model_as_text(cockpit: Open) -> None:
+async def test_a_finished_chat_shows_its_model_as_text_and_no_room(
+    cockpit: Open,
+) -> None:
     async with cockpit() as (app, page):
-        _composer(app, finished=True, room=None)
-        await page.evaluate("document.getElementById('finishedonly').hidden = false")
-        await page.evaluate("document.getElementById('f').hidden = true")
+        squads = _squads(app)
+        await squads.insert("crew", CHAT, made=False, member=("web:Trip", False))
+        await page.evaluate("loadSessions()")
+        await _go(page, "web:Trip")
+        [crew] = await squads.all()
+        assert app.cleanup is not None
+        await app.cleanup._finished.finish(crew, "web:Trip", time.time(), [], [])
         line = page.locator("#finished-model")
         await expect(line).to_have_text("It used test-model, medium effort.")
+        for part in ("#mbtn", "#rbtn", "#shelf"):
+            await expect(page.locator(part)).to_be_hidden()
+
+
+async def test_a_chat_that_can_only_be_read_still_shows_its_model(
+    cockpit: Open,
+) -> None:
+    group = "0123456789abcdef0123456789abcdef"
+    async with cockpit() as (app, page):
+        await app.store.ensure_session(group, "imessage")
+        await page.evaluate("loadSessions()")
+        await _go(page, group)
+        await expect(page.locator("#readonly")).to_be_visible()
+        await expect(page.locator("#f")).to_be_hidden()
+        await expect(page.locator("#mbtn")).to_contain_text("test-model")
+        await _go(page, CHAT)
+        await expect(page.locator("#f #mbtn")).to_be_visible()
+
+
+async def test_a_long_line_of_subagents_keeps_its_whole_sentence(
+    cockpit: Open,
+) -> None:
+    async with cockpit(size={"width": 900, "height": 800}) as (app, page):
+        failed = [_run(n, "failed", outcome="failed") for n in (2, 3)]
+        working = [_run(n, "working") for n in range(4, 9)]
+        _runs(app, _run(1, "needs_ok"), *failed, *working)
+        await expect(page.locator("#bar")).to_contain_text("2 didn't finish")
+        cut = """(words) => words.scrollWidth > words.clientWidth
+          || words.getBoundingClientRect().height > 46"""
+        assert not await page.locator("#bar .words").evaluate(cut)
+        marks = page.locator("#bar-marks")
+        assert not await marks.evaluate("e => e.scrollWidth > e.clientWidth")
 
 
 async def test_on_a_phone_every_press_has_room(cockpit: Open) -> None:

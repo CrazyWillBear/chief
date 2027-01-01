@@ -139,6 +139,7 @@ async function loadPanel(redraw = false){
   panelFailed = !settings || !page;
   if (panelFailed) return drawPanel();
   panelView = {thread, settings, page};
+  drawRuns();  /* a subagent's tool lists take their colors from these groups */
   /* a finished chat is in no list that gives its name */
   if (settings.name && chatNames.get(thread) !== settings.name){
     chatNames.set(thread, settings.name); renderHeader(); renderBuffers();
@@ -147,7 +148,6 @@ async function loadPanel(redraw = false){
     !!sessionOf(thread)?.shielded]);
   if (sig === panelSig && !panelStale) return;
   panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel();
-  drawRuns();  /* its tool lists take their colors from the groups just read */
 }
 
 /* the pill at the panel's end; `undo` puts back what was done */
