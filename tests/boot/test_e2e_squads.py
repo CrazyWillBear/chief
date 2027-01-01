@@ -10,6 +10,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -22,6 +23,8 @@ from playwright.async_api import (
 )
 
 from chief.boot.app import App
+from chief.persistence.board import BoardStore
+from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
 from tests.boot.browser import drag_onto, live_config, login, serving, wait_for
@@ -83,6 +86,23 @@ def _squads(app: App) -> SquadStore:
     return SquadStore(app.store._factory)
 
 
+async def _posts(app: App, *said: tuple[str | None, str]) -> None:
+    """Store posts in crew's group chat, each (author, text), a minute apart. The
+    owner's author is None. Nobody is woken, and an open page is not told."""
+    board = BoardStore(app.store._factory)
+    [crew] = [s for s in await _squads(app).all() if s.name == "crew"]
+    for number, (author, text) in enumerate(said):
+        post = SquadPostRow(
+            key=f"p-{uuid4().hex[:8]}",
+            squad_id=crew.id,
+            author=author,
+            label="peer",
+            text=f"header\n{text}",  # the page shows what follows the header
+            created_at=time.time() - 60 * (len(said) - number),
+        )
+        await board.insert(post, {})
+
+
 async def _crew(
     app: App,
     *,
@@ -102,8 +122,15 @@ def _squad(page: Page, name: str) -> Locator:
 
 
 async def _tab(page: Page, name: str) -> None:
-    """Opens one of the squad page's tabs."""
+    """Opens one of the tabs of the squad's panel."""
     await page.get_by_role("tab", name=name).click()
+
+
+async def _open_squad(page: Page, name: str = "crew") -> None:
+    """Open a squad, and its side panel where that is shut."""
+    await _squad(page, name).locator(".squad-name").click()
+    if await page.locator("#chat-panel").is_hidden():
+        await page.locator("#policy-btn").click()
 
 
 async def _open_menu(page: Page, title: str) -> Locator:
@@ -549,7 +576,7 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await _row(page, "beta").locator(".open").click()
     await page.locator("#policy-btn").click()
     await page.locator("#cp-see summary").click()
-    through = page.locator("#chat-panel").get_by_label("Reach me through")
+    through = page.locator("#cp-main").get_by_label("Reach me through")
     await expect(through).to_have_value("")
     async with page.expect_response(lambda r: r.request.method == "POST"):
         await through.select_option(label="Main")
@@ -749,7 +776,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     )
     provider.route("Write the docs", [text_turn("on it")])
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await expect(page.locator("#squadpage")).to_be_visible()
 
     await page.locator("#sp-newtask").click()
@@ -763,8 +790,8 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
         "Write the docs"
     )
 
-    await page.locator("#sp-post").fill("@alpha PING-ALPHA go on #1")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill("@alpha PING-ALPHA go on #1")
+    await page.locator("#sendbtn").click()
     await expect(page.locator("#sp-posts")).to_contain_text(
         '<img src=x onerror="window.pwned=1">'
     )
@@ -841,7 +868,7 @@ async def test_the_owner_sets_a_squads_spending_limit_on_its_page(
     await _seed(app, "web:alpha", "web:beta")
     await _crew(app)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
 
     await page.get_by_label("Spending limit in dollars").fill("12.5")
@@ -859,28 +886,33 @@ async def test_the_members_talk_switch_saves_and_takes_the_group_chat_with_it(
     await _seed(app, "web:alpha", "web:beta")
     await _crew(app)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
-    group = page.locator("#sp-tab-posts")
+    await _open_squad(page)
+    group, box = page.locator("#squadpage"), page.locator("#input")
     switch = page.get_by_role("checkbox", name="Members can talk to each other")
     await _tab(page, "Settings")
     await expect(switch).to_be_checked()
+    await expect(group).to_be_visible()
+    await box.fill("for the group")
 
     await switch.click()
     await expect(group).to_be_hidden()
     await expect(switch).not_to_be_checked()
+    await expect(box).to_have_attribute("aria-label", "Message beta, who leads crew")
+    await expect(box).to_have_value("")  # the group's words stay with the group
+    await expect(page.locator("#title")).to_have_text("Squad crew")
     [crew] = await _squads(app).all()
     assert crew.members_isolated
 
-    # With no group chat, a fresh page opens on the next tab.
+    # A fresh page opens on the leader's chat.
     await page.reload()
-    await _squad(page, "crew").locator(".squad-name").click()
-    await expect(page.locator("#sp-panel-direct")).to_be_visible()
-    await expect(page.locator("#sp-panel-posts")).to_be_hidden()
-    await page.get_by_role("tab", name="Direct messages").press("ArrowLeft")
-    await expect(page.locator("#sp-panel-settings")).to_be_visible()
+    await _open_squad(page)
+    await expect(group).to_be_hidden()
+    await expect(page.locator("#log .empty")).to_be_visible()
+    await _tab(page, "Settings")
 
     await switch.click()
     await expect(group).to_be_visible()
+    await expect(box).to_have_attribute("aria-label", "Message squad crew")
     [crew] = await _squads(app).all()
     assert not crew.members_isolated
 
@@ -900,7 +932,7 @@ async def test_the_owner_ticks_a_squads_permission_groups_and_they_stay_ticked(
     await _seed(app, "web:alpha", "web:beta")
     await _crew(app)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
     basic = page.get_by_role("checkbox", name="basic", exact=True)
     await expect(basic).not_to_be_checked()
@@ -932,6 +964,11 @@ async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     await _squad(page, "crew").locator(".squad-name").focus()
     await page.keyboard.press("Enter")
     await expect(page.locator("#squadpage")).to_be_visible()
+    icon = page.locator("#policy-btn")
+    await icon.focus()
+    await page.keyboard.press("Enter")
+    await expect(page.locator("#cp-title")).to_be_focused()
+    await expect(page.locator("#squadpage")).to_have_attribute("inert", "")
     await expect(page.locator("#sp-newtask")).to_be_enabled()
     await expect(page.locator("#sp-columns")).to_be_empty()
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -953,6 +990,12 @@ async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     await expect(dialog).to_be_visible()
     await page.keyboard.press("Escape")
     await expect(dialog).to_be_hidden()
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    await page.keyboard.press("Escape")
+    await expect(page.locator("#chat-panel")).to_be_hidden()
+    await expect(icon).to_be_focused()
+    await expect(page.locator("#squadpage")).not_to_have_attribute("inert", "")
 
 
 async def test_a_send_reaches_the_open_direct_tab_with_every_recipient(
@@ -983,7 +1026,7 @@ async def test_a_send_reaches_the_open_direct_tab_with_every_recipient(
         ],
     )
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Direct messages")
     await expect(page.locator("#sp-direct-empty")).to_have_text(
         "No direct messages yet."
@@ -1018,7 +1061,7 @@ async def test_the_page_lists_a_squads_finished_sessions_to_read(
     await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
 
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Members")
     await expect(page.locator("#sp-finished summary")).to_have_text("Finished (1)")
     await page.locator("#sp-finished summary").click()
@@ -1039,11 +1082,11 @@ async def test_a_member_reads_working_while_its_turn_runs_then_idle_with_no_relo
     # It is reminded once that it has not answered.
     provider.route("PING-HOLD", [text_turn("ok")] * 2, hold=release)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await expect(page.locator("#squadpage")).to_be_visible()
 
-    await page.locator("#sp-post").fill("@alpha PING-HOLD")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill("@alpha PING-HOLD")
+    await page.locator("#sendbtn").click()
     alpha = page.locator("#sp-members li", has_text="alpha")
     await expect(alpha).to_contain_text("Working")
     release.set()
@@ -1060,7 +1103,7 @@ async def test_the_owner_sets_the_squads_repo_and_how_work_lands_on_its_page(
     provider.route("Your role: leader", [text_turn("noted")])
     repo = make_repo(tmp_path / "repo")
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
     await page.locator("#sp-repo").fill(str(repo))
     await page.locator("#sp-landing").fill("merge into dev")
@@ -1081,7 +1124,7 @@ async def test_a_task_made_to_wait_on_another_says_so_on_its_card(
     await _crew(app)
     provider.route("Your role: leader", [text_turn("noted")] * 2)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await expect(page.locator("#squadpage")).to_be_visible()
 
     dialog = page.locator("#task-dialog")
@@ -1121,7 +1164,7 @@ async def test_the_owner_adds_a_note_on_the_page(
     await _squads(app).tasks.save(crew.id, [done])
     provider.route("Your role: leader", [text_turn("noted")] * 2)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     card = page.locator("#sp-columns .task")
     dialog = page.locator("#task-dialog")
     note, notes = dialog.get_by_label("Note"), dialog.locator("#task-notes li")
@@ -1199,7 +1242,7 @@ async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(
 
     page = await signed_in(browser, base_url)
     await page.route(lambda url: "/proxy?" in url, fail_first_read)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
     await expect(page.locator("#squadpage")).to_be_visible()
 
@@ -1247,7 +1290,7 @@ async def _open_docs_after_crew(
         assert reply.ok
     await page.route(lambda url: "/squads/page?squad=docs" in url, docs_read)
 
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
     await expect(page.locator("#sp-repo")).to_have_value("/repos/crew")
     await expect(page.locator("#sp-landing")).to_have_value("merge into dev")
@@ -1256,25 +1299,26 @@ async def _open_docs_after_crew(
     await expect(page.locator("#sp-posts li")).to_have_count(1)
     await expect(page.locator("#sp-proxy-form")).to_be_visible()
 
-    await _squad(page, "docs").locator(".squad-name").click()
+    await _open_squad(page, "docs")
     await expect(page.locator("#title")).to_have_text("Squad docs")
     return page
 
 
-# The squad page's controls, but not its tabs, which only change what is shown.
-PAGE_CONTROLS = "#squadpage :is(button, input, textarea, select):not([role=tab])"
+# The squad panel's controls, but not its tabs, which only change what is shown.
+PAGE_CONTROLS = "#cp-squad :is(button, input, textarea, select):not([role=tab])"
 
 
 async def _expect_blank_page(page: Page) -> None:
     """The page shows nothing of any squad, and nothing on it can be changed."""
-    for field in ("#sp-post", "#sp-repo", "#sp-landing", "#sp-limit"):
+    await expect(page.locator("#sp-stop")).to_be_disabled()
+    for field in ("#input", "#sp-repo", "#sp-landing", "#sp-limit"):
         await expect(page.locator(field)).to_have_value("")
     for section in ("#sp-members", "#sp-columns", "#sp-posts", "#sp-direct"):
         await expect(page.locator(section)).to_be_empty()
     for part in ("#sp-finished", "#sp-older", "#sp-direct-older", "#sp-proxy-form"):
         await expect(page.locator(part)).to_be_hidden()
     await expect(
-        page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-older):not(#sp-direct-older)")
+        page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-direct-older)")
     ).to_have_count(0)
 
 
@@ -1356,13 +1400,13 @@ async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
     page = await signed_in(browser, base_url)
     saving, save = await _hold_posts(page, "/proxy")
     proxy, submit = page.locator("#sp-proxy"), page.locator("#sp-proxy-form button")
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
     await proxy.select_option("web:main")
     await submit.click()
     await asyncio.wait_for(saving.wait(), 5)
 
-    await _squad(page, "docs").locator(".squad-name").click()
+    await _open_squad(page, "docs")
     await expect(page.locator("#sp-members")).to_contain_text("gamma")
     await expect(proxy).to_be_visible()
     await expect(proxy).to_have_value("")
@@ -1389,7 +1433,7 @@ async def test_a_proxy_picked_on_the_page_is_kept_until_the_squads_leader_change
     page = await signed_in(browser, base_url)
     saving, save = await _hold_posts(page, "/proxy")
     proxy = page.locator("#sp-proxy")
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await _tab(page, "Settings")
     await proxy.select_option("web:main")
     await page.locator("#sp-proxy-form button").click()
@@ -1426,7 +1470,7 @@ async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
     saving, save = await _hold_posts(page, "/squads/tasks")
     dialog = page.locator("#task-dialog")
     name = dialog.get_by_label("Name")
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await page.locator("#sp-newtask").click()
     await name.fill("Slow")
     await dialog.get_by_role("button", name="Save").click()
@@ -1434,7 +1478,7 @@ async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
     await page.keyboard.press("Escape")
 
     await _row(page, "alpha").locator(".open").click()
-    await _squad(page, reopened).locator(".squad-name").click()
+    await _open_squad(page, reopened)
     await page.locator("#sp-newtask").click()
     await name.fill("Draft")
     async with page.expect_response(lambda r: r.url.endswith("/squads/tasks")):
@@ -1668,10 +1712,10 @@ async def test_a_save_on_the_squad_page_shows_the_reply(
     repo = make_repo(tmp_path / "repo")
     page = await signed_in(browser, base_url)
     toast = page.locator("#toast")
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
 
-    await page.locator("#sp-post").fill("Go")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#input").fill("Go")
+    await page.locator("#sendbtn").click()
     await expect(toast).to_contain_text("posted p-")
     await expect(toast).not_to_have_class("bad")
     await _tab(page, "Settings")
@@ -1693,10 +1737,10 @@ async def test_a_post_saved_late_leaves_the_draft_typed_since_alone(
     provider.route("Your role: leader", [text_turn("noted")] * 3)
     page = await signed_in(browser, base_url)
     saving, save = await _hold_posts(page, "/squads/post")
-    draft = page.locator("#sp-post")
+    draft = page.locator("#input")
     await _squad(page, "crew").locator(".squad-name").click()
     await draft.fill("Go")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#sendbtn").click()
     await asyncio.wait_for(saving.wait(), 5)
 
     await _row(page, "alpha").locator(".open").click()
@@ -1719,10 +1763,10 @@ async def test_a_post_saved_late_on_the_same_open_page_keeps_the_next_draft(
     provider.route("Your role: leader", [text_turn("noted")] * 3)
     page = await signed_in(browser, base_url)
     saving, save = await _hold_posts(page, "/squads/post")
-    draft = page.locator("#sp-post")
+    draft = page.locator("#input")
     await _squad(page, "crew").locator(".squad-name").click()
     await draft.fill("first")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#sendbtn").click()
     await asyncio.wait_for(saving.wait(), 5)
 
     await draft.fill("second")
@@ -1730,7 +1774,7 @@ async def test_a_post_saved_late_on_the_same_open_page_keeps_the_next_draft(
     await expect(page.locator("#toast")).to_contain_text("posted p-")
     await expect(page.locator("#sp-posts")).to_contain_text("first")
     await expect(draft).to_have_value("second")
-    await page.locator("#sp-post-form button").click()
+    await page.locator("#sendbtn").click()
     await expect(draft).to_have_value("")
 
 
@@ -1741,7 +1785,7 @@ async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
     await _seed(app, "web:alpha", "web:beta")
     await _crew(app)
     page = await signed_in(browser, base_url)
-    await _squad(page, "crew").locator(".squad-name").click()
+    await _open_squad(page)
     await expect(page.locator("#sp-members")).to_contain_text("alpha")
     await _tab(page, "Settings")
 

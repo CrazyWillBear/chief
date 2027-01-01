@@ -14,6 +14,7 @@ from chief.web.live import mark_chat_read
 from tests.boot.test_e2e_sidebar import UNREAD, _reply_in, _settled
 from tests.boot.test_e2e_squads import (
     _crew,
+    _posts,
     _row,
     _seed,
     _squad,
@@ -329,3 +330,31 @@ async def test_a_squad_deleted_while_the_stream_is_down_does_not_read_the_chat_b
     await expect(page.locator("#toast")).to_have_text("crew was deleted.")
     assert await page.evaluate("onScreen('web:alpha')")
     assert reads == []
+
+
+async def test_a_group_chat_post_marks_its_squad_until_it_is_seen_in_any_tab(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    await _posts(app, (None, "from the owner"))
+    watcher = await signed_in(browser, base_url)
+    mark = _squad(watcher, "crew")
+    await expect(mark).to_be_visible()
+    await expect(mark).not_to_have_class(UNREAD)  # the owner's own is no news
+
+    await _posts(app, ("web:alpha", "news"))
+    await watcher.evaluate("loadSessions()")
+    await expect(mark).to_have_class(UNREAD)
+    await expect(mark).to_contain_text("New messages")
+
+    # Settings covers the page: nothing is seen there.
+    reader = await signed_in(browser, base_url)
+    await reader.locator("#settings-open").click()
+    await expect(mark).to_have_class(UNREAD)
+    await _squad(reader, "crew").locator(".squad-name").click()
+
+    await expect(reader.locator("#sp-posts")).to_contain_text("news")
+    await expect(_squad(reader, "crew")).not_to_have_class(UNREAD)
+    await expect(mark).not_to_have_class(UNREAD)
