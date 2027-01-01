@@ -92,6 +92,9 @@ class Card:
     placing: asyncio.Lock = field(default_factory=asyncio.Lock)
     notice: str = ""
     told_leader: str | None = None
+    # The subagent whose call this is: its id and agent name, "" for the chat's own.
+    subagent: str = ""
+    subagent_name: str = ""
     timer: asyncio.TimerHandle | None = None
 
     def __post_init__(self) -> None:

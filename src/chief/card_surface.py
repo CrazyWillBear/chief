@@ -77,10 +77,6 @@ def _sender(thread_key: str, card_id: int, outside: bool) -> str:
     return f"{thread_key}{GATED_CALL}{card_id})" if outside else CHIEF
 
 
-def _no_change(thread_key: str) -> None:
-    return None
-
-
 def _pointer_text(thread_key: str) -> str:
     """Build the one-line pointer for a card shown in a non-owner thread."""
     return f"approval pending in thread {thread_key} — answer in the web cockpit"
@@ -136,7 +132,28 @@ class CardSurface:
         self._pointer = pointer
         self._placer: Placer = _own_thread
         self._tell: Tell = _tell_nobody
-        self._changed: Changed = _no_change
+        self._changed: list[Changed] = []
+        self._subagent_name: Callable[[str], str] = lambda run_id: ""
+
+    def set_subagent_names(self, name: Callable[[str], str]) -> None:
+        """Attach what names the subagent a card's call came from.
+
+        Args:
+            name: Gives a running subagent's agent name by its id.
+        """
+        self._subagent_name = name
+
+    def also_on_change(self, changed: Changed) -> None:
+        """Add a callback for what :meth:`set_placer`'s ``changed`` is told.
+
+        Args:
+            changed: Told the thread of a card.
+        """
+        self._changed.append(changed)
+
+    def _touched(self, thread_key: str) -> None:
+        for changed in self._changed:
+            changed(thread_key)
 
     def set_placer(self, placer: Placer, tell: Tell, changed: Changed) -> None:
         """Attach what decides where cards show, which is built later.
@@ -149,7 +166,7 @@ class CardSurface:
         """
         self._placer = placer
         self._tell = tell
-        self._changed = changed
+        self._changed.append(changed)
 
     def sender(self, ctx: ToolContext, notice: str = "") -> SendCard:
         """Build the delivery of one call's card.
@@ -165,8 +182,11 @@ class CardSurface:
 
         async def send(card: Card) -> None:
             card.channel, card.notice = ctx.channel, notice
+            if ctx.subagent:
+                card.subagent = ctx.subagent
+                card.subagent_name = self._subagent_name(ctx.subagent)
             # However a card ends, its thread's page must redraw.
-            card.future.add_done_callback(lambda _f: self._changed(card.thread_key))
+            card.future.add_done_callback(lambda _f: self._touched(card.thread_key))
             if notice:
                 await self.approvals.record(card)
             await self._show(card, first=True)
@@ -307,7 +327,7 @@ class CardSurface:
         card.shown_in = thread
         card.shown_as = tagged(card.question, place.name) if place else card.question
         self._dispatcher.tapped(thread, card_frame(card))
-        self._changed(card.thread_key)
+        self._touched(card.thread_key)
         await self._send(card, place.channel if place else card.channel)
 
     async def _hold(self, card: Card, channel: str, leader: str, outside: bool) -> None:
@@ -321,7 +341,7 @@ class CardSurface:
         # Only now: a leader that could not be told is tried again on a refresh.
         card.told_leader = leader
         card.shown_in = leader
-        self._changed(card.thread_key)
+        self._touched(card.thread_key)
 
     async def _send(self, card: Card, channel: str) -> None:
         """Send a card on its thread's channel, or point the owner to it."""

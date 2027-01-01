@@ -224,7 +224,7 @@ class Dispatcher:
         self._on_start: TurnStarted | None = None
         self._on_turn: TurnRecorded | None = None
         self._on_owner: Callable[[str], None] | None = None
-        self._on_owner_said: OwnerSaid | None = None
+        self._on_owner_said: list[OwnerSaid] = []
         self._inflight = inflight
         self._queued: list[_Queued] = []
         # Set by aclose: no new turn starts, and a turn's error is a cancel.
@@ -285,7 +285,7 @@ class Dispatcher:
         self._on_owner = note
 
     def set_on_owner_said(self, note: OwnerSaid) -> None:
-        """Attach the hook told when the owner's text is accepted into a thread.
+        """Add a hook told when the owner's text is accepted into a thread.
 
         Called once per owner text that starts a turn or joins a running one; not
         for a slash command, nor for text that was refused.
@@ -293,7 +293,7 @@ class Dispatcher:
         Args:
             note: Called with the thread and the owner's exact text.
         """
-        self._on_owner_said = note
+        self._on_owner_said.append(note)
 
     def register(self, adapter: Adapter) -> None:
         """Make an adapter reachable for outbound sends on its channel.
@@ -1153,15 +1153,16 @@ class Dispatcher:
             logger.exception("could not report that %s stopped", thread_key)
 
     async def _owner_said(self, message: Message, command: bool = False) -> None:
-        if self._on_owner_said is None or message.sender != OWNER or command:
+        if message.sender != OWNER or command:
             return
-        try:
-            await self._on_owner_said(message.thread_key, message.text)
-        except Exception:
-            # The owner's text is already in the turn; only its leader's note is lost.
-            logger.exception(
-                "could not note the owner's text to %s", message.thread_key
-            )
+        for note in self._on_owner_said:
+            try:
+                await note(message.thread_key, message.text)
+            except Exception:
+                # The owner's text is already in the turn; only this note is lost.
+                logger.exception(
+                    "could not note the owner's text to %s", message.thread_key
+                )
 
     def _owner_typed(self, thread_key: str) -> None:
         if self._on_owner is not None:
