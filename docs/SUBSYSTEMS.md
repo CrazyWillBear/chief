@@ -444,7 +444,8 @@ signed-in page alone, never a chat or a subagent.
   card of the run waits on the owner, else `outcome` once it ended, else `queued`,
   `working` or `asked`. `outcome` is `finished`, `failed`, `timed_out`, `cancelled`,
   `budget` or `squad`. An ended run stays until the owner's next message in the chat
-  (not a slash command), a clear or delete, or a restart; none of this is stored.
+  (not a slash command), a clear or delete, or a restart, and only the newest 50 ended
+  ones per chat stay, one with an open card apart; none of this is stored.
 
 ### Approvals surface
 

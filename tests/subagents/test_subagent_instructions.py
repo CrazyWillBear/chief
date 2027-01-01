@@ -49,9 +49,10 @@ def make_pool(
     provider: FakeProvider,
     instructions: Callable[[], str],
     restarting: Callable[[], bool] = lambda: False,
+    slots: int = 1,
 ) -> SubagentPool:
     return SubagentPool(
-        RunDeps(provider, lambda: "m", asyncio.Semaphore(1)),
+        RunDeps(provider, lambda: "m", asyncio.Semaphore(slots)),
         lambda parent, channel, run_id: ToolRegistry(),
         AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),

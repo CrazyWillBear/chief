@@ -129,6 +129,11 @@ def build_peers(
         return run.agent.name if run else ""
 
     core.cards.set_subagent_names(agent_name)
+    pool.set_asking(
+        lambda: {card.subagent for card in core.cards.approvals.open_cards()}
+    )
+    # A card answered can put its run over the list's cap.
+    core.cards.also_on_change(pool.trim)
     data_dir = state_dir(config.db_path)
 
     def pre_restart() -> None:

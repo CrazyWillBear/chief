@@ -1,5 +1,6 @@
 """The pool tells a parent's status page when one of its runs starts or ends."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,33 @@ async def test_an_ended_run_keeps_only_what_its_row_shows(
     shown = "x" * 500 + "…"
     assert run.messages == [{"role": "assistant", "content": shown}]
     assert (run.last_message(), run.finished_result) == (shown, None)
+
+
+async def test_a_chat_lists_the_newest_fifty_ended_runs_and_those_still_open(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([text_turn("done") for _ in range(52)])
+    provider.route("HELD", [text_turn("done")], hold=asyncio.Event())
+    subagents = make_pool(tmp_path, provider, lambda: "", slots=2)
+    asking: set[str] = set()
+    subagents.set_asking(lambda: asking)
+
+    def tasks() -> list[str]:
+        return [run.task for run in subagents.listed("cli:a")]
+
+    await subagents.spawn("cli:a", "cli", RESEARCHER, "HELD")
+    for n in range(52):
+        await subagents.spawn("cli:a", "cli", RESEARCHER, str(n), wait=True)
+        await until(lambda: len(subagents.live(ending=True)) == 1)
+        if n == 0:
+            asking.add(subagents.listed("cli:a")[1].id)
+    # 0 waits on an OK, so 1 is the one over the fifty.
+    assert tasks() == ["HELD", "0", *map(str, range(2, 52))]
+
+    asking.clear()
+    subagents.trim("cli:a")
+    assert tasks() == ["HELD", *map(str, range(2, 52))]
+    await subagents.aclose()
 
 
 async def test_a_group_rename_is_announced_to_each_chat_that_shows_it(

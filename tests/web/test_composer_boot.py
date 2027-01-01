@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from chief.boot.app import App
 from chief.config import AliasSpec
@@ -211,6 +212,28 @@ async def test_a_card_names_the_subagent_that_asked_and_its_row_needs_an_ok(
 
         await page.client.post("/approve", json={"id": card["id"], "answer": "yes"})
         await page.rows("finished")
+
+
+async def test_an_ended_run_past_the_cap_leaves_once_its_card_is_answered(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.subagents.pool.ENDED_LISTED", 0)
+    provider = FakeProvider([])
+    provider.route(
+        SUB_PROMPT, [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked for it")]
+    )
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it"), text_turn("noted")])
+    provider.route("approval_result", [text_turn("set up")])
+    async with cockpit(
+        tmp_path, sock_path, provider, gate_always_ask=("schedule",)
+    ) as page:
+        await page.send("SPAWN-IT")
+        await page.rows("needs_ok")
+        await page.latest("subagents", lambda f: f["subagents"][0]["outcome"])
+        [card] = page.of("approval")
+
+        await page.client.post("/approve", json={"id": card["id"], "answer": "yes"})
+        await page.rows()
 
 
 def _room(frame: dict[str, Any]) -> dict[str, int]:
