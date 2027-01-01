@@ -125,7 +125,9 @@ class ClassifierRegistry:
         missing.
         Of the other files that claim a name, the first by file name answers.
         """
-        parsed = [(path, _parse(path)) for path in _definition_files(self._root)]
+        parsed = [
+            (path, _parse(path)) for path in frontmatter.definition_files(self._root)
+        ]
         claims = Counter(
             name for path, d in parsed for name in {path.stem, *([d.name] if d else [])}
         )
@@ -143,11 +145,6 @@ class ClassifierRegistry:
                 unused[path.name] = (d.name, owners[d.name].name)
         found = [d for path, d in parsed if d is not None and path.name not in unused]
         return found, unused
-
-
-def _definition_files(root: Path) -> list[Path]:
-    """List the definition files in a directory, sorted, ``README.md`` left out."""
-    return [f for f in sorted(root.glob("*.md")) if f.name != "README.md"]
 
 
 def _parse(path: Path) -> ClassifierDef | None:
@@ -243,7 +240,7 @@ def validate(root: Path) -> list[str]:
     """
     # The done-check calls this, so a bogus definition fails it.
     found: list[str] = []
-    for path in _definition_files(root):
+    for path in frontmatter.definition_files(root):
         found.extend(problems(path))
     return found
 

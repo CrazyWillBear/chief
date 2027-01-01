@@ -42,6 +42,18 @@ def parse(text: str, loader: type = yaml.SafeLoader) -> tuple[dict[str, Any], st
     return meta, parts[2]
 
 
+def definition_files(root: Path) -> list[Path]:
+    """List the definition files in a directory.
+
+    Args:
+        root: Directory holding the ``*.md`` definitions.
+
+    Returns:
+        The files, sorted; ``README.md`` is documentation and is left out.
+    """
+    return [f for f in sorted(root.glob("*.md")) if f.name != "README.md"]
+
+
 def common_problems(path: Path, meta: dict[str, Any], body: str) -> list[str]:
     """Check the fields every definition shares: name, description, body.
 

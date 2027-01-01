@@ -137,10 +137,11 @@ async def test_chief_writes_no_state_of_its_own_where_the_shell_can(
     assert {"restart_notice.json", "subagent_notices.json"} <= written
     assert _shell_writable(home) == []
 
-    provider = FakeProvider([text_turn("noted"), text_turn("hello you")])
+    # The notices can take one turn or two, beside the one for the text.
+    provider = FakeProvider([text_turn("ok")] * 3)
     async with _daemon(sock_path, monkeypatch, provider):
         store.add_message(OWNER, "hello", chat=OWNER)
-        await until(lambda: len(provider.calls) == 2)
+        await until(lambda: len(provider.calls) >= 2)
 
     written = {p.name for p in state.iterdir()}
     assert {"imessage_cursor", "shell-sandbox-status", "update_status.json"} <= written
