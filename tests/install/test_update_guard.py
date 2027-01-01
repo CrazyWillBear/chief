@@ -674,6 +674,22 @@ def test_a_revert_puts_the_database_back(switched: Switched) -> None:
     update_guard.mark_healthy(switched.instance, switched.box)
 
 
+def test_a_revert_that_dies_in_its_sync_has_already_put_the_database_back(
+    switched: Switched,
+) -> None:
+    db = _upgraded(switched)
+
+    def sync(repo: Path) -> str | None:
+        raise RuntimeError("chief died")
+
+    switched.sync = sync  # type: ignore[assignment]
+    with pytest.raises(RuntimeError, match="chief died"):
+        switched.boot()
+
+    assert _held(db) == "before"
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
 def test_a_revert_leaves_a_database_this_trial_ran_no_step_on(
     switched: Switched,
 ) -> None:

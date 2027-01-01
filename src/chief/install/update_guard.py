@@ -541,6 +541,11 @@ def _revert(
         )
         path.unlink(missing_ok=True)
         return False
+    first = ""
+    if pending.upgrading:
+        # Before anything slow: chief may die in the sync, and a release without
+        # this code would then run on the upgraded database.
+        first = _put_database_back(instance_dir, db_path, pending)
     if older:
         # Now, not after the sync: chief may die there, and the older release runs.
         forget_take_over(db_path, instance_dir)
@@ -562,8 +567,11 @@ def _revert(
         # Now for good, with what a hung boot saved while this synced.
         _give_files(instance_dir, db_path, keep=False)
     if pending.upgrading:
-        # As late as can be: a hung boot may still be writing until the restart.
-        outcome += _put_database_back(instance_dir, db_path, pending)
+        # Again, as late as can be: a hung boot may have written since.
+        again = _put_database_back(instance_dir, db_path, pending)
+        # If the first one worked, the database is back whatever this one did.
+        if first:
+            outcome += again
     # Where the previous release looks for the notice.
     folder = instance_dir / "data" if older else state_dir(instance_dir / db_path)
     _add_to_notice(folder, outcome)
