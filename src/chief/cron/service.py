@@ -143,8 +143,8 @@ class CronService:
             )
             db.add(row)
             await db.flush()
-            # sqlite hands a deleted schedule's id out again, and its clock would
-            # come along. Set before the commit, so no tick sees the row without.
+            # Its clock starts now, set before the commit so no tick sees the row
+            # without one.
             self._clocks[row.id] = _Clock(utcnow())
             await db.commit()
             return row.id
@@ -312,7 +312,7 @@ class CronService:
             return now + timedelta(seconds=self._poll)
         clock.anchor = now
         clock.run = asyncio.create_task(
-            # Forgetting a schedule drops its clock; a reused id gets another.
+            # False once the schedule is forgotten, which drops its clock.
             self._firing.run(schedule, lambda: self._clocks.get(schedule.id) is clock)
         )
         self._runs.add(clock.run)

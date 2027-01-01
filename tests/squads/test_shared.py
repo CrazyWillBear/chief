@@ -36,7 +36,7 @@ async def test_the_folder_is_made_with_the_squad_and_outlives_a_rename_and_it(
     await squads.delete("shop")
     assert (folder / "notes.md").read_text() == "kept"
     second = await squads.create("site", "lead")
-    assert second.id == first.id and shared_dir(second.key) != folder
+    assert second.id != first.id and shared_dir(second.key) != folder
 
 
 async def test_a_folder_that_cannot_be_made_does_not_stop_the_squad(

@@ -28,8 +28,11 @@ def mail(row_id: str, recipient: str = A) -> PeerMessageRow:
 
 
 @pytest.fixture
-def tasks(engine: AsyncEngine) -> TaskStore:
-    return TaskStore(make_session_factory(engine))
+async def tasks(engine: AsyncEngine) -> TaskStore:
+    factory = make_session_factory(engine)
+    # A task is stored only for a squad there is: this one is id 1.
+    await SquadStore(factory).insert("bare", "web:bare", made=False)
+    return TaskStore(factory)
 
 
 @pytest.fixture
@@ -56,7 +59,11 @@ async def test_a_v0_26_0_task_keeps_its_result_and_gains_notes(
     tmp_path: Path,
 ) -> None:
     engine = make_engine(tmp_path / "v0_26_0.db")
-    async with engine.begin() as conn:
+    await init_schema(engine)
+    await SquadStore(make_session_factory(engine)).insert("site", LEAD, made=False)
+    async with engine.begin() as conn:  # the squad stays, the task table goes back
+        await conn.execute(text("DROP TABLE squad_tasks"))
+        await conn.execute(text("PRAGMA user_version = 0"))
         await conn.execute(
             text(
                 "CREATE TABLE squad_tasks (squad_id INTEGER NOT NULL, "
@@ -101,6 +108,7 @@ async def test_mail_is_saved_with_the_tasks(
 async def test_a_task_and_its_mail_are_saved_together_or_not_at_all(
     tasks: TaskStore, store: MessageStore
 ) -> None:
+    await store.ensure_session(A, "web")
     await store.save_mail(mail("m-taken"))
     with pytest.raises(IntegrityError):
         await tasks.save(1, [SquadTask(1, "db")], [mail("m-taken")])
@@ -116,7 +124,7 @@ async def test_tasks_are_gone_with_their_squad(
     assert await tasks.all(squad.id) == []
 
 
-async def test_a_new_squad_reusing_the_row_id_sees_no_old_tasks(
+async def test_a_later_squad_sees_no_old_tasks(
     tasks: TaskStore, squads: SquadStore
 ) -> None:
     old = await squads.insert("site", LEAD, False, (A, False))
@@ -128,7 +136,9 @@ async def test_a_new_squad_reusing_the_row_id_sees_no_old_tasks(
 
 async def test_each_save_notifies_once_after_it_commits(engine: AsyncEngine) -> None:
     seen: list[int] = []
-    tasks = TaskStore(make_session_factory(engine), lambda: seen.append(0))
+    factory = make_session_factory(engine)
+    await SquadStore(factory).insert("site", LEAD, made=False)
+    tasks = TaskStore(factory, lambda: seen.append(0))
     await tasks.save(1, [SquadTask(1, "db")], [mail("m-1")])
     assert seen == [0]
 
@@ -137,6 +147,8 @@ async def test_a_squad_store_passes_its_notice_to_its_tasks(
     engine: AsyncEngine,
 ) -> None:
     seen: list[int] = []
-    squads = SquadStore(make_session_factory(engine), lambda: seen.append(0))
+    factory = make_session_factory(engine)
+    await SquadStore(factory).insert("site", LEAD, made=False)
+    squads = SquadStore(factory, lambda: seen.append(0))
     await squads.tasks.save(1, [SquadTask(1, "db")])
     assert seen == [0]

@@ -6,8 +6,10 @@ per-thread overrides it owns); splitting it would scatter one lifecycle.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from functools import partial
+from math import inf
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,12 @@ from chief.agent.mcp_globs import McpGlobs
 from chief.agent.model_defaults import ModelDefaults
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
-from chief.agent.session import INTERRUPTED_RESULT, Session, unanswered_calls
+from chief.agent.session import (
+    INTERRUPTED_RESULT,
+    ChatDeletedError,
+    Session,
+    unanswered_calls,
+)
 from chief.agent.squad_link import DeleteRefusedError, NoSquads, SquadLink
 from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_REPLY, only_text_owner
 from chief.agent.timestamps import tool_message
@@ -152,6 +159,8 @@ class SessionManager:
         # Per-thread MCP visibility; McpManager fills its name sets.
         self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
+        # When each chat deleted by this process was last deleted (monotonic).
+        self._deleted_at: dict[str, float] = {}
         self._on_wipe: list[Callable[[str], None]] = []
         self._on_clear: list[Callable[[str], None]] = []
         self._on_delete: list[Callable[[str], None]] = []
@@ -166,11 +175,50 @@ class SessionManager:
         self._on_mail_drained: Callable[[str], None] = lambda thread_key: None
         self._on_listing: Callable[[], None] = lambda: None
 
-    async def get_or_create(self, thread_key: str, channel: str) -> Session:
-        """Return the live session for a thread, resuming history from disk."""
+    def deleted_since(self, thread_key: str, taken: float) -> bool:
+        """Tell whether a chat was deleted after something meant for it was taken.
+
+        Args:
+            thread_key: The chat.
+            taken: When chief got hold of it (``Message.taken``).
+        """
+        return self._deleted_at.get(thread_key, -inf) >= taken
+
+    async def removed(self, thread_key: str) -> bool:
+        """Tell whether a chat was deleted and no new one has its name.
+
+        Args:
+            thread_key: The chat.
+        """
+        deleted = thread_key in self._deleted_at
+        return deleted and await self._store.channel(thread_key) is None
+
+    def _refuse_deleted(self, thread_key: str, taken: float | None) -> None:
+        if taken is not None and self.deleted_since(thread_key, taken):
+            raise ChatDeletedError(thread_key)
+
+    async def get_or_create(
+        self, thread_key: str, channel: str, *, taken: float | None = None
+    ) -> Session:
+        """Return the live session for a thread, resuming history from disk.
+
+        Args:
+            thread_key: The chat; it is made if it has no row.
+            channel: The chat's channel.
+            taken: When chief got hold of what the session is wanted for.
+
+        Returns:
+            The session.
+
+        Raises:
+            ChatDeletedError: If the chat was deleted since ``taken``; none is made.
+        """
+        self._refuse_deleted(thread_key, taken)
         if session := self._sessions.get(thread_key):
             return session
         async with self._create_lock:
+            # Again: the delete may have run while this waited for the lock.
+            self._refuse_deleted(thread_key, taken)
             if session := self._sessions.get(thread_key):
                 return session
             await self._register(thread_key, channel)
@@ -319,7 +367,8 @@ class SessionManager:
         That is the template for iMessage, else empty. An empty file is left out of
         the prompt, so this only gives the agent a file it can edit.
         """
-        # Not when the old chat is deleted: a turn it still has must keep its hide list.
+        # Not when the old chat is deleted: whatever it still has running must keep
+        # its hide list.
         self.mcp.forget(thread_key)
         self._on_new(thread_key)
         if channel != IMESSAGE_CHANNEL:
@@ -868,7 +917,7 @@ class SessionManager:
             thread_key: Thread to delete.
             keep_commands: Leave its own commands running; its wakes end either way.
             ended: Filled with the schedules this delete ends, if given.
-            shown: The identities of its schedules that were listed when the delete was
+            shown: The ids of its schedules that were listed when the delete was
                 asked for (:class:`ScheduleNotes`), if they were.
 
         Returns:
@@ -889,11 +938,14 @@ class SessionManager:
                     key, keep_commands=keep_commands, shown=shown
                 )
             )
+            # Still under the wipe's locks, so whatever waits on either sees it.
+            self._deleted_at[key] = time.monotonic()
+            if session := self._sessions.pop(key, None):
+                session.retire()
 
         async with self._squads.deleting(thread_key):
             deleted = await self._wipe(thread_key, erase)
             if deleted:
-                self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
                 for callback in self._on_delete:
@@ -915,8 +967,8 @@ class SessionManager:
 
         Returns:
             The schedules that wake the chats, and their commands: one block per chat
-            that has any, each capped by :func:`schedules_block`. The ids, each
-            schedule's identity, name all.
+            that has any, each capped by :func:`schedules_block`. The ids name
+            all.
         """
         wakes: list[str] = []
         runs: list[str] = []
@@ -925,7 +977,7 @@ class SessionManager:
             if not deletable(thread_key) or await self.shielded(thread_key):
                 continue
             if rows := await self._store.schedules_of(thread_key):
-                ids[thread_key] = [row.identity for row in rows]
+                ids[thread_key] = [str(row.id) for row in rows]
             if woken := [row for row in rows if not row.command]:
                 wakes.append(
                     schedules_block(f"{thread_key}'s schedules end with it:", woken)

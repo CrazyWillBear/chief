@@ -237,7 +237,7 @@ def text_of(body: Body, key: str) -> str:
 
 
 def shown_schedules(body: Body) -> dict[str, list[str]] | None:
-    """Read what a delete's question listed: each chat's schedule identities.
+    """Read what a delete's question listed: each chat's schedule ids.
 
     Args:
         body: The delete's JSON body.

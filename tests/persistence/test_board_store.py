@@ -217,7 +217,7 @@ async def test_a_deleted_squads_board_is_not_the_next_ones(
                 await box.mail.delete_session(thread)
     assert await box.counts() == [0, 0, 0]
     again = await box.squads.insert("next", LEAD, made=False)
-    assert again.id == squad.id  # SQLite hands the row id on
+    assert again.id != squad.id
     assert await box.unread(LEAD) == []
     assert await box.board.page(again.id, 10) == []
 

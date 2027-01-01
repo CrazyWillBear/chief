@@ -3,7 +3,7 @@
 from sqlalchemy import delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.board import drop_orphans, give_up_seat
+from chief.persistence.board import give_up_seat
 from chief.persistence.models import SessionRow, SquadMemberRow, SquadRow
 
 
@@ -30,7 +30,6 @@ async def leave(db: AsyncSession, thread_key: str) -> None:
         )
     )
     await give_up_seat(db, thread_key)
-    await drop_orphans(db)
 
 
 async def join(

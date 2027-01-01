@@ -151,6 +151,20 @@ async def _posted(db: AsyncSession, member: str, leader: str) -> float | None:
     return posted
 
 
+async def _drop_undeliverable(db: AsyncSession, added: Sequence[Base]) -> None:
+    """Take back the messages just added whose recipient has no chat."""
+    # A deleted chat's late mail would be read by a new chat of the same name. The
+    # flush takes sqlite's write lock, so no delete can commit between it and ours.
+    await db.flush()
+    mail_ids = [row.id for row in added if isinstance(row, PeerMessageRow)]
+    await db.execute(
+        delete(PeerMessageRow).where(
+            PeerMessageRow.id.in_(mail_ids),
+            PeerMessageRow.recipient.not_in(select(SessionRow.thread_key)),
+        )
+    )
+
+
 class MailStore(SessionSettings):
     """Saves mail and lists what each thread has and has not read."""
 
@@ -165,12 +179,15 @@ class MailStore(SessionSettings):
     async def save_mails(self, mails: Sequence[Base]) -> None:
         """Save rows, messages unread, all or none.
 
+        A message to a thread with no session row is left out.
+
         Args:
             mails: The rows, saved in one transaction: a send's copies and its
                 owner's log row.
         """
         async with self._factory() as db:
             db.add_all(mails)
+            await _drop_undeliverable(db, mails)
             await db.commit()
 
     async def watchers(self, thread_key: str) -> list[PeerMessageRow]:
@@ -202,6 +219,7 @@ class MailStore(SessionSettings):
         """
         async with self._factory() as db:
             db.add_all(notices)
+            await _drop_undeliverable(db, notices)
             await db.execute(
                 update(PeerMessageRow)
                 .where(PeerMessageRow.id.in_([ask.id for ask in asks]))

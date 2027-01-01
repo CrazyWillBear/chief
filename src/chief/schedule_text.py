@@ -19,7 +19,7 @@ class ScheduleNotes(NamedTuple):
     Attributes:
         wakes: The schedules that wake the chats, or ``""``.
         commands: The chats' commands, or ``""``.
-        ids: The identity of every schedule behind the text, by its chat in id order;
+        ids: The id of every schedule behind the text, by its chat in id order;
             the delete is given them, so it refuses to take one that was not there to
             be shown.
     """

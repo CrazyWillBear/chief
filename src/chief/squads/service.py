@@ -363,7 +363,7 @@ class SquadService(SquadCreation):
             keep: Sessions to leave alone even if created for the squad.
             approved: The squad as the owner's card showed it, if there was one.
             keep_commands: With ``sessions``, leave their own commands running.
-            shown: With ``sessions``, the identities of each one's schedules that were
+            shown: With ``sessions``, the ids of each one's schedules that were
                 listed when the delete was asked for, if they were.
 
         Returns:

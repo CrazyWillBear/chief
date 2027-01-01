@@ -1,5 +1,7 @@
 """A schedule or monitor aimed at another chat, through the real daemon and gate."""
 
+from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +9,7 @@ import pytest
 
 from chief.boot.app import App
 from chief.gate_text import ONCE_ONLY_NOTE
+from chief.persistence.models import ScheduleRow
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
 from chief.squads.service import SquadService
@@ -55,6 +58,21 @@ async def store_row(app: App, tool: str, thread: str, channel: str, words: str) 
         await app.monitor_service.create(
             **wake, watch_channel="web", predicate=predicate
         )
+
+
+async def reword(
+    app: App, tool: str, words: str, remake: Callable[[], Awaitable[None]]
+) -> None:
+    """Change what row 1 does, after a card showed what it did."""
+    if tool == "monitor":  # a deleted monitor's id is given out again
+        assert await app.monitor_service.delete(1)
+        await remake()
+        return
+    async with app.cron_service._factory() as db:  # a schedule's id never is
+        row = await db.get(ScheduleRow, 1)
+        assert row is not None
+        row.prompt = words
+        await db.commit()
 
 
 async def outcome_of(app: App, thread: str) -> str:
@@ -161,9 +179,11 @@ async def test_a_move_shows_the_owner_the_stored_words_and_asks_again_if_changed
         [card] = cards(app)
         assert "WORDS-SHOWN" in card.question and "web:other" in card.question
         assert "WORDS-SHOWN" not in told  # the owner's to read, not the caller's
-        if change == "words":  # a deleted row's id is given out again
-            await call(app, "web:other", tool, action="delete", **row)
-            await make(app, "web:other", tool, "WORDS-SWAPPED")
+        if change == "words":
+            swapped = "WORDS-SWAPPED"
+            await reword(
+                app, tool, swapped, partial(make, app, "web:other", tool, swapped)
+            )
         elif change == "chat":
             await call(app, LEADER, tool, action="retarget", **row)
         box.provider._script.append(text_turn("ok"))
@@ -309,9 +329,9 @@ async def test_a_move_between_owner_chats_that_is_carded_shows_what_the_row_hold
         assert "waiting for owner" in told and "WORDS" not in told
         [card] = cards(app)
         assert "WORDS-SHOWN" in card.question
-        service = app.cron_service if tool == "schedule" else app.monitor_service
-        assert await service.delete(1)
-        await store_row(app, tool, "web:other", "web", "WORDS-SWAPPED")
+        swapped = "WORDS-SWAPPED"
+        again_made = partial(store_row, app, tool, "web:other", "web", swapped)
+        await reword(app, tool, swapped, again_made)
         box.provider._script += [text_turn("ok"), text_turn("ok")]
         assert app.dispatcher.resolve_approval(owner("web", LEADER, "yes 1"))
         assert (await outcome_of(app, LEADER)).startswith("scope changed #1")

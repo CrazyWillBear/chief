@@ -218,7 +218,7 @@ async def test_a_new_schedule_never_inherits_a_deleted_ones_clock(rig: Rig) -> N
     await rig.tick()
     await rig.service.delete(old)
     rig.now = at(15, "10:00")  # past today's 09:00
-    assert await rig.add(spec="0 9 * * *") == old  # sqlite reuses the id
+    assert await rig.add(spec="0 9 * * *") != old  # no id comes back
     assert await rig.tick() == []
     assert await rig.tick(days=1) == ["cli:home"]
 
@@ -352,12 +352,14 @@ async def test_a_slow_schedule_delays_no_other_and_never_overlaps_itself(
     assert await rig.tick() == []
 
 
-async def test_a_schedule_with_a_running_ones_reused_id_still_fires(rig: Rig) -> None:
+async def test_a_schedule_added_over_a_deleted_running_one_still_fires(
+    rig: Rig,
+) -> None:
     rig.slow["cli:slow"] = asyncio.Event()
     old = await rig.add("cli:slow")
     await rig.tick(minutes=1)
     await rig.service.delete(old)
-    assert await rig.add("cli:quick") == old
+    assert await rig.add("cli:quick") != old
     assert await rig.tick(minutes=1) == ["cli:quick"]
     await rig.service.stop()
     assert rig.stopped == ["cli:slow"]
@@ -407,17 +409,17 @@ async def test_schedules_of_one_thread_take_turns(rig: Rig) -> None:
     assert len(rig.wakes) == 2
 
 
-@pytest.mark.parametrize("reused", [False, True], ids=["gone", "id-reused"])
+@pytest.mark.parametrize("added", [False, True], ids=["gone", "another-added"])
 async def test_a_schedule_deleted_while_it_waits_its_turn_never_fires(
-    rig: Rig, reused: bool
+    rig: Rig, added: bool
 ) -> None:
     finish = rig.slow["briefs"] = asyncio.Event()
     await rig.add("briefs", prompt="first")
     waiting = await rig.add("briefs", prompt="deleted")
     assert await rig.tick(minutes=1) == ["briefs"]
     await rig.service.delete(waiting)
-    if reused:  # sqlite hands the id out again, to a schedule not due yet
-        assert await rig.add("briefs", prompt="new") == waiting
+    if added:  # a schedule not due yet, which gets an id of its own
+        assert await rig.add("briefs", prompt="new") != waiting
     finish.set()
     await asyncio.gather(*rig.service._runs)
     assert [wake.text.splitlines()[1] for wake in rig.wakes] == ["first"]

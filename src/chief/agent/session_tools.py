@@ -325,7 +325,9 @@ def register_session_tools(
         globs = parse_globs(mcp)
         if isinstance(globs, str):
             return globs
-        await manager.get_or_create(target, channel)  # loads its stored globs
+        # Loads its stored globs; never remakes a chat deleted since the look above.
+        if await manager.existing(target) is None:
+            return f"error: no session '{target}'"
         state = manager.mcp
         action: GlobAction = "hide" if hide else "show"
         current = state.hidden(target) if hide else state.shown(target)

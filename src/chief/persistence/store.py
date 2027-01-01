@@ -364,7 +364,7 @@ class MessageStore(SidebarStore):
         Args:
             thread_key: The thread's key.
             keep_commands: Keep the chat's own commands running.
-            shown: The identities of the schedules that were listed when this was asked
+            shown: The ids of the schedules that were listed when this was asked
                 for, in id order; None checks nothing.
 
         Returns:
@@ -381,7 +381,7 @@ class MessageStore(SidebarStore):
                 delete(MessageRow).where(MessageRow.thread_key == thread_key)
             )
             found = list(await db.scalars(schedules_query(thread_key)))
-            if shown is not None and [row.identity for row in found] != list(shown):
+            if shown is not None and [str(row.id) for row in found] != list(shown):
                 # A chat that is gone already has none left to end unlisted.
                 if await db.get(SessionRow, thread_key) is not None:
                     raise SchedulesChangedError

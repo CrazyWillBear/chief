@@ -30,7 +30,8 @@ class Message:
     ``from_cockpit`` marks text typed in the web cockpit, which never answers an
     approval card (the cockpit has buttons). ``replying_to`` is the text of
     chief's own message (a card) that this one reacts or threaded-replies to;
-    only iMessage sets it.
+    only iMessage sets it. ``taken`` is when chief got hold of it, on the monotonic
+    clock: a chat deleted since takes nothing from it.
     """
 
     channel: str
@@ -44,6 +45,8 @@ class Message:
     is_group: bool | None = field(default=None, compare=False)
     from_cockpit: bool = field(default=False, compare=False)
     replying_to: str = field(default="", compare=False)
+    # Not ``at``: that is the channel's time, and a phone's clock can run behind.
+    taken: float = field(default_factory=time.monotonic, compare=False)
 
 
 # The senders that run a turn: the owner; chief's own wakes (monitor, cron,

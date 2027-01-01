@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -16,6 +17,10 @@ from sqlalchemy import (
     literal_column,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def _in_squad() -> ForeignKey:
+    return ForeignKey("squads.id", ondelete="CASCADE")
 
 
 def _utcnow() -> datetime:
@@ -173,6 +178,8 @@ class SquadRow(_Stamped, Base):
     """A team of sessions led by one session, which is not one of its members."""
 
     __tablename__ = "squads"
+    # An id is never reused: a squad's key and rows that outlive it name it by id.
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String, unique=True)
@@ -211,7 +218,7 @@ class SquadMemberRow(_Stamped, Base):
     __tablename__ = "squad_members"
 
     thread_key: Mapped[str] = mapped_column(String, primary_key=True)
-    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    squad_id: Mapped[int] = mapped_column(Integer, _in_squad(), index=True)
     # Whether the session was created for this squad.
     made: Mapped[bool] = mapped_column(Boolean, default=False)
     # Whether it does one job, then finishes. Nullable so _reconcile_columns adds it.
@@ -270,7 +277,7 @@ class SquadPostRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # The id sessions see; it shares ``PeerMessageRow.id``'s place in transcripts.
     key: Mapped[str] = mapped_column(String, unique=True)
-    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    squad_id: Mapped[int] = mapped_column(Integer, _in_squad(), index=True)
     # The posting thread; None for the owner, whom no thread key may spell.
     author: Mapped[str | None] = mapped_column(String, default=None)
     # Who a reader's transcript says it is from, unless a wake says otherwise.
@@ -285,7 +292,7 @@ class SquadTaskRow(Base):
 
     __tablename__ = "squad_tasks"
 
-    squad_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(Integer, _in_squad(), primary_key=True)
     number: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String)
     description: Mapped[str] = mapped_column(String, default="")
@@ -307,7 +314,9 @@ class SquadWakeRow(Base):
 
     __tablename__ = "squad_wakes"
 
-    post_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("squad_posts.id", ondelete="CASCADE"), primary_key=True
+    )
     thread_key: Mapped[str] = mapped_column(String, primary_key=True, index=True)
     label: Mapped[str] = mapped_column(String)
     # When the thread read the post; None until then.
@@ -320,7 +329,7 @@ class SquadReaderRow(Base):
     __tablename__ = "squad_readers"
 
     thread_key: Mapped[str] = mapped_column(String, primary_key=True)
-    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    squad_id: Mapped[int] = mapped_column(Integer, _in_squad(), index=True)
     # The last post read; 0 when there is none.
     read: Mapped[int] = mapped_column(Integer)
 
@@ -330,8 +339,8 @@ class SquadWorktreeRow(_Stamped, Base):
 
     __tablename__ = "squad_worktrees"
 
-    # ``Squad.key``, never the row id, which SQLite may give to a later squad. In
-    # the key, as a session may join a squad before its last one is done with it.
+    # ``Squad.key``; in the primary key, as a session may join a squad before its
+    # last one is done with it.
     squad_key: Mapped[str] = mapped_column(String, primary_key=True)
     thread_key: Mapped[str] = mapped_column(String, primary_key=True)
     # Who hears what became of it; the squad may be gone by then.
@@ -359,6 +368,8 @@ class ScheduleRow(_Stamped, Base):
     """A schedule that wakes a thread with a prompt, or runs a shell command."""
 
     __tablename__ = "schedules"
+    # A number is never reused: a firing or a card may still name a deleted one.
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     description: Mapped[str] = mapped_column(String)
@@ -381,12 +392,6 @@ class ScheduleRow(_Stamped, Base):
     # A command the owner kept when its chat was deleted: it runs on with no chat.
     # Nullable so the column reconcile adds it to an existing database.
     kept: Mapped[bool | None] = mapped_column(Boolean, default=None)
-
-    @property
-    def identity(self) -> str:
-        """Tells this schedule from any other, a later one with its id included."""
-        # sqlite hands a deleted schedule's id out again.
-        return f"{self.id} {self.created_at.isoformat()}"
 
 
 # Matches the schedules that hold no command, whether stored as None or "".

@@ -636,6 +636,10 @@ Each boot (`init_schema`, `src/chief/persistence/db.py`):
   (`PRAGMA foreign_key_check`) counts as a failure;
 - leaves a database newer than the release knows as it is, and logs an error.
 
+Foreign keys are on for every other connection. Step 2 adds them for squads, rebuilding
+the squad and schedule tables, and deletes the rows of squads and posts that no longer
+exist, logging how many per table; messages and mail of deleted chats are only counted.
+
 Before the first missing step, the whole database is saved as
 `data/state/chief.db.before-upgrade`, readable by chief's account alone. If it can't be
 saved (a full disk, say), no step runs and the boot fails; a release on trial is then

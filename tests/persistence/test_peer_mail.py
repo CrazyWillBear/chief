@@ -1,5 +1,6 @@
 """Session messages as rows: saved, read with the transcript write, wiped."""
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -39,6 +40,13 @@ async def unread(store: MessageStore, thread: str = "cli:b") -> list[str]:
 @pytest.fixture
 def factory(engine: Any) -> SessionFactory:
     return make_session_factory(engine)
+
+
+@pytest.fixture(autouse=True)
+async def chats(store: MessageStore) -> None:
+    """Mail is saved only for a chat there is."""
+    await store.ensure_session("cli:b", "cli")
+    await store.ensure_session("cli:c", "cli")
 
 
 async def rows(factory: SessionFactory) -> dict[str, float | None]:
@@ -280,3 +288,23 @@ async def test_a_note_waits_beside_mail_that_wakes(store: MessageStore) -> None:
     await store.append("cli:b", [read("m-1")])
     assert not await store.owes_wake("cli:b")
     assert await unread(store) == ["n-1"]
+
+
+async def test_mail_for_a_chat_that_is_not_there_is_not_saved(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    await store.ensure_session("cli:b", "cli")
+
+    await store.save_mails([mail("m1"), mail("m2", to="cli:gone")])
+
+    assert list(await rows(factory)) == ["m1"]
+
+
+async def test_mail_saved_while_its_chat_is_deleted_does_not_stay(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    await store.ensure_session("cli:b", "cli")
+
+    await asyncio.gather(store.delete_session("cli:b"), store.save_mail(mail("m1")))
+
+    assert await rows(factory) == {}

@@ -193,7 +193,8 @@ async def test_a_release_that_fails_after_upgrading_is_reverted_with_the_old_dat
     def exec_again() -> None:
         raise _Exec
 
-    monkeypatch.setattr(steps, "STEPS", [(2, rename)])
+    before = steps.STEPS[-1][0]
+    monkeypatch.setattr(steps, "STEPS", [*steps.STEPS, (before + 1, rename)])
     monkeypatch.setattr(App, "start", breaks)
     monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
     monkeypatch.setattr(boot_persistence, "code_dir", lambda: box)
@@ -210,5 +211,5 @@ async def test_a_release_that_fails_after_upgrading_is_reverted_with_the_old_dat
     assert _head(box) == previous
     with contextlib.closing(sqlite3.connect(db)) as conn:
         assert conn.execute(rows).fetchall() == [(0.5,)]
-        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (before,)
     update_guard.mark_healthy(home, box)  # cancels the first boot's timer

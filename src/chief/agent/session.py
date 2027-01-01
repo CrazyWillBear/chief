@@ -138,6 +138,10 @@ def _tasks_message(tasks: str) -> dict[str, Any]:
     }
 
 
+class ChatDeletedError(Exception):
+    """The chat was deleted, so nothing meant for it may run or be stored."""
+
+
 class Session:
     """One conversation thread, whose turns run strictly one at a time."""
 
@@ -320,7 +324,15 @@ class Session:
         # Set while the lock's holder waits to begin its turn, behind a restart or
         # the cap: the transcript is still free to take an outcome.
         self._not_begun = False
+        self._deleted = False
         self.restart(history)
+
+    def retire(self) -> None:
+        """End the session of a deleted chat: whoever still holds it gets nothing.
+
+        A later chat of the same name gets a session of its own.
+        """
+        self._deleted = True
 
     def restart(self, history: list[dict[str, Any]]) -> None:
         """Start the conversation over, forgetting what its turns so far taught.
@@ -495,6 +507,9 @@ class Session:
     async def _next_turn(self) -> AsyncIterator[None]:
         """Hold the thread for one turn, which begins once it is admitted."""
         async with self._lock:
+            # Looked at under the lock, which a delete holds while it runs.
+            if self._deleted:
+                raise ChatDeletedError(self.thread_key)
             self._not_begun = True
             try:
                 yield
@@ -1211,8 +1226,13 @@ class Session:
 
         Returns:
             True once recorded; False when a call or message is still unanswered.
+
+        Raises:
+            ChatDeletedError: If the chat was deleted.
         """
         async with self._lock:
+            if self._deleted:
+                raise ChatDeletedError(self.thread_key)
             history = await self._store.load(self.thread_key)
             if unanswered_calls(history) or _owes_reply(history):
                 return False
