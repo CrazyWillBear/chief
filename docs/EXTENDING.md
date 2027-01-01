@@ -49,8 +49,8 @@ A handler returning `str` sends deterministically and ends there. Returning a
 Add the method to `MessageStore` (`src/chief/persistence/store.py`), then expose
 it through `SessionManager` (`src/chief/agent/manager.py`) if a tool or command
 needs it. Touch `src/chief/persistence/models.py` only for a schema change —
-and remember **there are no migrations**: a column added to a released table must be
-nullable (see [OPERATIONS.md](./OPERATIONS.md)).
+and every one needs a numbered step in `persistence/steps.py`
+(see [OPERATIONS.md](./OPERATIONS.md#database-upgrades)).
 
 If the op deletes or clears session state, route it through `SessionManager._wipe`
 rather than writing to the store directly. `_wipe` holds the session lock across

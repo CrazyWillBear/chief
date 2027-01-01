@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -26,7 +27,12 @@ from typing import TextIO
 
 from chief.install import checkout
 from chief.persistence.private_files import forget_take_over, hand_back
-from chief.persistence.state_dir import state_dir
+from chief.persistence.state_dir import (
+    copy_database,
+    database_file,
+    state_dir,
+    upgrade_copy,
+)
 from chief.private_file import write_private
 from chief.restart.notice import take_restart_notice, write_restart_notice
 
@@ -68,6 +74,8 @@ class PendingUpdate:
         target_commit: The commit that tag names.
         boots: Boots of the target that have started.
         reason: Why the last of those ended, when it could say.
+        upgrading: Whether a boot of the target went on to run database upgrade
+            steps, so going back puts the database's copy back.
     """
 
     previous: str
@@ -76,6 +84,7 @@ class PendingUpdate:
     target_commit: str
     boots: int = 0
     reason: str = ""
+    upgrading: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a field of the wrong shape.
@@ -93,6 +102,7 @@ class PendingUpdate:
             and isinstance(self.target, str)
             and isinstance(self.reason, str)
             and type(self.boots) is int
+            and type(self.upgrading) is bool
         ):
             raise ValueError("malformed update marker field")
 
@@ -266,6 +276,14 @@ def _start_trial(
         logger.exception("cannot check the pending update to %s", pending.target)
         return
     if head != pending.target_commit:
+        if pending.upgrading and head == pending.previous:
+            # A revert died between moving the checkout and the database.
+            db_path = _configured_db(instance_dir)
+            failed = _put_database_back(instance_dir, db_path, pending)
+            _add_to_notice(
+                state_dir(instance_dir / db_path),
+                f"reverted from {pending.target}{failed}",
+            )
         logger.warning(
             "checkout is no longer on %s; dropping its update marker", pending.target
         )
@@ -310,6 +328,32 @@ def note_failure(repo_dir: Path, reason: str) -> None:
     pending = read_pending(path) if path is not None else None
     if path is not None and pending is not None:
         write_pending(path, replace(pending, reason=reason))
+
+
+def note_upgrading(repo_dir: Path) -> None:
+    """Record that this boot of a release on trial is about to change the database.
+
+    Args:
+        repo_dir: The box's git checkout, holding the marker.
+
+    Raises:
+        RuntimeError: The way back is already under way.
+        checkout.GitError: Git failed.
+        OSError: The marker could not be written.
+    """
+    if not on_trial():
+        return
+    path = marker_path(repo_dir)
+    # A revert holds the lock from before it reads the marker until the restart.
+    with update_lock(path, _LOOK_SECONDS) as free:
+        if not free:
+            raise RuntimeError(
+                "chief is going back to the previous release, so no upgrade step "
+                "was run"
+            )
+        pending = read_pending(path)
+        if pending is not None:
+            write_pending(path, replace(pending, upgrading=True))
 
 
 def reverted_reason(repo_dir: Path, commit: str) -> str | None:
@@ -414,6 +458,28 @@ def _give_files(instance_dir: Path, db_path: Path, *, keep: bool) -> None:
         logger.exception("could not hand chief's files back in %s", instance_dir)
 
 
+def _put_database_back(
+    instance_dir: Path, db_path: Path, pending: PendingUpdate
+) -> str:
+    """Restore the copy saved before the upgrade; never stops a revert.
+
+    Returns:
+        What to add to the notice: empty unless it failed.
+    """
+    database = database_file(instance_dir / db_path)
+    copy = upgrade_copy(database)
+    try:
+        copy_database(copy, database)
+    except (OSError, sqlite3.Error) as exc:
+        logger.exception("the database could not be put back from %s", copy)
+        return (
+            f", but the database could not be put back ({exc}): it stays as "
+            f"{pending.target} left it, and the copy from before is {copy}"
+        )
+    logger.info("put the database back as it was before %s", pending.target)
+    return ""
+
+
 def _add_to_notice(folder: Path, outcome: str) -> None:
     """Have the pending restart notice say ``outcome``; never stops a revert."""
     try:
@@ -495,6 +561,9 @@ def _revert(
     if older:
         # Now for good, with what a hung boot saved while this synced.
         _give_files(instance_dir, db_path, keep=False)
+    if pending.upgrading:
+        # As late as can be: a hung boot may still be writing until the restart.
+        outcome += _put_database_back(instance_dir, db_path, pending)
     # Where the previous release looks for the notice.
     folder = instance_dir / "data" if older else state_dir(instance_dir / db_path)
     _add_to_notice(folder, outcome)

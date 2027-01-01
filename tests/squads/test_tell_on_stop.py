@@ -283,5 +283,6 @@ async def test_a_database_from_before_the_column_asks_nothing(
 ) -> None:
     async with engine.begin() as conn:
         await conn.execute(text("ALTER TABLE peer_messages DROP COLUMN tell_on_stop"))
+        await conn.execute(text("PRAGMA user_version = 0"))  # from before versions
     await init_schema(engine)
     assert await store.watchers(TARGET) == []

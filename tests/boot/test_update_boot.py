@@ -14,11 +14,13 @@ from sse_starlette.sse import AppStatus
 
 from chief import entrypoint
 from chief.boot import app as boot_app
+from chief.boot import persistence as boot_persistence
 from chief.handover import LOCK
 from chief.install import update_guard
 from chief.install.update import update
 from chief.instance_lock import acquire_instance_lock
-from chief.persistence.db import SchemaDrift
+from chief.persistence import steps
+from chief.persistence.db import SchemaDrift, init_schema, make_engine
 from tests.boot.test_chief_home_boot import _connect, _free_port, _write
 from tests.fakes import FakeProvider
 from tests.install.test_update import SyncSpy, _head, _release, box, upstream
@@ -162,4 +164,49 @@ async def test_a_release_that_cannot_read_the_old_database_is_reverted(
         await entrypoint.amain()
 
     assert _head(box) == previous
+    update_guard.mark_healthy(home, box)  # cancels the first boot's timer
+
+
+async def test_a_release_whose_upgrade_fails_is_reverted_with_the_old_database(
+    home: Path,
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    previous, _ = _switch_to_new_release(box, upstream)
+    db = home / "data/state/chief.db"
+    engine = make_engine(db)
+    await init_schema(engine)  # as the previous release left it
+    await engine.dispose()
+    rows = "SELECT cost FROM spend"
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.execute("INSERT INTO spend VALUES (1, 't', 0.5, NULL, '2026-01-01')")
+        conn.commit()
+
+    def rename(conn: Any) -> None:
+        conn.exec_driver_sql("ALTER TABLE spend RENAME TO costs")
+
+    def breaks(conn: Any) -> None:
+        raise ValueError("the second step is broken")
+
+    def exec_again() -> None:
+        raise _Exec
+
+    monkeypatch.setattr(steps, "STEPS", [(2, rename), (3, breaks)])
+    monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
+    monkeypatch.setattr(boot_persistence, "code_dir", lambda: box)
+    monkeypatch.setattr(entrypoint, "sync_deps", SyncSpy())
+    monkeypatch.setattr(entrypoint, "restart_daemon", exec_again)
+
+    with pytest.raises(ValueError, match="second step"):
+        await entrypoint.amain()
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT cost FROM costs").fetchall() == [(0.5,)]
+    with pytest.raises(_Exec):
+        await entrypoint.amain()
+
+    assert _head(box) == previous
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(rows).fetchall() == [(0.5,)]
+        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
     update_guard.mark_healthy(home, box)  # cancels the first boot's timer

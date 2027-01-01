@@ -16,6 +16,8 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _STATE_DIR = "state"
+#: What sqlite keeps beside a database.
+_SIDECARS = ("-journal", "-wal", "-shm")
 
 
 def state_dir(db_path: Path) -> Path:
@@ -54,6 +56,18 @@ def database_file(db_path: Path) -> Path:
     return state_dir(db_path) / db_path.name
 
 
+def upgrade_copy(database: Path) -> Path:
+    """Where the database is saved before upgrade steps change it.
+
+    Args:
+        database: The database file.
+
+    Returns:
+        The file beside it, so walled like it; it may not exist.
+    """
+    return database.with_name(f"{database.name}.before-upgrade")
+
+
 def enter_state_dir(db_path: Path, records: Sequence[str] = ()) -> Path:
     """Make the state dir, bringing in what an older release kept beside it.
 
@@ -84,7 +98,7 @@ def enter_state_dir(db_path: Path, records: Sequence[str] = ()) -> Path:
             if old.is_file():
                 shutil.copy(old, folder)
         # Last: the database appearing here is what marks the move as done.
-        _copy_database(db_path, new)
+        copy_database(db_path, new)
         for old in moved:
             if os.path.lexists(old):
                 _link(old)
@@ -123,6 +137,48 @@ def adopt_old_records(db_path: Path, records: Sequence[str]) -> None:
         logger.info("took in %s, saved by an older release", old)
 
 
+def copy_database(old: Path, new: Path, mode: int | None = None) -> None:
+    """Copy a database so that ``new`` is whole: the old one or this one.
+
+    Whatever journal or WAL is beside ``new`` goes with the database replaced.
+
+    Args:
+        old: The database to copy.
+        new: What to make or replace.
+        mode: The permission bits of ``new``; ``old``'s when None.
+
+    Raises:
+        OSError: The copy could not be written.
+        sqlite3.Error: ``old`` could not be read.
+    """
+    partial = new.with_name(f"{new.name}-new")
+    for suffix in ("", *_SIDECARS):
+        Path(f"{partial}{suffix}").unlink(missing_ok=True)
+    partial.touch(mode=0o600)  # never readable by others while it fills
+    # sqlite's own copy also takes in what a crash left in a journal or WAL.
+    # mode=rw: a missing file must fail here, not come up as an empty database.
+    source_uri = f"{Path(os.path.abspath(old)).as_uri()}?mode=rw"
+    with (
+        closing(sqlite3.connect(source_uri, uri=True)) as source,
+        closing(sqlite3.connect(partial)) as target,
+    ):
+        source.backup(target)
+    if mode is None:
+        shutil.copymode(old, partial)
+    else:
+        partial.chmod(mode)
+    # First: sqlite would replay a journal of the replaced file onto the new one.
+    for suffix in _SIDECARS:
+        Path(f"{new}{suffix}").unlink(missing_ok=True)
+    os.replace(partial, new)
+    # On disk before the caller changes or removes the old one.
+    descriptor = os.open(new.parent, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def copy_whole(old: Path, new: Path) -> None:
     """Copy ``old`` over ``new``, never leaving it half there.
 
@@ -142,29 +198,6 @@ def copy_whole(old: Path, new: Path) -> None:
 
 def _leads_to(link: Path, target: Path) -> bool:
     return os.path.realpath(link) == os.path.realpath(target)
-
-
-def _copy_database(old: Path, new: Path) -> None:
-    """Copy a database so that ``new`` is either absent or complete."""
-    partial = new.with_name(f"{new.name}-new")
-    for suffix in ("", "-journal", "-wal", "-shm"):
-        Path(f"{partial}{suffix}").unlink(missing_ok=True)
-    # sqlite's own copy also takes in what a crash left in a journal or WAL.
-    # mode=rw: a missing file must fail here, not come up as an empty database.
-    source_uri = f"{Path(os.path.abspath(old)).as_uri()}?mode=rw"
-    with (
-        closing(sqlite3.connect(source_uri, uri=True)) as source,
-        closing(sqlite3.connect(partial)) as target,
-    ):
-        source.backup(target)
-    shutil.copymode(old, partial)
-    os.replace(partial, new)
-    # On disk before the old copy goes.
-    descriptor = os.open(new.parent, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def _link(old: Path) -> None:
