@@ -210,8 +210,11 @@ async def test_the_panel_follows_the_chat_and_goes_away_for_a_page(
         await _go(page, "web:Trip")
         await expect(panel).to_be_hidden()
         await _panel(page)
+        # A squad's own settings take the chat's place in the open panel.
         await page.locator("#buflist .squad-name").click()
-        await expect(panel).to_be_hidden()
+        await expect(panel).to_have_accessible_name("Settings for Squad crew")
+        await expect(page.locator("#cp-squad")).to_be_visible()
+        await expect(page.locator("#cp-main")).to_be_hidden()
 
 
 async def test_escape_goes_back_a_level_then_closes_to_the_icon(cockpit: Open) -> None:
@@ -782,12 +785,15 @@ async def test_a_finished_chat_can_only_be_read(cockpit: Open) -> None:
         await expect(page.locator("#cp-notices")).to_contain_text("finished")
         await expect(page.locator("#cp-made")).to_contain_text("In squad crew")
         await expect(page.locator("#pol-src")).not_to_be_empty()
+        await expect(page.locator("#cp-squad")).to_be_hidden()
         # What only looks around stays usable.
         usable = panel.locator(
             "input:not(:disabled, [readonly]), select:not(:disabled),"
             " textarea:not([readonly]), button:not(:disabled, .cp-look)"
         )
-        ids = await usable.evaluate_all("(all) => all.map((c) => c.id)")
+        ids = await usable.evaluate_all(
+            "(all) => all.filter((c) => !c.closest('#cp-squad')).map((c) => c.id)"
+        )
         assert ids == ["cp-leave", "cp-back", "cp-each", "cp-discard", "set-filter"]
         await expect(page.locator("#cp-add, .cp-minus")).to_have_count(0)
         await page.click("#cp-each")

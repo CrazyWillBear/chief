@@ -115,7 +115,8 @@ function renderComposer(){
   const others = !state.group && isGroup(sessionOf(state.current));
   el("readonly").hidden = !others; el("finishedonly").hidden = !done;
   el("f").hidden = input.disabled = others || done;
-  const lead = state.page && `Message ${threadTitle(state.current)}, who leads ${state.page}`;
+  const lead = state.page && !state.group  /* a group chat can open before any chat */
+    && `Message ${threadTitle(state.current)}, who leads ${state.page}`;
   input.placeholder = state.group ? "Message the squad, or @ someone"
     : lead || "Message chief";
   input.setAttribute("aria-label",

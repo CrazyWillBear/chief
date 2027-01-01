@@ -358,3 +358,29 @@ async def test_a_group_chat_post_marks_its_squad_until_it_is_seen_in_any_tab(
     await expect(reader.locator("#sp-posts")).to_contain_text("news")
     await expect(_squad(reader, "crew")).not_to_have_class(UNREAD)
     await expect(mark).not_to_have_class(UNREAD)
+
+
+async def test_a_squad_opens_from_settings_before_any_chat_has(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    await _posts(app, ("web:alpha", "news"))
+    page = await signed_in(browser, base_url)
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    asked = asyncio.Event()
+
+    async def late(route: Route) -> None:
+        await asked.wait()
+        await route.continue_()
+
+    await page.route("**/sessions", late)
+    await page.reload()
+    await page.locator("#settings-open").click()
+    asked.set()
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    await expect(page.locator("#sp-posts")).to_contain_text("news")
+    assert errors == []
