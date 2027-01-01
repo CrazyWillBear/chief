@@ -236,11 +236,11 @@ class Seats:
         """
         outside = await self.outside(thread_key)
         sets = self._tool_sets
-        off = sets.off(thread_key)
         wider = sets.beyond(
             squad.permission_groups,
             sets.chosen(thread_key, other_people=outside),
-            [tool for tool in sets.added(thread_key) if tool not in off],
+            # Even one an agent took: it can give that back once the session is in.
+            sets.added(thread_key),
             self._manager.files.permissions(thread_key),
             other_people=outside,
         )

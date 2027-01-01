@@ -1048,7 +1048,12 @@ async def test_an_agent_refused_for_a_gone_group_is_told_in_its_own_chat(
         ("web:a", "tools: {set: basic}", []),
         ("web:a", "tools: {set: [basic, developer]}", ["group developer"]),
         ("web:a", "tools: {set: basic, on: [shell]}", ["tool shell"]),
-        ("web:a", "tools: {set: basic, on: [shell], off: {shell: owner}}", []),
+        # One an agent took can be given back once it has joined.
+        (
+            "web:a",
+            "tools: {set: basic, on: [shell], off: {shell: web:lead}}",
+            ["tool shell"],
+        ),
         (
             "web:a",
             "{tools: {set: basic}, permissions: {internet: yes}}",

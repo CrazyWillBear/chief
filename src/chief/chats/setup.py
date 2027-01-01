@@ -244,7 +244,8 @@ class ChatSetup:
         if wider := self._tool_sets.beyond(
             squad.permission_groups,
             plan.lists,
-            plan.on,
+            # Even one an agent took: it can give that back once the chat is in.
+            self._tool_sets.added(plan.target.thread_key) if plan.exists else (),
             plan.permissions,
             other_people=True,
         ):

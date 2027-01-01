@@ -18,7 +18,7 @@ from chief.persistence.models import MonitorRow
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.squads.text import SquadError
 from tests.chats.rig import FAMILY, MAIN, MIA, ChatRig
-from tests.fakes import disk_settings
+from tests.fakes import disk_settings, write_settings
 
 NEW_MIA = ChatRequest(MAIN, MIA, name="Mia")
 
@@ -231,9 +231,12 @@ async def test_the_card_names_what_a_chat_has_past_the_squads_groups(
     await with_squad(rig)
     await rig.squads.set_permission_groups("site", ["basic"])
     await rig.manager.create(MIA, "imessage")
+    # Taken for now, and given back whenever the agent likes.
+    write_settings(MIA, "tools: {on: [shell], off: {shell: web:lead}}")
     request = ChatRequest("web:lead", MIA, "Mia", tools="full", squad="site")
     notes = await rig.setup.squad_notes(await rig.setup.plan(request))
     assert "group full" in notes[-1]
+    assert "tool shell" in notes[-1]
 
 
 async def test_the_card_hears_of_a_full_squad_and_a_chat_that_keeps_its_cards(
