@@ -917,7 +917,7 @@ class SessionManager:
             thread_key: Thread to delete.
             keep_commands: Leave its own commands running; its wakes end either way.
             ended: Filled with the schedules this delete ends, if given.
-            shown: The identities of its schedules that were listed when the delete was
+            shown: The ids of its schedules that were listed when the delete was
                 asked for (:class:`ScheduleNotes`), if they were.
 
         Returns:
@@ -967,8 +967,8 @@ class SessionManager:
 
         Returns:
             The schedules that wake the chats, and their commands: one block per chat
-            that has any, each capped by :func:`schedules_block`. The ids, each
-            schedule's identity, name all.
+            that has any, each capped by :func:`schedules_block`. The ids name
+            all.
         """
         wakes: list[str] = []
         runs: list[str] = []
@@ -977,7 +977,7 @@ class SessionManager:
             if not deletable(thread_key) or await self.shielded(thread_key):
                 continue
             if rows := await self._store.schedules_of(thread_key):
-                ids[thread_key] = [row.identity for row in rows]
+                ids[thread_key] = [str(row.id) for row in rows]
             if woken := [row for row in rows if not row.command]:
                 wakes.append(
                     schedules_block(f"{thread_key}'s schedules end with it:", woken)

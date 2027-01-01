@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.board import drop_orphans, give_up_seat, posts_among, take_seat
+from chief.persistence.board import give_up_seat, posts_among, take_seat
 from chief.persistence.db import SessionFactory
 from chief.persistence.finished import FinishedStore
 from chief.persistence.mail import drop_between
@@ -31,7 +31,7 @@ class Squad:
     """One squad as stored.
 
     Attributes:
-        id: Its row id; SQLite may give a deleted squad's to the next one.
+        id: Its row id, which no later squad gets.
         name: Its unique name.
         leader: The leading thread's key; never among ``members``.
         leader_made: Whether the leader's session was created for the squad.
@@ -311,15 +311,11 @@ class SquadStore(SquadSettings):
             squad_id: The squad.
         """
         async with self._factory() as db:
-            await db.execute(
-                delete(SquadMemberRow).where(SquadMemberRow.squad_id == squad_id)
-            )
             row = await db.get(SquadRow, squad_id)
             if row is not None:
                 await db.execute(
                     delete(DirectRow).where(DirectRow.squad_key == _squad(row).key)
                 )
             await db.execute(delete(SquadRow).where(SquadRow.id == squad_id))
-            await drop_orphans(db)
             await db.commit()
         self._changed()

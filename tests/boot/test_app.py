@@ -1352,7 +1352,7 @@ async def test_an_approved_delete_is_refused_when_a_carded_id_went_to_a_new_sche
         [card] = [f for f in await next_reply(frames) if f["type"] == "approval"]
         assert "runs `ls`" in card["question"]
         await app.cron_service.delete(old)
-        assert await add("rm notes") == old  # sqlite hands the id out again
+        assert await add("rm notes") != old  # no id comes back
 
         resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
         assert resp.status_code == 200

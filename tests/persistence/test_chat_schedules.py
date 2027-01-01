@@ -58,10 +58,10 @@ async def remaining(engine: AsyncEngine) -> list[int]:
 
 
 async def identity(engine: AsyncEngine, schedule_id: int) -> str:
-    """The schedule's identity, or a stand-in that no schedule has."""
+    """The schedule's id as a delete is shown it, or a stand-in once it is gone."""
     async with make_session_factory(engine)() as db:
         row = await db.get(ScheduleRow, schedule_id)
-        return row.identity if row else f"{schedule_id} gone"
+        return str(row.id) if row else f"{schedule_id} gone"
 
 
 async def made_by_of(engine: AsyncEngine, schedule_id: int) -> str | None:

@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Self
 
-from sqlalchemy import Connection, inspect, text
+from sqlalchemy import Connection, event, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -51,7 +51,16 @@ def make_engine(db_path: Path) -> AsyncEngine:
         The engine.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    return create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    event.listen(engine.sync_engine, "connect", _foreign_keys_on)
+    return engine
+
+
+def _foreign_keys_on(connection: Any, _record: object) -> None:
+    """Have a new connection enforce the foreign keys, which sqlite leaves off."""
+    cursor = connection.cursor()
+    cursor.execute("PRAGMA foreign_keys = ON")
+    cursor.close()
 
 
 # The tasks inside a session, counted: nested sessions in one task add up.

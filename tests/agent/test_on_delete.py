@@ -7,7 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import ShieldedError
-from chief.persistence.models import ScheduleRow
+from chief.peers.envelope import PeerMessage, mail_row
+from chief.persistence.board import BoardStore
+from chief.persistence.db import make_session_factory
+from chief.persistence.models import ScheduleRow, SidebarPlaceRow, SquadPostRow
+from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from tests.agent.test_session_tools import make_registry
 from tests.persistence.test_chat_schedules import identity, remaining, schedule
@@ -176,3 +180,55 @@ async def test_the_ending_note_names_commands_as_ending_or_staying(
         f"web:a's scheduled commands:\n#{command} [@every 60] d -> runs `ls`",
         {"web:a": [await identity(engine, command)]},
     )
+
+
+async def test_a_deleted_member_chat_is_named_by_no_row_that_is_its_alone(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    _, manager = make_registry(store)
+    factory = make_session_factory(engine)
+    await manager.get_or_create("web:lead", "web")
+    await manager.get_or_create("web:a", "web")
+    squads = SquadStore(factory)
+    squad = await squads.insert("site", "web:lead", False, ("web:a", False))
+    await squads.add_member(squad.id, "web:b", made=False)  # the squad stays
+    post = SquadPostRow(
+        key="p-1", squad_id=squad.id, label="owner", text="hi", created_at=1.0
+    )
+    await BoardStore(factory).insert(post, {"web:a": "owner", "web:lead": "owner"})
+    await store.append("web:a", [{"role": "user", "content": "hi"}])
+    await store.save_mail(
+        mail_row(PeerMessage("m", "web:b", "web:a", "t"), "t", "peer")
+    )
+    await schedule(engine, wake="web:a", created=datetime.now(UTC))
+    async with factory() as db:
+        db.add(SidebarPlaceRow(key="web:a", place=0))
+        await db.commit()
+    named = [
+        ("messages", "thread_key"),
+        ("peer_messages", "recipient"),
+        ("schedules", "wake_thread"),
+        ("sidebar_places", '"key"'),
+        ("squad_members", "thread_key"),
+        ("squad_readers", "thread_key"),
+        ("squad_wakes", "thread_key"),
+    ]
+
+    async def naming() -> dict[str, int]:
+        async with engine.connect() as conn:
+            return {
+                table: int(
+                    (
+                        await conn.exec_driver_sql(
+                            f"SELECT count(*) FROM {table} WHERE {column} = 'web:a'"
+                        )
+                    ).scalar_one()
+                )
+                for table, column in named
+            }
+
+    assert all((await naming()).values())
+
+    assert await manager.delete("web:a")
+
+    assert not any((await naming()).values())

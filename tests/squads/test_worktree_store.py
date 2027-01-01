@@ -35,14 +35,14 @@ async def test_a_worktree_shows_on_its_squad_until_dropped(
     assert await worktrees.all() == []
 
 
-async def test_a_reused_row_id_inherits_no_worktree(
+async def test_a_later_squad_of_the_same_name_inherits_no_worktree(
     squads: SquadStore, worktrees: WorktreeStore
 ) -> None:
     old = await squads.insert("site", "web:lead", made=False)
     await worktrees.add(Worktree("web:a", old.key, "web:lead", "/r", "/w/a", "b"))
     await squads.delete(old.id)
     new = await squads.insert("site", "web:lead", made=False)
-    assert new.id == old.id
+    assert new.id != old.id
     [stored] = await squads.all()
     assert stored.worktrees == {}
 

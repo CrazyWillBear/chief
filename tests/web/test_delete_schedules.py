@@ -109,7 +109,7 @@ async def test_a_delete_is_refused_when_a_schedule_was_added_since_it_was_shown(
     assert await cron.list_enabled() == []
 
 
-async def test_a_delete_is_refused_when_a_shown_id_went_to_a_new_schedule(
+async def test_a_delete_is_refused_when_a_new_schedule_replaced_a_shown_one(
     web: WebParts, cron: CronService
 ) -> None:
     client, _, _, store, _, _, _ = web
@@ -128,7 +128,7 @@ async def test_a_delete_is_refused_when_a_shown_id_went_to_a_new_schedule(
     old = await add("ls")
     shown = (await client.get("/delete", params={"thread": "web:a"})).json()["ids"]
     await cron.delete(old)
-    assert await add("rm notes") == old  # sqlite hands the id out again
+    assert await add("rm notes") != old  # no id comes back
 
     refused = await client.post("/delete", json={"thread": "web:a", "schedules": shown})
     assert (refused.status_code, refused.text) == (409, SCHEDULES_CHANGED)

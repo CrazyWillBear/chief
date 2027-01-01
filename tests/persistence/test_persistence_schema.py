@@ -277,9 +277,12 @@ async def test_a_release_on_trial_stops_on_a_column_it_cannot_add(
 
 
 async def test_an_accepted_release_still_boots_on_a_column_it_cannot_add(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """There is no older release to go back to, so a stop would only be an outage."""
+    monkeypatch.setattr(steps, "STEPS", [])  # a waiting step would stop it
     engine = await _peer_messages_without_text(tmp_path)
     await init_schema(engine)
     assert "peer_messages.text" in caplog.text

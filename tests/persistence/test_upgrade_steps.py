@@ -1,5 +1,6 @@
 """Boot runs the database's missing upgrade steps, each whole or not at all."""
 
+import logging
 import os
 import sqlite3
 import stat
@@ -14,7 +15,14 @@ from sqlalchemy import Connection, event
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence import db, steps
-from chief.persistence.db import init_schema, make_engine
+from chief.persistence.db import (
+    BASELINE,
+    init_schema,
+    make_engine,
+    make_session_factory,
+)
+from chief.persistence.models import ScheduleRow
+from chief.persistence.squads import SquadStore
 from chief.persistence.state_dir import copy_database, upgrade_copy
 
 #: A database from before versions that lacks tables and nullable columns only.
@@ -69,7 +77,11 @@ def _use(monkeypatch: pytest.MonkeyPatch, *made: Callable[[Connection], None]) -
 async def _made_before_steps(engine: AsyncEngine, path: Path) -> None:
     """A database at the baseline, holding one chat's spend."""
     await init_schema(engine)
-    _run(path, "INSERT INTO spend VALUES (1, 'web:t', 0.5, NULL, '2026-01-01')")
+    _run(
+        path,
+        "INSERT INTO spend VALUES (1, 'web:t', 0.5, NULL, '2026-01-01');"
+        "PRAGMA user_version = 1",
+    )
 
 
 async def test_a_new_database_takes_the_newest_version_and_runs_no_step(
@@ -85,8 +97,9 @@ async def test_a_new_database_takes_the_newest_version_and_runs_no_step(
 
 
 async def test_a_database_from_before_versions_becomes_version_1(
-    engine: AsyncEngine, path: Path
+    engine: AsyncEngine, path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _use(monkeypatch)
     _run(path, _BEFORE_VERSIONS)
 
     await init_schema(engine)
@@ -297,3 +310,91 @@ async def test_the_copy_goes_at_the_first_boot_a_week_after_it_was_made(
 
     assert copy.exists() is kept
     assert not half.exists()
+
+
+#: A version 1 database: squad 3 and its rows, what two gone squads left, two
+#: schedules, mail and messages of a chat that is gone, and a legacy column.
+_VERSION_1 = """
+INSERT INTO squads VALUES
+  (3, 'site', 'web:lead', 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, '2026-01-01');
+INSERT INTO squad_members VALUES
+  ('web:b', 3, 0, 0, NULL, '2026-01-01'),
+  ('web:lost', 7, 0, 0, NULL, '2026-01-01'),
+  ('web:a', 3, 1, 0, 1, '2026-01-02');
+ALTER TABLE squad_members ADD COLUMN legacy VARCHAR;
+INSERT INTO squad_tasks VALUES
+  (3, 1, 'db', '', 'todo', '', '[]', '[]', 0, NULL, NULL),
+  (7, 1, 'old', '', 'todo', '', '[]', '[]', 0, NULL, NULL);
+INSERT INTO squad_posts VALUES
+  (1, 'p-1', 3, NULL, 'owner', 'kept', 1.0),
+  (2, 'p-2', 7, NULL, 'owner', 'gone', 1.0);
+INSERT INTO squad_readers VALUES ('web:a', 3, 1), ('web:lost', 7, 2);
+INSERT INTO squad_wakes VALUES
+  (1, 'web:a', 'owner', NULL),
+  (2, 'web:lost', 'owner', NULL),
+  (99, 'web:lost', 'owner', NULL);
+INSERT INTO schedules VALUES
+  (1, 'one', '@every 60', 'web', 'web:a', 'p', NULL, 1, 0, NULL, NULL, '2026-01-01'),
+  (5, 'five', '@every 60', 'web', 'web:a', 'p', NULL, 1, 0, NULL, NULL, '2026-01-01');
+INSERT INTO finished_sessions VALUES
+  ('web:done', '9@2026-01-01T00:00:00', 'gone', 'web:lead', 1.0);
+INSERT INTO messages VALUES (1, 'web:lost', '{}', NULL, '2026-01-01');
+INSERT INTO peer_messages (id, sender, recipient, text, sender_label, created_at)
+  VALUES ('m', 'web:a', 'web:lost', 'secret words', 'peer', 1.0);
+PRAGMA user_version = 1;
+"""
+
+_SQUAD_ROWS = {
+    "squad_members": "SELECT thread_key, squad_id FROM squad_members ORDER BY rowid",
+    "squad_tasks": "SELECT squad_id, name FROM squad_tasks",
+    "squad_posts": "SELECT id, text FROM squad_posts",
+    "squad_readers": "SELECT thread_key, squad_id FROM squad_readers",
+    "squad_wakes": "SELECT post_id, thread_key FROM squad_wakes",
+}
+
+
+async def test_step_2_drops_what_gone_squads_left_and_no_id_comes_back(
+    engine: AsyncEngine, path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _run(path, BASELINE.read_text() + _VERSION_1)
+    caplog.set_level(logging.INFO)
+
+    await init_schema(engine, on_trial=True)
+
+    assert _version(path) == 2
+    assert {name: _ask(path, query) for name, query in _SQUAD_ROWS.items()} == {
+        "squad_members": [("web:b", 3), ("web:a", 3)],
+        "squad_tasks": [(3, "db")],
+        "squad_posts": [(1, "kept")],
+        "squad_readers": [("web:a", 3)],
+        "squad_wakes": [(1, "web:a")],
+    }
+    assert _ask(path, "SELECT thread_key FROM messages") == [("web:lost",)]
+    assert _ask(path, "SELECT id FROM peer_messages") == [("m",)]
+    for said in (
+        "deleted 1 rows of squad_members",
+        "deleted 1 rows of squad_tasks",
+        "deleted 1 rows of squad_posts",
+        "deleted 1 rows of squad_readers",
+        "deleted 2 rows of squad_wakes",
+        "kept 1 rows of messages",
+        "kept 1 rows of peer_messages",
+    ):
+        assert said in caplog.text
+    assert "secret words" not in caplog.text
+
+    copy = upgrade_copy(path)
+    assert _version(copy) == 1
+    assert len(_ask(copy, "SELECT * FROM squad_wakes")) == 3
+    assert len(_ask(copy, "SELECT * FROM squad_members")) == 3
+
+    factory = make_session_factory(engine)
+    assert (await SquadStore(factory).insert("new", "web:x", made=False)).id == 10
+    async with factory() as session:
+        await session.delete(await session.get(ScheduleRow, 5))
+        later = ScheduleRow(
+            description="d", spec="@every 60", wake_channel="web", wake_thread="web:a"
+        )
+        session.add(later)
+        await session.commit()
+    assert later.id == 6

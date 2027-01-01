@@ -267,7 +267,7 @@ class Seats:
         Args:
             threads: The sessions' thread keys.
             keep_commands: Leave their own commands running; their wakes end either way.
-            shown: The identities of each one's schedules that were listed, if they
+            shown: The ids of each one's schedules that were listed, if they
                 were; a session with others is not deleted.
 
         Returns:

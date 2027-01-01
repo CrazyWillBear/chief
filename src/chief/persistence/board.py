@@ -17,7 +17,6 @@ from chief.persistence.models import (
     SquadPostRow,
     SquadReaderRow,
     SquadRow,
-    SquadTaskRow,
     SquadWakeRow,
 )
 
@@ -93,22 +92,6 @@ async def give_up_seat(db: AsyncSession, thread_key: str) -> None:
     """
     for row in (SquadReaderRow, SquadWakeRow):
         await db.execute(delete(row).where(row.thread_key == thread_key))
-
-
-async def drop_orphans(db: AsyncSession) -> None:
-    """Delete what deleted squads left on their boards; the caller commits.
-
-    SQLite may give the next squad the same row id, which must not bring an old
-    board with it.
-
-    Args:
-        db: The open database session.
-    """
-    squads = select(SquadRow.id)
-    for row in (SquadPostRow, SquadReaderRow, SquadTaskRow):
-        await db.execute(delete(row).where(row.squad_id.not_in(squads)))
-    posts = select(SquadPostRow.id)
-    await db.execute(delete(SquadWakeRow).where(SquadWakeRow.post_id.not_in(posts)))
 
 
 def _as_mail(thread_key: str, post: SquadPostRow, label: str) -> PeerMessageRow:

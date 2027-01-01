@@ -5,7 +5,6 @@ import logging
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from typing import Any
 
 from chief.adapters.base import SYSTEM, HandleMessage, Message
@@ -27,8 +26,8 @@ ClearSession = Callable[[str], Awaitable[bool]]
 NotifyOwner = Callable[[str], Awaitable[bool]]
 
 
-def _told_key(schedule: ScheduleRow) -> tuple[int, datetime, str]:
-    return schedule.id, schedule.created_at, schedule.wake_thread
+def _told_key(schedule: ScheduleRow) -> tuple[int, str]:
+    return schedule.id, schedule.wake_thread
 
 
 class Firing:
@@ -57,9 +56,8 @@ class Firing:
         self._clear_session = clear_session
         self._notify = notify
         # The (schedule, thread) pairs the owner has been told are guarded, so a
-        # frequent schedule does not say so at every fire. A schedule is known by
-        # its creation time too, as sqlite hands a deleted one's id out again.
-        self._told: set[tuple[int, datetime, str]] = set()
+        # frequent schedule does not say so at every fire.
+        self._told: set[tuple[int, str]] = set()
         # Schedules that wake the same thread fire one at a time: a fresh one's
         # wipe is refused while another's turn is running there.
         self._threads: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -109,10 +107,7 @@ class Firing:
     async def _reread(self, schedule: ScheduleRow) -> ScheduleRow | None:
         """Load the schedule as it is now; None once it is deleted."""
         async with self._factory() as db:
-            row = await db.get(ScheduleRow, schedule.id)
-        if row is None or row.identity != schedule.identity:
-            return None
-        return row
+            return await db.get(ScheduleRow, schedule.id)
 
     async def _wake_thread(self, schedule: ScheduleRow, taken: float) -> None:
         """Run a prompt schedule's turn in the thread it wakes."""
