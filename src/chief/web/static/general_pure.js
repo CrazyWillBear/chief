@@ -20,7 +20,7 @@ function generalNotes({chats, model, effort, limit}){
   };
 }
 
-/* what a chat runs on, from GET /general/chat */
+/* what a chat runs on, in its settings panel */
 function chatRuns({model, follows, effort, source, sent}){
   return `Model: ${model} (${EFFORT_FROM[follows ? "default" : "chat"]})\n`
     + (sent ? `Effort: ${effort} (${EFFORT_FROM[source]})` : `Effort: ${noEffort(model)}`);

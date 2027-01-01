@@ -1,7 +1,7 @@
 """The web UI's static files: the JS, CSS and HTML under ``web/static/``.
 
 ``/app.js`` is the script files joined in ``SCRIPT_PARTS`` order into one global
-scope, and ``/app.css`` is the two stylesheets joined. The ``*_pure.js`` files
+scope, and ``/app.css`` is the three stylesheets joined. The ``*_pure.js`` files
 and ``send_pending.js`` / ``send_keys.js`` hold DOM-free functions so the tests
 can run them under node on their own.
 """
@@ -43,7 +43,10 @@ SCRIPT_PARTS = (
     "classifiers.js",  # the settings page's classifiers tab: the list and each page
     "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
     "general_pure.js",  # what the General tab and a chat's settings say in words
-    "general.js",  # the settings page's General tab, and what the open chat runs on
+    "general.js",  # the settings page's General tab
+    "composer_pure.js",  # what the message box and the line above it say
+    "composer.js",  # the chat's model, effort and room, at the message box
+    "subagents.js",  # the line of subagents above it, and its list
     "markdown.js",  # the markdown renderer
 )
 
@@ -73,7 +76,7 @@ def read_bytes(name: str) -> bytes:
 
 
 SCRIPT = "".join(read(name) for name in SCRIPT_PARTS)
-STYLES = read("app.css") + read("chat.css")
+STYLES = read("app.css") + read("chat.css") + read("composer.css")
 LOGIN_PAGE = read("login.html")
 CHAT_PAGE = read("chat.html")
 THEME_SCRIPT = read("theme.js")

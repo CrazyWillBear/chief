@@ -1,0 +1,164 @@
+/* ---- the message box, and what stands around it ---- */
+#dock{position:relative; width:100%; max-width:calc(var(--column) + 3rem);
+  margin:0 auto; padding:0 1.5rem .5rem;}
+#f{position:relative; display:flex; align-items:flex-end; gap:.5rem;
+  padding:.35rem .4rem .35rem 1.1rem; border:2px solid var(--line); border-radius:12px;
+  transition:border-color .3s;}
+#f:focus-within{border-color:var(--ink);}
+#input{flex:1; min-width:0; resize:none; border:0; outline:0; background:none;
+  padding:.55rem 0; line-height:1.5; max-height:40vh;}
+#input::placeholder{color:var(--muted); opacity:1;}
+/* something to send: the circle stays filled, and still leans */
+#f:has(#input:not(:placeholder-shown)) #sendbtn::before{
+  transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
+#readonly,#finishedonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
+  border:2px solid var(--line); background:var(--page);}
+#toast{white-space:pre-line; overflow-wrap:anywhere;}  /* a reply may have lines */
+#toast.bad{color:var(--bad); border-color:currentColor;}
+.jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
+  background:var(--page); padding:.4rem 1.1rem;}
+.complete{position:absolute; left:-2px; bottom:calc(100% + .6rem); min-width:15rem;
+  max-width:calc(100% + 4px); max-height:17rem; overflow-y:auto; list-style:none; padding:.35rem;
+  background:var(--page); border:2px solid var(--line); border-radius:12px; z-index:5;}
+.complete li{padding:.35rem .7rem; border-radius:7px; cursor:pointer; overflow-wrap:anywhere;}
+.complete .hit{font-weight:700;}
+.complete .sel{background:var(--ink); color:var(--page);}
+
+/* ---- the chat's model, effort and room, in the message box ---- */
+#f{flex-wrap:wrap; row-gap:0;}
+#f:has(> #cbar:not([hidden])){padding-bottom:.25rem;}
+#cbar{display:flex; align-items:center; gap:.25rem; min-width:0; min-height:2.75rem;}
+#f > #cbar{order:3; flex:0 0 100%; margin-left:-.6rem;}
+#cbar.waiting{visibility:hidden;}
+.cbtn{display:flex; align-items:center; gap:.55rem; min-width:0; min-height:2.75rem;
+  padding:.1rem .6rem; border-radius:8px; text-align:left; line-height:1.25;}
+.cbtn:hover,.cbtn[aria-expanded="true"]{background:var(--soft);}
+.cbtn:hover .l2{color:var(--ink);}
+.cbtn.room{flex:none;}
+.cbtn .two{display:grid; min-width:0;}
+.cbtn :is(.l1,.l2){overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.cbtn .l1{font-size:.9rem;}
+.cbtn .l2{font-size:.75rem; color:var(--muted);}
+.gauge{display:flex; align-items:center; gap:.4rem; min-height:1.1rem;}
+.chev{width:.45rem; height:.45rem; flex:none; margin-top:-.2rem; border:solid currentColor;
+  border-width:2px 0 0 2px; transform:rotate(225deg);}
+.meter{display:block; flex:none; width:3.2rem; height:.6rem; padding:1px;
+  border:1.5px solid var(--line); border-radius:4px;}
+.meter i{display:block; height:100%; border-radius:1px; background:var(--ink);}
+.meter.low{border-color:var(--need);}
+.meter.low i{background:var(--need);}
+.meter.unknown{border-style:dashed;}
+.cbtn.room:has(.meter.low) :is(.l1,.l2){color:var(--need); font-weight:700;}
+#finished-model:empty{display:none;}
+#cp-room{margin-top:.5rem;}
+
+/* the popover of each */
+.pop{position:fixed; margin:0; width:21rem; max-width:calc(100vw - 1rem);
+  max-height:calc(100dvh - 1rem); overflow-y:auto; padding:.9rem 1rem; color:var(--ink);
+  background:var(--page); border:2px solid var(--line); border-radius:12px; line-height:1.4;
+  overflow-wrap:anywhere;}
+.pop fieldset{border:0; margin:0 0 .7rem; padding:0; min-width:0;}
+.pop legend{padding:0; margin-bottom:.25rem; font-weight:700;}
+.pop p{margin-bottom:.5rem; font-size:.94rem;}
+.pop p:last-child{margin-bottom:0;}
+.mm-row{display:flex; gap:.65rem; align-items:flex-start; min-height:2.3rem;
+  padding:.3rem .2rem; cursor:pointer; border-radius:8px;}
+.mm-row:hover{background:var(--soft);}
+.mm-row input{flex:none; width:1.1rem; height:1.1rem; margin:.15rem 0 0;
+  accent-color:var(--ink);}
+.mm-words{display:grid; min-width:0;}
+.mm-row small{font-size:.8rem; color:var(--muted);}
+.mm-row:hover small{color:var(--ink);}
+.set-states{display:flex; flex-wrap:wrap; gap:.35rem;}
+.pop p.mm-foot{font-size:.8rem; color:var(--muted);}
+.pop h2{font-size:1.1rem; margin-bottom:.5rem;}
+.pop > .meter{width:100%; height:.9rem; margin-bottom:.6rem;}
+.pop p.small{font-size:.85rem;}
+.pop p .link{padding-left:0; text-align:left;}
+.pop > .box{margin-bottom:.5rem;}
+
+/* ---- the line of subagents above the box, its height always held ---- */
+#shelf{display:flex; min-height:2.75rem; margin-bottom:.35rem;}
+.hp-bar{display:flex; align-items:center; gap:.5rem; max-width:100%; min-height:2.75rem;
+  padding:0 .8rem 0 .25rem; border-radius:12px; text-align:left;}
+.hp-bar:hover{background:var(--soft);}
+/* the sentence is never cut: with many marks it takes a second line */
+.hp-bar .words{min-width:0; font-size:.94rem; line-height:1.2;}
+.hp-bar .words strong{color:var(--ink);}
+.hp-bar .chev{margin-top:.2rem; transform:rotate(45deg);}
+.hp-bar[aria-expanded="true"] .chev{margin-top:-.2rem; transform:rotate(225deg);}
+/* the room around the marks holds their badges, which the clip would cut */
+.hp-icons{display:flex; gap:.2rem; flex:none; max-width:55%; overflow:hidden;
+  padding:.3rem .35rem .3rem .25rem;}
+.hp-icons .icon{width:1.6rem; height:1.6rem;}
+.hp-icons .face{width:1.1rem; height:1.1rem; font-size:.62rem;}
+.icon[data-status="done"] .ring{display:none;}
+.icon[data-status="done"] .face{background:none; border:2px solid var(--line);}
+.icon[data-status="done"] .face svg{width:.75rem; height:.75rem; stroke-width:2.8;}
+
+/* the list it opens upward */
+#sheet{position:absolute; left:1.5rem; right:1.5rem; bottom:calc(100% + .25rem); z-index:6;
+  max-height:min(32rem,calc(100dvh - 12rem)); display:flex; flex-direction:column;
+  background:var(--page); border:2px solid var(--line); border-radius:12px;}
+.hp-head{display:flex; align-items:center; justify-content:space-between; gap:1rem;
+  padding:.5rem .5rem .4rem 1rem; border-bottom:2px solid var(--soft);}
+.hp-head h2{font-size:1.1rem;}
+.hp-list{list-style:none; margin:0; padding:.2rem .4rem; overflow-y:auto; min-height:0;}
+#runs-foot{padding:.5rem 1rem .6rem; font-size:.8rem; color:var(--muted);
+  border-top:2px solid var(--soft);}
+.hp-row + .hp-row{border-top:2px solid var(--soft);}
+.hp-sum{display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:0 .75rem;
+  align-items:center; width:100%; min-height:3.5rem; padding:.4rem .5rem; text-align:left;
+  line-height:1.35; border-radius:8px;}
+.hp-sum:hover{background:var(--soft);}
+.hp-sum:hover :is(.hp-task,.hp-meta,.hp-lists){color:var(--ink);}
+.hp-sum:focus-visible{outline-offset:-2px;}
+.hp-who{display:block; min-width:0;}
+.hp-top{display:flex; flex-wrap:wrap; align-items:center; gap:0 .7rem; min-width:0;}
+.hp-name{font-weight:700; min-width:0; overflow-wrap:anywhere;}
+.hp-lists{display:flex; align-items:center; gap:.3rem; min-width:0; padding:3px 0 3px 3px;
+  margin-block:-3px; font-size:.75rem; color:var(--muted);}
+.hp-task{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:.9rem; color:var(--muted);}
+.hp-state{display:grid; justify-items:end; font-size:.9rem; white-space:nowrap;}
+.hp-word[data-state="needs_ok"]{color:var(--need); font-weight:700;}
+.hp-word:is([data-state="failed"],[data-state="timed_out"]){color:var(--bad); font-weight:700;}
+.hp-meta{font-size:.8rem; color:var(--muted); font-variant-numeric:tabular-nums;}
+.hp-more{padding:.1rem .5rem .8rem 3.05rem; font-size:.94rem; line-height:1.45;}
+.hp-why{margin-bottom:.5rem;}
+.hp-more dl{display:grid; grid-template-columns:auto minmax(0,1fr); gap:.25rem .9rem;}
+.hp-more dt{color:var(--muted);}
+.hp-more dd{margin:0; white-space:pre-wrap; overflow-wrap:anywhere;}
+.hp-clamp{display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical;
+  overflow:hidden;}
+.hp-whole{display:block; padding-left:0;}
+.hp-show{padding-left:0; margin-bottom:.5rem;}
+.hp-tag{display:inline-flex; align-items:center; gap:.3rem; margin-right:.9rem;}
+.hp-tag .swatch{width:.6rem; height:.6rem;}
+.hp-acts{display:flex; margin-top:.7rem;}
+.hp-acts .box{padding:.35rem .9rem;}
+
+#pane.on-group :is(#cbar,#shelf,#sheet){display:none;}
+
+@media (max-width:760px){
+  #dock{padding:0 .75rem .75rem;}
+  #sheet{left:.75rem; right:.75rem; max-height:min(32rem,calc(100dvh - 14rem));}
+  .hp-sum{min-height:3.75rem; gap:0 .6rem; padding-inline:.25rem;}
+  .hp-task{white-space:normal; display:-webkit-box; -webkit-line-clamp:2;
+    -webkit-box-orient:vertical;}
+  .hp-top{column-gap:.45rem;}
+  .hp-more{padding-left:.25rem;}
+  .hp-bar .hp-icons .icon:nth-child(n+4){display:none;}
+  .hp-bar{padding-right:.4rem;}
+  .hp-bar .words{font-size:.85rem;}
+  .pop{inset:auto 0 0 0; width:100%; max-width:100%; max-height:85dvh;
+    border-radius:12px 12px 0 0;}
+  .pop::backdrop{background:rgb(0 0 0/.45);}
+  .meter{width:2.4rem;}
+  .cbtn{gap:.4rem; padding-inline:.45rem;}
+  .cbtn .l2{white-space:normal;}  /* what a chat follows is never cut */
+}
+@media (max-width:760px),(hover:none){
+  .hp-bar,.cbtn,.mm-row,#sheet button,.pop :is(button,.set-state){min-height:44px;}
+  .pop .set-state{display:grid; place-items:center; min-width:44px;}
+}

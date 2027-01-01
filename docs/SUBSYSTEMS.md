@@ -65,7 +65,6 @@ made.
 | `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `compact` (shorten now, as `/compact`: 200 with what it answers, "nothing to compact" included; 409 while a reply runs or when it failed), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
 | `POST /subagents/cancel` | `{thread, id}`: cancel one of that chat's running subagents; 404 for an id that is not running or is another chat's |
 | `GET /general` | the Settings page's General tab: `{chats, model: {value, known, followers}, effort: {value, now, source, sent, followers}, limit: {value, unset, followers}}`. `effort.value` is `default` while none is set, `now` and `source` (`default`, `config` or `built-in`) say what the default model then runs on, and `sent` is false when its alias has `effort: off`; `limit.unset` is what applies while `limit.value` is empty; `followers` counts the chats a default reaches, of `chats` in all |
-| `GET /general/chat` | `?thread=`: what a chat runs on, `{model, follows, effort, source, sent}`: `follows` when it has no model of its own, `source` as above or `chat` for its own effort; 404 for an unknown chat |
 | `POST /general/model`, `POST /general/effort`, `POST /general/limit` | `{model}`, `{effort}` or `{limit}`: save a default, as `/model-global`, `/effort-global` and `/autocompact default` do; `default` clears the effort and an empty `limit` the limit; 409 with the reason when refused. A limit must be one that works for Main |
 | `GET /classifiers` | the Classifiers tab's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
 | `POST /classifiers/seen` | `{file, version}`: stop pointing out the checks an update added to that file; they go on running |
@@ -403,6 +402,24 @@ or a tool call starts or ends, and when a turn has read mail or posts, so an ope
 page re-reads. The hub sends it only for squad sessions (`boot/squads.py` `seen`): any
 other would reach every client.
 
+### The message box and the line above it
+
+`static/composer.js` draws the two controls under the typed text from the `composer`
+frame: the model with its effort, and how much room the chat has left (the bar fills as
+the room is used, and at 10% or less it says "shortens soon"). Each opens a `popover`.
+A change of model or effort goes to `/settings/model` or `/settings/effort`, the routes
+the side panel uses, and both are drawn from the frames, so they agree. Shortening asks
+once, then posts `/settings/compact`. A chat that is not made yet shows the defaults
+(`GET /general`) and an unknown room; a finished chat says what it ran on as plain text;
+one that can only be read keeps both controls under its note.
+
+`static/subagents.js` draws the line above the box and the list it opens from the
+`subagents` frame. A row is built once and then only rewritten, so the list keeps its
+order, its open rows and the focus. Everything a subagent wrote is set as text. Cancel
+asks once and is gone as soon as the run has an `outcome`. A card asked by a subagent
+names it, from the frame's `subagent`. A squad's group chat has neither. What both say
+is worked out in `static/composer_pure.js`.
+
 ### Message box frames
 
 `web/composer.py` sends two more frames to the pages watching a chat, both when its
@@ -412,10 +429,11 @@ signed-in page alone, never a chat or a subagent.
 - `composer`: `{thread, model, default_model, running, spent, effort, effort_now,
   effort_source, effort_sent, models, room, finished}`. `model` and `effort` are the
   chat's own, null when it follows the default; `running` is what a turn would run on
-  (the downgrade once `spent`, null when a spent budget refuses turns); `effort_now` and
-  `effort_source` are as in `GET /general/chat`; `models` is `[{name, effort, fits}]`,
-  `effort` false for one sent none, `fits` false when this chat would be shortened
-  before running on it; `room` is `{used, limit}` in tokens against whichever of the
+  (the downgrade once `spent`, null when a spent budget refuses turns); `effort_now` is
+  the effort it would run on, and `effort_source` is `chat` for its own, else as `source`
+  in `GET /general`; `models` is `[{name, effort, fits}]`, `effort` false for one sent
+  none, `fits` false when this chat would be shortened before running on it; `room` is
+  `{used, limit}` in tokens against whichever of the
   chat's two limits is nearer (`Compactor.room`; the token limit where the message
   budget has too little history to shorten), null for a new or finished chat. It
   is read again when any chat's turn lock is taken or let go, and when a model, effort

@@ -4,7 +4,10 @@
 function approvalCard(frame){
   const id = frame.id, card = make("div", "approval"), parts = cardParts(frame);
   const detail = make("div", "detail"); detail.append(argList(parts.detail));
-  card.dataset.id = id;
+  card.dataset.id = id; card.tabIndex = -1;
+  /* which of this chat's subagents asked, which its line above the box links to */
+  const asker = frame.subagent && `Asked by the ${plainly(frame.subagent.name)} subagent. `;
+  if (frame.subagent) card.dataset.subagent = frame.subagent.id;
   const reason = make("input", "reason");
   reason.placeholder = "Add a note (optional)"; reason.setAttribute("aria-label", "Note");
   const btns = make("div", "row");
@@ -13,7 +16,7 @@ function approvalCard(frame){
     b.onclick = () => answerCard(card, {id, answer, reason: reason.value});
     btns.appendChild(b);
   });
-  card.append(make("h2", null, parts.title), make("p", "ref", parts.ref),
+  card.append(make("h2", null, parts.title), make("p", "ref", (asker || "") + parts.ref),
     detail);
   if (parts.note) card.append(make("p", "note", parts.note));
   card.append(reason, btns);

@@ -493,38 +493,12 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #rank{display:flex; align-items:center; gap:.3rem; min-width:0; padding:.1rem .2rem;
   margin-left:-.2rem; font-size:.8rem; color:var(--muted); border-radius:8px;}
 #rank:hover{color:var(--ink);}
-#rank .swatch{width:.6rem; height:.6rem;}
-#rank .ringed{width:.5rem; height:.5rem; margin:.25rem;
+:is(#rank,.hp-lists) .swatch{width:.6rem; height:.6rem;}
+:is(#rank,.hp-lists) .ringed{width:.5rem; height:.5rem; margin:.25rem;
   box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--group);}
 .rank-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 #unsaved{position:absolute; left:50%; bottom:-.35rem; transform:translateX(-50%);
   font-size:.62rem; line-height:1; white-space:nowrap; color:var(--need);}
-
-/* ---- composer ---- */
-#dock{position:relative; width:100%; max-width:calc(var(--column) + 3rem);
-  margin:0 auto; padding:0 1.5rem .5rem;}
-#f{position:relative; display:flex; align-items:flex-end; gap:.5rem;
-  padding:.35rem .4rem .35rem 1.1rem; border:2px solid var(--line); border-radius:12px;
-  transition:border-color .3s;}
-#f:focus-within{border-color:var(--ink);}
-#input{flex:1; min-width:0; resize:none; border:0; outline:0; background:none;
-  padding:.55rem 0; line-height:1.5; max-height:40vh;}
-#input::placeholder{color:var(--muted); opacity:1;}
-/* something to send: the circle stays filled, and still leans */
-#f:has(#input:not(:placeholder-shown)) #sendbtn::before{
-  transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
-#readonly,#finishedonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
-  border:2px solid var(--line); background:var(--page);}
-#toast{white-space:pre-line; overflow-wrap:anywhere;}  /* a reply may have lines */
-#toast.bad{color:var(--bad); border-color:currentColor;}
-.jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
-  background:var(--page); padding:.4rem 1.1rem;}
-.complete{position:absolute; left:-2px; bottom:calc(100% + .6rem); min-width:15rem;
-  max-width:calc(100% + 4px); max-height:17rem; overflow-y:auto; list-style:none; padding:.35rem;
-  background:var(--page); border:2px solid var(--line); border-radius:12px; z-index:5;}
-.complete li{padding:.35rem .7rem; border-radius:7px; cursor:pointer; overflow-wrap:anywhere;}
-.complete .hit{font-weight:700;}
-.complete .sel{background:var(--ink); color:var(--page);}
 
 dialog{padding:1.4rem; width:min(27rem,calc(100vw - 2rem));}
 dialog::backdrop{background:rgb(0 0 0/.45);}
@@ -569,8 +543,6 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
 .narrow .drawer #scrim{position:fixed; inset:0; z-index:9; background:rgb(20 10 14/.45);}
 @media (max-width:760px){
   #topbar{padding:.5rem .75rem;}
-  #dock{padding:0 .75rem .75rem;}
-  #model.spare{display:none;}
   /* the panel takes the whole screen; a notice still shows, over it */
   #pane.with-panel{display:flex;}
   #chat-panel{position:fixed; inset:0; z-index:8; border:0;}

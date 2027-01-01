@@ -26,7 +26,7 @@ function fitPage(){
   document.documentElement.classList.toggle("narrow", narrow);
   if (!narrow) closeDrawer();
   for (const id of ["buffers", "topbar", "sp-waiting", "scroll", "squadpage", "jump",
-    "sp-jump", "f"])
+    "sp-jump", "shelf", "sheet", "cbar", "f"])
     el(id).inert = covers;
 }
 phone.onchange = tight.onchange = fitPage;
@@ -104,17 +104,21 @@ const ownView = () => panelView?.thread === state.current ? panelView : null;
 const dotOf = (group, cls = "swatch") => {
   const dot = span(cls); dot.dataset.color = group.color; return dot;
 };
+/* the marks of a chat's permission groups: the top one named, the others that add to
+   it as dots, and how many more there was no room for */
+const rankNodes = (top, {dots, more}) => [dotOf(top, "swatch ringed"),
+  span("rank-name", top.name), ...dots.map((g) => dotOf(g)),
+  ...more ? [span("rank-more", `+${more}`)] : []];
 function renderRank(){
   const mark = el("rank"), view = !state.page && ownView();
   mark.hidden = !view;
   if (!view) return;
   const {settings: {groups, other_people: others}, page} = view;
-  const {top, dots, more} = rankMarks(page, groups.map((g) => g.name), others);
+  const marks = rankMarks(page, groups.map((g) => g.name), others);
   mark.dataset.words = rankWords(page, groups);
   mark.setAttribute("aria-label", mark.dataset.words);
-  mark.replaceChildren(...top ? [dotOf(top, "swatch ringed")] : [],
-    span("rank-name", top?.name ?? "No permission group"), ...dots.map((g) => dotOf(g)),
-    ...more ? [span("rank-more", `+${more}`)] : []);
+  mark.replaceChildren(...marks.top ? rankNodes(marks.top, marks)
+    : [span("rank-name", "No permission group")]);
 }
 
 /* ---- reading and saving ---- */
@@ -139,6 +143,7 @@ async function loadPanel(redraw = false){
   panelFailed = !settings || !page;
   if (panelFailed) return drawPanel();
   panelView = {thread, settings, page};
+  drawRuns();  /* a subagent's tool lists take their colors from these groups */
   /* a finished chat is in no list that gives its name */
   if (settings.name && chatNames.get(thread) !== settings.name){
     chatNames.set(thread, settings.name); renderHeader(); renderBuffers();
@@ -146,7 +151,7 @@ async function loadPanel(redraw = false){
   const sig = JSON.stringify([panelView, state.models, threadTitle(thread),
     !!sessionOf(thread)?.shielded]);
   if (sig === panelSig && !panelStale) return;
-  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel(); loadRuns(thread);
+  panelSig = sig; panelStale = false; renderPanelIcon(); drawPanel();
 }
 
 /* the pill at the panel's end; `undo` puts back what was done */
