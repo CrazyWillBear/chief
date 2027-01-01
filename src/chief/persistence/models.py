@@ -8,11 +8,13 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Dialect,
     Float,
     ForeignKey,
     Index,
     Integer,
     String,
+    TypeDecorator,
     func,
     literal_column,
 )
@@ -43,6 +45,26 @@ def mail_author(sender: str) -> str:
 
 class Base(DeclarativeBase):
     """Declarative base for all chief tables."""
+
+
+class EpochTime(TypeDecorator[float]):
+    """Epoch seconds in Python, stored as the UTC date and time other columns hold."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: float | None, dialect: Dialect
+    ) -> datetime | None:
+        """Turn seconds into the moment to store."""
+        return None if value is None else datetime.fromtimestamp(value, UTC)
+
+    def process_result_value(
+        self, value: datetime | None, dialect: Dialect
+    ) -> float | None:
+        """Turn the stored moment back into seconds."""
+        # SQLite drops the zone; the column holds UTC.
+        return None if value is None else value.replace(tzinfo=UTC).timestamp()
 
 
 class _Stamped:
@@ -137,7 +159,7 @@ class DirectRow(Base):
     # {"to": [...], "cc": [...], "bcc": [...]}, as the send named them.
     recipients: Mapped[dict[str, list[str]]] = mapped_column(JSON)
     text: Mapped[str] = mapped_column(String)
-    created_at: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[float] = mapped_column(EpochTime)
     # One row per squad a sender or recipient belongs to; a squad's delete drops its
     # rows.
     squad_key: Mapped[str] = mapped_column(String, index=True)
@@ -158,10 +180,10 @@ class PeerMessageRow(Base):
     reply_to: Mapped[str | None] = mapped_column(String, default=None)
     # Who the transcript says it is from (``provider.base.SENDER_KEY``).
     sender_label: Mapped[str] = mapped_column(String)
-    # Epoch seconds, as arrival stamps take them: SQLite drops a datetime's zone.
-    created_at: Mapped[float] = mapped_column(Float)
+    # Epoch seconds, as arrival stamps take them.
+    created_at: Mapped[float] = mapped_column(EpochTime)
     # None until the message is in the recipient's transcript.
-    delivered_at: Mapped[float | None] = mapped_column(Float, default=None)
+    delivered_at: Mapped[float | None] = mapped_column(EpochTime, default=None)
     # The key of the squad whose member's stop or finish this tells of, else None.
     # Nullable so _reconcile_columns adds it.
     squad_key: Mapped[str | None] = mapped_column(String, default=None)
@@ -248,8 +270,7 @@ class FinishedSessionRow(Base):
     squad_key: Mapped[str] = mapped_column(String)
     squad_name: Mapped[str] = mapped_column(String)
     leader: Mapped[str] = mapped_column(String)
-    # Epoch seconds: SQLite drops a datetime's zone.
-    finished_at: Mapped[float] = mapped_column(Float)
+    finished_at: Mapped[float] = mapped_column(EpochTime)
 
 
 class OpenCardRow(Base):
@@ -284,7 +305,7 @@ class SquadPostRow(Base):
     label: Mapped[str] = mapped_column(String)
     # Rendered with its header, exactly as every reader reads it.
     text: Mapped[str] = mapped_column(String)
-    created_at: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[float] = mapped_column(EpochTime)
 
 
 class SquadTaskRow(Base):
@@ -320,7 +341,7 @@ class SquadWakeRow(Base):
     thread_key: Mapped[str] = mapped_column(String, primary_key=True, index=True)
     label: Mapped[str] = mapped_column(String)
     # When the thread read the post; None until then.
-    read_at: Mapped[float | None] = mapped_column(Float, default=None)
+    read_at: Mapped[float | None] = mapped_column(EpochTime, default=None)
 
 
 class SquadReaderRow(Base):
