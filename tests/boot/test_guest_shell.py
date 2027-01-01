@@ -17,6 +17,7 @@ from chief.home import chief_home
 from chief.persistence import session_dirs
 from chief.persistence.session_dirs import SESSIONS_DIR, session_dir
 from chief.persistence.session_files import SETTINGS_FILE
+from chief.pkg import CLONED_PACKAGES_DIR
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 from chief.tools.files import Reach
@@ -244,6 +245,33 @@ async def test_the_file_tools_refuse_config_that_the_shell_hides(app: App) -> No
     for name in ("config", "config backup", "config history"):
         assert "may not open it" in await read(_files(GUEST)[name]), name
     assert await read("data/contacts.yaml") == "x: 1\n"
+
+
+@pytest.mark.parametrize("files", ["own", "any"])
+async def test_a_chat_with_others_never_opens_a_server_packages_data(
+    app: App, files: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The suite points this at an empty folder, away from what the box has.
+    monkeypatch.setattr("chief.boot.hooks.CLONED_PACKAGES_DIR", CLONED_PACKAGES_DIR)
+    _set(GUEST, files, "all")
+    await _run(app, GUEST, "true")  # the shell is open before these turn up
+    server = "mcp_servers: {web: {command: [run]}}\n"
+    _write("data/packages/web/manifest.yaml", f"description: d\n{server}")
+    _write("data/web/profile/cookies", "COOKIES\n")
+    session = await app.dispatcher._manager.get_or_create(GUEST, "imessage")
+
+    async def call(name: str, **arguments: str) -> str:
+        return str(await session._tools.dispatch(ToolCall("1", name, arguments)))
+
+    path = "data/web/profile/cookies"
+    assert "COOKIES" not in await call("read_file", path=path)
+    await call("write_file", path=path, content="PLANTED")
+    assert await _run(app, GUEST, f"cat {path} 2>/dev/null; true") == ""
+    await _run(app, GUEST, f"echo PLANTED > {path}; true")
+    assert Path(path).read_text() == "COOKIES\n"
+    # All else it saw is as before: its skills, its own folder, photos.
+    assert await _readable(app, GUEST) == _expected(GUEST, files, "all")
+    assert await _run(app, OWNER, f"cat {path}") == "COOKIES"
 
 
 async def test_a_squads_member_sees_its_shared_folder_and_worktree(

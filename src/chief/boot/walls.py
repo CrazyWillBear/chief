@@ -20,7 +20,7 @@ from typing import Any
 
 from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
-from chief.boot.hooks import package_private_folders
+from chief.boot.hooks import package_private_folders, serverless_packages
 from chief.boot.monitors import PHOTOS_DIR
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
@@ -196,7 +196,8 @@ def guest_private(config: Config, root: Path) -> tuple[Path, ...]:
         root: The instance dir.
 
     Returns:
-        config.yaml, the copies of it, and the packages' private folders.
+        config.yaml, the copies of it, and the packages' private folders, the data
+        of those that run MCP servers among them.
     """
     home = real_path(root)
     copies = (home / name for name in os.listdir(home) if _copies_config(name))
@@ -314,9 +315,8 @@ def _command_paths(config: Config, home: Path, private: Sequence[Path]) -> list[
 def _command_data(config: Config, home: Path) -> list[Path]:
     """The package data dirs commands see: none the daemon runs a server from."""
     library = PackageLibrary((home / config.packages_dir, home / CLONED_PACKAGES_DIR))
-    # Such a folder holds what the server keeps, a browser's logins say. A package
-    # whose manifest can't be read may run one.
-    serverless = {found.name for found in library.scan() if not found.mcp_servers}
+    # Such a folder holds what the server keeps, a browser's logins say.
+    serverless = serverless_packages(library.scan())
     return [path for path in _package_data(home) if path.name in serverless]
 
 

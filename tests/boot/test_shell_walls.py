@@ -542,6 +542,56 @@ def test_a_package_that_names_no_folder_gets_no_data_dir(
     assert not (tmp_path / _DEMO_DATA).exists()
 
 
+def _server_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, installed: bool = True
+) -> Config:
+    """Set up a package ``demo`` that declares an MCP server."""
+    config = _demo(tmp_path, monkeypatch, installed=installed, declares=False)
+    manifest = config.packages_dir / "demo" / "manifest.yaml"
+    manifest.write_text(
+        "name: demo\ndescription: d\nmcp_servers: {demo: {command: [run]}}\n"
+    )
+    return config
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_the_data_of_a_package_with_an_mcp_server_is_private_once_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    config = _server_package(tmp_path, monkeypatch, installed=installed)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert package_private_folders(config, tmp_path) == ()
+    assert not (tmp_path / "data" / "demo").exists()
+    (tmp_path / "data" / "demo").mkdir(parents=True)  # made after boot
+    (tmp_path / _DEMO_DATA).mkdir(parents=True)
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / "data" / "demo",
+        tmp_path / _DEMO_DATA,
+    )
+
+
+def test_a_mac_hides_a_servers_data_before_it_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _server_package(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert tmp_path / "data" / "demo" in package_private_folders(config, tmp_path)
+
+
+@pytest.mark.parametrize("manifest", ["name: [\n", None])
+def test_an_installed_package_that_cannot_be_read_counts_as_running_a_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str | None
+) -> None:
+    config = _demo(tmp_path, monkeypatch, declares=False)
+    path = config.packages_dir / "demo" / "manifest.yaml"
+    if manifest is None:
+        path.unlink()
+    else:
+        path.write_text(manifest)
+    (tmp_path / "data" / "demo").mkdir(parents=True)
+    assert package_private_folders(config, tmp_path) == (tmp_path / "data" / "demo",)
+
+
 def test_disabling_a_packages_hooks_does_not_unhide_its_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
