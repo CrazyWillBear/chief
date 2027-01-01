@@ -79,6 +79,42 @@ def keeps_cards_question(squad: Squad, thread_key: str, card_id: int) -> str:
     )
 
 
+def wider_note(squad: Squad, wider: Sequence[str]) -> str:
+    """Say what a chat has past a squad's starting permission groups.
+
+    Args:
+        squad: The squad it would join.
+        wider: Each such thing, in words.
+    """
+    return (
+        "It has more than the squad's permission groups for new members "
+        f"({', '.join(squad.permission_groups)}) cover: {', '.join(wider)}. In the "
+        "squad it keeps all of that."
+    )
+
+
+def wider_question(
+    squad: Squad, thread_key: str, wider: Sequence[str], card_id: int
+) -> str:
+    """The card for adding a chat that has more than the squad's groups cover.
+
+    Args:
+        squad: The squad it would join.
+        thread_key: The chat.
+        wider: What it has past them, in words.
+        card_id: The card's number.
+    """
+    note = wider_note(squad, wider)
+    return _card(
+        f"approve adding {json.dumps(short_name(thread_key))} to squad "
+        f"{json.dumps(squad.name)} (#{card_id})? {note}",
+        card_id,
+        title="Add a chat with more than the squad's groups?",
+        args={"name": squad.name, "session": short_name(thread_key)},
+        note=note,
+    )
+
+
 def outside_note(squad: Squad, shares_instructions: bool) -> str:
     """Say what a chat with other people in it means for a squad it joins.
 

@@ -20,7 +20,7 @@ from chief.permissions import Permissions, read_permissions
 from chief.persistence.models import MonitorRow, Stored, stored_words
 from chief.persistence.session_files import LOCKED_TOOLS
 from chief.persistence.squads import Squad
-from chief.squads.cards import KEEPS_CARDS_NOTE, outside_note
+from chief.squads.cards import KEEPS_CARDS_NOTE, outside_note, wider_note
 from chief.squads.instructions import has_instructions
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
@@ -204,6 +204,8 @@ class ChatSetup:
                 f"no permission group {request.tools!r} (there are {names})"
             )
         squad, stays_in = await self._squad(request, key)
+        if squad and not exists:
+            self._check_start(squad, request.tools)
         lists = (request.tools,) if request.tools else had if exists else (TEXTING,)
         return ChatPlan(
             target=target,
@@ -239,6 +241,15 @@ class ChatSetup:
             notes.append(f"It is at its limit of {self._max_members} members.")
         if plan.exists and await self._keeps_cards(plan.target.thread_key):
             notes.append(KEEPS_CARDS_NOTE)
+        if wider := self._tool_sets.beyond(
+            squad.permission_groups,
+            plan.lists,
+            # Even one an agent took: it can give that back once the chat is in.
+            self._tool_sets.added(plan.target.thread_key) if plan.exists else (),
+            plan.permissions,
+            other_people=True,
+        ):
+            notes.append(wider_note(squad, wider))
         return notes
 
     async def carry_out(self, request: ChatRequest, approved: ChatPlan) -> None:
@@ -377,6 +388,19 @@ class ChatSetup:
         if squad.leader != request.caller:
             raise ChatError(f"only the leader of squad {squad.name} can add to it")
         return squad, ""
+
+    def _check_start(self, squad: Squad, asked: str) -> None:
+        """Refuse a new member a group its squad's starting ones don't cover."""
+        default = squad.permission_groups
+        # Naming none, or the one every chat with other people starts on, is no ask.
+        if not default or asked in ("", TEXTING):
+            return
+        if not self._tool_sets.covers(default, asked, other_people=True):
+            raise ChatError(
+                f"squad {squad.name}'s permission groups for new members "
+                f"({', '.join(default)}) don't cover {asked}; leave tools out, and "
+                "the owner can give that member more in its settings"
+            )
 
     async def _monitors_of(self, key: str) -> list[MonitorRow]:
         return [

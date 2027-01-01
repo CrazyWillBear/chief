@@ -500,6 +500,35 @@ async def test_a_maker_with_none_of_the_groups_makes_nothing(
     assert not session_dir("web:a").exists()
 
 
+@pytest.mark.parametrize(
+    ("maker", "groups", "kept"),
+    [
+        # Its own group, as the squad's covers it.
+        ("{set: file-ops}", ["developer"], ["file-ops"]),
+        ("{set: [basic, file-ops]}", ["full"], ["basic", "file-ops"]),
+        # One it has and one the squad's covers, each once.
+        ("{set: [developer, file-ops]}", ["developer"], ["developer", "file-ops"]),
+        # Not one that reaches further than the squad's, or that gives nothing.
+        ("{set: [file-ops, online]}", ["developer"], ["file-ops"]),
+        ("{set: [file-ops, helpers]}", ["developer"], ["file-ops"]),
+    ],
+)
+async def test_a_maker_passes_on_its_own_groups_as_far_as_the_squads_cover_them(
+    manager: SessionManager, maker: str, groups: list[str], kept: list[str]
+) -> None:
+    manager.tool_sets.set_profiles(
+        {
+            "online": ToolProfile(permissions=Permissions(internet="yes")),
+            "helpers": ToolProfile(deny=("shell",)),  # for subagents alone
+        }
+    )
+    write_maker(f"tools: {maker}\n")
+    await create_made(
+        manager, ALIASES, "web:a", "web", "web:maker", None, groups=groups
+    )
+    assert disk_settings("web:a")["tools"] == {"set": kept}
+
+
 async def test_a_maker_with_a_bad_tools_block_makes_nothing(
     manager: SessionManager,
 ) -> None:

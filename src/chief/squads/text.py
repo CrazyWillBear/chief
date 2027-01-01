@@ -59,6 +59,20 @@ class OutsideError(NeedsOwnerError):
     """Someone other than the owner is in the session's chat."""
 
 
+class WiderError(NeedsOwnerError):
+    """The session has more than the squad's starting permission groups cover."""
+
+    def __init__(self, thread_key: str, wider: list[str]) -> None:
+        """Name the session and what it has past them.
+
+        Args:
+            thread_key: Its thread key.
+            wider: Each such thing, in words.
+        """
+        super().__init__(thread_key)
+        self.wider = wider
+
+
 def limited(raw: str, limit: int, what: str) -> str:
     """Check the length of a text someone wrote.
 

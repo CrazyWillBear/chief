@@ -1,6 +1,14 @@
 """Which sessions may lead or join a squad, and creating one that is missing."""
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+    Set,
+)
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
@@ -23,6 +31,7 @@ from chief.squads.roster import check_free
 from chief.squads.text import (
     WEB_PREFIX,
     SquadError,
+    WiderError,
     clean_name,
     finished_only,
     reserved_problem,
@@ -211,6 +220,32 @@ class Seats:
         if maker is not None:
             self._manager.files.add_problem(maker, message)
         raise SquadError(message)
+
+    async def check_wider(
+        self, squad: Squad, thread_key: str, approved: Collection[str]
+    ) -> None:
+        """Refuse a session that has more than a squad starts its members with.
+
+        Args:
+            squad: The squad it would join.
+            thread_key: A session there already.
+            approved: What the owner let it have past that.
+
+        Raises:
+            WiderError: If it has something more.
+        """
+        outside = await self.outside(thread_key)
+        sets = self._tool_sets
+        wider = sets.beyond(
+            squad.permission_groups,
+            sets.chosen(thread_key, other_people=outside),
+            # Even one an agent took: it can give that back once the session is in.
+            sets.added(thread_key),
+            self._manager.files.permissions(thread_key),
+            other_people=outside,
+        )
+        if not set(wider) <= set(approved):
+            raise WiderError(thread_key, wider)
 
     async def fill(
         self,

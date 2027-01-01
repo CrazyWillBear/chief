@@ -317,7 +317,7 @@ A package is a directory with `manifest.yaml`:
 | `secrets` | list[str] | filenames expected under `secrets/` |
 | `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`); checked in the package's own environment (below) |
 | `hooks` | mapping | `{module, register}` |
-| `mcp_servers` | mapping | `{<name>: {url}}` or `{<name>: {command}}` — exactly one. A `url` entry may add `auth: oauth`, `headers` (name → string; secrets only as `${secret:name}` refs, never by value) and `scopes` (list of str); `auth`/`headers` on a `command` entry fail validation |
+| `mcp_servers` | mapping | `{<name>: {url}}` or `{<name>: {command}}` — exactly one. A `url` entry may add `auth: oauth`, `headers` (name → string; secrets only as `${secret:name}` refs, never by value) and `scopes` (list of str); `auth`/`headers` on a `command` entry fail validation. A package that declares any keeps what its server stores in `data/<name>/` (or `data/hooks/<name>/`): a chat with other people never reads or writes those, so put nothing there such a chat needs |
 
 Plus `INSTALL.md` / `UNINSTALL.md`, and ideally an `install.sh` for the
 deterministic path.

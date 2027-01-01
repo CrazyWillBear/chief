@@ -542,6 +542,63 @@ def test_a_package_that_names_no_folder_gets_no_data_dir(
     assert not (tmp_path / _DEMO_DATA).exists()
 
 
+def _server_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, installed: bool = True
+) -> Config:
+    """Set up a package ``demo`` that declares an MCP server."""
+    config = _demo(tmp_path, monkeypatch, installed=installed, declares=False)
+    manifest = config.packages_dir / "demo" / "manifest.yaml"
+    manifest.write_text(
+        "name: demo\ndescription: d\nmcp_servers: {demo: {command: [run]}}\n"
+    )
+    return config
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("installed", [True, False])
+def test_the_data_of_a_package_with_an_mcp_server_is_made_and_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool, platform: str
+) -> None:
+    config = _server_package(tmp_path, monkeypatch, installed=installed)
+    monkeypatch.setattr(sys, "platform", platform)
+    folders = (tmp_path / "data" / "demo", tmp_path / _DEMO_DATA)
+    assert package_private_folders(config, tmp_path) == folders
+    # There before a shell could put anything else in their place.
+    assert all(folder.is_dir() for folder in folders)
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_link_where_a_servers_data_goes_has_its_target_made_and_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, there: bool
+) -> None:
+    config = _server_package(tmp_path, monkeypatch)
+    target = tmp_path / "elsewhere" / "mine"
+    if there:
+        target.mkdir(parents=True)
+    link = tmp_path / "data" / "demo"
+    link.parent.mkdir()
+    link.symlink_to(target)
+    # The wall follows the link to what it hides, which has to be there.
+    assert link in package_private_folders(config, tmp_path)
+    assert target.is_dir()
+
+
+@pytest.mark.parametrize("manifest", ["name: [\n", None])
+def test_an_installed_package_that_cannot_be_read_counts_as_running_a_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str | None
+) -> None:
+    config = _demo(tmp_path, monkeypatch, declares=False)
+    path = config.packages_dir / "demo" / "manifest.yaml"
+    if manifest is None:
+        path.unlink()
+    else:
+        path.write_text(manifest)
+    assert package_private_folders(config, tmp_path) == (
+        tmp_path / "data" / "demo",
+        tmp_path / _DEMO_DATA,
+    )
+
+
 def test_disabling_a_packages_hooks_does_not_unhide_its_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

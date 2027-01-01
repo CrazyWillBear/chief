@@ -9,6 +9,7 @@ from chief.agent.steering import SENDS_UNASKED
 from chief.chats.card import chat_question, parts
 from chief.chats.channel import ChatError
 from chief.chats.setup import ChatRequest
+from chief.config.schema import ToolProfile
 from chief.contacts import Roster
 from chief.monitors.predicate import chat_predicate
 from chief.monitors.transcript import quote
@@ -17,7 +18,7 @@ from chief.persistence.models import MonitorRow
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.squads.text import SquadError
 from tests.chats.rig import FAMILY, MAIN, MIA, ChatRig
-from tests.fakes import disk_settings
+from tests.fakes import disk_settings, write_settings
 
 NEW_MIA = ChatRequest(MAIN, MIA, name="Mia")
 
@@ -177,6 +178,65 @@ async def test_a_chat_joins_a_squad_its_caller_leads(rig: ChatRig) -> None:
     # Again: it is in already, so there is nothing to join.
     again = await rig.setup.plan(ChatRequest("web:lead", MIA, squad="Site"))
     assert (again.squad, again.stays_in) == (None, "site")
+
+
+@pytest.mark.parametrize("asked", ["full", "online"])
+async def test_a_new_member_chat_may_not_ask_past_the_squads_groups(
+    rig: ChatRig, asked: str
+) -> None:
+    online = ToolProfile(("reply",), permissions=Permissions(internet="yes"))
+    rig.manager.tool_sets.set_profiles({"online": online})
+    await with_squad(rig)
+    await rig.squads.set_permission_groups("site", ["developer"])
+    before = await rig.state()
+    request = ChatRequest("web:lead", MIA, "Mia", tools=asked, squad="site")
+    with pytest.raises(ChatError, match="the owner can give that member more"):
+        await rig.setup.plan(request)
+    assert await rig.state() == before
+
+
+@pytest.mark.parametrize(
+    ("groups", "asked", "lists"),
+    [
+        # None asked, or the one every such chat starts on: nothing wider.
+        (["developer"], "", ("texting",)),
+        (["developer"], "texting", ("texting",)),
+        (["developer"], "file-ops", ("file-ops",)),
+        # A squad with none holds a new member to none.
+        ([], "full", ("full",)),
+    ],
+)
+async def test_a_new_member_chat_starts_within_the_squads_groups(
+    rig: ChatRig, groups: list[str], asked: str, lists: tuple[str, ...]
+) -> None:
+    await with_squad(rig)
+    await rig.squads.set_permission_groups("site", groups)
+    request = ChatRequest("web:lead", MIA, "Mia", tools=asked, squad="site")
+    assert (await rig.go(request)).lists == lists
+
+
+async def test_a_chat_there_already_joins_with_any_group_the_owner_approves(
+    rig: ChatRig,
+) -> None:
+    await with_squad(rig)
+    await rig.squads.set_permission_groups("site", ["basic"])
+    await rig.manager.create(MIA, "imessage")
+    request = ChatRequest("web:lead", MIA, "Mia", tools="full", squad="site")
+    assert (await rig.go(request)).lists == ("full",)
+
+
+async def test_the_card_names_what_a_chat_has_past_the_squads_groups(
+    rig: ChatRig,
+) -> None:
+    await with_squad(rig)
+    await rig.squads.set_permission_groups("site", ["basic"])
+    await rig.manager.create(MIA, "imessage")
+    # Taken for now, and given back whenever the agent likes.
+    write_settings(MIA, "tools: {on: [shell], off: {shell: web:lead}}")
+    request = ChatRequest("web:lead", MIA, "Mia", tools="full", squad="site")
+    notes = await rig.setup.squad_notes(await rig.setup.plan(request))
+    assert "group full" in notes[-1]
+    assert "tool shell" in notes[-1]
 
 
 async def test_the_card_hears_of_a_full_squad_and_a_chat_that_keeps_its_cards(
