@@ -265,6 +265,18 @@ async def test_a_reply_and_each_change_send_the_composer_again(
         await page.post("/settings/model", model="tiny")
         own = await page.latest("composer", lambda f: f["model"] == "tiny")
         assert (own["running"], own["effort_sent"]) == ("tiny", False)
+        # The chat's line on the Settings page reads it the same way.
+        line = await page.client.get("/general/chat", params={"thread": CHAT})
+        shown = line.json()
+        assert (shown["model"], shown["follows"], shown["sent"]) == (
+            "tiny",
+            False,
+            False,
+        )
+        assert (shown["effort"], shown["source"]) == (
+            own["effort_now"],
+            own["effort_source"],
+        )
         await page.post("/settings/model", model="")
         await page.post("/settings/autocompact", limit="20k")
         await page.latest("composer", lambda f: _room(f)["limit"] == 20_000)

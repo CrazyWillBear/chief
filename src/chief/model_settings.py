@@ -6,9 +6,10 @@ saved changes nothing. Which effort counts when: ``chief.agent.model_defaults``.
 
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from chief.agent.manager import SessionManager
+from chief.agent.session import Session
 from chief.config import OFF, AliasSpec, ConfigError, merge_config
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.provider.sampling import DEFAULT, MEDIUM
@@ -21,6 +22,14 @@ _ONE_WORD = (
 
 #: Where a chat's effort comes from: its own, the default one, its alias, or medium.
 EffortSource = Literal["chat", "default", "config", "built-in"]
+
+
+class ChatChoice(NamedTuple):
+    """A chat's own model and effort, and the model that makes it run on."""
+
+    own_model: str | None
+    model: str
+    own_effort: str | None
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,20 @@ class ModelSettings:
             return str(exc)
         self._manager.set_default_effort(saved)
         return None
+
+    def chat(self, thread: str, session: Session | None) -> ChatChoice:
+        """Read what a chat has chosen.
+
+        Args:
+            thread: The chat.
+            session: Its session, if loaded: it goes by what it holds, as a hand
+                edit of its file reaches it later.
+        """
+        files = self._manager.files
+        stored = session.model_override if session else files.model(thread)
+        own = self._manager.defaults.own(stored, thread)
+        effort = session.effort if session else files.effort(thread)
+        return ChatChoice(own, own or self._manager.default_model, effort)
 
     def effort(self, own: str | None, model: str) -> tuple[str, EffortSource]:
         """Pick the effort a chat runs on.

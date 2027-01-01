@@ -395,7 +395,8 @@ signed-in page alone, never a chat or a subagent.
   `effort_source` are as in `GET /general/chat`; `models` is `[{name, effort, fits}]`,
   `effort` false for one sent none, `fits` false when this chat would be shortened
   before running on it; `room` is `{used, limit}` in tokens against whichever of the
-  chat's two limits is nearer (`Compactor.room`), null for a new or finished chat. It
+  chat's two limits is nearer (`Compactor.room`; the token limit where the message
+  budget has too little history to shorten), null for a new or finished chat. It
   is read again when any chat's turn lock is taken or let go, and when a model, effort
   or limit is set (`SessionManager.set_on_tuned`).
 - `subagents`: `{thread, subagents}`, the chat's runs in the order they started:

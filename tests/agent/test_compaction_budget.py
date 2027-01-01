@@ -129,3 +129,22 @@ async def test_the_room_of_a_shared_thread_is_to_its_nearer_limit() -> None:
 
     assert shared_room == (counted, counted * 2, counted + 100)
     assert own_room == (counted + 100, 9_500_000, counted + 100)  # the window
+
+
+async def test_room_skips_a_budget_the_thread_will_not_be_shortened_for() -> None:
+    messages = [{"role": "user", "content": "hi"}, *chat(2)]  # next to no history
+    counted = message_tokens(messages)
+    compactor = budgeted(FakeProvider([]), counted - 1)
+    room = await compactor.room(messages, "m", 100, None, ("chat123", "x"))
+    assert room == (counted + 100, 9_500_000, counted + 100)
+
+
+class Windows:
+    async def resolve(self, model: str) -> int:
+        return {"big": 1_000_000, "small": 200_000}[model]
+
+
+async def test_a_percent_limit_shrinks_with_the_model_it_is_checked_for() -> None:
+    messages = [{"role": "user", "content": "x" * 10_000}] * 60  # about 150k tokens
+    compactor = Compactor(FakeProvider([]), "big", Windows())
+    assert await compactor.fitting(["big", "small"], messages, 0, 0.5) == {"big"}

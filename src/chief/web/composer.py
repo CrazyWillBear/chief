@@ -159,14 +159,11 @@ class Composer:
             return None
 
     async def _read_composer(self, thread: str) -> Frame:
-        manager, files = self._manager, self._manager.files
+        manager = self._manager
         finished = thread in await manager.squads.finished()
         # A finished chat shows what its file says; a new one has no session yet.
         session = None if finished else await manager.existing(thread)
-        stored = session.model_override if session else files.model(thread)
-        own = manager.defaults.own(stored, thread)
-        effort = session.effort if session else files.effort(thread)
-        chosen = own or manager.default_model
+        own, chosen, effort = self._models.chat(thread, session)
         running: str | None = chosen
         status = None
         if session is not None:
@@ -174,11 +171,12 @@ class Composer:
         level, source = self._models.effort(effort, running or chosen)
         room = await session.room() if session else None
         names = {*self._models.names, manager.default_model, chosen}
+        fitting = await session.fitting(names) if session else names
         models = [
             {
                 "name": name,
                 "effort": self._models.takes_effort(name),
-                "fits": not (session and room) or await session.fits(room.total, name),
+                "fits": name in fitting,
             }
             for name in sorted(names)
         ]

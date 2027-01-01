@@ -1103,14 +1103,17 @@ class Session:
             (self.thread_key, self._origin_channel or ""),
         )
 
-    async def fits(self, tokens: int, model: str) -> bool:
-        """Say whether ``model`` takes that many tokens without a shortening.
+    async def fitting(self, models: set[str]) -> set[str]:
+        """Pick the models that take the chat without a shortening.
 
         Args:
-            tokens: All a call sends, as :meth:`room` measured it.
-            model: The model name.
+            models: The model names to choose from.
         """
-        return self._compactor is None or await self._compactor.fits(tokens, model)
+        if self._compactor is None or not self._messages:
+            return models
+        return await self._compactor.fitting(
+            models, self._messages, self._overhead, self._limit_reader()
+        )
 
     async def context(self) -> str:
         """Describe context usage in one line, for the ``/context`` command.
