@@ -8,6 +8,7 @@ that text as ``agreed``. A change made here is the owner typing in the chat, so 
 recorded as such.
 """
 
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 
@@ -17,6 +18,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
+from chief.agent.session import ChatDeletedError
 from chief.agent.steering import PERMISSION_WORDS
 from chief.agent.tool_sets import ToolSets
 from chief.autocompact_command import LimitRefused, parse_limit, set_chat_limit
@@ -41,6 +43,7 @@ from chief.web.tool_choices import (
 
 MAIN = "web:main"
 FINISHED = "this chat is finished, so it can only be read"
+DELETED = "this chat was deleted"
 BAD_LIMIT = (
     "write it as 100k or 1m tokens, or as 40% of the window; leave it empty for the "
     "default"
@@ -100,6 +103,7 @@ def build_settings_routes(
         async def route(request: Request) -> Response:
             body = await json_object(request)
             thread = string(body, "thread")
+            taken = time.monotonic()
             channel = await manager.channel(thread)
             if channel is None:
                 return PlainTextResponse("unknown chat", status_code=404)
@@ -107,7 +111,12 @@ def build_settings_routes(
                 return PlainTextResponse(FINISHED, status_code=409)
             chat = _Chat(thread, channel, view.other_people(channel, thread))
             try:
+                # Deleted during the reads above: the change would remake it.
+                if manager.deleted_since(thread, taken):
+                    raise ChatDeletedError(thread)
                 said = await change(chat, body)
+            except ChatDeletedError:
+                return PlainTextResponse(DELETED, status_code=409)
             except _Question as question:
                 return PlainTextResponse(str(question))
             except _REFUSALS as error:

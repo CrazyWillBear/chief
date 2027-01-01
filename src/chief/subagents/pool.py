@@ -24,6 +24,9 @@ from chief.subagents.run import RunTools, SubagentRun, describe_all
 from chief.subagents.tool_filter import FilteredTools, ToolFilter
 from chief.tools import ToolDispatcher
 
+# Ended runs a chat's list keeps, the newest by when they ended.
+ENDED_LISTED = 50
+
 # (parent thread, parent channel, run id) -> the run's gated tool dispatcher.
 SubagentToolsFactory = Callable[[str, str, str], ToolDispatcher]
 # (message, channel, rendered text): save it for the parent, then wake it.
@@ -101,11 +104,22 @@ class SubagentPool:
         self._restarting = restarting
         self._runs: dict[str, SubagentRun] = {}
         # What a chat's page lists, in start order: the live runs, and the ended
-        # ones until the owner's next message there.
+        # ones (see ``trim``) until the owner's next message there.
         self._listed: dict[str, SubagentRun] = {}
         self._on_update: Callable[[str], None] = lambda parent_key: None
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._on_change: Callable[[str], None] = lambda parent_key: None
+        self._asking: Callable[[], set[str]] = set
+
+    def set_asking(self, asking: Callable[[], set[str]]) -> None:
+        """Set what names the runs that have an open approval card.
+
+        Late-bound like the rest: the cards are built apart from the pool.
+
+        Args:
+            asking: Gives the ids of those runs.
+        """
+        self._asking = asking
 
     def set_on_change(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a run starts or is gone for good.
@@ -141,6 +155,25 @@ class SubagentPool:
             parent: Thread key.
         """
         self._unlist([r for r in self.listed(parent) if r.outcome is not None])
+
+    def trim(self, parent: str) -> None:
+        """Take a chat's oldest ended runs off its list, past ``ENDED_LISTED``.
+
+        A run with an open card stays, and is not counted.
+
+        Args:
+            parent: Thread key.
+        """
+        asking = self._asking()
+        ended = sorted(
+            (
+                r
+                for r in self.listed(parent)
+                if r.ended_at is not None and r.id not in asking
+            ),
+            key=lambda r: r.ended_at or 0,
+        )
+        self._unlist(ended[: max(len(ended) - ENDED_LISTED, 0)])
 
     def _unlist(self, runs: list[SubagentRun]) -> None:
         for run in runs:
@@ -392,7 +425,7 @@ class SubagentPool:
         self._tasks.pop(run_id, None)
         if run is not None:
             run.close("cancelled")  # cut off before its loop could say how
-            # Only now: until here a restart's notice reads the transcript. The
-            # run stays listed until the owner writes, however many there are.
+            # Only now: until here a restart's notice reads the transcript.
             run.shed()
+            self.trim(run.parent_key)
             self._on_change(run.parent_key)

@@ -1,6 +1,7 @@
 """``/autocompact``: one chat's compaction limit, or the default for all."""
 
 import re
+import time
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.compaction import Limit, limit_tokens
@@ -112,15 +113,18 @@ async def set_chat_limit(
 
     Raises:
         LimitRefused: If it is too small to work, or could not be saved.
+        ChatDeletedError: If the chat is deleted meanwhile.
     """
-    session = await manager.get_or_create(thread_key, channel)
+    # One time for both lookups: measuring waits, and a delete may run then.
+    taken = time.monotonic()
+    session = await manager.get_or_create(thread_key, channel, taken=taken)
     measured = await session.usage()
     if measured is None:
         raise LimitRefused(NOT_CONFIGURED)
     if (refusal := _refusal(setting, measured[1])) is not None:
         raise LimitRefused(refusal)
     try:
-        await manager.set_autocompact(thread_key, channel, setting)
+        await manager.set_autocompact(thread_key, channel, setting, taken=taken)
     except OSError as error:
         raise LimitRefused(
             f"could not save this chat's setting, nothing changed: {error}"

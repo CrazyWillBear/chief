@@ -853,7 +853,7 @@ async def test_a_message_landing_mid_wipe_never_sees_the_wiped_history(
     await asyncio.wait({landing}, timeout=0.2)
     go.set()
     assert await wiping
-    if live and wipe == "delete":  # it held the deleted chat's session
+    if wipe == "delete":  # what it asked for is gone, cached session or not
         with pytest.raises(ChatDeletedError):
             await landing
     else:

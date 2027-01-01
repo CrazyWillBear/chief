@@ -193,8 +193,8 @@ class SessionManager:
         deleted = thread_key in self._deleted_at
         return deleted and await self._store.channel(thread_key) is None
 
-    def _refuse_deleted(self, thread_key: str, taken: float | None) -> None:
-        if taken is not None and self.deleted_since(thread_key, taken):
+    def _refuse_deleted(self, thread_key: str, taken: float) -> None:
+        if self.deleted_since(thread_key, taken):
             raise ChatDeletedError(thread_key)
 
     async def get_or_create(
@@ -205,7 +205,8 @@ class SessionManager:
         Args:
             thread_key: The chat; it is made if it has no row.
             channel: The chat's channel.
-            taken: When chief got hold of what the session is wanted for.
+            taken: When chief got hold of what the session is wanted for; this
+                call, if not given.
 
         Returns:
             The session.
@@ -213,6 +214,8 @@ class SessionManager:
         Raises:
             ChatDeletedError: If the chat was deleted since ``taken``; none is made.
         """
+        # Taken before any wait, so a delete under way is seen.
+        taken = time.monotonic() if taken is None else taken
         self._refuse_deleted(thread_key, taken)
         if session := self._sessions.get(thread_key):
             return session
@@ -595,7 +598,12 @@ class SessionManager:
         self.retuned()
 
     async def set_autocompact(
-        self, thread_key: str, channel: str, limit: int | float | None
+        self,
+        thread_key: str,
+        channel: str,
+        limit: int | float | None,
+        *,
+        taken: float | None = None,
     ) -> None:
         """Set or clear a chat's own compaction limit, live and in its Settings.yaml.
 
@@ -604,8 +612,9 @@ class SessionManager:
             channel: Channel the chat belongs to.
             limit: Tokens (an int) or a share of the window (a float), or None to
                 follow the default.
+            taken: See :meth:`get_or_create`.
         """
-        await self.get_or_create(thread_key, channel)
+        await self.get_or_create(thread_key, channel, taken=taken)
         self._files.set(thread_key, "autocompact", limit)
         self.retuned()
 

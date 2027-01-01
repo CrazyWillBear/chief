@@ -4,11 +4,14 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
 from chief.agent.restart_gate import NullTicket
+from chief.agent.session import ChatDeletedError, Session
 from chief.approval_tools import outcome_pair
+from chief.autocompact_command import set_chat_limit
 from chief.cron.firing import Firing
 from chief.dispatch import Dispatcher
 from chief.gate_outcomes import Outcome
@@ -218,6 +221,60 @@ async def test_a_notice_that_raced_the_delete_is_not_recorded(
         assert await deleting and not await noting
         await nothing_left(store)
         monkeypatch.undo()
+
+
+async def test_a_command_run_as_its_chat_is_deleted_makes_no_chat(
+    store: MessageStore, monkeypatch: Any
+) -> None:
+    dispatcher, provider, adapter = rig(store)
+    manager = dispatcher._manager
+    await manager.create("cli:t", "cli")  # no session cached yet
+
+    asking = asyncio.Event()
+
+    async def run(sent: Message) -> str:
+        asking.set()  # it waits for the delete's lock from here
+        await manager.get_or_create(sent.thread_key, sent.channel)
+        return "never said"
+
+    dispatcher.set_commands(type("Commands", (), {"run": staticmethod(run)})())
+    hold = Hold()
+    monkeypatch.setattr(store, "delete_session", hold.around(store.delete_session))
+    deleting = asyncio.ensure_future(manager.delete("cli:t"))
+    await hold.reached.wait()
+    ticket = Ticket()
+    command = asyncio.ensure_future(
+        dispatcher.handle(message("/context"), ticket=ticket)
+    )
+    await asking.wait()
+    hold.go.set()
+
+    assert await deleting
+    await command
+    await nothing_left(store)
+    assert provider.calls == [] and adapter.sent == [] and ticket.ended
+
+
+async def test_a_limit_set_as_its_chat_is_deleted_makes_no_chat(
+    store: MessageStore, monkeypatch: Any
+) -> None:
+    dispatcher, _, _ = rig(store)
+    hold = Hold()
+
+    async def usage(session: Session) -> tuple[int, None]:
+        return 0, None  # no limit is needed to clear one
+
+    # Between the command getting the session and saving to it.
+    monkeypatch.setattr(Session, "usage", hold.around(usage))
+
+    with pytest.raises(ChatDeletedError):
+        await delete_at(
+            dispatcher,
+            hold,
+            set_chat_limit(dispatcher._manager, "cli:t", "cli", None),
+        )
+
+    await nothing_left(store)
 
 
 async def test_a_chat_counts_as_removed_only_until_its_name_is_used_again(

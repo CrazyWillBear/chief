@@ -54,7 +54,6 @@ itself writes (errors, refusals, notices, command answers) still goes out.
 
 import asyncio
 import logging
-import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -690,11 +689,8 @@ class Dispatcher:
             True once recorded. False when a call or message is still unanswered,
             or the write fails; both are logged, never raised.
         """
-        taken = time.monotonic()
         try:
-            session = await self._manager.get_or_create(
-                thread_key, channel, taken=taken
-            )
+            session = await self._manager.get_or_create(thread_key, channel)
             recorded = await session.record_notice(text)
         except ChatDeletedError:
             logger.info("%s was deleted; the notice is not recorded", thread_key)
@@ -870,7 +866,11 @@ class Dispatcher:
         if self._manager.deleted_since(message.thread_key, message.taken):
             ticket.done()
             return None
-        outcome = await self._commands.run(message) if self._commands else None
+        try:
+            outcome = await self._commands.run(message) if self._commands else None
+        except ChatDeletedError:
+            ticket.done()  # deleted under the command: it ends with nothing said
+            return None
         if isinstance(outcome, str):
             await self._answer_command(message, outcome)
             ticket.done()

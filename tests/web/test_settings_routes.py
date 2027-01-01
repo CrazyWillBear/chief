@@ -1,5 +1,6 @@
 """The settings panel's routes: each tool's state, always-here rules, auto mode."""
 
+import asyncio
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -1230,6 +1231,35 @@ async def test_a_limit_is_read_as_autocompact_reads_it(
     assert (await _change(panel, "autocompact", limit="lots")).status_code == 400
     panel[4].files.set("web:a", "autocompact", 0.4)
     assert (await _panel(panel))["autocompact"] == "40%"
+
+
+@pytest.mark.parametrize("what", ["model", "effort", "autocompact"])
+async def test_a_change_to_a_chat_being_deleted_says_so(
+    panel: WebParts, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    await _signed_in(panel)
+    store, manager = panel[3], panel[4]
+    erase = store.delete_session
+    reached, go = asyncio.Event(), asyncio.Event()
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        await go.wait()
+        return await erase(*args, **kwargs)
+
+    monkeypatch.setattr(store, "delete_session", held)
+    deleting = asyncio.ensure_future(manager.delete("web:a"))
+    await reached.wait()
+    changing = asyncio.ensure_future(_change(panel, what, **CHANGES[what]))
+    # Until the change waits on the lock the delete holds.
+    while not manager._create_lock._waiters:
+        await asyncio.sleep(0.001)
+    go.set()
+
+    assert await deleting
+    answer = await changing
+    assert (answer.status_code, answer.text) == (409, "this chat was deleted")
+    assert await store.channel("web:a") is None
 
 
 async def test_a_tool_a_changed_full_leaves_out_is_put_on_in_one_chat(
