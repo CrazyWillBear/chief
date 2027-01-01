@@ -152,31 +152,38 @@ def copy_database(old: Path, new: Path, mode: int | None = None) -> None:
         sqlite3.Error: ``old`` could not be read.
     """
     partial = new.with_name(f"{new.name}-new")
-    for suffix in ("", *_SIDECARS):
-        Path(f"{partial}{suffix}").unlink(missing_ok=True)
-    partial.touch(mode=0o600)  # never readable by others while it fills
-    # sqlite's own copy also takes in what a crash left in a journal or WAL.
-    # mode=rw: a missing file must fail here, not come up as an empty database.
-    source_uri = f"{Path(os.path.abspath(old)).as_uri()}?mode=rw"
-    with (
-        closing(sqlite3.connect(source_uri, uri=True)) as source,
-        closing(sqlite3.connect(partial)) as target,
-    ):
-        source.backup(target)
-    if mode is None:
-        shutil.copymode(old, partial)
-    else:
-        partial.chmod(mode)
-    # First: sqlite would replay a journal of the replaced file onto the new one.
-    for suffix in _SIDECARS:
-        Path(f"{new}{suffix}").unlink(missing_ok=True)
-    os.replace(partial, new)
+    _remove(partial, ("", *_SIDECARS))  # a process that died making one
+    try:
+        partial.touch(mode=0o600)  # never readable by others while it fills
+        # sqlite's own copy also takes in what a crash left in a journal or WAL.
+        # mode=rw: a missing file must fail here, not come up as an empty database.
+        source_uri = f"{Path(os.path.abspath(old)).as_uri()}?mode=rw"
+        with (
+            closing(sqlite3.connect(source_uri, uri=True)) as source,
+            closing(sqlite3.connect(partial)) as target,
+        ):
+            source.backup(target)
+        if mode is None:
+            shutil.copymode(old, partial)
+        else:
+            partial.chmod(mode)
+        # First: sqlite would replay a journal of the replaced file onto the new one.
+        _remove(new, _SIDECARS)
+        os.replace(partial, new)
+    finally:
+        # A failed copy must not go on filling the disk.
+        _remove(partial, ("", *_SIDECARS))
     # On disk before the caller changes or removes the old one.
     descriptor = os.open(new.parent, os.O_RDONLY)
     try:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _remove(database: Path, suffixes: Sequence[str]) -> None:
+    for suffix in suffixes:
+        Path(f"{database}{suffix}").unlink(missing_ok=True)
 
 
 def copy_whole(old: Path, new: Path) -> None:

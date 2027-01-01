@@ -15,6 +15,7 @@ from sse_starlette.sse import AppStatus
 from chief import entrypoint
 from chief.boot import app as boot_app
 from chief.boot import persistence as boot_persistence
+from chief.daemon import App
 from chief.handover import LOCK
 from chief.install import update_guard
 from chief.install.update import update
@@ -167,7 +168,7 @@ async def test_a_release_that_cannot_read_the_old_database_is_reverted(
     update_guard.mark_healthy(home, box)  # cancels the first boot's timer
 
 
-async def test_a_release_whose_upgrade_fails_is_reverted_with_the_old_database(
+async def test_a_release_that_fails_after_upgrading_is_reverted_with_the_old_database(
     home: Path,
     box: Path,
     upstream: Path,
@@ -186,19 +187,20 @@ async def test_a_release_whose_upgrade_fails_is_reverted_with_the_old_database(
     def rename(conn: Any) -> None:
         conn.exec_driver_sql("ALTER TABLE spend RENAME TO costs")
 
-    def breaks(conn: Any) -> None:
-        raise ValueError("the second step is broken")
+    async def breaks(_app: App) -> None:
+        raise ValueError("the boot broke later")
 
     def exec_again() -> None:
         raise _Exec
 
-    monkeypatch.setattr(steps, "STEPS", [(2, rename), (3, breaks)])
+    monkeypatch.setattr(steps, "STEPS", [(2, rename)])
+    monkeypatch.setattr(App, "start", breaks)
     monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
     monkeypatch.setattr(boot_persistence, "code_dir", lambda: box)
     monkeypatch.setattr(entrypoint, "sync_deps", SyncSpy())
     monkeypatch.setattr(entrypoint, "restart_daemon", exec_again)
 
-    with pytest.raises(ValueError, match="second step"):
+    with pytest.raises(ValueError, match="broke later"):
         await entrypoint.amain()
     with contextlib.closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT cost FROM costs").fetchall() == [(0.5,)]

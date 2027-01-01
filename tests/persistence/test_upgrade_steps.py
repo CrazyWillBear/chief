@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence import db, steps
 from chief.persistence.db import init_schema, make_engine
-from chief.persistence.state_dir import upgrade_copy
+from chief.persistence.state_dir import copy_database, upgrade_copy
+
+#: A database from before versions that lacks tables and nullable columns only.
+_BEFORE_VERSIONS = (
+    "CREATE TABLE peer_messages (id VARCHAR PRIMARY KEY, sender VARCHAR, "
+    "recipient VARCHAR, text VARCHAR, sender_label VARCHAR, created_at FLOAT)"
+)
 
 
 def _run(path: Path, script: str) -> None:
@@ -81,11 +87,7 @@ async def test_a_new_database_takes_the_newest_version_and_runs_no_step(
 async def test_a_database_from_before_versions_becomes_version_1(
     engine: AsyncEngine, path: Path
 ) -> None:
-    _run(
-        path,
-        "CREATE TABLE peer_messages (id VARCHAR PRIMARY KEY, sender VARCHAR, "
-        "recipient VARCHAR, text VARCHAR, sender_label VARCHAR, created_at FLOAT)",
-    )
+    _run(path, _BEFORE_VERSIONS)
 
     await init_schema(engine)
 
@@ -134,7 +136,7 @@ async def test_a_step_that_fails_after_changing_things_leaves_nothing_changed(
     assert _version(path) == 1
 
 
-async def test_a_step_before_the_failing_one_stays_done(
+async def test_a_step_before_the_failing_one_does_not_stay(
     engine: AsyncEngine, path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _made_before_steps(engine, path)
@@ -143,8 +145,60 @@ async def test_a_step_before_the_failing_one_stays_done(
     with pytest.raises(Exception, match="syntax error"):
         await init_schema(engine)
 
-    assert "done" in _tables(path)
-    assert _version(path) == 2
+    assert "done" not in _tables(path)
+    assert _version(path) == 1
+
+
+async def test_a_failing_step_also_undoes_the_way_up_to_the_baseline(
+    engine: AsyncEngine, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(path, _BEFORE_VERSIONS)
+    before = _ask(path, "SELECT * FROM sqlite_master ORDER BY name")
+    _use(monkeypatch, _sql("not sql"))
+
+    with pytest.raises(Exception, match="syntax error"):
+        await init_schema(engine)
+
+    assert _ask(path, "SELECT * FROM sqlite_master ORDER BY name") == before
+    assert _version(path) == 0
+
+
+async def test_a_step_that_leaves_a_row_pointing_at_nothing_changes_nothing(
+    engine: AsyncEngine, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _made_before_steps(engine, path)
+
+    def orphans(conn: Connection) -> None:
+        conn.exec_driver_sql("CREATE TABLE owners (id INTEGER PRIMARY KEY)")
+        conn.exec_driver_sql("CREATE TABLE owned (o REFERENCES owners (id))")
+        conn.exec_driver_sql("INSERT INTO owned VALUES (7)")
+
+    _use(monkeypatch, orphans)
+
+    with pytest.raises(RuntimeError, match="point at nothing"):
+        await init_schema(engine)
+
+    assert "owned" not in _tables(path)
+    assert _version(path) == 1
+
+
+async def test_a_copy_that_fails_leaves_no_half_made_files(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(path, "CREATE TABLE t (n INTEGER)")
+    copy = upgrade_copy(path)
+
+    def full(partial: Path, _new: Path) -> None:
+        for end in ("-journal", "-wal", "-shm"):
+            Path(f"{partial}{end}").touch()
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", full)
+
+    with pytest.raises(OSError, match="No space left"):
+        copy_database(path, copy)
+
+    assert list(path.parent.iterdir()) == [path]
 
 
 async def test_foreign_keys_are_off_while_steps_run(

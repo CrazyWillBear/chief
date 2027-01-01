@@ -9,8 +9,8 @@ import asyncio
 import logging
 import sqlite3
 import time
-from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Self
 
@@ -150,19 +150,6 @@ def _reconcile_columns(conn: Connection) -> list[str]:
     return stuck
 
 
-@contextmanager
-def _transaction(conn: Connection) -> Iterator[None]:
-    """Run the block as one sqlite transaction, schema changes included."""
-    with conn.begin():
-        # The driver opens none before a schema change by itself.
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
-        yield
-
-
-def _stamp(conn: Connection, version: int) -> None:
-    conn.exec_driver_sql(f"PRAGMA user_version = {int(version)}")
-
-
 def _drop_old_copy(database: Path) -> None:
     """Delete an upgrade's copy once it is old, and any half-made one."""
     copy = upgrade_copy(database)
@@ -187,7 +174,7 @@ def _upgrade(
     on_trial: bool,
     before_steps: Callable[[], None],
 ) -> None:
-    """Take the database to the newest version, each step whole or not at all."""
+    """Take the database to the newest version in one go, or leave it as it was."""
     version = conn.exec_driver_sql("PRAGMA user_version").scalar_one()
     latest = steps.STEPS[-1][0] if steps.STEPS else 1
     if version > latest:
@@ -199,35 +186,38 @@ def _upgrade(
         )
         return
     new = version == 0 and not inspect(conn).get_table_names()
-    missing = [] if new else [(n, step) for n, step in steps.STEPS if n > version]
+    missing = [] if new else [step for number, step in steps.STEPS if number > version]
     if missing:
         _save_copy(database)
         before_steps()
     # Steps may rebuild tables. Outside a transaction, or sqlite ignores it.
     conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
     conn.commit()
-    if version == 0 and not new:
-        with _transaction(conn):
+    stuck: list[str] = []
+    # One transaction: a database half upgraded would be copied over the only
+    # original by the next boot.
+    with conn.begin():
+        # The driver opens none before a schema change by itself.
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if version == 0 and not new:
             stuck = _reconcile_columns(conn)
-            if not stuck:
-                _stamp(conn, 1)
         if stuck:
             drift = f"the database lacks NOT NULL columns: {', '.join(stuck)}"
             if on_trial or missing:
                 raise SchemaDrift(drift)
             # Nothing to go back to, so stopping would only take chief down.
             log.error("%s; reading those tables will fail", drift)
-    for number, step in missing:
-        with _transaction(conn):
+        for step in missing:
             step(conn)
-            _stamp(conn, number)
-        log.info("schema: the database is now at version %s", number)
-    with _transaction(conn):
         Base.metadata.create_all(conn)
         # create_all makes it only with a new table. Its columns are there by now.
         MODEL_VIEW_INDEX.create(conn, checkfirst=True)
-        if new:
-            _stamp(conn, latest)
+        if missing and conn.exec_driver_sql("PRAGMA foreign_key_check").first():
+            raise RuntimeError("an upgrade step left rows that point at nothing")
+        if not stuck:
+            conn.exec_driver_sql(f"PRAGMA user_version = {int(latest)}")
+    if missing:
+        log.info("schema: the database is now at version %s", latest)
 
 
 async def init_schema(
