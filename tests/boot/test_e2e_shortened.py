@@ -43,8 +43,13 @@ async def _seed(app: App) -> None:
 
 async def _older_step(page: Page) -> None:
     """Scroll to the top, where the next step of older rows loads."""
-    before = await page.locator(".msg").count()
-    await page.evaluate("document.getElementById('scroll').scrollTop = 0")
+    # In one go: a step already on its way (a click that scrolls near the top asks for
+    # one) would otherwise land between the two, and pass for the step of this scroll.
+    before = await page.evaluate("""() => {
+        const count = document.querySelectorAll('.msg').length;
+        document.getElementById('scroll').scrollTop = 0;
+        return count;
+    }""")
     await expect(page.locator(".msg")).not_to_have_count(before)
 
 
