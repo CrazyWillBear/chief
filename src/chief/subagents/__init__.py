@@ -112,7 +112,7 @@ class AgentRegistry:
             The definitions, sorted by file name; a file that cannot be read or
             has no valid frontmatter is skipped with a warning.
         """
-        files = sorted(self._root.glob("*.md"))
+        files = frontmatter.definition_files(self._root)
         return [d for f in files if (d := _parse(f, self._root))]
 
     def get(self, name: str) -> AgentDef | None:
@@ -132,7 +132,7 @@ class AgentRegistry:
         Args:
             group: The group's name.
         """
-        files = sorted(self._root.glob("*.md"))
+        files = frontmatter.definition_files(self._root)
         parsed = {path: _parse(path, self._root) for path in files}
         return {p: d for p, d in parsed.items() if d and group in d.permission_groups}
 

@@ -106,11 +106,12 @@ async def drag_line(page: Page, source: Locator, target: Locator, side: str) -> 
 
 
 async def login(page: Page, base_url: str) -> None:
-    """Sign the page in with the owner password and wait for the composer."""
+    """Sign the page in with the owner password and wait until its script has run."""
     await page.goto(base_url)
     await page.fill("input[name=password]", PASSWORD)
     await page.click("button")
-    await expect(page.locator("#input")).to_be_visible()
+    # The page's markup shows before its script has run, and a click until then is lost.
+    await page.wait_for_function("typeof loadSessions === 'function'")
 
 
 async def open_settings(page: Page) -> None:

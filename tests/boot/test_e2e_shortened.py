@@ -43,8 +43,13 @@ async def _seed(app: App) -> None:
 
 async def _older_step(page: Page) -> None:
     """Scroll to the top, where the next step of older rows loads."""
-    before = await page.locator(".msg").count()
-    await page.evaluate("document.getElementById('scroll').scrollTop = 0")
+    # In one go: a step already on its way (a click that scrolls near the top asks for
+    # one) would otherwise land between the two, and pass for the step of this scroll.
+    before = await page.evaluate("""() => {
+        const count = document.querySelectorAll('.msg').length;
+        document.getElementById('scroll').scrollTop = 0;
+        return count;
+    }""")
     await expect(page.locator(".msg")).not_to_have_count(before)
 
 
@@ -269,5 +274,6 @@ async def test_the_line_sentence_wraps_on_a_narrow_screen(
     page = await signed_in(browser, base_url)
     await expect(page.locator(".shortened")).to_have_count(1)
     await page.set_viewport_size({"width": 320, "height": 700})
-    label = page.locator(".shortened .label").first
-    assert await label.evaluate("e => e.scrollWidth <= e.clientWidth")
+    # The page takes a frame to lay itself out at the new width.
+    label = await page.locator(".shortened .label").first.element_handle()
+    await page.wait_for_function("e => e.scrollWidth <= e.clientWidth", arg=label)

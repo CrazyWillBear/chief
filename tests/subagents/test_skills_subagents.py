@@ -320,6 +320,17 @@ def test_agent_registry_reads_effort_and_its_yaml_off(tmp_path: Path) -> None:
     assert efforts == {"a-high": "high", "b-off": "off", "c-plain": None}
 
 
+def test_a_readme_among_the_agents_is_passed_over_without_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "README.md").write_text("# Agents\n\nHow to write one.\n")
+    agents = AgentRegistry(tmp_path)
+
+    assert agents.scan() == []
+    assert agents.using("mine") == {}
+    assert caplog.text == ""
+
+
 @pytest.mark.parametrize(
     "bad",
     [b"\xff\xfe\x80", b"no frontmatter", b"---\n[unclosed\n---\nbody"],
