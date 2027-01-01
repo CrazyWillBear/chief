@@ -31,6 +31,11 @@ def test_room_is_what_is_left_and_stays_between_none_and_all() -> None:
     assert js("roomLeft(null)") is None
 
 
+def test_only_a_reached_limit_shows_no_room() -> None:
+    assert room(398_500, 400_000) == 1
+    assert room(399_999, 400_000) == 1
+
+
 def test_room_says_soon_once_it_is_nearly_out() -> None:
     assert js("[roomWords(null), roomWords(30), roomWords(11)]") == [
         "Room not known yet",

@@ -35,14 +35,13 @@ function paintMark(icon, {status, name}){
   icon.dataset.status = mark;
 }
 
-/* a row's tool lists, marked as a chat's are in the header: the top one named, the
-   others that add to it as dots. `view` is the chat's settings, which hold the colors */
+/* a row's permission groups, marked as a chat's are in the header. `view` is the chat's
+   settings, which hold the colors: without it, the first is only named */
 function listMarks(view, names){
-  const {top, dots} = view ? rankMarks(view.page, names, view.settings.other_people)
-    : {top: null, dots: []};
-  const first = top ?? (names.length ? {name: names[0]} : null);
-  return first ? [dotOf(first, "swatch ringed"), span("rank-name", first.name),
-    ...dots.map((g) => dotOf(g))] : [];
+  const marks = view ? rankMarks(view.page, names, view.settings.other_people)
+    : {top: null, dots: [], more: 0};
+  const top = marks.top ?? (names.length ? {name: names[0]} : null);
+  return top ? rankNodes(top, marks) : [];
 }
 const listTags = (view, names) => names.map((name) => {
   const tag = span("hp-tag");
@@ -77,7 +76,7 @@ function runRow(){
     allShown = true; fill(run, ownView()); sum.focus();
   });
   pair("Task")[1].append(full, whole);
-  const [noteName, note] = pair("Latest"), [, tags] = pair("Its tool lists");
+  const [noteName, note] = pair("Latest"), [, tags] = pair("Permission groups");
   const [, model] = pair("Its model"), [, effort] = pair("Its effort");
   const [, used] = pair("It has used"), [forName, ran] = pair("Running");
   const acts = make("div", "hp-acts");
@@ -108,7 +107,7 @@ function runRow(){
     const over = !!r.outcome, long = r.task.length > LONG_TASK && !allShown;
     paintMark(icon, r); paintMark(mark, r);
     name.textContent = r.name; task.textContent = r.task;
-    said.textContent = r.groups.length ? `, tool lists: ${r.groups.join(", ")}` : "";
+    said.textContent = r.groups.length ? `, permission groups: ${r.groups.join(", ")}` : "";
     marks.replaceChildren(...listMarks(view, r.groups));
     word.textContent = RUN_STATES[r.status]?.[0] ?? r.status; word.dataset.state = r.status;
     why.textContent = WHY[r.status] ?? ""; why.hidden = !why.textContent;
@@ -164,6 +163,10 @@ document.addEventListener("keydown", (e) => {
     || document.querySelector("dialog[open], :popover-open:not(#tip)")) return;
   const open = e.target.closest?.(".hp-row")?.querySelector(".hp-sum[aria-expanded=true]");
   if (open){ open.click(); open.focus(); }
-  else { showRuns(false); bar.focus(); }
+  else {
+    const inside = sheet.contains(e.target);
+    showRuns(false);
+    if (inside) bar.focus();  /* from anywhere else, the focus stays where it is */
+  }
   e.preventDefault();
 }, true);

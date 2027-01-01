@@ -17,6 +17,7 @@ from playwright.async_api import (
     FloatRect,
     Locator,
     Page,
+    Route,
     ViewportSize,
     expect,
 )
@@ -333,6 +334,13 @@ async def test_rows_keep_their_order_focus_and_open_state_through_updates(
         await expect(page.locator("#sheet")).to_be_hidden()
         await expect(page.locator("#bar")).to_be_focused()
 
+        # Escape while typing closes the list and leaves the writing where it was.
+        await page.click("#bar")
+        await page.locator("#input").focus()
+        await page.keyboard.press("Escape")
+        await expect(page.locator("#sheet")).to_be_hidden()
+        await expect(page.locator("#input")).to_be_focused()
+
 
 async def test_every_status_has_its_words_and_an_ended_one_no_cancel(
     cockpit: Open,
@@ -364,6 +372,71 @@ async def test_every_status_has_its_words_and_an_ended_one_no_cancel(
         await late.locator(".hp-sum").click()
         await expect(late.get_by_role("button", name="Cancel subagent")).to_be_hidden()
         await expect(late).to_contain_text("It asked for your OK")
+
+
+async def test_a_row_marks_its_permission_groups_as_the_header_does(
+    cockpit: Open,
+) -> None:
+    async with cockpit() as (app, page):
+        await expect(page.locator("#rank")).to_be_visible()
+        # More groups than there is room for, without having to make them.
+        await page.evaluate(
+            "window.rankMarks = () =>"
+            " ({top: {name: 'full', color: 'blue'}, dots: [], more: 2})"
+        )
+        _runs(app, _run(1, "working"))
+        await page.click("#bar")
+        row = _row(page, "task 1")
+        await expect(row.locator(".hp-lists")).to_have_text("full+2")
+        await row.locator(".hp-sum").click()
+        await expect(row.locator("dt", has_text="Permission groups")).to_be_visible()
+        await expect(row).to_contain_text("permission groups: full")
+        await expect(row).not_to_contain_text("tool list")
+
+
+async def test_shortening_a_chat_left_meanwhile_says_which_one(cockpit: Open) -> None:
+    async with cockpit() as (app, page):
+        held: asyncio.Queue[Route] = asyncio.Queue()
+        await page.route("**/settings/compact", held.put)
+        answers = [
+            (200, "nothing to compact", "Main: nothing to compact"),
+            (409, "a reply is running", "Main: Not shortened: a reply is running"),
+        ]
+        for status, body, told in answers:
+            await _go(page, CHAT)
+            await wait_for(lambda: app.hub.is_watched(CHAT))
+            _composer(app)
+            await expect(page.locator("#rbtn")).to_contain_text("30% room left")
+            await page.click("#rbtn")
+            await page.locator("#rm").get_by_role("button", name="Shorten now").click()
+            await page.locator("#ask").get_by_role("button", name="Shorten now").click()
+            request = await held.get()
+            await _go(page, "web:Trip")
+            await request.fulfill(status=status, body=body)
+            await expect(page.locator("#toast")).to_have_text(told)
+
+
+async def test_a_reply_starting_keeps_the_focus_in_the_room_details(
+    cockpit: Open,
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route("SLOW", [text_turn("done")], hold=hold)
+    provider.route("FIRST", [text_turn("hello")])
+    async with cockpit(provider) as (app, page):
+        await _say(page, "FIRST")
+        await expect(page.locator("#rbtn")).to_contain_text("% room left")
+        await expect(page.locator("#working")).to_be_hidden()
+        await page.click("#rbtn")
+        details = page.locator("#rm")
+        shorten = details.get_by_role("button", name="Shorten now")
+        await expect(shorten).to_be_focused()
+        slow = Message(channel="web", sender="owner", thread_key=CHAT, text="SLOW")
+        turn = asyncio.create_task(app.dispatcher.handle(slow))
+        await expect(shorten).to_be_disabled()
+        assert await details.evaluate("e => e.contains(document.activeElement)")
+        hold.set()
+        await turn
 
 
 async def test_a_subagents_own_words_are_only_ever_text(cockpit: Open) -> None:
@@ -409,13 +482,20 @@ async def test_a_card_names_the_subagent_that_asked(cockpit: Open) -> None:
 
 async def test_the_room_never_reads_below_none_and_says_soon(cockpit: Open) -> None:
     async with cockpit() as (app, page):
-        _composer(app, room={"used": 500_000, "limit": 400_000})
         room = page.locator("#rbtn")
+        width = "bar => bar.style.width"
+        _composer(app)
+        await expect(room).to_contain_text("30% room left")
+        assert await page.locator("#rbtn .meter i").evaluate(width) == "30%"
+        await room.click()
+        assert await page.locator("#rm .meter i").evaluate(width) == "30%"
+        await page.keyboard.press("Escape")
+
+        _composer(app, room={"used": 500_000, "limit": 400_000})
         await expect(room).to_contain_text("0% room left")
         await expect(room).to_contain_text("Shortens soon")
-        assert await page.locator("#rbtn .meter i").evaluate(
-            "bar => bar.style.width"
-        ) == ("100%")
+        assert await page.locator("#rbtn .meter i").evaluate(width) == "0%"
+        await expect(page.locator("#rbtn .meter")).to_have_class("meter low")
         _composer(app, spent=True, running="cheap", room=None)
         await expect(page.locator("#mbtn")).to_contain_text("Budget spent")
         await expect(page.locator("#mbtn")).to_contain_text("cheap")
@@ -444,8 +524,9 @@ async def test_nothing_leaks_into_another_chat_or_doubles_on_a_reconnect(
         await page.evaluate("connect(state.current)")
         await expect(page.locator("#sheet .hp-row")).to_have_count(0)
         _runs(app, _run(1, "working"))
-        _runs(app, _run(1, "working"))
-        await expect(page.locator("#bar")).to_have_count(1)
+        _runs(app, _run(1, "working", last_message="sent again"))
+        await expect(page.locator("#sheet")).to_contain_text("sent again")
+        await expect(page.locator("#sheet .hp-row")).to_have_count(1)
 
 
 async def test_a_squads_group_chat_has_none_of_it(cockpit: Open) -> None:

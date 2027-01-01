@@ -51,8 +51,7 @@ function placeBox(readOnly){
 function paintMeter(meter, left){
   meter.classList.toggle("low", left !== null && left <= SOON);
   meter.classList.toggle("unknown", left === null);
-  /* the bar fills as the chat nears its shortening point */
-  meter.firstElementChild.style.width = `${left === null ? 0 : 100 - left}%`;
+  meter.firstElementChild.style.width = `${left ?? 0}%`;
 }
 const roomSizes = ({used, limit}) =>
   `About ${shortTokens(used)} now. Shortens at ${shortTokens(limit)}.`;
@@ -181,7 +180,8 @@ function drawRoom(){
       + "they use doesn\u2019t count here; only their answers do.")] : [],
     shorten,
     ...writing ? [make("p", "small quiet", "You can shorten once this reply is written.")] : []);
-  if (at) roomPop.querySelector(`[data-key="${at}"]`)?.focus();
+  /* a reply starting disables "Shorten now": the focus stays in here all the same */
+  if (at) (roomPop.querySelector(`[data-key="${at}"]:not(:disabled)`) || change).focus();
 }
 
 async function shortenNow(){
@@ -191,9 +191,12 @@ async function shortenNow(){
     + "chief keeps. They leave this chat for good. The newest messages stay.",
   "Shorten now", null, "Keep everything")) return;
   shortening.add(thread); drawBox();
-  const reason = await postJSON("/settings/compact", {thread}, (said) => notice(said));
+  /* the answer can come after another chat is open: then it says which it is about */
+  const told = (text, kind) => notice(
+    state.current === thread ? text : `${threadTitle(thread)}: ${text}`, kind);
+  const reason = await postJSON("/settings/compact", {thread}, (said) => told(said));
   shortening.delete(thread); drawBox();
-  if (reason) notice(`Not shortened: ${reason}`, "bad");
+  if (reason) told(`Not shortened: ${reason}`, "bad");
   else if (state.current === thread && !isWorking()) resync(thread, true);
 }
 

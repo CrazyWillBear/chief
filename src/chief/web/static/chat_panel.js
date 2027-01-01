@@ -104,17 +104,21 @@ const ownView = () => panelView?.thread === state.current ? panelView : null;
 const dotOf = (group, cls = "swatch") => {
   const dot = span(cls); dot.dataset.color = group.color; return dot;
 };
+/* the marks of a chat's permission groups: the top one named, the others that add to
+   it as dots, and how many more there was no room for */
+const rankNodes = (top, {dots, more}) => [dotOf(top, "swatch ringed"),
+  span("rank-name", top.name), ...dots.map((g) => dotOf(g)),
+  ...more ? [span("rank-more", `+${more}`)] : []];
 function renderRank(){
   const mark = el("rank"), view = !state.page && ownView();
   mark.hidden = !view;
   if (!view) return;
   const {settings: {groups, other_people: others}, page} = view;
-  const {top, dots, more} = rankMarks(page, groups.map((g) => g.name), others);
+  const marks = rankMarks(page, groups.map((g) => g.name), others);
   mark.dataset.words = rankWords(page, groups);
   mark.setAttribute("aria-label", mark.dataset.words);
-  mark.replaceChildren(...top ? [dotOf(top, "swatch ringed")] : [],
-    span("rank-name", top?.name ?? "No permission group"), ...dots.map((g) => dotOf(g)),
-    ...more ? [span("rank-more", `+${more}`)] : []);
+  mark.replaceChildren(...marks.top ? rankNodes(marks.top, marks)
+    : [span("rank-name", "No permission group")]);
 }
 
 /* ---- reading and saving ---- */

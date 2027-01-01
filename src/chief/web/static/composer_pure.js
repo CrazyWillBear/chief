@@ -6,8 +6,8 @@ const SOON = 10;  /* percent of room left from which a shortening is near */
 /* how far a chat is from being shortened, as the percent of room left; null if unknown */
 function roomLeft(room){
   if (!room) return null;
-  if (!(room.limit > 0)) return 0;
-  return Math.max(0, Math.min(100, 100 - Math.round(100 * room.used / room.limit)));
+  if (!(room.used < room.limit)) return 0;  /* only a reached limit shows none left */
+  return Math.max(1, Math.min(100, 100 - Math.round(100 * room.used / room.limit)));
 }
 const roomWords = (left) => left === null ? "Room not known yet"
   : `${left}% room left${left <= SOON ? ", shortens soon" : ""}`;
