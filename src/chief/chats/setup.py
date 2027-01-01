@@ -20,7 +20,7 @@ from chief.permissions import Permissions, read_permissions
 from chief.persistence.models import MonitorRow, Stored, stored_words
 from chief.persistence.session_files import LOCKED_TOOLS
 from chief.persistence.squads import Squad
-from chief.squads.cards import KEEPS_CARDS_NOTE, outside_note
+from chief.squads.cards import KEEPS_CARDS_NOTE, outside_note, wider_note
 from chief.squads.instructions import has_instructions
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
@@ -241,6 +241,14 @@ class ChatSetup:
             notes.append(f"It is at its limit of {self._max_members} members.")
         if plan.exists and await self._keeps_cards(plan.target.thread_key):
             notes.append(KEEPS_CARDS_NOTE)
+        if wider := self._tool_sets.beyond(
+            squad.permission_groups,
+            plan.lists,
+            plan.on,
+            plan.permissions,
+            other_people=True,
+        ):
+            notes.append(wider_note(squad, wider))
         return notes
 
     async def carry_out(self, request: ChatRequest, approved: ChatPlan) -> None:

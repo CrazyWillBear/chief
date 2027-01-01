@@ -913,7 +913,9 @@ the owner's card. A chat an agent makes never gets more than its maker, and an e
 the ones its maker also has, or is offered every tool of (`ToolSets.all_of`; tools a
 server adds later count, and a doubt is a no), and those of its maker's own that they
 cover, in tools and in permissions (`ToolSets.covers`). An add that finds neither is
-refused. Its permissions are held to its maker's apart from that. A member made this way is always a web chat, never one with
+refused. Its permissions are held to its maker's apart from that. A chat that is there
+already and has more than those groups cover joins by an agent's hand only on the
+owner's card, and keeps what it has. A member made this way is always a web chat, never one with
 other people in it. A bad `permissions` block counts as `own`. The panel warns before
 it gives a chat with other people a group with `all`: they could then have chief read
 them the owner's other chats. The Permission groups page asks too, in the same question

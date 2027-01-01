@@ -1,6 +1,6 @@
 """The ``squad`` tool's ``add``: a session joins, and the owner's card it may need."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from functools import partial
 
 from chief.approvals import Approval
@@ -16,6 +16,7 @@ from chief.squads.text import (
     OutsideError,
     SquadError,
     SquadFullError,
+    WiderError,
     short_name,
 )
 from chief.squads.tool import Send, introduce
@@ -99,6 +100,7 @@ class SquadAdder:
         who, approved = session, None
         limit: int | None = self._max_members
         ask_first: Callable[[str], Awaitable[bool]] | None = self._keeps_cards
+        wider: Collection[str] = ()
         while True:
             try:
                 seat = await add(
@@ -107,20 +109,13 @@ class SquadAdder:
                     limit=limit,
                     ask_first=ask_first,
                     approved=approved,
+                    allowed_wider=wider,
                 )
                 break
             except NeedsOwnerError as exc:
-                question = (
-                    partial(
-                        cards.outside_question,
-                        squad,
-                        exc.thread_key,
-                        message,
-                        has_instructions(squad.key),
-                    )
-                    if isinstance(exc, OutsideError)
-                    else partial(cards.keeps_cards_question, squad, exc.thread_key)
-                )
+                question = _question(exc, squad, message)
+                if isinstance(exc, WiderError):
+                    wider = exc.wider
                 refusal = (
                     "not added: the owner did not approve adding "
                     f"{short_name(exc.thread_key)}"
@@ -151,3 +146,13 @@ class SquadAdder:
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"
         done += direct_note(before, await self._squads.proxies())
         return await introduce(self._send, context, seat, message, done)
+
+
+def _question(exc: NeedsOwnerError, squad: Squad, message: str) -> Callable[[int], str]:
+    """Pick the card for what the owner must approve of a session's joining."""
+    if isinstance(exc, WiderError):
+        return partial(cards.wider_question, squad, exc.thread_key, exc.wider)
+    if isinstance(exc, OutsideError):
+        shares = has_instructions(squad.key)
+        return partial(cards.outside_question, squad, exc.thread_key, message, shares)
+    return partial(cards.keeps_cards_question, squad, exc.thread_key)

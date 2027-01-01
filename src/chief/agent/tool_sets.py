@@ -55,7 +55,7 @@ from chief.agent.tool_blocks import (
 )
 from chief.agent.tool_names import FINISH, SEND_MSG, SQUAD_TASK
 from chief.config.schema import FULL, TEXTING, ToolProfile
-from chief.permissions import Permissions, widest
+from chief.permissions import Permissions, narrower, widest
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
 from chief.skills import LOAD_SKILL
@@ -589,6 +589,47 @@ class ToolSets:
             and self.all_of(names, group)
             and widest([held, more], other_people=other_people) == held
         )
+
+    def beyond(
+        self,
+        groups: Sequence[str],
+        names: Sequence[str],
+        on: Collection[str],
+        own: Permissions,
+        *,
+        other_people: bool,
+    ) -> list[str]:
+        """Say what a chat has that a squad's starting permission groups don't cover.
+
+        A chat with other people may always have ``texting``.
+
+        Args:
+            groups: The squad's groups; with none, nothing is past them.
+            names: The lists the chat is on.
+            on: The tools switched on in it, on top of its lists.
+            own: Its own ``permissions``.
+            other_people: Whether it reaches anyone but the owner.
+
+        Returns:
+            Each thing in words; empty when they cover it all.
+        """
+        if not groups:
+            return []
+        allowed = [*groups, TEXTING] if other_people else list(groups)
+        wider = [
+            f"group {name}"
+            for name in names
+            if not self.unusable([name])
+            and not self.covers(allowed, name, other_people=other_people)
+        ]
+        wider += [
+            f"tool {tool}"
+            for tool in on
+            if not any(self.offers(group, tool) for group in allowed)
+        ]
+        held = self.given({"set": allowed}, other_people=other_people)
+        past = narrower(held, widest([held, own], other_people=other_people))
+        return wider + [f"{name} {own.entries()[name]}" for name in past]
 
     def skipped(self, thread_key: str, *, other_people: bool) -> list[str]:
         """Return the lists a session names that are unknown or give nothing.

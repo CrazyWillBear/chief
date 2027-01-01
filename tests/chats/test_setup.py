@@ -225,6 +225,17 @@ async def test_a_chat_there_already_joins_with_any_group_the_owner_approves(
     assert (await rig.go(request)).lists == ("full",)
 
 
+async def test_the_card_names_what_a_chat_has_past_the_squads_groups(
+    rig: ChatRig,
+) -> None:
+    await with_squad(rig)
+    await rig.squads.set_permission_groups("site", ["basic"])
+    await rig.manager.create(MIA, "imessage")
+    request = ChatRequest("web:lead", MIA, "Mia", tools="full", squad="site")
+    notes = await rig.setup.squad_notes(await rig.setup.plan(request))
+    assert "group full" in notes[-1]
+
+
 async def test_the_card_hears_of_a_full_squad_and_a_chat_that_keeps_its_cards(
     rig: ChatRig,
 ) -> None:

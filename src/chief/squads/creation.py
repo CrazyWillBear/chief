@@ -1,6 +1,6 @@
 """Creating a squad, and adding sessions to one."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 
 from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
@@ -132,6 +132,7 @@ class SquadCreation(SquadProxies):
         ask_first: Callable[[str], Awaitable[bool]] | None = None,
         approved: Squad | None = None,
         origin: str | None = None,
+        allowed_wider: Collection[str] | None = None,
     ) -> Seat:
         """Add a session to a squad, creating it if it doesn't exist.
 
@@ -148,6 +149,8 @@ class SquadCreation(SquadProxies):
             approved: The squad as the owner's card showed it, if there was one.
             origin: The agent thread adding it, if an agent is; a session it creates
                 records that agent as its maker.
+            allowed_wider: For an existing session: what the owner let it have past
+                the squad's starting permission groups. None when not held to them.
 
         Returns:
             The session that joined.
@@ -156,6 +159,7 @@ class SquadCreation(SquadProxies):
             OutsideError: If others are in the session's chat, unless ``ask_first``
                 is None.
             KeepsCardsError: If ``ask_first`` says so of the session.
+            WiderError: If it has more than ``allowed_wider`` past those groups.
             SquadFullError: If the squad already has ``limit`` members.
             SquadError: If there is no such squad, it is not as approved, or the
                 session can't join.
@@ -177,6 +181,8 @@ class SquadCreation(SquadProxies):
                     raise OutsideError(seat.thread_key)
                 if await ask_first(seat.thread_key):
                     raise KeepsCardsError(seat.thread_key)
+            if allowed_wider is not None and not seat.created:
+                await self._seats.check_wider(found, seat.thread_key, allowed_wider)
             if limit is not None and len(found.members) >= limit:
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"

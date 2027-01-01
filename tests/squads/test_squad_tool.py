@@ -22,12 +22,18 @@ from chief.persistence.chat_schedules import SCHEDULES_CHANGED
 from chief.persistence.instructions_edit import replace_instructions
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
-from chief.provider.base import Completion, Usage
+from chief.provider.base import Completion, ProviderEvent, ToolCall, Usage
 from chief.socket_client import send_once
 from chief.squads.instructions import squad_instructions_file
 from chief.squads.service import SquadService
 from chief.squads.tool_spec import SQUAD_SPEC
-from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
+from tests.fakes import (
+    FakeProvider,
+    disk_settings,
+    text_turn,
+    tool_turn,
+    write_settings,
+)
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
 from tests.squads.test_service import store_groups
 from tests.squads.test_squad_daemon import (
@@ -384,6 +390,73 @@ async def test_a_leader_recruit_is_refused_with_the_reason_while_a_group_is_gone
         [refused] = await results(app, "web:lead")
         assert "gone" in refused and "no new member" in refused
         assert await state(app) == {"site": ("web:lead", ["web:a"])}
+
+
+ADD_B = {"action": "add", "name": "site", "session": "b"}
+
+
+@pytest.mark.parametrize("verdict", ["yes", "no"])
+async def test_a_chat_made_apart_joins_past_the_squads_groups_only_on_a_yes(
+    tmp_path: Path, sock_path: Path, verdict: str
+) -> None:
+    provider = FakeProvider([])
+    # Both calls at once; the leader, on full, hands that on to the chat it makes.
+    calls = (
+        ToolCall("1", "session", {"action": "create", "thread_key": "b"}),
+        ToolCall("2", "squad", ADD_B),
+    )
+    both: list[ProviderEvent] = [Completion(text="", tool_calls=calls)]
+    provider.route("LEAD-GO", [both, text_turn("done")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await store_groups(app.engine, "site", ["basic"])
+        pending = turn(app, "web:lead", "LEAD-GO")
+        card = await next_card(app, "web:lead")
+        question = open_card(app, "web:lead", card).question
+        assert '"b"' in question and "group full" in question
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+        answer(app, "web:lead", f"{verdict} {card}")
+        await asyncio.wait_for(pending, 5)
+        joined = ["web:a", "b"] if verdict == "yes" else ["web:a"]
+        assert await state(app) == {"site": ("web:lead", joined)}
+        _, reply = await results(app, "web:lead")
+        assert reply.startswith("added b" if verdict == "yes" else "not added")
+
+
+async def test_a_leader_adds_a_chat_within_the_squads_groups_with_no_card(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("LEAD-GO", [tool_turn("squad", ADD_B), text_turn("done")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await store_groups(app.engine, "site", ["basic"])
+        await app.store.ensure_session("web:b", "web")
+        write_settings("web:b", "tools: {set: basic}")
+        await asyncio.wait_for(
+            app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO")), 5
+        )
+        assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
+
+
+async def test_a_member_the_owner_widened_comes_back_as_it_was_on_a_yes(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    add = tool_turn("squad", ADD_B)
+    provider.route("LEAD-BACK", [add, text_turn("back")])
+    provider.route("LEAD-NEW", [add, text_turn("made")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await store_groups(app.engine, "site", ["basic"])
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-NEW"))
+        assert disk_settings("web:b") == {"tools": {"set": ["basic"]}}
+        write_settings("web:b", "tools: {set: full}")
+        await on_web(app, "/squad remove site b")
+        pending = turn(app, "web:lead", "LEAD-BACK")
+        card = await next_card(app, "web:lead")
+        assert "group full" in open_card(app, "web:lead", card).question
+        answer(app, "web:lead", f"yes {card}")
+        await asyncio.wait_for(pending, 5)
+        assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
+        assert disk_settings("web:b") == {"tools": {"set": "full"}}
 
 
 async def test_a_member_cannot_add_or_remove_squad_sessions(
