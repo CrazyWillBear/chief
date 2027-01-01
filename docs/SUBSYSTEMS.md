@@ -260,7 +260,7 @@ calls, squad group context, a failed or unconfirmed text, text that went nowhere
 A new chat starts at the epoch, so its first message counts; a chat that predates the
 mark is marked read at boot (`start_read_marks`).
 
-The owner reads a chat when it is open in a visible tab with no squad page over it: once
+The owner reads a chat when it is open in a visible tab with no group chat or settings page over it: once
 its history shows after opening it, on clicking it again, on leaving it for another chat,
 when news arrives in it, and when its tab comes back into view with news waiting. None of
 these counts while the page is behind (`isCurrent` in `main.js`: its stream is down or
@@ -306,18 +306,31 @@ owner has unguarded holds `false` and is left alone.
 
 ### Squad page
 
-Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) shows its
-page in place of the chat; `switchTo` returns to the chat, which stays under the page.
-The page reads `GET /squads/page` and re-reads on the `squads` frame, on a member's
-`activity` and `tick`. Its sections: the state line (Stopped, with Stop or Resume);
-Members (each with the status and reason its sidebar row has; each links to its thread;
-finished temporary sessions are folded below, read-only); Tasks
-(columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
-a task opens to its result and notes, newest last, and its form adds a note);
-Group chat (posts, the owner's post form, older posts 50 at a time; no tab while members
-talk is off); Settings (the [members talk](#members-talk) switch, the starting permission groups, the squad's Instructions.md, repo,
-how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
-"Stopped" tag on the squad.
+Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) puts its group
+chat in the middle, with the chat's own message box, and makes the side panel the squad's.
+A squad whose members can't talk to each other has no group chat: its leader's chat is in
+the middle instead, and the box, and a line under it, name the leader as the receiver.
+`switchTo` returns to a chat, and the panel with it; the panel stays open or shut from one
+to the other. The page reads `GET /squads/page` and re-reads on the `squads` frame, on a
+member's `activity` and `tick`.
+
+- **Top bar:** the squad's name, its leader and spend, and Stop or Resume.
+- **Waiting on you**, between the top bar and the chat, so it shows with the panel shut:
+  why the squad is stopped, mail the wake limit holds, members an error ended, paused
+  pairs and open cards. In the leader's chat its own cards and error are left to the chat.
+- **Group chat:** posts as chat rows; scrolling up loads older ones 50 at a time, and a new
+  one is followed only from the bottom.
+- **Panel**, under tabs: Tasks (columns by status, Waiting shown once there are tasks,
+  Cancelled only when one exists; a task opens to its result and notes, newest last, and
+  its form adds a note); Members (each with the status and reason its sidebar row has; each
+  links to its thread; finished temporary sessions are folded below, read-only); Direct
+  messages; Settings (the [members talk](#members-talk) switch, the starting permission
+  groups, the squad's Instructions.md, repo, how-work-lands note, spending limit, and the
+  leader's proxy).
+
+The sidebar shows a "Stopped" tag on the squad, and a dot for a group chat with news.
+The message box keeps one unsent text for the chats and one for each group chat
+(`useBox`, `static/send.js`), so words meant for one session are never posted to a group.
 
 **Starting permission groups** are the names of the permission groups (see "Permission groups" in CONFIG.md) a new member starts with. The owner ticks them in Settings, which says they are for new members only: those already in the squad, and a chat that already exists and is added, keep what they have. A member the owner makes gets the ticked groups as its `set`. A member an agent makes gets only the ticked groups its maker has too or is offered every tool of, plus its maker's `off` and none of its `on`; an agent whose maker has none of them is refused and nothing is made. A group that no longer exists is marked on the page and refuses a new member until it is unticked or restored, and the owner is told when an agent tried. A rename or delete on the Permission groups page follows into every squad; a delete that takes a squad's only group puts the page's replacement there. With none ticked, a squad makes members as before.
 

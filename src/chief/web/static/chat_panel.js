@@ -1,5 +1,5 @@
-/* The open chat's settings, or the open squad's (squad_page.js), in a panel beside it, and the mark of its permission groups
-   in the header. The panel stays open from chat to chat, and each change is saved as it
+/* The open chat's settings, or the open squad's (squad_page.js), in a panel beside it,
+   and the mark of its permission groups in the header. The panel stays open from chat to chat, and each change is saved as it
    is made. Only the instructions have a Save: until then this browser keeps what was
    typed, and the panel's icon says so. What must be agreed to first is asked in the
    panel, where the change was made. */
@@ -57,7 +57,8 @@ function titlePanel(){
   const title = panelTitle(), deeper = panelLevel !== "main";
   panel.setAttribute("aria-label", `Settings for ${title}`);
   el("cp-title").textContent = deeper ? "Tools" : title; el("cp-title").title = title;
-  el("cp-rename").hidden = deeper || !!state.page || state.current === "web:main" || !ownView();
+  el("cp-rename").hidden = deeper || !!state.page || state.current === "web:main"
+    || !ownView();
 }
 /* the tools level; `search` looks for one at once */
 function openTools(search = ""){
@@ -124,7 +125,8 @@ async function loadPanel(redraw = false){
   if (el("cp-squad").hidden === !!state.page){  /* from a chat to a squad, or back */
     unsay(); panelStale = true; showLevel("main"); drawPanel();
   }
-  if (state.page || state.settings || !thread) return;
+  if (state.page) return drawPanel();  /* its title: the squad may be another */
+  if (state.settings || !thread) return;
   if (panelView?.thread !== thread){
     unsay();  /* its Undo would change the chat now in view */
     panelView = null; panelFailed = false; showLevel("main"); renderPanelIcon(); drawPanel();
@@ -260,7 +262,8 @@ function drawPanel(){
    holds. policy.js sees to its own controls */
 function lockControls({finished, locked}){
   for (const c of panel.querySelectorAll("input, select, textarea, button")){
-    if (c.matches("#cp-squad *, #cp-leave, #cp-back, #cp-each, #cp-save, #cp-discard, #set-filter, .cp-look, [id^=pol-]")) continue;
+    if (c.matches("#cp-squad *, #cp-leave, #cp-back, #cp-each, #cp-save, #cp-discard, "
+      + "#set-filter, .cp-look, [id^=pol-]")) continue;
     const off = finished || (locked && !!c.closest("[data-file]"));
     if (c === instructionsBox) c.readOnly = off;
     else c.disabled = off || "off" in c.dataset;

@@ -363,7 +363,7 @@ async function fetchSessions(){
   });
   /* a chat gone from behind a page waits there: a switch would close the page */
   const squad = state.page && state.squads.find((g) => g.key === state.pageKey);
-  if (squad && middleMoved(squad)) showMiddle(squad);
+  if (squad && middleMoved(squad)){ leaveChat(); showMiddle(squad); }
   if (covered() || sessionOf(state.current) || finishedOf(state.current)){
     renderHeader(); renderBuffers(); loadPanel();
   }  /* Main for a chat that is gone; the newest web chat on first load */

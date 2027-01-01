@@ -54,7 +54,8 @@ function clearPage(){
     "sp-paused", "sp-failed", "sp-groups"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
-  for (const box of [el("sp-waiting"), el("sp-finished"), el("sp-older"), el("sp-none"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
+  for (const box of [el("sp-waiting"), el("sp-finished"), el("sp-older"), el("sp-none"),
+    el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
     el("sp-instructions-outside"), el("sp-groups-problem"), el("sp-outside-spend"),
     spForm.proxy])
     box.hidden = true;

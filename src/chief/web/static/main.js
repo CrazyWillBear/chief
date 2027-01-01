@@ -116,8 +116,10 @@ function renderComposer(){
   el("readonly").hidden = !others; el("finishedonly").hidden = !done;
   el("f").hidden = input.disabled = others || done;
   const lead = state.page && `Message ${threadTitle(state.current)}, who leads ${state.page}`;
-  input.placeholder = state.group ? "Message the squad, or @ someone" : lead || "Message chief";
-  input.setAttribute("aria-label", state.group ? `Message squad ${state.page}` : lead || "Message");
+  input.placeholder = state.group ? "Message the squad, or @ someone"
+    : lead || "Message chief";
+  input.setAttribute("aria-label",
+    state.group ? `Message squad ${state.page}` : lead || "Message");
   showWakes();
 }
 
