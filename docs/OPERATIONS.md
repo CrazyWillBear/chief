@@ -630,8 +630,10 @@ Each boot (`init_schema`, `src/chief/persistence/db.py`):
 - brings one from before versions (0) up to the frozen baseline
   (`persistence/baseline.sql`), adding missing tables and **nullable** columns, and
   calls it version 1;
-- runs, in order, the steps in `persistence/steps.py` it hasn't had. A step and its
-  stamp commit together or not at all, with foreign key checks off;
+- runs, in order, the steps in `persistence/steps.py` it hasn't had, with foreign key
+  checks off. The way up to the baseline, every missing step and the new stamp are one
+  transaction: all of it happens or none does, and a row left pointing at nothing
+  (`PRAGMA foreign_key_check`) counts as a failure;
 - leaves a database newer than the release knows as it is, and logs an error.
 
 Before the first missing step, the whole database is saved as
@@ -640,8 +642,10 @@ saved (a full disk, say), no step runs and the boot fails; a release on trial is
 reverted. There is one copy at most, and the first boot a week or more after it was made
 deletes it, so deleted chats don't stay in it for good.
 
-If a release is reverted and its trial had started steps, the copy is put back just
-before the restart, so what was saved to the database during that trial is gone. A copy
+If a release is reverted and its trial had started steps, the copy is put back as soon
+as the checkout has moved back, and again just before the restart, so what was saved to
+the database during that trial is gone. iMessage is read only once the rest of the boot
+is up, so no text goes with it. A copy
 from an upgrade that was accepted is never put back. If putting it back fails, the
 revert goes on and the restart notice says so. To do it by hand: stop chief, remove
 `chief.db-journal`, and copy `chief.db.before-upgrade` over `chief.db`.
@@ -650,7 +654,9 @@ revert goes on and the restart notice says so. To do it by hand: stop chief, rem
 
 1. Write a function taking a sync `Connection` that makes the change in literal SQL (not
    from the models, which go on changing), and append `(next number, function)` to
-   `STEPS` in `persistence/steps.py`. It must not commit.
+   `STEPS` in `persistence/steps.py`. It must not commit: the missing steps are all or
+   nothing together. A step that rebuilds a table names its columns, never `SELECT *`,
+   as old databases keep dropped columns.
 2. Never edit a released step, or `baseline.sql`.
 3. `tests/persistence/test_persistence_schema.py` fails until the baseline plus all
    steps equals what the models make.

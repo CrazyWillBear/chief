@@ -104,7 +104,7 @@ class App:
     boot_checks: tuple[Callable[[], Awaitable[None]], ...] = ()
 
     async def start(self) -> None:
-        """Start the adapters and services, then connect the MCP servers.
+        """Start the adapters and services, connect the MCP servers, then iMessage.
 
         A server that fails to connect is logged and skipped.
         """
@@ -112,8 +112,6 @@ class App:
         await self.monitor_service.disable_unscoped()
         await self.socket_adapter.start()
         await self.web_adapter.start()
-        if self.imessage_adapter is not None:
-            await self.imessage_adapter.start()
         self.cron_service.start()
         self.idle_service.start()
         self.cleanup.start()
@@ -128,6 +126,10 @@ class App:
         for check in self.boot_checks:
             await check()
         await self.mcp_manager.connect_boot(self.mcp_configs)
+        # Last: a text counts as read once polled, so a release reverted after
+        # that, with its database put back, would lose it.
+        if self.imessage_adapter is not None:
+            await self.imessage_adapter.start()
 
     def begin_stop(self) -> None:
         """Start a shutdown: no restart may exec from here on.

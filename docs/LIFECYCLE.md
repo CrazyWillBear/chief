@@ -31,8 +31,9 @@ is constructed *after* it — late binding resolves at call time. Don't "fix" it
 by reordering. `MonitorService` and `CronService` both receive `dispatcher.handle`
 as their `wake` callable.
 
-`App.start()` (`daemon.py`) then starts socket → imessage → cron → idle
-compaction → the skills poller → web → MCP.
+`App.start()` (`daemon.py`) then starts socket → cron → idle compaction → the
+skills poller → web → MCP → imessage, last so no text is marked read before the
+rest of the boot is up.
 An `auth: oauth` server with no login does not fail or block here: it is parked and
 `connect` returns 0 (see EXTENDING.md).
 
