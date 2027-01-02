@@ -241,6 +241,7 @@ async def test_a_chat_with_other_people_always_asks_and_offers_no_always(
     ("arguments", "error"),
     [
         ({"file": "memory", "new_text": NEW}, "soul"),
+        ({"file": ["soul"], "new_text": NEW}, "soul"),
         ({"file": "soul", "new_text": "x" * 9000}, "characters"),
         ({"file": "soul", "new_text": OLD}, "already"),
         ({"file": "soul", "new_text": NEW, "old_text": "fake"}, "old_text"),
@@ -250,7 +251,7 @@ async def test_a_suggestion_that_cannot_be_made_shows_no_card(
     tmp_path: Path,
     sock_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    arguments: dict[str, str],
+    arguments: dict[str, Any],
     error: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)

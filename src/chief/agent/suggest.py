@@ -77,7 +77,7 @@ def suggestion_refusal(call: ToolCall) -> str | None:
     file, text = call.arguments.get("file"), call.arguments.get("new_text")
     if extra := sorted(set(call.arguments) - set(_SPEC.parameters["properties"])):
         return f"{SUGGEST} takes no argument {', '.join(extra)}"
-    if file not in PROMPT_FILES or not isinstance(text, str):
+    if not (isinstance(file, str) and file in PROMPT_FILES and isinstance(text, str)):
         return f"{SUGGEST} needs file ({' or '.join(PROMPT_FILES)}) and new_text"
     now, problem = read_instructions(PROMPT_FILES[file])
     if problem:

@@ -946,7 +946,7 @@ async def test_live_working_files_stay_writable_beside_the_state_dir(
     tmp_path: Path,
 ) -> None:
     inst, _, service = _stateful_instance(tmp_path)
-    paths = ("data/memory/Soul.md", "data/notes.txt", "skills/s/SKILL.md", "n.txt")
+    paths = ("data/memory/notes.md", "data/notes.txt", "skills/s/SKILL.md", "n.txt")
     try:
         for path in paths:
             command = f"mkdir -p $(dirname {path}) && echo mine > {path}"
@@ -961,7 +961,7 @@ async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:
     inst, service = _walled_instance(tmp_path)
     try:
         for command in (
-            "echo remembered >> data/memory/Soul.md",
+            "echo remembered >> data/memory/notes.md",
             "mkdir skills/new && echo '# new' > skills/new/SKILL.md",
             "echo note > notes.txt",
         ):
@@ -969,7 +969,7 @@ async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:
             assert result["exit_code"] == 0, (command, result["stderr"])
     finally:
         await service.aclose()
-    assert (inst / "data" / "memory" / "Soul.md").read_text().endswith("remembered\n")
+    assert (inst / "data" / "memory" / "notes.md").read_text().endswith("remembered\n")
     assert (inst / "skills" / "new" / "SKILL.md").exists()
     assert (inst / "notes.txt").read_text() == "note\n"
 
