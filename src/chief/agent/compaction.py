@@ -40,7 +40,7 @@ from chief.agent.compaction_keep import (
     trim_messages,
 )
 from chief.agent.compaction_note import instruction, write_note
-from chief.agent.loop import OnUsage
+from chief.agent.model_call import OnUsage
 from chief.config.schema import DEFAULT_LIMIT_TOKENS
 from chief.home import code_dir
 from chief.provider.base import NOTE_PREFIX, Provider, ToolSpec, for_model, is_note

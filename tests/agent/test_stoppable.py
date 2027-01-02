@@ -13,7 +13,7 @@ from chief.agent.session import INTERRUPTED_RESULT, Session, unanswered_calls
 from chief.agent.stoppable import STOPPED_TEXT
 from chief.budget import Budget
 from chief.persistence.store import MessageStore
-from chief.provider.base import Completion, ToolCall, ToolSpec, Usage
+from chief.provider.base import Completion, Progress, ToolCall, ToolSpec, Usage
 from chief.provider.images import NOTICE_KEY
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
@@ -333,6 +333,38 @@ async def test_a_stopped_turn_keeps_what_it_spent(store: MessageStore) -> None:
     await stopped(session, turn)
 
     assert (await budget.status()).spent == pytest.approx(0.25)
+
+
+class Billing(FakeProvider):
+    """Reports what the call has cost so far, then never finishes it."""
+
+    async def stream(self, **request: Any) -> Any:
+        yield Progress(Usage(prompt_tokens=10, cost=0.25))
+        self.entered.set()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("during", ["turn", "compaction"])
+async def test_a_cut_off_call_counts_what_it_had_used(
+    store: MessageStore, during: str
+) -> None:
+    budget = Budget(store._factory, cap_usd=10.0)
+    provider = Billing([])
+    compactor = Compactor(provider, "m", FixedWindow(1000), ratio=1.0, keep_recent=2)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(12))
+    manager = make_manager(provider, store, budget=budget, compactor=compactor)
+    session = await manager.get_or_create("cli:t", "cli")
+    work = session.compact() if during == "compaction" else None
+    turn: asyncio.Task[Any] = asyncio.create_task(work) if work else run(session)
+    await asyncio.wait_for(provider.entered.wait(), BOUND)
+
+    assert await asyncio.wait_for(session.stop_turn(), BOUND)
+    result = await asyncio.wait_for(turn, BOUND)
+
+    assert (await budget.status()).spent == pytest.approx(0.25)
+    if during == "turn":
+        assert (result.usage.prompt_tokens, result.usage.cost) == (10, 0.25)
 
 
 async def test_a_message_the_turn_was_taking_is_not_lost(store: MessageStore) -> None:

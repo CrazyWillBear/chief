@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.agent.compaction_keep import CHARS_PER_TOKEN, Split, trim_messages
-from chief.agent.loop import OnUsage
+from chief.agent.model_call import OnUsage, counting_cut_off
 from chief.provider.base import (
     Completion,
     Provider,
@@ -163,14 +163,18 @@ async def _complete(
     tools: Sequence[ToolSpec],
     on_usage: OnUsage | None,
 ) -> str:
-    text = ""
+    done: Completion | None = None
     stream = provider.stream(model=model, messages=messages, tools=list(tools))
-    async for event in stream:
-        if isinstance(event, Completion):
-            text = event.text
-            if on_usage is not None:
-                await on_usage(event.usage)
-    return text.strip()
+    async with counting_cut_off(on_usage) as see:
+        async for event in stream:
+            see(event)
+            if isinstance(event, Completion):
+                done = event
+    if done is None:
+        return ""
+    if on_usage is not None:
+        await on_usage(done.usage)
+    return done.text.strip()
 
 
 def _reduced(request: list[dict[str, Any]], trim_tokens: int) -> list[dict[str, Any]]:

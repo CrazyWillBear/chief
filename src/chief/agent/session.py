@@ -39,8 +39,8 @@ from chief.agent.inbox import (
     WokenBy,
     one_each,
 )
-from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
-from chief.agent.model_call import OnDelta, assistant_message
+from chief.agent.loop import OnTool, OnToolResult, run_turn
+from chief.agent.model_call import OnDelta, OnUsage, assistant_message
 from chief.agent.model_defaults import ModelDefaults
 from chief.agent.prompt import (
     INSTRUCTIONS_PATH,
@@ -842,7 +842,7 @@ class Session:
             turn = self._turn_context(user_text, sender, is_group)
             system, tasks, hooks = await stoppable.run(self._prepare(turn))
         except Stopped:
-            return await self._record_stop(opening, "", ticket, status)
+            return await self._record_stop(opening, "", ticket, status, spend.usage)
         # Preserved hook output is a real transcript message, saved just before
         # the user turn on the same turn; the unsaved blocks never are.
         saved = [hooks.saved] if hooks.saved is not None else []
@@ -963,7 +963,9 @@ class Session:
         try:
             result = await stoppable.run(answer())
         except Stopped:
-            return await self._record_stop([], "".join(writing), ticket, status)
+            return await self._record_stop(
+                [], "".join(writing), ticket, status, spend.usage
+            )
         self._session_started = True
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
@@ -1006,6 +1008,7 @@ class Session:
         partial: str,
         ticket: TurnTicket | None,
         status: BudgetStatus | None,
+        usage: Usage,
     ) -> TurnResult:
         """Leave a stopped turn's transcript whole and saying it was stopped.
 
@@ -1014,6 +1017,7 @@ class Session:
             partial: The text of the reply being written when the stop came.
             ticket: The turn's in-flight record.
             status: The budget as the turn began.
+            usage: What the turn's model calls used.
         """
         if unsaved:
             await self._commit(unsaved)
@@ -1026,7 +1030,7 @@ class Session:
             said = [assistant_message(cut, unsent=self._reply is not None)]
         note = {"role": "assistant", "content": STOPPED_TEXT, NOTICE_KEY: True}
         await self._commit([*said, note])
-        result = TurnResult(text=STOPPED_TEXT, from_host=True)
+        result = TurnResult(text=STOPPED_TEXT, usage=usage, from_host=True)
         return await settle_budget(self._budget, result, status)
 
     def _on_usage(self, spend: SpendStop, woken_by: WokenBy) -> OnUsage:

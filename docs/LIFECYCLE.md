@@ -233,7 +233,10 @@ it runs as a turn of its own. The task holding the turn then stores what is not 
 notice `Stopped by the owner.`, which is also the turn's reply. Once the turn has
 its answer a stop changes nothing. A shell command ends with its process group,
 and a card the turn was blocked on is withdrawn. A parked card blocks no turn and
-stays open. Queued messages and unread mail run next; subagents and a squad's
+stays open. A cut-off model call is counted in the budget and the turn at the usage
+reported so far (Anthropic says it as the reply starts); OpenRouter and the other
+OpenAI-compatible backends report it only at the end, so a stopped call's cost there
+isn't counted. Queued messages and unread mail run next; subagents and a squad's
 other members go on, and a member's leader hears of the end as of any other.
 
 ### Stop — `Dispatcher.aclose`

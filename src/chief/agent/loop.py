@@ -15,6 +15,7 @@ from typing import Any
 from chief.agent.inbox import Injections, OnInterim
 from chief.agent.model_call import (
     OnDelta,
+    OnUsage,
     assistant_message,
     is_empty,
     stream_once,
@@ -49,10 +50,6 @@ OnToolResult = Callable[[ToolCall, str], Awaitable[None]]
 # the whole turn to finish — the transcript view's "pending" tool-call state
 # depends on this landing in the store as it happens (#261).
 OnCommit = Callable[[dict[str, Any]], Awaitable[None]]
-
-# Fires with each model call's usage as it lands, so a caller whose turn may be
-# cancelled midway (a detached subagent) still records what it spent.
-OnUsage = Callable[[Usage], Awaitable[None]]
 
 # Shortens the transcript in place after a model refused it as too long. Given
 # where the turn starts, it returns where it starts now, or None when there is
@@ -119,7 +116,8 @@ async def run_turn(
         stop: Checked before every model call; True ends the turn there with
             the last assistant text, so a stop already set costs no call (a
             subagent that called ``finish`` costs no further model call).
-        on_usage: Sees each model call's usage as it lands.
+        on_usage: Sees each model call's usage as it lands, and what a cut-off
+            call had used by then.
         effort: Reasoning effort each call asks for; None leaves it to the
             model's default.
         undelivered: Text beside tool calls never reaches the user on this
@@ -183,6 +181,7 @@ async def run_turn(
             effort=effort,
             undelivered=undelivered,
             on_progress=on_progress,
+            on_cut_off=on_usage,
         )
         try:
             completion = await call(messages=[*messages, *reminder])

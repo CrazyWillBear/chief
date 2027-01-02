@@ -115,6 +115,8 @@ class AnthropicProvider:
                 if event is None:
                     break
                 delta_text = acc.feed(event)
+                if event.get("type") in ("message_start", "message_delta"):
+                    yield Progress(acc.usage())
                 if delta_text:
                     yield TextDelta(delta_text)
                 elif _writes_tool_input(event):
@@ -154,6 +156,7 @@ class _Accumulator:
         if kind == "message_start":
             usage = (event.get("message") or {}).get("usage") or {}
             self._input_tokens = int(usage.get("input_tokens", 0))
+            self._output_tokens = int(usage.get("output_tokens", 0))
         elif kind == "message_delta":
             usage = event.get("usage") or {}
             self._output_tokens = int(usage.get("output_tokens", 0))
@@ -182,6 +185,14 @@ class _Accumulator:
             self._calls[index]["json"] += str(delta.get("partial_json", ""))
         return ""
 
+    def usage(self) -> Usage:
+        """Return the tokens and cost reported so far."""
+        return Usage(
+            prompt_tokens=self._input_tokens,
+            completion_tokens=self._output_tokens,
+            cost=cost_usd(self._model, self._input_tokens, self._output_tokens),
+        )
+
     def completion(self) -> Completion:
         calls = tuple(
             ToolCall(
@@ -191,9 +202,6 @@ class _Accumulator:
             )
             for _, slot in sorted(self._calls.items())
         )
-        usage = Usage(
-            prompt_tokens=self._input_tokens,
-            completion_tokens=self._output_tokens,
-            cost=cost_usd(self._model, self._input_tokens, self._output_tokens),
+        return Completion(
+            text="".join(self._text), tool_calls=calls, usage=self.usage()
         )
-        return Completion(text="".join(self._text), tool_calls=calls, usage=usage)
