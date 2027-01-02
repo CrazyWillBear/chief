@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from chief.budget import SquadSpend
 from chief.peers.envelope import CHIEF
+from chief.peers.trust import SUBAGENT_PREFIX
 from chief.persistence.session_dirs import nameable
 from chief.persistence.squads import Squad
 
@@ -142,6 +143,23 @@ def reserved_problem(thread_key: str) -> str | None:
     if thread_key != CHIEF:
         return None
     return f"the session keyed {thread_key!r} can't be used: that name is chief's own"
+
+
+def subagent_problem(thread_key: str) -> str | None:
+    """Say why a key that addresses a subagent's run can be no session's.
+
+    Args:
+        thread_key: The key asked for.
+
+    Returns:
+        The refusal, or None for any other key.
+    """
+    if not thread_key.startswith(SUBAGENT_PREFIX):
+        return None
+    return (
+        f"{thread_key!r} is a subagent's id, not a session; only send_msg reaches "
+        "a subagent"
+    )
 
 
 def spend_text(spend: SquadSpend, limit: float | None) -> str:

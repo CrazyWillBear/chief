@@ -358,6 +358,36 @@ async def test_a_follow_up_to_an_elevated_run_needs_the_owners_yes(
         assert MORE_WORK in json.dumps(sub_calls(provider)[2])
 
 
+async def test_no_session_or_squad_add_takes_a_runs_id(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    follow_up(provider, monkeypatch)
+    async with lean_chat(
+        tmp_path, sock_path, provider, gate_approved=("session",)
+    ) as app:
+        await ask(app, provider)
+        await answer(app, "yes 1")
+        await until(lambda: len(sub_calls(provider)) == 2)
+        command = "/squad new site --leader a"
+        await app.dispatcher.handle(owner("web", "web:main", command))
+        SessionFiles().set_tools_list(CHAT, ["full"])
+        session = await app.dispatcher._manager.get_or_create(CHAT, "web")
+
+        async def call(tool: str, **arguments: str) -> str:
+            return await session._tools.dispatch(ToolCall("c", tool, arguments))
+
+        made = await call("session", action="create", thread_key=RUN)
+        assert made.startswith("error: ") and "subagent" in made
+        assert await app.store.channel(RUN) is None
+        # A row that is there already joins no squad either.
+        await app.store.ensure_session(RUN, "web")
+        added = await call("squad", action="add", session=RUN, message=MORE_WORK)
+        assert added.startswith("error: ") and "subagent" in added
+        assert len(sub_calls(provider)) == 2
+
+
 async def test_a_message_to_a_run_within_its_chat_needs_no_card(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
