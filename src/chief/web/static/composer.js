@@ -220,7 +220,9 @@ function drawMenu(){
       : "The spending budget is spent, so no reply can run.")] : [],
     make("p", "mm-foot", writing ? "The reply being written keeps what it started with. "
       + "A change counts from the next one." : "A change counts from the next reply."));
-  if (at) modelMenu.querySelector(`[data-key="${CSS.escape(at)}"]`)?.focus();
+  /* a row the redraw left out gives its focus to the first model */
+  if (at) (modelMenu.querySelector(`[data-key="${CSS.escape(at)}"]`)
+    ?? modelMenu.querySelector("input"))?.focus();
 }
 
 /* ---- the room's details ---- */

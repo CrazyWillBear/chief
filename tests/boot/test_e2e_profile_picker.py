@@ -274,6 +274,32 @@ async def test_keys_passing_over_profiles_save_nothing_until_enter_or_leaving(
         assert len(saved) == 2
 
 
+async def test_tabbing_off_other_model_lands_on_the_models(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        await _go(page, "web:Errands")  # on Deep, with an effort of its own
+        await page.click("#mbtn")
+        menu = page.locator("#mm")
+        box = menu.get_by_role("combobox", name="Profile")
+        await expect(box).to_be_focused()
+        await page.keyboard.press("ArrowDown")
+        await expect(box).to_have_value("other")
+        await page.keyboard.press("Tab")
+
+        await expect(menu.get_by_text("From Deep")).to_have_count(0)
+        first = menu.locator('input[name="mm-model"]').first
+        await expect(first).to_be_focused()
+        await expect(first).not_to_be_checked()
+        assert _stored("web:Errands") == {"profile": "Deep", "effort": "low"}
+
+        model = await first.input_value()
+        await page.keyboard.press("Space")
+        await expect(page.locator("#mbtn")).to_contain_text("This chat only")
+        assert _stored("web:Errands") == {"model": model}
+
+
 #: The message box's menu is a popover, outside what the panel's check looks at.
 MENU_SPILLING = SPILLING.replace("#topbar *, #chat-panel *", "#mm *")
 
