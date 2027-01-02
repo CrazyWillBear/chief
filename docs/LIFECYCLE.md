@@ -113,7 +113,8 @@ the owner**. The last connection to speak on a thread receives its replies. No
 per-thread serialization at this layer; ordering comes only from `Session._lock`.
 
 Client is `chief cli` (`cli.py`) — a client only, so quitting it leaves the
-daemon running.
+daemon running. It sends one line and waits for its reply; only a `/stop` typed
+meanwhile goes at once.
 
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
 
@@ -213,6 +214,31 @@ SECURITY.md, the non-owner output rule); hub frames still fire.
 **Leftover inbox:** right after `session.run_turn` returns (no await between the
 lock release and the take), anything delivered to the session too late for a
 tool step starts a follow-up `system` turn as a tracked background task.
+
+### The owner stops a turn — `/stop`
+
+`/stop` (owner only; chief has no tool for it) and the web page's `POST /stop` end
+one chat's running turn with `Session.stop_turn`. Neither waits behind that turn:
+the web and socket run every message in its own task, `try_inject` runs `/stop`
+before iMessage queues it, and it does not wait for a boot resume's hold.
+
+The turn's long steps (a wait for a slot, compaction, the model and tool loop) each run
+in a task of their own (`agent/stoppable.py`), and only that task is cancelled, with
+`end_tasks`. No further tool call of a batch starts once a stop is asked, and no cancel
+is sent while an injected message is being handed into the turn or a call's usage
+recorded; a hand-over cancelled anyway puts the message back in the inbox, so it runs as
+a turn of its own. The task holding the turn then stores what is not stored yet, drops
+the in-flight record (so no restart brings the turn back), answers every open tool call
+with `INTERRUPTED_RESULT`, keeps the text streamed so far and adds the notice `Stopped
+by the owner.`, which is also the turn's reply. Once the turn has its answer a stop
+changes nothing. A shell command ends with its process group, so its shell's background
+jobs end too and the next call starts a fresh shell, its directory and variables reset;
+the call's result says so. A card the turn was blocked on is withdrawn. A parked card
+blocks no turn and stays open. A cut-off model call is counted in the budget and the
+turn at the usage reported so far (Anthropic says it as the reply starts); OpenRouter
+and the other OpenAI-compatible backends report it only at the end, so a stopped call's
+cost there isn't counted. Queued messages and unread mail run next; subagents and a
+squad's other members go on, and a member's leader hears of the end as of any other.
 
 ### Stop — `Dispatcher.aclose`
 
@@ -380,7 +406,8 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
 
 ## 6. The tool loop — `agent/loop.py`
 
-`run_turn` loops up to `MAX_ITERATIONS`:
+`run_turn` loops with no cap on model calls, until step 3 returns or `stop`, a cancel
+or an error ends the turn:
 
 1. `stream_once` (`agent/model_call.py`) iterates `provider.stream(...)` over
    `for_model(messages)`, asking for the thread's `/effort` level, else the
@@ -414,7 +441,7 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    taken mid-turn (step 5) is owed its own answers, so a reminder comes at most once
    per batch, not once per turn. The reminder is never stored, and
    neither is a text-only answer to it; an answer that calls a tool is stored
-   and the loop goes on. A spent budget or the last iteration skips it.
+   and the loop goes on. A spent budget skips it.
 4. Per `ToolCall`: the key is `(name, canonical-json args)`. Seen more than
    `REPEAT_LIMIT` times *this turn* → refused with a course-correcting error
    string instead of running. Otherwise `tools.dispatch(call)`, then the
@@ -431,7 +458,6 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    the tool-result turn. Then `stop()` returning True ends the turn with the
    last assistant text (a subagent's `finish`, or `SpendStop` once the turn
    has spent what the budget had left).
-6. Exhausting the iteration cap returns an explicit error string.
 
 ### Gate, then registry
 
@@ -474,8 +500,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
   is `TEXTED`) shows in the cockpit as a chief message where its tool step stood,
   live (a `text` frame) and from history; a failed one stays a tool step. What
   chief itself writes still goes out: `result.notice`, errors, command answers,
-  and a `result.text` that is `from_host` (a budget refusal or stop, the
-  iteration-cap error).
+  and a `result.text` that is `from_host` (a budget refusal or stop, a stopped
+  squad's reply).
 - iMessage passes handle and text to JXA as **argv, never spliced into the
   script**.
 - Socket writes to the writer stored for that thread; with no live connection the

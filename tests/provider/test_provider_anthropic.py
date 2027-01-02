@@ -7,10 +7,11 @@ import httpx
 import pytest
 
 from chief.provider.anthropic import AnthropicProvider
-from chief.provider.anthropic_wire import PRICES, to_anthropic_request
+from chief.provider.anthropic_wire import PRICES, cost_usd, to_anthropic_request
 from chief.provider.base import (
     EMPTY_TURN,
     Completion,
+    Progress,
     ProviderError,
     Sampling,
     TextDelta,
@@ -95,7 +96,8 @@ async def test_streams_text_and_prices_known_model() -> None:
         text_events("Hel", "lo", input_tokens=1_000_000, output_tokens=1_000_000)
     )
     events = await collect(provider, model="claude-sonnet-5-6")
-    assert events[:2] == [TextDelta("Hel"), TextDelta("lo")]
+    shown = [e for e in events[:-1] if not isinstance(e, Progress)]
+    assert shown == [TextDelta("Hel"), TextDelta("lo")]
     final = events[-1]
     assert isinstance(final, Completion)
     assert final.text == "Hello"
@@ -394,3 +396,17 @@ def test_a_transcript_that_opens_on_an_assistant_turn_gets_a_user_line_first() -
     assert body["messages"][0]["role"] == "user"
     assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
     assert len(stored) == 2  # the line is added to the request, never stored
+
+
+async def test_usage_so_far_is_reported_before_the_reply_is_whole() -> None:
+    cut = text_events("hel", input_tokens=10, output_tokens=4)[:3]
+    seen = []
+    with pytest.raises(ProviderError):
+        async for event in make_provider(cut).stream(
+            model="claude-haiku-5-5", messages=[], tools=[]
+        ):
+            seen.append(event)
+
+    [so_far] = [e.usage for e in seen if isinstance(e, Progress) and e.usage]
+    assert so_far.prompt_tokens == 10
+    assert so_far.cost == cost_usd("claude-haiku-5-5", 10, 0) > 0

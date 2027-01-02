@@ -44,12 +44,16 @@ def test_a_long_tool_run_keeps_its_request_the_last_nine_steps_and_the_reply() -
     final = {"role": "assistant", "content": "done"}
     messages = [request, *steps, final]
     kept = split(messages)
-    assert kept.pinned == request
+    assert kept.pinned == [request]
     assert kept.tail == [*steps[-18:], final]
     assert kept.kept == [request, *steps[-18:], final]
     # The tool result the 20-message cap cut in half went with its call.
     assert kept.tail[0]["role"] == "assistant"
     assert kept.old == [*messages[:-19][1:]]
+
+
+def note() -> dict[str, Any]:
+    return {"role": "system", "content": NOTE_PREFIX + "earlier"}
 
 
 def _turns() -> list[list[dict[str, Any]]]:
@@ -101,9 +105,9 @@ def test_every_split_keeps_the_transcript_whole(
         # A tail that opens inside a turn has the request it is working on.
         if kept.tail and kept.tail[0]["role"] != "user":
             asks = [m for m in messages[: -len(kept.tail)] if m["role"] == "user"]
-            assert kept.pinned == (asks[-1] if asks else None)
+            assert kept.pinned == asks[-1:]
         else:
-            assert kept.pinned is None
+            assert kept.pinned == []
 
 
 def test_trim_text_keeps_both_ends_and_marks_the_cut() -> None:
@@ -260,3 +264,36 @@ async def test_an_old_note_is_folded_into_the_new_one() -> None:
         *messages[-10:],
     ]
     assert "older note" in str(provider.calls[0])
+
+
+def keep_steps(messages: list[dict[str, Any]], *, keep_recent: int) -> Any:
+    return split_tail(
+        messages, keep_chat=KEEP_CHAT, keep_recent=keep_recent, keep_steps=True
+    )
+
+
+def test_keeping_steps_keeps_every_request_word_for_word() -> None:
+    task = {"role": "user", "content": "the task"}
+    more = {"role": "user", "content": "and also"}
+    early = [m for i in range(5) for m in step(i)]
+    late = [m for i in range(5, 10) for m in step(i)]
+    messages = [note(), task, *early, more, *late]
+    kept = keep_steps(messages, keep_recent=4)
+    assert kept.kept == [task, more, *late[-4:]]
+    assert kept.old == [note(), *early, *late[:-4]]
+
+
+def test_keeping_steps_keeps_the_newest_step_whole_past_the_cap() -> None:
+    task = {"role": "user", "content": "the task"}
+    calls = [step(i)[0]["tool_calls"][0] for i in range(1, 6)]
+    batch = [
+        {"role": "assistant", "content": None, "tool_calls": calls},
+        *(step(i)[1] for i in range(1, 6)),
+    ]
+    kept = keep_steps([task, *step(0), *batch], keep_recent=3)
+    assert kept.kept == [task, *batch]
+
+
+def test_keeping_steps_has_nothing_to_fold_in_a_run_of_requests() -> None:
+    asks = [{"role": "user", "content": "a"}, {"role": "user", "content": "b"}]
+    assert keep_steps([note(), *asks, *step(0)], keep_recent=4) is None

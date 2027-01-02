@@ -37,7 +37,8 @@ The core stays small on purpose:
 - **Web UI** at `http://127.0.0.1:8130` for chat, approvals, and monitors.
   Password protected.
 - **Self-configuring**: Chief shapes its own config, prompts, skills,
-  subagents, classifiers, packages, and MCP servers; `reload` applies MCP servers,
+  subagents (which it only suggests; you approve each on a card, or edit them in
+  Settings), classifiers, packages, and MCP servers; `reload` applies MCP servers,
   the gate's lists and simple settings such as the budget, and `restart` loads the
   rest that can't go live on their own. Core code is read-only to it.
 
@@ -45,7 +46,12 @@ iMessage is built into the core too. It only works on macOS, and stays off
 until the bundled `build-imessage` package sets it up.
 
 Chief has a Soul, its personality, from its first start
-(`~/.chief/data/memory/Soul.md`), yours and its own to change.
+(`~/.chief/data/memory/Soul.md`). In the first chat it asks how you'd like it to
+be. It only suggests changes, on a card showing the old and new text, and nothing
+is written before your yes. For Soul alone you can answer "Always": later Soul
+suggestions from chats with nobody but you are then written without a card. You
+edit it, and the instructions every chat follows, in the web UI under Settings,
+Personality & instructions.
 
 Everything else (Google, a browser, memory, other channels) is a package. A
 package can be as simple as a setup script, or walk an OAuth flow and configure
@@ -127,8 +133,8 @@ chief wizard     # re-run the first-run wizard
 chief uninstall  # remove service + launcher; --purge-data removes data too
 ```
 
-The first conversation is the setup: Chief introduces itself and offers
-packages. `chief cli` chats with it in the terminal instead. `chief squad`
+The first conversation is the setup: Chief introduces itself, offers packages
+and asks how you'd like it to be. `chief cli` chats with it in the terminal instead. `chief squad`
 and `chief session` send their words to the running daemon, quoted as you would
 in chat (`chief session new "two words" --message "hi"`).
 

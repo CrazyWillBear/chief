@@ -554,6 +554,9 @@ Notes on specific keys:
   tool results already in the turn (no tool runs again). With nothing older to
   fold, the turn's long tool output is trimmed instead, without a note. With nothing to
   shorten either way, a failed compaction or a second refusal, the model's error is shown.
+- **Subagents compact too**, between the model calls of a run, at the
+  `autocompact` of the profile they run on, else the default profile's
+  (docs/SUBSYSTEMS.md, "Subagents").
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last
@@ -781,9 +784,11 @@ The wizard sets these; re-run it any time with `chief wizard`.
 - **`skills/`** — one dir per skill with `SKILL.md`. Installed skills are
   **copies** of `core-skills/` and `packages/*/skills/` that chief may edit.
 - **`agents/`** — one `<name>.md` per subagent (frontmatter: `name`,
-  `description`, optional `permission_groups`, `tools` allowlist and `model`;
-  body: its system prompt). With neither groups nor `tools` it has the same
-  permissions as the chat that starts it. `general.md` is seeded from `core-agents/` and is the default a
+  `description`, optional `permission_groups`, `tools`, `deny_tools`, `model` (a
+  profile or a model) and `effort`; body: its instructions), edited on the web page
+  (Settings, Agents) or by hand. With neither groups nor `tools` it has the same
+  permissions as the chat that starts it; with more than that chat has, each start
+  needs the owner's card. See [EXTENDING.md](./EXTENDING.md#add-a-subagent). `general.md` is seeded from `core-agents/` and is the default a
   no-name spawn runs: edit it in place, or delete it to get core's back at the
   next boot.
 - **`classifiers/`** — one `<name>.md` per classifier (format in

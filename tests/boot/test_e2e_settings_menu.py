@@ -30,8 +30,10 @@ pytestmark = [
 # each entry's words, its section's id, and something the section loads
 SECTIONS = [
     ("Profiles", "#st-profiles", "#pr-table tbody"),
+    ("Agents", "#st-agents", "#ag-new"),
     ("Permission groups", "#st-groups", "#pg-list > li"),
     ("Classifiers", "#st-classifiers", "#cl-key:not(:empty)"),
+    ("Personality & instructions", "#st-prompts", "#pf-soul:enabled"),
     ("Accessibility", "#st-accessibility", "#ax-form :checked"),
 ]
 SIDEWAYS = "() => document.documentElement.scrollWidth - innerWidth"
@@ -112,13 +114,16 @@ async def test_the_menu_works_by_keyboard(
         )
         await page.focus("#st-tab-profiles")
         for key, name in (
+            ("ArrowDown", "Agents"),
             ("ArrowDown", "Permission groups"),
             ("ArrowDown", "Classifiers"),
+            ("ArrowDown", "Personality & instructions"),
             ("ArrowDown", "Accessibility"),
             ("ArrowDown", "Profiles"),
             ("ArrowUp", "Accessibility"),
             ("Home", "Profiles"),
             ("End", "Accessibility"),
+            ("ArrowLeft", "Personality & instructions"),
             ("ArrowLeft", "Classifiers"),
             ("ArrowLeft", "Permission groups"),
         ):

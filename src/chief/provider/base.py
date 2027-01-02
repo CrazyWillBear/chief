@@ -140,10 +140,14 @@ class ReasoningDelta:
 
 @dataclass(frozen=True)
 class Progress:
-    """The model is writing output that is not text yet, such as a tool call.
+    """The stream is alive with nothing to show, such as a tool call being written.
 
-    It only proves the stream is alive; nothing is shown for it.
+    Attributes:
+        usage: What the call has cost so far, where the provider says so before
+            the end; a call cut off after this is counted at it.
     """
+
+    usage: "Usage | None" = None
 
 
 @dataclass(frozen=True)

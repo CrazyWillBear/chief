@@ -3,7 +3,7 @@
 A session's inbox is open only while a turn holds its lock. The tool loop
 drains it after each tool batch (and before finishing on a text-only answer),
 so the agent sees the message on its very next model call. Whatever the turn
-never reached — an error, the iteration limit, the turn's post-model tail — is
+never reached — an error, a stop, the turn's post-model tail — is
 handed back on close through each item's ``on_leftover``, so the caller can run
 it as an ordinary queued turn. Only a crash or restart in that handoff loses
 one, exactly as it would a normally queued message.
@@ -22,6 +22,7 @@ storing the message marks its row read, so mail a turn never reaches is simply
 still unread.
 """
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -155,6 +156,8 @@ class Inbox:
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
+        #: Set from a take until its messages are stored (``committed``).
+        self.handing_over = False
 
     def open(self, on_mail: OnMail | None = None) -> None:
         """Start accepting offers.
@@ -228,16 +231,27 @@ class Inbox:
 
         Offered messages come back in arrival order, each firing its consume
         hook, then the unread mail. Items leave one at a time, so a raising hook
-        leaves the rest for ``close``.
+        leaves the rest for ``close``. A cancelled take leaves them all for it.
 
         Returns:
             The user messages taken.
         """
+        self.handing_over = True
+        try:
+            return await self._drain()
+        except asyncio.CancelledError:
+            # Nothing of this take is stored, so each message goes back.
+            self._items[:0], self._taken = self._taken, []
+            raise
+
+    async def _drain(self) -> list[dict[str, Any]]:
+        """Take the offered messages, then the unread mail."""
         taken = []
         while self._items:
             item = self._items.pop(0)
-            await item.on_consumed()
+            # Listed before its hook runs, so a cancel in the hook puts it back too.
             self._taken.append(item)
+            await item.on_consumed()
             taken.append(
                 user_message(item.text, item.at, sender=item.sender, injected=True)
             )
@@ -267,13 +281,14 @@ class Inbox:
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""
+        self.handing_over = False
         taken, self._taken = self._taken, []
         for item in taken:
             item.on_committed()
 
     def close(self) -> None:
         """Stop accepting and hand every untaken message back for requeueing."""
-        self._open = self._context = False
+        self._open = self._context = self.handing_over = False
         items, self._items = self._items, []
         mail, self._mail = self._mail, {}
         self._mail_read.clear()

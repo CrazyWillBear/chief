@@ -93,9 +93,11 @@ its first call.
   existing open skills drop into chief-packages unmodified. Loading is **progressive
   disclosure**: the system prompt carries name + description one-liners only; the
   agent pulls a skill's full body via tool call when relevant.
-- **Subagents: full registry.** Named agent definitions (custom system prompt, tool
-  allowlist, optional model) live in the harness dir; packages can ship agents; the
-  agent can author its own in its instance. A spawn runs a detached
+- **Subagents: full registry.** Named agent definitions (standing instructions,
+  permission groups and tools, optional model profile) live in the harness dir;
+  packages can ship agents; the owner edits them on the web page, and the agent only
+  suggests one, which the owner approves on a card. An agent may have permissions
+  its chat lacks, with the owner's yes for each run. A spawn runs a detached
   sub-session (async by default; `wait=true` blocks) that is just another peer: it
   can `send_msg` its parent a question and only its parent, and the parent answers
   it the same way. It auto-finishes when a turn ends if it never messaged; once it
@@ -230,8 +232,9 @@ a change to core is the owner's, and reaches a box as a release. The agent reads
 first with `read_file` and `grep` in the `shell` (package discovery is the
 `chief-pkg` CLI run there too), then writes with `write_file` / `edit_file`. A
 `restart` loads what needs a boot; it commits nothing, runs no checks, and is
-refused if `config.yaml` fails to load. No human review required; the audit log
-records everything.
+refused if `config.yaml` fails to load. The audit log records everything. An agent
+file needs the owner's review: the agent suggests it with `suggest_agent`, and
+nothing is written before a yes on its card.
 
 The default native tool set is deliberately small — `read_file`,
 `write_file`, `edit_file`, `shell`, `restart`, `load_skill`, `session`,
@@ -252,7 +255,8 @@ iMessage chats with other people.
 ## Bootstrap & onboarding
 
 `install.sh` brings up the daemon + web UI (always works, any platform). The first
-conversation *is* onboarding: the agent introduces itself, offers packages, and when
+conversation *is* onboarding: the agent introduces itself, offers packages, asks how
+the owner would like it to be (and suggests a Soul from the answer), and when
 the owner says "set up iMessage" it runs BUILD-IMESSAGE — walking the Full Disk
 Access / Automation permission steps interactively (chief texts only the owner by
 default; engaging anyone else is a later, owner-driven ask).

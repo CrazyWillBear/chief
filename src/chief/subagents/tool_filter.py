@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from chief.config import ToolProfile
 from chief.config.coerce import READONLY, list_problem
 from chief.provider.base import ToolCall, ToolSpec
+from chief.subagents.definition import AgentDef
 from chief.tools import FilteredDispatcher, ToolContext, ToolDispatcher
 from chief.tools.registry import group_admits, matches
 
@@ -43,6 +44,7 @@ SUBAGENT_NEVER = frozenset(
         "chat_setup",
         # A subagent has no Soul, and its parent suggests changes.
         "suggest_change",
+        "suggest_agent",
     }
 )
 
@@ -151,6 +153,34 @@ def resolve_tool_filter(
         )
 
     return admits
+
+
+def run_problem(
+    definition: AgentDef,
+    lists: Mapping[str, ToolProfile],
+    *,
+    tell_known: bool = True,
+) -> str:
+    """Say why a spawn of this definition would be refused in any chat, or "".
+
+    Args:
+        definition: The agent.
+        lists: The permission groups by name.
+        tell_known: Whether the error for an unknown group names every group.
+    """
+    if definition.invalid:
+        return definition.invalid
+    try:
+        resolve_tool_filter(
+            definition.permission_groups,
+            definition.tools,
+            definition.deny_tools,
+            lists,
+            tell_known=tell_known,
+        )
+    except ToolFilterError as error:
+        return str(error)
+    return ""
 
 
 def _in_group(

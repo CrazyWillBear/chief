@@ -13,14 +13,17 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
+from chief.agent.compaction import Compactor
 from chief.agent.loop import run_turn
 from chief.agent.turn_budget import SpendStop
 from chief.budget import Budget, BudgetState
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Provider, Usage
 from chief.provider.markers import strip_tags
+from chief.subagents.compaction import shorten_run
 from chief.subagents.run import SubagentRun
 from chief.subagents.slots import MemberSlots
 from chief.tools import ToolDispatcher
@@ -41,6 +44,11 @@ def _no_downgrade() -> str | None:
 def _as_named(model: str | None) -> str | None:
     """No named model is missing (the default)."""
     return model
+
+
+def _default_limit(named: str | None) -> int | float | None:
+    """A run compacts at the default limit (the default)."""
+    return None
 
 
 def _no_default(model: str, named: str | None) -> str | None:
@@ -78,6 +86,9 @@ class RunDeps:
         default_effort: Returns the effort of a run that has none of its own, on
             a given model and under what its agent names (a profile's effort
             counts), or None to leave it to the model.
+        compactor: Shortens a run's history, if any.
+        own_limit: Returns the compaction limit of the profile an agent names,
+            None for the default's; read before every model call.
     """
 
     provider: Provider
@@ -91,6 +102,8 @@ class RunDeps:
     stopped: Callable[[str], Awaitable[bool]] = _never_stopped
     charged_to: Callable[[str], Awaitable[str | None]] = _never_charged
     default_effort: Callable[[str, str | None], str | None] = _no_default
+    compactor: Compactor | None = None
+    own_limit: Callable[[str | None], int | float | None] = _default_limit
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
@@ -167,6 +180,17 @@ async def drive(
             # The model for a spent budget is on no profile.
             named = None if exhausted else run.agent.model
             run.effort = run.agent.effort or deps.default_effort(model, named)
+            shorten = None
+            if deps.compactor is not None:
+                shorten = partial(
+                    shorten_run,
+                    compactor=deps.compactor,
+                    run=run,
+                    model=model,
+                    tools=tools,
+                    own_limit=partial(deps.own_limit, named),
+                    on_usage=spent,
+                )
             run.set_state("queued")
             async with _slot(run, deps):  # held only while a turn runs, never idle
                 run.set_state("working")
@@ -182,6 +206,8 @@ async def drive(
                     injections=run,
                     stop=stop,
                     on_usage=spent,
+                    before_call=shorten,
+                    shorten=shorten and partial(shorten, refused=True),
                     undelivered=True,  # the parent reads only the final reply
                 )
             if run.finished_result is not None:
@@ -192,9 +218,7 @@ async def drive(
                 # spent the rest is still delivered): downgrade, or end as stopped.
                 continue
             if not run.inbox and not run.messaged_parent:
-                # Only chief's own text says the turn ran out of tool calls.
-                how = "failed" if result.from_host else "finished"
-                return await end(how, result.text)
+                return await end("finished", result.text)
             timeout = idle_timeout()
             while not await _await_message(run, timeout):
                 # The owner may take longer over a card than a run may sit idle.

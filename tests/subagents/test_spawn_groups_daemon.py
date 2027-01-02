@@ -24,7 +24,7 @@ from chief.subagents import SUBAGENT_NEVER
 from chief.tools.shell.sandbox import Sandbox
 from tests.boot.test_internet_permission_boot import serve
 from tests.boot.test_owner_audience import wake
-from tests.fakes import FakeProvider, Turn, text_turn, tool_turn
+from tests.fakes import FakeProvider, Turn, calls_prompted, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, owner
 from tests.subagents.test_subagents_async import (
     SPAWN_PASSES,
@@ -45,9 +45,8 @@ SPAWN = "SPAWN-GROUPS"
 def offered_to_sub(provider: FakeProvider) -> list[set[str]]:
     """The tool names offered on each of the subagent's calls, in order."""
     return [
-        {spec.name for spec in specs}
-        for call, specs in zip(provider.calls, provider.tool_specs, strict=True)
-        if SUB_PROMPT in json.dumps(call)
+        {spec.name for spec in provider.tool_specs[i]}
+        for i in calls_prompted(provider, SUB_PROMPT)
     ]
 
 

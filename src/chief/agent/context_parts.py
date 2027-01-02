@@ -27,6 +27,19 @@ def tools_text(specs: Sequence[ToolSpec]) -> str:
     )
 
 
+def static_overhead(system: str, tools: Sequence[ToolSpec]) -> int:
+    """Estimate the tokens every call carries beyond the transcript.
+
+    Args:
+        system: The system prompt.
+        tools: The tool specs offered.
+
+    Returns:
+        The rough token count.
+    """
+    return (len(system) + len(tools_text(tools))) // 4
+
+
 def _part_of(message: dict[str, Any]) -> str:
     if is_note(message):
         return "summary"

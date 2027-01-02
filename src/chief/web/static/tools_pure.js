@@ -19,6 +19,7 @@ const TOOL_WORDS = {
 const TOOL_TITLES = {
   approval_result: "Check an approval",
   suggest_change: "Suggest a change",
+  suggest_agent: "Suggest an agent",
   chat_setup: "Set up a chat",
   edit_file: "Edit files",
   finish: "Finish and report back",

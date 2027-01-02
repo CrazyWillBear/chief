@@ -7,7 +7,8 @@ cleaned of copied ``<chief:...>`` tags here, so no caller has to.
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from typing import Any
@@ -18,11 +19,13 @@ from chief.provider.base import (
     Progress,
     Provider,
     ProviderError,
+    ProviderEvent,
     ReasoningDelta,
     Sampling,
     StreamCut,
     TextDelta,
     ToolCall,
+    Usage,
     for_model,
 )
 from chief.provider.images import UNSENT_KEY, loadable
@@ -32,6 +35,37 @@ from chief.tools import ToolDispatcher
 logger = logging.getLogger(__name__)
 
 OnDelta = Callable[[str], Awaitable[None]]
+
+# Fires with each model call's usage as it lands, so a caller whose turn may be
+# cancelled midway (a detached subagent) still records what it spent.
+OnUsage = Callable[[Usage], Awaitable[None]]
+
+
+@asynccontextmanager
+async def counting_cut_off(
+    on_usage: OnUsage | None,
+) -> AsyncIterator[Callable[[ProviderEvent], None]]:
+    """Count what a model call had used when it is cut off or fails.
+
+    Args:
+        on_usage: Given the usage known so far if the block raises.
+
+    Yields:
+        To be called with each event of the call's stream.
+    """
+    so_far: Usage | None = None
+
+    def see(event: ProviderEvent) -> None:
+        nonlocal so_far
+        if isinstance(event, Progress | Completion) and event.usage is not None:
+            so_far = event.usage
+
+    try:
+        yield see
+    except BaseException:  # a cancel is how a stop cuts a call off
+        if so_far is not None and on_usage is not None:
+            await on_usage(so_far)
+        raise
 
 
 async def stream_once(
@@ -44,6 +78,7 @@ async def stream_once(
     effort: str | None = None,
     undelivered: bool = False,
     on_progress: Callable[[], None] | None = None,
+    on_cut_off: OnUsage | None = None,
 ) -> Completion:
     """Stream one model call, sending ``messages`` minus display-only keys.
 
@@ -65,6 +100,9 @@ async def stream_once(
             channel, so the model is shown it tagged ``not-delivered``.
         on_progress: Told when output arrives that is not text, such as a tool
             call being written; it shows nothing, only proves the model is alive.
+        on_cut_off: Given what the call had used when it ends without a
+            completion, where the provider said by then. A completion's usage is
+            the caller's to count.
 
     Returns:
         The final completion, copied tags removed from its text.
@@ -86,6 +124,7 @@ async def stream_once(
         Sampling(effort=effort),
         undelivered,
         on_progress,
+        on_cut_off,
     )
     try:
         return await attempt(images=True)
@@ -107,6 +146,7 @@ async def _stream(
     sampling: Sampling,
     undelivered: bool,
     on_progress: Callable[[], None] | None,
+    on_cut_off: OnUsage | None,
     images: bool,
 ) -> Completion:
     completion: Completion | None = None
@@ -119,21 +159,25 @@ async def _stream(
         sampling=sampling,
     )
     tags = TagFilter()
-    async for event in stream:
-        started.append(True)
-        if isinstance(event, TextDelta):
-            if text := tags.feed(event.text):
-                await on_delta(text)
-        elif isinstance(event, ReasoningDelta):
-            if on_reasoning is not None:
-                await on_reasoning(event.text)
-        elif isinstance(event, Progress):
-            if on_progress is not None:
-                on_progress()
-        else:
-            completion = event
-    if tail := tags.flush():
-        await on_delta(tail)
+    async with counting_cut_off(on_cut_off) as see:
+        async for event in stream:
+            see(event)
+            # Usage alone is no output, so a refusal after it can still be retried.
+            if not (isinstance(event, Progress) and event.usage):
+                started.append(True)
+            if isinstance(event, TextDelta):
+                if text := tags.feed(event.text):
+                    await on_delta(text)
+            elif isinstance(event, ReasoningDelta):
+                if on_reasoning is not None:
+                    await on_reasoning(event.text)
+            elif isinstance(event, Progress):
+                if on_progress is not None:
+                    on_progress()
+            else:
+                completion = event
+        if tail := tags.flush():
+            await on_delta(tail)
     if completion is None:
         raise RuntimeError("provider stream ended without a Completion")
     return replace(completion, text=strip_tags(completion.text))

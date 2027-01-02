@@ -70,6 +70,7 @@ from chief.tools import ToolDispatcher, ToolRegistry
 from chief.tools.files import Confine
 from chief.web.accessibility import Accessibility
 from chief.web.adapter import WebAdapter
+from chief.web.agent_routes import build_agent_routes
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.chat_names import ChatNames
@@ -406,6 +407,14 @@ def build_adapters(
                     commands.models,
                     renames=renames_file(config.db_path),
                     agents=AgentRegistry(config.agents_dir),
+                ),
+                *build_agent_routes(
+                    config.agents_dir,
+                    lambda: (
+                        list(core.manager.defaults.profiles),
+                        core.manager.defaults.default,
+                    ),
+                    lambda: core.tool_sets.lists,
                 ),
                 *build_permission_group_routes(
                     PermissionGroups(

@@ -62,6 +62,8 @@ from tests.fakes import (
     FakeProvider,
     disk_settings,
     set_default_autocompact,
+    step_tools,
+    step_turns,
     text_turn,
     tool_turn,
 )
@@ -2253,3 +2255,50 @@ async def test_set_default_autocompact_moves_only_chats_without_their_own(
 
     assert "20k tokens before compaction" in await plain.context()
     assert "50k tokens before compaction" in await owned.context()
+
+
+async def test_a_turn_of_many_tool_calls_finishes_with_its_own_answer(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([*step_turns(150), text_turn("all done")])
+    manager = make_manager(provider, store, registry=step_tools())
+    session = await manager.get_or_create("cli:t", "cli")
+
+    result = await session.run_turn("go", noop_delta, "owner")
+
+    assert (result.text, result.from_host) == ("all done", False)
+    assert len(provider.calls) == 151
+
+
+@pytest.mark.parametrize("ended_by", ["stop", "cancel", "budget"])
+async def test_a_long_turn_is_still_ended_before_its_next_call(
+    engine: AsyncEngine, store: MessageStore, ended_by: str
+) -> None:
+    held: set[str] = set()
+
+    async def on_step(n: int) -> None:
+        if n != 120:
+            return
+        if ended_by == "stop":
+            held.add("cli:t")
+        elif ended_by == "cancel":
+            task = asyncio.current_task()
+            assert task is not None
+            task.cancel()
+            await asyncio.sleep(0)
+
+    cap = 120.0 if ended_by == "budget" else 0.0
+    budget = Budget(make_session_factory(engine), cap_usd=cap)
+    provider = FakeProvider([*step_turns(150, cost=1.0), text_turn("never sent")])
+    manager = make_manager(provider, store, registry=step_tools(on_step), budget=budget)
+    manager.set_squads(HeldSquad(held))
+    session = await manager.get_or_create("cli:t", "cli")
+    turn = asyncio.create_task(session.run_turn("go", noop_delta, "owner"))
+
+    if ended_by == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+    else:
+        stopped = STOPPED_TEXT if ended_by == "stop" else BUDGET_STOP_TEXT
+        assert (await turn).text == stopped
+    assert len(provider.calls) == 120

@@ -7,7 +7,8 @@ policy frame logic already lives in chief.policy. Splitting scatters one turn.
 Inbound order: approval answers are consumed first (a turn blocked on an
 approval card would deadlock behind the session lock otherwise); an owner
 message sent as an interrupt is offered to the thread's running turn
-(``try_inject``) instead of queuing behind it; strangers
+(``try_inject``) instead of queuing behind it, and ``/stop`` is run from there
+at once; strangers
 are logged and published to the bus but never run a turn, owner messages go on
 the event bus and run a turn, except a finished squad session's thread, which
 refuses their text (its commands still run).
@@ -54,12 +55,20 @@ itself writes (errors, refusals, notices, command answers) still goes out.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from chief.adapters.base import OWNER, SYSTEM, TURN_SENDERS, Adapter, Message, Requeue
+from chief.adapters.base import (
+    OWNER,
+    SYSTEM,
+    TURN_SENDERS,
+    Adapter,
+    Message,
+    Requeue,
+    is_stop,
+)
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import (
@@ -212,7 +221,8 @@ class Dispatcher:
         self._bus = bus
         self._hub = hub
         self._approvals = approvals
-        self._refusal_notices: set[asyncio.Task[None]] = set()
+        # What answers beside the turns: refusal notices and ``/stop``.
+        self._aside: set[asyncio.Task[None]] = set()
         self._strangers = strangers
         self._restart = restart
         self._channel_defaults = channel_defaults or {}
@@ -408,6 +418,8 @@ class Dispatcher:
         # (queuing behind it is the approval deadlock).
         if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
+        if is_stop(message.text):
+            return False  # even as a reply to a card, which it would deny
         # Numbered first: "yes 2" replied to a card must not read as a reason.
         answered = self._approvals.resolve(message.thread_key, message.text) or (
             bool(message.replying_to)
@@ -416,20 +428,26 @@ class Dispatcher:
             )
         )
         for card_id in self._approvals.take_refused():
-            notice = asyncio.create_task(
+            self._run_aside(
                 self.keep_notice(
                     message.channel, message.thread_key, refusal_text(card_id)
                 )
             )
-            self._refusal_notices.add(notice)
-            notice.add_done_callback(self._refusal_notices.discard)
         return answered
+
+    def _run_aside(self, work: Coroutine[Any, Any, None]) -> None:
+        """Start work that no caller waits for; ``finish`` lets it end."""
+        task = asyncio.create_task(work)
+        self._aside.add(task)
+        task.add_done_callback(self._aside.discard)
 
     async def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.
 
-        The agent sees it at the turn's next tool boundary, where it streams as
-        an ``inbound`` frame and is published to the bus like any owner message.
+        ``/stop`` is taken and run here, never queued behind the turn it stops.
+        Any other message: the agent sees it at the turn's next tool boundary,
+        where it streams as an ``inbound`` frame and is published to the bus like
+        any owner message.
 
         Args:
             message: The inbound message.
@@ -440,12 +458,16 @@ class Dispatcher:
         Returns:
             True if the turn took it (or will hand it back through ``requeue``).
             False if no turn is running, the sender is a stranger, the thread
-            is a finished squad session's, or it is a slash command (those always route
-            through :meth:`handle`).
+            is a finished squad session's, or it is another slash command (those
+            route through :meth:`handle`).
         """
         if message.sender != OWNER:
             return False
         self._owner_typed(message.thread_key)
+        if is_stop(message.text):
+            ticket = self.track(message)
+            self._run_aside(self.handle(message, fire_restart=False, ticket=ticket))
+            return True
         if message.text.startswith("/"):
             return False
         if message.attachments:
@@ -560,11 +582,11 @@ class Dispatcher:
         """End what outlived ``aclose``, before the database closes.
 
         That is each message still short of its turn, whose record stays for the
-        next boot, and the refusal notices, which are let finish. Call it once no
-        adapter can bring another message.
+        next boot, and the refusal notices and stops, which are let finish. Call it
+        once no adapter can bring another message.
         """
         await end_tasks(self._handling)
-        await finish_tasks(self._refusal_notices)
+        await finish_tasks(self._aside)
 
     @contextmanager
     def _holding(self) -> Iterator[None]:
@@ -853,7 +875,9 @@ class Dispatcher:
             await self._publish(message)
             ticket.done()
             return
-        if (resuming := self._held.get(message.thread_key)) is not None:
+        # A stop goes ahead of the boot's replays: one may be what it stops.
+        resuming = self._held.get(message.thread_key)
+        if resuming is not None and not is_stop(message.text):
             await resuming.wait()
         if (queued := await self._command(message, ticket)) is not None:
             await self._ended(queued, publish=message.sender == OWNER)
@@ -957,7 +981,8 @@ class Dispatcher:
         # quiet non-owner thread (cockpit only). Tapped clients get the frame.
         tk = message.thread_key
         owner_surface = self._audience(message.channel, tk)
-        if message.channel != WEB_CHANNEL and owner_surface:
+        # Empty where what the command did answers for itself, as a stop does.
+        if answer and message.channel != WEB_CHANNEL and owner_surface:
             await self.adapter(message.channel).send(tk, answer)
         self.tapped(
             tk,

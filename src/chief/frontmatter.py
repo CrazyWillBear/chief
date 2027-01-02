@@ -1,5 +1,6 @@
 """Frontmatter: split a markdown definition into its YAML head and body."""
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,11 @@ def parse(text: str, loader: type = yaml.SafeLoader) -> tuple[dict[str, Any], st
     if not isinstance(meta, dict):
         raise FrontmatterError("frontmatter is not a mapping")
     return meta, parts[2]
+
+
+def holds_fence(values: Iterable[object]) -> bool:
+    """Whether a value would end the frontmatter early, as it holds ``---``."""
+    return any("---" in str(value) for value in values)
 
 
 def definition_files(root: Path) -> list[Path]:

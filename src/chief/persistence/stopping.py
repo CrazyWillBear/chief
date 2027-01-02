@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any
 
 from chief.persistence.db import in_database
@@ -18,14 +18,17 @@ STOP_STEP = 1.0
 STOP_DB_POLL = 0.02
 
 
-async def end_tasks(tasks: Collection[asyncio.Task[Any]]) -> None:
+async def end_tasks(
+    tasks: Collection[asyncio.Task[Any]], held: Callable[[], object] = lambda: False
+) -> None:
     """Cancel tasks and wait for them to end, for at most ``STOP_LIMIT``.
 
-    A task inside a database call is cancelled once it leaves the call. One still
-    running at the limit is logged and left.
+    A task inside a database call is cancelled once it leaves the call, and none
+    while ``held``. One still running at the limit is logged and left.
 
     Args:
         tasks: The tasks. A task its owner removes meanwhile is no longer waited for.
+        held: Asked before every cancel; while true, no task is cancelled.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STOP_LIMIT
@@ -37,7 +40,7 @@ async def end_tasks(tasks: Collection[asyncio.Task[Any]]) -> None:
         for task in running:
             # Cancelling inside a database call can leave its read lock behind, which
             # locks out the next boot, or a connection that hangs the loop at exit.
-            if in_database(task):
+            if in_database(task) or held():
                 busy = True
             elif now >= cancel_at.get(task, now):
                 task.cancel()

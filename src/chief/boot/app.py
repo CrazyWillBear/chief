@@ -22,6 +22,7 @@ from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.cross_chat_card import argument_refusal, moved_row
+from chief.agent.first_setup import FirstSetup
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -134,6 +135,7 @@ from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import AgentRegistry, SpawnChecks, SubagentScope
 from chief.subagents.passable import PassableGroups
+from chief.subagents.suggest import AgentSuggestions
 from chief.told import ToldNames
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.files import Reach
@@ -258,6 +260,11 @@ async def _build_agent_core(
         withheld,
     )
 
+    agent_suggestions = AgentSuggestions(
+        AgentRegistry(config.agents_dir), tool_sets, lambda: manager.defaults
+    )
+    agent_suggestions.register(registry)
+
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         # A card for a lead's message the judge stopped saves no rule: "always" is once.
         squads = manager.squads
@@ -271,6 +278,9 @@ async def _build_agent_core(
         return (
             argument_refusal(call)
             or suggestion_refusal(call)
+            or agent_suggestions.refusal(
+                call, tell_known=audience(context.channel, context.thread_key)
+            )
             or await beyond(call, context)
             or await send_refusal(store, manager.squads, call, context)
         )
@@ -403,6 +413,7 @@ async def _build_agent_core(
                     lambda: [spec.name for spec in registry.specs()],
                 ),
                 suggestion_rule(manager, files, gate.policy),
+                agent_suggestions.card,
             ),
             stored=stored,
             lead_rule=judged_lead,
@@ -432,9 +443,8 @@ async def _build_agent_core(
         tool_sets=tool_sets,
         default_model=config.default_model,
         default_effort=config.default_effort,
-        system_prompt=await boot_prompt(
-            store, shell_prompt_line() + PENDING_NOTE + desktop_note()
-        ),
+        system_prompt=boot_prompt(shell_prompt_line() + PENDING_NOTE + desktop_note()),
+        setup=FirstSetup(state_dir(config.db_path)),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
         max_concurrent_members=config.squads_max_concurrent,

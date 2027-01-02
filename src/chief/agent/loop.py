@@ -15,6 +15,7 @@ from typing import Any
 from chief.agent.inbox import Injections, OnInterim
 from chief.agent.model_call import (
     OnDelta,
+    OnUsage,
     assistant_message,
     is_empty,
     stream_once,
@@ -50,20 +51,9 @@ OnToolResult = Callable[[ToolCall, str], Awaitable[None]]
 # depends on this landing in the store as it happens (#261).
 OnCommit = Callable[[dict[str, Any]], Awaitable[None]]
 
-# Fires with each model call's usage as it lands, so a caller whose turn may be
-# cancelled midway (a detached subagent) still records what it spent.
-OnUsage = Callable[[Usage], Awaitable[None]]
-
-# Shortens the transcript in place after a model refused it as too long. Given
-# where the turn starts, it returns where it starts now, or None when there is
-# nothing to shorten.
+# Shortens the transcript in place. Given where the turn starts, it returns
+# where it starts now, or None when it shortened nothing.
 Shorten = Callable[[list[dict[str, Any]], int], Awaitable[int | None]]
-
-# Backstop against a model that never stops calling tools; generous because
-# real multi-step work legitimately chains many calls. REPEAT_LIMIT catches
-# identical repeats and the session's SpendStop a spent budget; this catches
-# the rest.
-MAX_ITERATIONS = 100
 
 # Perseveration breaker: the same tool call with identical arguments ran this
 # many times in one turn — a fourth run cannot yield new information, only
@@ -88,15 +78,19 @@ async def run_turn(
     on_reasoning: OnDelta | None = None,
     stop: Callable[[], Awaitable[bool]] | None = None,
     on_usage: OnUsage | None = None,
-    max_iterations: int = MAX_ITERATIONS,
     effort: str | None = None,
     undelivered: bool = False,
     on_progress: Callable[[], None] | None = None,
     start: int | None = None,
     reply: Reply | None = None,
     shorten: Shorten | None = None,
+    before_call: Shorten | None = None,
+    before_tool: Callable[[], None] = lambda: None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
+
+    There is no cap on model calls: long work runs until it is done, unless
+    ``stop``, a cancel or an error ends it first.
 
     Owner messages injected mid-turn join the transcript after each tool batch.
     One still waiting when the model answers text-only means the owner spoke
@@ -122,8 +116,8 @@ async def run_turn(
         stop: Checked before every model call; True ends the turn there with
             the last assistant text, so a stop already set costs no call (a
             subagent that called ``finish`` costs no further model call).
-        on_usage: Sees each model call's usage as it lands.
-        max_iterations: Cap on model calls in the turn.
+        on_usage: Sees each model call's usage as it lands, and what a cut-off
+            call had used by then.
         effort: Reasoning effort each call asks for; None leaves it to the
             model's default.
         undelivered: Text beside tool calls never reaches the user on this
@@ -140,10 +134,14 @@ async def run_turn(
             is an empty first answer stored.
         shorten: Called when a request is refused as too long; the request is
             then sent once more. Without one the refusal is raised.
+        before_call: Called before each model call, to shorten a transcript
+            that has grown due; ``stop`` is checked again after it.
+        before_tool: Run before each tool call starts; raising leaves the calls
+            left of the batch unstarted and unanswered.
 
     Returns:
         The final text and summed usage, with what providers refused along
-        the way; an error text on hitting the cap.
+        the way.
 
     Raises:
         ProviderError: The model answered with nothing at all, and again after
@@ -162,21 +160,25 @@ async def run_turn(
     owed.took(messages[turn.start :])
     reminder: list[dict[str, Any]] = []  # sent with the next call only
 
-    def finish(
-        text: str, *, from_host: bool = False, prompt_tokens: int = 0
-    ) -> TurnResult:
+    def finish(text: str, *, prompt_tokens: int = 0) -> TurnResult:
         return TurnResult(
             text=text,
             usage=usage,
             last_prompt_tokens=prompt_tokens,
-            from_host=from_host,
             notes=tuple(notes),
             rejected_effort=rejected,
         )
 
-    for iteration in range(max_iterations):
+    while True:
         if stop is not None and await stop():
             return finish(last_text)
+        if before_call is not None:
+            moved = await before_call(messages, turn.start)
+            if moved is not None:
+                turn = Turn(messages, moved)
+            # It may have taken long and spent the budget, even having failed.
+            if stop is not None and await stop():
+                return finish(last_text)
         call = partial(
             stream_once,
             provider,
@@ -188,6 +190,7 @@ async def run_turn(
             effort=effort,
             undelivered=undelivered,
             on_progress=on_progress,
+            on_cut_off=on_usage,
         )
         try:
             completion = await call(messages=[*messages, *reminder])
@@ -209,13 +212,8 @@ async def run_turn(
         usage = usage + completion.usage
         if on_usage is not None:
             await on_usage(completion.usage)
-        # A spent budget pays for no reminder, and the last iteration leaves no
-        # call to send one with.
-        can_remind = (
-            bool(owed.due())
-            and iteration < max_iterations - 1
-            and not (stop is not None and await stop())
-        )
+        # A spent budget pays for no reminder.
+        can_remind = bool(owed.due()) and not (stop is not None and await stop())
         nothing = not answered and is_empty(completion)
         if nothing and not can_remind:
             # Answering a fresh message with nothing at all is a dead backend,
@@ -234,11 +232,8 @@ async def run_turn(
             messages.append(message)
             if on_commit is not None:
                 await on_commit(message)
-        # Never take on the last iteration: the model could not see the text,
-        # so leave it for the inbox's close to hand back for requeueing.
-        inbox = injections if iteration < max_iterations - 1 else None
         if not completion.tool_calls:
-            if inbox is None or not inbox.pending():
+            if injections is None or not injections.pending():
                 if not can_remind:
                     return finish(answer, prompt_tokens=last_prompt)
                 reminder = owed.remind()
@@ -256,16 +251,16 @@ async def run_turn(
                 on_commit,
                 on_tool,
                 on_tool_result,
+                before_tool,
             )
-        if inbox is not None:
-            joined = await inbox.take()
+        if injections is not None:
+            joined = await injections.take()
             owed.took(joined)
             for user_message in joined:
                 messages.append(user_message)
                 if on_commit is not None:
                     await on_commit(user_message)
-            inbox.committed()
-    return finish("error: turn exceeded the tool-call iteration limit", from_host=True)
+            injections.committed()
 
 
 async def _drop(text: str) -> None:
@@ -292,9 +287,11 @@ async def _dispatch_calls(
     on_commit: OnCommit | None,
     on_tool: OnTool | None,
     on_tool_result: OnToolResult | None,
+    before_tool: Callable[[], None],
 ) -> None:
     """Run a tool batch, noting the answers it sent."""
     for call in calls:
+        before_tool()
         if on_tool is not None:
             await on_tool(call)
         key = (call.name, json.dumps(call.arguments, sort_keys=True))

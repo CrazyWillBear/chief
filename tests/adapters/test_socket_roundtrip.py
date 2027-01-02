@@ -365,3 +365,43 @@ async def test_a_daemon_that_drops_the_connection_mid_reply_says_the_same(
             await _repl(str(sock_path), "main")
     assert exit_info.value.code == 1
     assert "connection closed by daemon" in capsys.readouterr().out
+
+
+async def test_stop_typed_during_a_reply_is_sent_at_once(
+    sock_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Any other line typed meanwhile waits for the reply, as before."""
+    got: list[str] = []
+
+    async def daemon(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        async def read() -> None:
+            got.append(json.loads(await reader.readline())["text"])
+
+        def say(kind: str, text: str) -> None:
+            writer.write(json.dumps({"type": kind, "text": text}).encode() + b"\n")
+
+        await read()
+        say("delta", "half an ans")
+        await read()  # comes while the reply is still open
+        say("final", "Stopped by the owner.")
+        await read()
+        say("final", "next answered")
+
+    typed = iter(["go", "later", "/stop"])
+
+    def type_lines(prompt: str) -> str:
+        try:
+            return next(typed)
+        except StopIteration:
+            raise EOFError from None
+
+    monkeypatch.setattr("builtins.input", type_lines)
+    async with unix_server(daemon, sock_path):
+        with pytest.raises(EOFError):
+            await asyncio.wait_for(_repl(str(sock_path), "main"), 10)
+
+    assert got == ["go", "/stop", "later"]
+    out = capsys.readouterr().out
+    assert "half an ans\nStopped by the owner." in out and "next answered" in out

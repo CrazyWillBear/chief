@@ -280,3 +280,30 @@ async def test_the_unsaved_blocks_stay_in_front_of_the_request(
 
 async def _tasks() -> str:
     return "open task"
+
+
+async def test_a_stop_set_while_shortening_before_a_call_makes_no_call() -> None:
+    stopped: list[bool] = []
+
+    async def before_call(messages: list[dict[str, Any]], start: int) -> int | None:
+        stopped.append(True)
+        return None
+
+    async def stop() -> bool:
+        return bool(stopped)
+
+    async def drop(text: str) -> None:
+        pass
+
+    provider = FakeProvider([])
+    await run_turn(
+        provider=provider,
+        model="m",
+        messages=[{"role": "user", "content": "go"}],
+        tools=ToolRegistry(),
+        on_delta=drop,
+        stop=stop,
+        before_call=before_call,
+    )
+
+    assert provider.calls == []

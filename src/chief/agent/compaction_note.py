@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.agent.compaction_keep import CHARS_PER_TOKEN, Split, trim_messages
-from chief.agent.loop import OnUsage
+from chief.agent.model_call import OnUsage, counting_cut_off
 from chief.provider.base import (
     Completion,
     Provider,
@@ -63,8 +63,10 @@ def instruction(prompt_file: Path, split: Split, focus: str | None, cap: int) ->
     if not text:
         raise CompactionError(f"{prompt_file} is empty")
     kept = f"The last {len(split.tail)} messages stay word for word after your note"
-    if split.pinned:
+    if len(split.pinned) == 1:
         kept += ", along with the request they follow from"
+    elif split.pinned:
+        kept += ", along with the requests before them"
     parts = [text, f"{kept}. Keep the note under {cap} tokens."]
     if focus:
         parts.append(f"Focus: {focus}")
@@ -163,14 +165,18 @@ async def _complete(
     tools: Sequence[ToolSpec],
     on_usage: OnUsage | None,
 ) -> str:
-    text = ""
+    done: Completion | None = None
     stream = provider.stream(model=model, messages=messages, tools=list(tools))
-    async for event in stream:
-        if isinstance(event, Completion):
-            text = event.text
-            if on_usage is not None:
-                await on_usage(event.usage)
-    return text.strip()
+    async with counting_cut_off(on_usage) as see:
+        async for event in stream:
+            see(event)
+            if isinstance(event, Completion):
+                done = event
+    if done is None:
+        return ""
+    if on_usage is not None:
+        await on_usage(done.usage)
+    return done.text.strip()
 
 
 def _reduced(request: list[dict[str, Any]], trim_tokens: int) -> list[dict[str, Any]]:

@@ -248,7 +248,7 @@ case "$state" in
   up)
     title "$TICK Done. Chief is running."
     echo "  Chat with it:  $url"
-    say "In the first chat it introduces itself and offers packages: iMessage on a Mac, Google, memory."
+    say "In the first chat it introduces itself and asks how you'd like it to be, and offers packages: iMessage on a Mac, Google, memory."
     ;;
   unstarted)
     title "$TICK Done. Chief is installed. It was not started (--no-launch)."
