@@ -112,11 +112,7 @@ class PassableGroups:
         return "Permission groups you can pass on:\n" + "\n".join(lines)
 
     def problem(
-        self,
-        context: ToolContext,
-        asked: Sequence[str],
-        tools: Sequence[str],
-        file_sets: bool,
+        self, context: ToolContext, asked: Sequence[str], tools: Sequence[str]
     ) -> str | None:
         """Why a spawn's permission groups can't be given, or None when they can.
 
@@ -124,16 +120,13 @@ class PassableGroups:
             context: The chat the spawn is made in.
             asked: The groups the spawn names.
             tools: The single tools it adds to them.
-            file_sets: Whether the agent file names groups or tools of its own.
         """
         names = self.names(context)
         pick = f"(pick from: {', '.join(names)})"
         if not asked:
             if tools:
                 return f"tools adds to permission_groups, so name those too {pick}"
-            if file_sets:
-                return None
-            return f"name permission_groups for this subagent {pick}"
+            return None
         for group in asked:
             if group in names:
                 continue

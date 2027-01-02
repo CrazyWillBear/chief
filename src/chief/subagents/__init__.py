@@ -4,6 +4,7 @@ A definition is a markdown file in the agents dir (YAML frontmatter: name,
 description, optional permission_groups, tools and deny_tools globs, model and
 effort; body: its system prompt). What the file grants caps the run, and a
 spawn's own groups and tools only narrow it (``chief.subagents.tool_filter``).
+A file with neither groups nor ``tools`` caps nothing: same as the chat.
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
@@ -271,11 +272,12 @@ _SPAWN_SPEC = ToolSpec(
         "question, after which it runs on async. action=list shows your "
         "running subagents; action=cancel needs `id` and stops one of them. "
         "`model` and `effort` override the agent file's values for this spawn. "
-        "`permission_groups` (required unless the agent file sets them or `tools`) "
-        "name what the subagent may use, added up; `tools` adds single tools and "
-        "`deny_tools` "
+        "`permission_groups` name what the subagent may use, added up; `tools` adds "
+        "single tools and `deny_tools` "
         "takes them away (both take globs). `tools` needs `permission_groups` named "
-        "with it, as it never limits them. It never gets more than this chat or "
+        "with it, as it never limits them. With neither groups nor tools named "
+        "here or in the agent file, it has the same permissions as this chat. "
+        "It never gets more than this chat or "
         "its agent file allows, and a change to this chat while it runs only takes "
         "tools away."
     ),
@@ -398,8 +400,7 @@ def _layers(
             "error: permission_groups, tools and deny_tools must be lists of names "
             "or globs"
         )
-    file_sets = bool(own or definition.tools)
-    if problem := groups.problem(context, asked, allow, file_sets):
+    if problem := groups.problem(context, asked, allow):
         return f"error: {problem}"
     try:
         return [first, groups.layer(context, asked, allow, deny)]

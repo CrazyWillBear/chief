@@ -442,7 +442,7 @@ def test_the_checkout_seeds_the_general_agent() -> None:
     general = AgentRegistry(code_dir() / "core-agents").get("general")
     assert general is not None
     assert general.invalid is None
-    assert general.permission_groups == ("full",)
+    assert general.permission_groups == ()  # same as its chat
     assert general.tools == ()
     assert general.model is None
     assert general.system_prompt

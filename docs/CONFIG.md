@@ -705,8 +705,9 @@ The wizard sets these; re-run it any time with `chief wizard`.
 - **`skills/`** — one dir per skill with `SKILL.md`. Installed skills are
   **copies** of `core-skills/` and `packages/*/skills/` that chief may edit.
 - **`agents/`** — one `<name>.md` per subagent (frontmatter: `name`,
-  `description`, optional `tools` allowlist and `model`; body: its system
-  prompt). `general.md` is seeded from `core-agents/` and is the default a
+  `description`, optional `permission_groups`, `tools` allowlist and `model`;
+  body: its system prompt). With neither groups nor `tools` it has the same
+  permissions as the chat that starts it. `general.md` is seeded from `core-agents/` and is the default a
   no-name spawn runs: edit it in place, or delete it to get core's back at the
   next boot.
 - **`classifiers/`** — one `<name>.md` per classifier (format in

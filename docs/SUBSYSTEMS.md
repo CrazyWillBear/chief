@@ -953,8 +953,9 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   downgrade wins over every override once the budget is spent.
   **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
   filter layer on the file's (below), so they only narrow what the file allows. A file
-  that names neither groups nor `tools` leaves the groups to the spawn, which must
-  name some; a spawn may name only groups its chat is offered (`spawn_agent`'s
+  that names neither groups nor `tools` is "Same as the chat": it adds no cap, so
+  with a spawn that names none either the run has what its chat has, live. A spawn
+  may name only groups its chat is offered (`spawn_agent`'s
   description lists them). Its `tools` without `permission_groups` is refused, as it
   only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;

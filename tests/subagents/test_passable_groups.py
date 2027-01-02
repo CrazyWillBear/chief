@@ -118,7 +118,7 @@ def test_a_chat_with_other_people_hears_of_no_group_but_its_own(
     # Every other group it is offered in full is the owner's, not its own.
     assert groups.names(CONTEXT) == ["readonly", "full", "lean"]
     # Trying names out tells it nothing either.
-    ghost, real = (groups.problem(CONTEXT, [n], [], False) for n in ("ghost", "wide"))
+    ghost, real = (groups.problem(CONTEXT, [n], []) for n in ("ghost", "wide"))
     assert real is not None and ghost == real.replace("wide", "ghost")
     with pytest.raises(ToolFilterError) as refused:
         groups.layer(CONTEXT, ["ghost"], (), ())
@@ -182,16 +182,16 @@ def test_describe_follows_the_chat_live(tmp_path: Path) -> None:
 
 def test_problem_names_the_fix(tmp_path: Path) -> None:
     groups, _, files = passable(tmp_path)
-    assert (groups.problem(CONTEXT, [], [], False) or "").startswith(
-        "name permission_groups for this subagent (pick from: readonly, "
+    assert groups.problem(CONTEXT, [], []) is None
+    assert (groups.problem(CONTEXT, [], ["shell"]) or "").startswith(
+        "tools adds to permission_groups, so name those too (pick from: readonly, "
     )
-    assert groups.problem(CONTEXT, [], [], True) is None
-    assert (groups.problem(CONTEXT, ["nope"], [], False) or "").startswith(
+    assert (groups.problem(CONTEXT, ["nope"], []) or "").startswith(
         "unknown permission group 'nope' (pick from: "
     )
-    assert groups.problem(CONTEXT, ["lean"], [], False) is None
+    assert groups.problem(CONTEXT, ["lean"], []) is None
     files.set_tools_off(THREAD, {"shell": "owner"})
-    assert (groups.problem(CONTEXT, ["lean"], [], False) or "").startswith(
+    assert (groups.problem(CONTEXT, ["lean"], []) or "").startswith(
         "this chat can't pass on permission group 'lean' (pick from: "
     )
 
