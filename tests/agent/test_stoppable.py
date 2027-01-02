@@ -188,6 +188,29 @@ async def test_nothing_to_stop_between_turns(store: MessageStore) -> None:
     assert (await run(session)).text == "b"
 
 
+async def test_a_stop_naming_a_turn_that_is_over_does_nothing(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("never")])
+    provider.gate = asyncio.Event()
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    turn = run(session)
+    await asyncio.wait_for(provider.entered.wait(), BOUND)
+    over = session.turn_id
+    assert over
+    assert await asyncio.wait_for(session.stop_turn(over), BOUND)
+    await asyncio.wait_for(turn, BOUND)
+    assert session.turn_id is None
+
+    provider.entered.clear()
+    after = run(session, "two")
+    await asyncio.wait_for(provider.entered.wait(), BOUND)
+    assert session.turn_id not in (None, over)
+    assert not await asyncio.wait_for(session.stop_turn(over), BOUND)
+    provider.gate.set()
+    assert (await asyncio.wait_for(after, BOUND)).text == "never"
+
+
 async def test_two_stops_at_once_stop_one_turn(store: MessageStore) -> None:
     started = asyncio.Event()
     provider = FakeProvider([tool_turn("hang", {})])

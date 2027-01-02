@@ -257,7 +257,8 @@ class Session:
                 tool call, or a turn has read mail, so a page showing it can be
                 refreshed.
             on_busy: Called whenever the turn lock is taken or let go (turns,
-                compaction, clear), so a status page can show it is working.
+                compaction, clear), so a status page can show it is working,
+                and once ``turn_id`` names a new turn.
             reply: The tool that alone reaches the owner on this thread, so the
                 loop reminds a silent turn; None where the turn's text does.
             mail_messages: Builds the user messages the thread's unread mail is
@@ -280,7 +281,8 @@ class Session:
         self._tools = tools
         self._store = store
         self._system_prompt = system_prompt
-        self._lock = TurnLock(on_busy or (lambda: None))
+        self._on_busy = on_busy or (lambda: None)
+        self._lock = TurnLock(self._on_busy)
         self._semaphore = turn_semaphore
         self._member_slot = member_slot
         # The tool the running call is in, for the squad view; None between calls.
@@ -417,16 +419,28 @@ class Session:
         """
         return self._inbox.offer(item)
 
-    async def stop_turn(self) -> bool:
+    @property
+    def turn_id(self) -> str | None:
+        """Names the running turn, or forced compaction; None between."""
+        return self._stoppable.id if self._stoppable else None
+
+    async def stop_turn(self, turn_id: str | None = None) -> bool:
         """Stop the running turn, or forced compaction, at once.
 
         What the turn did stays, a cut-off tool call gets
         ``INTERRUPTED_RESULT``, and the transcript says the owner stopped it.
 
+        Args:
+            turn_id: Stop only the turn of this ``turn_id``; None stops whatever
+                runs.
+
         Returns:
             False when nothing was running that could still be stopped.
         """
-        return self._stoppable is not None and await self._stoppable.stop()
+        running = self._stoppable
+        if running is None or turn_id not in (None, running.id):
+            return False
+        return await running.stop()
 
     def offer_mail(self, mail_id: str, on_leftover: Callable[[], None]) -> bool:
         """Tell the in-flight turn a saved message is waiting for it.
@@ -693,7 +707,7 @@ class Session:
         slot = (await self._member_slot() if self._member_slot else None) or (
             self._semaphore
         )
-        stoppable = self._stoppable = Stoppable(lambda: self._inbox.handing_over)
+        stoppable = self._begin_stoppable(lambda: self._inbox.handing_over)
         held = entered = False
 
         # Each flag is set in the step itself, so no cancel can fall between.
@@ -765,6 +779,14 @@ class Session:
             self._stoppable = None
             if held:
                 slot.release()
+
+    def _begin_stoppable(
+        self, handing_over: Callable[[], bool] = lambda: False
+    ) -> Stoppable:
+        """Make the running turn one that can be stopped, and say it has its id."""
+        self._stoppable = Stoppable(handing_over)
+        self._on_busy()
+        return self._stoppable
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -1370,7 +1392,7 @@ class Session:
             return CompactResult("busy", "thread is mid-turn — try again in a moment")
         async with self._lock:
             self._compacting = True
-            stoppable = self._stoppable = Stoppable()
+            stoppable = self._begin_stoppable()
             try:
                 return await stoppable.run(self._compact_held(self._compactor, focus))
             except Stopped:

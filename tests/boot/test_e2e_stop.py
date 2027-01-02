@@ -62,3 +62,30 @@ async def test_the_stop_button_stops_a_working_chat(
         await box.fill("/stop")
         await page.locator("#sendbtn").click()
         await expect(page.locator("#log")).to_contain_text("nothing is running here")
+
+
+async def test_a_double_click_on_stop_leaves_the_queued_turn_running(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    provider = FakeProvider([text_turn("next answered")])
+    provider.gate = asyncio.Event()
+    async with serving(live_config(tmp_path, sock_path), provider) as (_, base_url):
+        page = await browser.new_page(viewport=DESKTOP)
+        await login(page, base_url)
+        box = page.get_by_label("Message", exact=True)
+        stop = page.get_by_role("button", name="Stop", exact=True)
+        for text in ("go", "and then"):
+            await box.fill(text)
+            await page.locator("#sendbtn").click()
+            await expect(stop).to_be_visible()
+        await asyncio.wait_for(provider.entered.wait(), 10)
+
+        await stop.click()
+        await asyncio.sleep(0.15)  # the queued turn runs by now
+        # Dispatched, as the first turn's last frame may have hidden the button.
+        await page.locator("#stopbtn").dispatch_event("click")
+        await asyncio.sleep(0.5)
+        provider.gate.set()
+
+        await expect(page.locator("#log")).to_contain_text("next answered")
+        await expect(page.get_by_text(STOPPED_TEXT)).to_have_count(1)

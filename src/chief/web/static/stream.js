@@ -3,6 +3,7 @@
    current; resync() compares it with history and repaints when they differ: on
    every (re)connect, and after each turn, so a frame lost on the way costs
    nothing. While history loads, frames wait in `held`. */
+let runningTurn = null;
 let es = null, lastFrame = 0, held = null, resyncSeq = 0, retry = null;
 let loaded = false;    /* whether the last history load worked */
 let live = null, liveThink = null, pinned = true;
@@ -211,6 +212,8 @@ function onFrame(f){
   if (f.type === "order"){ showOrder(f.order); return; }
   if (f.type === "session_status"){ setStatus(f.thread, f); return; }
   if (f.thread !== state.current) return;
+  if (f.turn) runningTurn = f.turn;  /* the one Stop stops */
+  if (f.type === "turn") return;
   /* what the message box shows is no part of the transcript: it waits for nothing */
   if (f.type === "composer"){ onComposer(f); return; }
   if (f.type === "subagents"){ onRuns(f.subagents); return; }

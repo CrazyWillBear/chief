@@ -3,9 +3,13 @@
    own lines about them come from the same one. */
 const cbar = el("cbar"), modelButton = el("mbtn"), roomButton = el("rbtn");
 const modelMenu = el("mm"), roomPop = el("rm"), stopButton = el("stopbtn");
+let stopPressed = 0;
 stopButton.onclick = async () => {
+  /* the second press of a double click must not reach the turn queued behind */
+  if (Date.now() - stopPressed < 600) return;
+  stopPressed = Date.now();
   if (!TOUCH) input.focus();  /* the button goes with the turn */
-  const refused = await postJSON("/stop", {thread: state.current});
+  const refused = await postJSON("/stop", {thread: state.current, turn: runningTurn});
   if (refused) notice(refused, "bad");
 };
 let boxState = null;      /* the open chat's last `composer` frame */

@@ -46,6 +46,7 @@ def build_live_routes(
     hub: ObserverHub,
     approvals: ApprovalBroker,
     busy: Callable[[str], bool],
+    turn_id: Callable[[str], str | None],
     store: MessageStore,
     on_open: Callable[[str, asyncio.Queue[Frame]], None] | None = None,
 ) -> list[Route]:
@@ -55,14 +56,15 @@ def build_live_routes(
     second, too-late or unknown answer is a no-op reported as 409. ``/events``
     streams hub frames over SSE and replays the thread's open cards to a
     late-joining watcher. A watched thread's stream opens with a ``status`` frame
-    saying whether a turn is running, repeated whenever the stream goes quiet, and
-    is then given to ``on_open`` for what else the page shows of the chat.
-    ``/read`` marks the posted thread read up to now.
+    saying whether a turn is running, and naming it, repeated whenever the stream
+    goes quiet, and is then given to ``on_open`` for what else the page shows of
+    the chat. ``/read`` marks the posted thread read up to now.
 
     Args:
         hub: Fans frames out to watchers.
         approvals: Broker holding the cards awaiting an answer.
         busy: Tells whether a thread has a turn running.
+        turn_id: Names a thread's running turn, for ``/stop``.
         store: Holds the read marks ``/read`` moves.
         on_open: Given a watched thread and its stream's queue.
 
@@ -96,7 +98,9 @@ def build_live_routes(
 
         def status() -> Frame:
             running = thread is not None and busy(thread)
-            return {"type": "status", "thread": thread, "busy": running}
+            named = turn_id(thread) if thread else None
+            turn = {"turn": named} if named else {}
+            return {"type": "status", "thread": thread, "busy": running, **turn}
 
         if thread is not None:
             queue.put_nowait(status())

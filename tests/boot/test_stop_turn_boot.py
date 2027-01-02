@@ -92,10 +92,13 @@ def alive(pid: int) -> bool:
         return True
 
 
-async def web_stop(base_url: str, thread: str = THREAD) -> httpx.Response:
+async def web_stop(app: App, base_url: str, turn: str | None = None) -> httpx.Response:
+    """Press the page's Stop for the running turn, or for the ``turn`` given."""
+    session = app.manager.peek(THREAD)
+    turn = turn or (session.turn_id if session else None)
     async with httpx.AsyncClient(base_url=base_url) as web:
         await web.post("/login", data={"password": PASSWORD})
-        return await web.post("/stop", json={"thread": thread})
+        return await web.post("/stop", json={"thread": THREAD, "turn": turn})
 
 
 @pytest.mark.parametrize("by", ["web", "command"])
@@ -118,8 +121,10 @@ async def test_stop_ends_a_long_shell_command_and_the_chat_goes_on(
         # Waits behind the running turn, and runs as a turn of its own after it.
         queued = asyncio.create_task(app.dispatcher.handle(say("and then")))
         async with asyncio.timeout(BOUND):
+            over = await web_stop(app, base_url, "an-earlier-turn")
+            assert over.status_code == 409 and not turn.done()
             if by == "web":
-                assert (await web_stop(base_url)).status_code == 200
+                assert (await web_stop(app, base_url)).status_code == 200
             else:
                 await app.dispatcher.handle(say("/stop"))
             await asyncio.gather(turn, queued)
@@ -133,7 +138,7 @@ async def test_stop_ends_a_long_shell_command_and_the_chat_goes_on(
             *("user", "assistant"),
         ]
         assert messages[2]["content"].endswith(INTERRUPTED_RESULT)
-        assert (await web_stop(base_url)).status_code == 409
+        assert (await web_stop(app, base_url)).status_code == 409
 
         await app.dispatcher.handle(say("/stop"))
         assert sent(client)[-1] == NOTHING_TO_STOP

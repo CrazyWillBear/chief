@@ -191,11 +191,22 @@ def build_web_app(
         session = manager.peek(thread)
         return session is not None and session.busy
 
+    def turn_id(thread: str) -> str | None:
+        session = manager.peek(thread)
+        return session.turn_id if session else None
+
+    def announce_turn(thread: str) -> None:
+        if running := turn_id(thread):
+            frame = {"type": "turn", "thread": thread, "turn": running}
+            hub.to_watchers(thread, frame)
+
+    manager.set_on_busy(announce_turn)
+
     async def stop(request: Request) -> Response:
-        """Stop a chat's running turn, as ``/stop`` there does."""
+        """Stop the turn the page names; one that is over leaves the next alone."""
         body = await request.json()
         session = manager.peek(str(body.get("thread", "")))
-        if session is None or not await session.stop_turn():
+        if session is None or not await session.stop_turn(str(body.get("turn", ""))):
             return PlainTextResponse(NOTHING_TO_STOP, status_code=409)
         return PlainTextResponse("", status_code=200)
 
@@ -327,6 +338,7 @@ def build_web_app(
                         hub,
                         approvals,
                         busy,
+                        turn_id,
                         store,
                         composer.opened if composer else None,
                     ),

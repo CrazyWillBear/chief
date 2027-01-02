@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from typing import Any
+from uuid import uuid4
 
 from chief.persistence.stopping import STOP_DB_POLL, end_tasks
 
@@ -30,6 +31,8 @@ class Stoppable:
                 a stop waits for them, or they would be lost.
         """
         self.asked = False
+        #: Names this turn to whoever asks for its stop.
+        self.id = uuid4().hex
         #: Called once, as the stop is asked.
         self.on_stop: Callable[[], None] = lambda: None
         self._over = False
