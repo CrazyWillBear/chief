@@ -94,6 +94,40 @@ async def test_stop_ends_a_tool_call_and_marks_it_interrupted(
     await assert_next_turn_is_normal(session, provider, store)
 
 
+async def test_no_call_of_the_batch_starts_once_a_stop_was_asked(
+    store: MessageStore,
+) -> None:
+    started, ran = asyncio.Event(), []
+
+    async def stubborn() -> str:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        return "done anyway"
+
+    async def later() -> str:
+        ran.append("later")
+        return "ran"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec("stubborn", "", {"type": "object"}), stubborn))
+    registry.register(Tool(ToolSpec("later", "", {"type": "object"}), later))
+    calls = (ToolCall("c1", "stubborn", {}), ToolCall("c2", "later", {}))
+    provider = FakeProvider([[Completion(text="", tool_calls=calls)]])
+    manager = make_manager(provider, store, registry=registry)
+    session = await manager.get_or_create("cli:t", "cli")
+    turn = run(session)
+    await asyncio.wait_for(started.wait(), BOUND)
+
+    await stopped(session, turn)
+
+    assert not ran
+    history = await store.load("cli:t")
+    results = [m["content"] for m in history if m["role"] == "tool"]
+    assert results[0].endswith("done anyway")
+    assert results[1].endswith(INTERRUPTED_RESULT)
+
+
 async def test_stop_keeps_the_text_streamed_so_far(store: MessageStore) -> None:
     class Trailing(FakeProvider):
         async def stream(self, **request: Any) -> Any:

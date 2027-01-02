@@ -948,6 +948,7 @@ class Session:
                 # Not output for the page: only moves the quiet check's stamp.
                 on_progress=self._stamp,
                 stop=stop,
+                before_call=stoppable.check,
                 on_usage=on_usage,
                 effort=self._effort_on(model),
                 undelivered=unstreamed(self._origin_channel),

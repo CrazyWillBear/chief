@@ -224,9 +224,10 @@ before iMessage queues it, and it does not wait for a boot resume's hold.
 
 The turn's long steps (a wait for a slot, compaction, the model and tool loop) each
 run in a task of their own (`agent/stoppable.py`), and only that task is cancelled,
-with `end_tasks`. The task holding the turn then stores what is not stored yet,
-drops the in-flight record (so no restart brings the turn back), answers every open
-tool call with `INTERRUPTED_RESULT`, keeps the text streamed so far and adds the
+with `end_tasks`. No further tool call of a batch starts once a stop is asked. The
+task holding the turn then stores what is not stored yet, drops the in-flight record
+(so no restart brings the turn back), answers every open tool call with
+`INTERRUPTED_RESULT`, keeps the text streamed so far and adds the
 notice `Stopped by the owner.`, which is also the turn's reply. Once the turn has
 its answer a stop changes nothing. A shell command ends with its process group,
 and a card the turn was blocked on is withdrawn. A parked card blocks no turn and

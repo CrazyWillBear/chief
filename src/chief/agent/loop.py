@@ -88,6 +88,7 @@ async def run_turn(
     start: int | None = None,
     reply: Reply | None = None,
     shorten: Shorten | None = None,
+    before_call: Callable[[], None] = lambda: None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -135,6 +136,8 @@ async def run_turn(
             is an empty first answer stored.
         shorten: Called when a request is refused as too long; the request is
             then sent once more. Without one the refusal is raised.
+        before_call: Run before each tool call starts; raising leaves the calls
+            left of the batch unstarted and unanswered.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -240,6 +243,7 @@ async def run_turn(
                 on_commit,
                 on_tool,
                 on_tool_result,
+                before_call,
             )
         if injections is not None:
             joined = await injections.take()
@@ -275,9 +279,11 @@ async def _dispatch_calls(
     on_commit: OnCommit | None,
     on_tool: OnTool | None,
     on_tool_result: OnToolResult | None,
+    before_call: Callable[[], None],
 ) -> None:
     """Run a tool batch, noting the answers it sent."""
     for call in calls:
+        before_call()
         if on_tool is not None:
             await on_tool(call)
         key = (call.name, json.dumps(call.arguments, sort_keys=True))

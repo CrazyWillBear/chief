@@ -71,6 +71,15 @@ class Stoppable:
         result: T = task.result()
         return result
 
+    def check(self) -> None:
+        """Give the turn up before it starts anything more.
+
+        Raises:
+            Stopped: A stop was asked.
+        """
+        if self.asked:
+            raise Stopped
+
     async def allows(self, work: Coroutine[Any, Any, object]) -> bool:
         """Run a step and say whether it ran to its end; False if stopped."""
         try:
