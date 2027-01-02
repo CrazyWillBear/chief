@@ -1,35 +1,72 @@
-"""The live default model and the effort that goes with it (``models.default*``).
+"""Which model, effort and compaction limit a chat runs on.
 
-An effort is picked in this order: the chat's own (for a subagent, its spawn's or
-its file's); then the default effort, if it runs on the default model; then the
-alias's; then medium. The first two are asked for here, and
-:mod:`chief.provider.sampling` adds the rest. An alias's ``effort: off`` beats all.
+Each comes from the chat's own value, else its profile, else the default profile
+(``model_profiles``). A chat that picked no profile, on a model that is not the
+default one, is on a one-off model and takes no profile's effort. For a subagent
+the chat's own effort is its spawn's or its file's.
+
+:mod:`chief.provider.sampling` adds the rest of the effort order, the model's
+alias and then medium, and an alias's ``effort: off`` beats all.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from chief.config import ProfileSpec
 from chief.provider.model_names import ModelNames
 from chief.provider.sampling import MEDIUM
 
 
 @dataclass
 class ModelDefaults:
-    """What a chat with no model or effort of its own runs on; read on every turn.
+    """The profiles, and what a chat gets from them; read on every turn.
 
     Attributes:
-        model: The default model.
-        effort: The effort set for what runs on that model; None leaves it to the
-            alias. :meth:`effort_for` says what is asked for.
+        profiles: Each profile by name.
+        default: The name of the default one.
         downgrade: The model used once the budget is spent, if any.
         names: Tells a stored model that is missing.
+        notices: What was wrong with the profiles in config.yaml.
     """
 
-    model: str
-    effort: str | None = None
+    profiles: dict[str, ProfileSpec]
+    default: str
     downgrade: str | None = None
     names: ModelNames = field(default_factory=ModelNames)
-    # The (model, level) pairs a provider refused since the effort was last set.
+    notices: tuple[str, ...] = ()
+    # The (model, level) pairs a provider refused since the profiles were set.
     _refused: set[tuple[str, str]] = field(default_factory=set)
+
+    @property
+    def spec(self) -> ProfileSpec:
+        """The default profile."""
+        return self.profiles[self.default]
+
+    @property
+    def model(self) -> str:
+        """The default profile's model."""
+        return self.spec.model
+
+    @property
+    def effort(self) -> str | None:
+        """The default profile's effort; None leaves it to the model's alias."""
+        return self.spec.effort
+
+    def set(
+        self,
+        profiles: dict[str, ProfileSpec],
+        default: str,
+        notices: tuple[str, ...] = (),
+    ) -> None:
+        """Change the live profiles, and try an effort even where it was refused.
+
+        Args:
+            profiles: Each profile by name.
+            default: The name of the default one.
+            notices: What was wrong with them.
+        """
+        self.profiles, self.default = dict(profiles), default
+        self.notices = notices
+        self._refused.clear()
 
     def own(self, stored: str | None, thread: str) -> str | None:
         """Return a stored choice that can run.
@@ -39,7 +76,7 @@ class ModelDefaults:
             thread: That chat.
 
         Returns:
-            It, or None when there is none or it is missing: the default then.
+            It, or None when there is none or it is missing: the profile's then.
         """
         if stored is None or (
             stored != self.model and self.names.missing(stored, thread)
@@ -64,43 +101,110 @@ class ModelDefaults:
         """Return the model for a spent budget; None to refuse the turn."""
         return self.configured(self.downgrade)
 
+    def profile_of(self, stored: str | None) -> str:
+        """Name the profile a chat is on.
+
+        Args:
+            stored: The profile the chat picked, if one.
+
+        Returns:
+            It, or the default one's name when it picked none or that is gone.
+        """
+        return stored if stored in self.profiles else self.default
+
+    def inherited_model(self, stored: str | None) -> str:
+        """Return the model of a chat with none of its own.
+
+        Args:
+            stored: The profile the chat picked, if one.
+        """
+        spec = self.profiles[self.profile_of(stored)]
+        return self.configured(spec.model) or self.model
+
+    def model_of(self, thread: str, profile: str | None, own: str | None) -> str:
+        """Return the model a chat runs on.
+
+        Args:
+            thread: The chat.
+            profile: The profile it picked, if one.
+            own: The model chosen in it, if one.
+        """
+        return self.own(own, thread) or self.inherited_model(profile)
+
+    def inherited_effort(self, model: str, profile: str | None) -> str | None:
+        """Return the level the profiles give a chat with none of its own.
+
+        Args:
+            model: The chat's model.
+            profile: The profile it picked, if one.
+
+        Returns:
+            The effort to ask for, None to leave it to the alias: medium once
+            ``model`` has refused the one set.
+        """
+        if profile in self.profiles:
+            level = self.profiles[profile].effort or self.effort
+        elif model == self.model:
+            level = self.effort
+        else:
+            return None
+        return MEDIUM if level and (model, level) in self._refused else level
+
     def effort_for(self, model: str) -> str | None:
         """Return the default effort if ``model`` is the default one, else None.
 
+        For a call that is on no chat's profile: a subagent's, or a downgraded one.
+
         Args:
             model: The model a call is about to run on.
-
-        Returns:
-            The effort to ask for: medium once ``model`` has refused the one set.
         """
-        if model != self.model or self.effort is None:
-            return None
-        return MEDIUM if (model, self.effort) in self._refused else self.effort
+        return self.inherited_effort(model, None)
 
-    def set_effort(self, level: str | None) -> None:
-        """Change the live default effort, and try it even where it was refused.
+    def limit_of(
+        self, profile: str | None, own: int | float | None
+    ) -> int | float | None:
+        """Return a chat's compaction limit where it is not the default profile's.
 
         Args:
-            level: The new default, or None to leave it to the aliases.
-        """
-        self.effort = level
-        self._refused.clear()
+            profile: The profile the chat picked, if one.
+            own: The limit set in the chat, if one.
 
-    def refused(self, model: str, level: str) -> bool:
-        """Go on at medium on ``model`` if its provider refused the default effort.
+        Returns:
+            Tokens or a share of the window, or None for the default's.
+        """
+        if own is not None:
+            return own
+        spec = self.profiles.get(profile or "")
+        return (spec.autocompact or None) if spec else None
+
+    def set_default(self, **changes: object) -> None:
+        """Change values of the default profile, live only.
+
+        Args:
+            changes: Fields of :class:`ProfileSpec`.
+        """
+        spec = replace(self.spec, **changes)  # type: ignore[arg-type]  # by name
+        refused = set(self._refused)
+        self.set({**self.profiles, self.default: spec}, self.default, self.notices)
+        if "effort" not in changes:
+            self._refused |= refused
+
+    def refused(self, model: str, level: str, profile: str | None = None) -> bool:
+        """Go on at medium on ``model`` if its provider refused a profile's effort.
 
         Only live, as an alias's refused level is, and only for that model: the
-        default stays as it was set, here and in config.yaml.
+        profile stays as it was set, here and in config.yaml.
 
         Args:
             model: The model that refused.
             level: The level it refused.
+            profile: The profile the chat picked, if one.
 
         Returns:
-            Whether that was the default effort, not known to be refused before.
+            Whether that was a profile's effort, not known to be refused before.
         """
         # Asking again would cost every later turn a refused call.
-        if self.effort_for(model) != level:
+        if self.inherited_effort(model, profile) != level:
             return False
         self._refused.add((model, level))
         return True

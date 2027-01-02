@@ -19,7 +19,7 @@ from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import chat
-from tests.fakes import FakeProvider
+from tests.fakes import FakeProvider, set_default_autocompact
 
 
 @pytest.fixture
@@ -329,7 +329,7 @@ async def test_a_default_too_small_for_this_chat_is_raised_and_says_why(
     await store.ensure_session("web:a", "web")
     await store.append("web:a", chat(200))
     manager = manager_for(store, home, window=window)
-    manager.set_default_autocompact(1000)
+    set_default_autocompact(manager, 1000)
     session = await manager.get_or_create("web:a", "web")
     measured = await session.usage()
     assert measured is not None
@@ -549,7 +549,7 @@ async def test_a_chat_limit_that_cannot_be_saved_says_so(
 async def test_a_default_that_cannot_be_saved_changes_nothing(
     store: MessageStore, home: Path
 ) -> None:
-    (home / "config.yaml").write_text("compaction:\n  ratio: 5\n")  # invalid
+    (home / "config.yaml").write_text("budget:\n  cap_usd: -1\n")  # invalid
     manager = manager_for(store, home)
 
     reply = await say(manager, "default 200")

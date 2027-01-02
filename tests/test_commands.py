@@ -188,7 +188,7 @@ async def test_model_default_clears_the_override_and_follows_the_live_default(
     await turn()
     assert provider.models[-1] == "default-model"
 
-    manager.set_default_model("y")
+    manager.defaults.set_default(model="y")
     await turn()
     assert provider.models[-1] == "y"
     assert await commands.run(msg("/model")) == "model: y (default)"
@@ -702,7 +702,10 @@ async def test_model_global_persists_keeps_comments_and_lists_overrides(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "config.yaml"
-    path.write_text("# keep me\nmodels:\n  default: default-model  # inline\n")
+    path.write_text(
+        "# keep me\nmodel_profiles:\n  Everyday:\n"
+        "    model: default-model  # inline\ndefault_profile: Everyday\n"
+    )
     provider = FakeProvider([text_turn("1"), text_turn("2")])
     commands, manager, *_ = make_commands(provider, store, make_session_factory(engine))
     await commands.run(msg("/model opus"))
@@ -783,7 +786,7 @@ async def test_model_global_write_error_changes_nothing(
     def disk_full(*_: object, **__: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.model_settings.merge_config", disk_full)
+    monkeypatch.setattr("chief.agent.manager.save_default_profile", disk_full)
     commands, manager, *_ = make_commands(
         FakeProvider([]), store, make_session_factory(engine)
     )
@@ -807,7 +810,7 @@ async def test_effort_command_says_when_a_thread_follows_the_default(
     aliases = {"opus": AliasSpec("proxy", "real", effort="low")}
     factory = make_session_factory(engine)
     commands, manager, *_ = make_commands(FakeProvider([]), store, factory, aliases)
-    manager.defaults.effort = "high"
+    manager.defaults.set_default(effort="high")
     follows = "effort: high (follows the default)"
     assert await commands.run(msg("/effort")) == follows
     await commands.run(msg("/effort xhigh"))
@@ -931,7 +934,7 @@ async def test_effort_global_write_error_changes_nothing(
     def disk_full(*_: object, **__: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("chief.model_settings.merge_config", disk_full)
+    monkeypatch.setattr("chief.agent.manager.save_default_profile", disk_full)
     commands, manager, *_ = make_commands(
         FakeProvider([]), store, make_session_factory(engine)
     )

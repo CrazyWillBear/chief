@@ -8,6 +8,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import replace
 from functools import partial
 from math import inf
 from pathlib import Path
@@ -36,6 +37,7 @@ from chief.agent.wipe import (
     wipe_thread,
 )
 from chief.budget import Budget
+from chief.config import FIRST_PROFILE, ProfileSpec, save_default_profile
 from chief.home import code_dir
 from chief.hooks import HookRegistry
 from chief.owner import MAIN_STAYS, WEB_MAIN, deletable
@@ -134,8 +136,8 @@ class SessionManager:
         self._tools_factory = tools_factory
         self._store = store
         self.defaults = ModelDefaults(
-            default_model,
-            default_effort,
+            {FIRST_PROFILE: ProfileSpec(default_model, default_effort)},
+            FIRST_PROFILE,
             downgrade_model,
             model_names or ModelNames(),
         )
@@ -260,6 +262,7 @@ class SessionManager:
             tools=self._tools_factory(thread_key, origin or channel),
             store=self._store,
             model=override,
+            profile=self._files.profile(thread_key),
             defaults=self.defaults,
             settings_problem=partial(self._files.take_problem, thread_key),
             clear_effort=partial(self._files.set, thread_key, "effort", None),
@@ -561,6 +564,36 @@ class SessionManager:
         """The model a thread runs on with no override — see ``set_model``."""
         return self.defaults.model
 
+    def model_of(self, thread_key: str) -> str:
+        """Return the model a chat runs on, without loading its session.
+
+        Args:
+            thread_key: The chat.
+        """
+        files = self._files
+        return self.defaults.model_of(
+            thread_key, files.profile(thread_key), files.model(thread_key)
+        )
+
+    async def pick_profile(
+        self, thread_key: str, channel: str, name: str | None
+    ) -> None:
+        """Put a chat on a profile, dropping every value set in it.
+
+        Args:
+            thread_key: Chat to put on it.
+            channel: Channel the chat belongs to.
+            name: The profile, or None to follow the default one.
+
+        Raises:
+            OSError: If the chat's file can't be saved; nothing changes.
+        """
+        session = await self.get_or_create(thread_key, channel)
+        self._files.pick_profile(thread_key, name)
+        session.profile = name
+        session.model_override = session.effort = None
+        self.retuned()
+
     async def set_model(self, thread_key: str, channel: str, model: str) -> None:
         """Override a thread's model on the live session and in its Settings.yaml.
 
@@ -578,32 +611,65 @@ class SessionManager:
     async def clear_model(self, thread_key: str, channel: str) -> None:
         """Return a thread to the default model, live and on disk.
 
+        A chat on a profile leaves it, and with it the values set in the chat.
+
         Args:
             thread_key: Thread to reset.
             channel: Channel the thread belongs to.
         """
+        if self._files.profile(thread_key) is not None:
+            await self.pick_profile(thread_key, channel, None)
+            return
         session = await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "model", None)
         session.model_override = None
         self.retuned()
 
-    def set_default_model(self, name: str) -> None:
-        """Change the live default; threads with no override follow it at once.
+    def set_profiles(
+        self,
+        profiles: dict[str, ProfileSpec],
+        default: str,
+        notices: tuple[str, ...] = (),
+    ) -> None:
+        """Change the live profiles; chats on them follow at once.
 
         Args:
-            name: The new default model (not persisted here).
+            profiles: Each profile by name (not persisted here).
+            default: The name of the default one.
+            notices: What was wrong with them.
         """
-        self.defaults.model = name
+        self.defaults.set(profiles, default, notices)
+        if self._compactor is not None:
+            self._compactor.default_limit = self.defaults.spec.autocompact
         self.retuned()
 
-    def set_default_effort(self, level: str | None) -> None:
-        """Change the live default effort (see ``ModelDefaults.set_effort``).
+    def change_default_profile(self, **changes: object) -> None:
+        """Save values of the default profile in config.yaml, then make them live.
 
         Args:
-            level: The new default (not persisted here), or None.
+            changes: Fields of :class:`ProfileSpec`.
+
+        Raises:
+            ConfigError: If config.yaml would not load; nothing changed.
+            OSError: The write failed.
         """
-        self.defaults.set_effort(level)
-        self.retuned()
+        name, notices = self.defaults.default, self.defaults.notices
+        spec = replace(self.defaults.spec, **changes)  # type: ignore[arg-type]
+        save_default_profile(name, spec, tuple(changes))
+        self.set_profiles({**self.defaults.profiles, name: spec}, name, notices)
+
+    def make_default_profile(self, name: str) -> None:
+        """Save which profile is the default one in config.yaml, then make it so.
+
+        Args:
+            name: A profile there is.
+
+        Raises:
+            ConfigError: If config.yaml would not load; nothing changed.
+            OSError: The write failed.
+        """
+        save_default_profile(name, self.defaults.profiles[name], ())
+        self.set_profiles(self.defaults.profiles, name, self.defaults.notices)
 
     async def set_autocompact(
         self,
@@ -630,17 +696,6 @@ class SessionManager:
     def compactor(self) -> Compactor | None:
         """What shortens the chats and holds the default limit, if anything does."""
         return self._compactor
-
-    def set_default_autocompact(self, limit: int | float) -> None:
-        """Change the live default limit; chats without their own follow it at once.
-
-        Args:
-            limit: The new default, as tokens or a share of the window; 0 for the
-                built-in default (not persisted here; ``compaction.limit`` is).
-        """
-        if self._compactor is not None:
-            self._compactor.default_limit = limit
-            self.retuned()
 
     def set_member_cap(self, max_concurrent_members: int) -> None:
         """Change how many squad members' turns run at once.
@@ -916,6 +971,7 @@ class SessionManager:
         if cleared and (session := self._sessions.get(thread_key)):
             # A hand edit to the settings file applies from a clear on.
             session.model_override = self._files.model(thread_key)
+            session.profile = self._files.profile(thread_key)
             session.effort = self._files.effort(thread_key)
             self.mcp.load(thread_key)
         return cleared

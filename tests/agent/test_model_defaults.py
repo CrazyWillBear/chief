@@ -1,10 +1,12 @@
 """The default effort: which chats take it, and what a refused one does."""
 
+from typing import Any
+
 import pytest
 
 from chief.agent.manager import SessionManager
 from chief.agent.model_defaults import ModelDefaults
-from chief.config import AliasSpec
+from chief.config import AliasSpec, ProfileSpec
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider
 from chief.provider.model_names import ModelNames
@@ -16,9 +18,13 @@ from tests.provider.test_sampling import Backend, refuse_effort_except
 DEFAULT_MODEL = "sonnet"
 REFUSED_DEFAULT = (
     "sonnet rejected xhigh; using medium\n"
-    "config.yaml still has models.default_effort: xhigh, so it is tried again "
+    "the profile Everyday still has effort xhigh, so it is tried again "
     "after a restart; /effort-global changes it"
 )
+
+
+def _defaults(model: str, effort: str | None = None, **more: Any) -> ModelDefaults:
+    return ModelDefaults({"one": ProfileSpec(model, effort)}, "one", **more)
 
 
 def _manager(
@@ -96,9 +102,12 @@ async def test_a_live_change_reaches_a_chats_next_turn(store: MessageStore) -> N
     provider = FakeProvider([text_turn("1"), text_turn("2"), text_turn("3")])
     manager = _manager(store, provider, None)
     await _turn(manager)
-    manager.defaults.effort = "high"
+    manager.defaults.set_default(effort="high")
     await _turn(manager)
-    manager.set_default_model("opus")  # the effort goes with whatever is the default
+    # The effort goes with whatever is the default.
+    manager.defaults.set_default(
+        model="opus"
+    )  # the effort goes with whatever is the default
     await _turn(manager)
 
     assert [s.effort for s in provider.samplings] == [None, "high", "high"]
@@ -129,21 +138,21 @@ async def test_a_refusal_counts_only_for_the_model_that_refused(
     assert await _turn(manager) == REFUSED_DEFAULT
 
     picky[0] = False
-    manager.set_default_model("opus")
+    manager.defaults.set_default(model="opus")
     assert await _turn(manager) is None
     assert backend.sent[-1].effort == "xhigh"  # not medium, which opus never needed
 
-    manager.set_default_model(DEFAULT_MODEL)
+    manager.defaults.set_default(model=DEFAULT_MODEL)
     assert await _turn(manager) is None
     assert backend.sent[-1].effort == "medium"  # still remembered
 
 
 def test_setting_the_default_effort_forgets_what_was_refused() -> None:
-    defaults = ModelDefaults("sonnet", "xhigh")
+    defaults = _defaults("sonnet", "xhigh")
     assert defaults.refused("sonnet", "xhigh")
     assert not defaults.refused("sonnet", "xhigh")  # a turn beside it said so already
     assert defaults.effort_for("sonnet") == "medium"
-    defaults.set_effort("xhigh")
+    defaults.set_default(effort="xhigh")
     assert defaults.effort_for("sonnet") == "xhigh"
 
 
@@ -168,7 +177,7 @@ async def test_a_chats_own_refused_level_leaves_the_same_default_to_be_told_late
 
 
 def test_a_refusal_leaves_a_default_changed_since() -> None:
-    defaults = ModelDefaults("sonnet", "high")
+    defaults = _defaults("sonnet", "high")
     # What the default was as the turn started, then another model's refusal.
     assert not defaults.refused("sonnet", "xhigh")
     assert not defaults.refused("haiku", "high")
@@ -178,7 +187,7 @@ def test_a_refusal_leaves_a_default_changed_since() -> None:
 def test_a_missing_stored_model_runs_on_the_default_until_it_is_back() -> None:
     names = ModelNames()
     names.update({"fast": AliasSpec("proxy", "m")})
-    defaults = ModelDefaults("sonnet", downgrade="fast", names=names)
+    defaults = _defaults("sonnet", downgrade="fast", names=names)
     assert defaults.own("fast", "web:a") == "fast" == defaults.over_budget_model()
     names.update({})
     assert defaults.own("fast", "web:a") is None and defaults.own(None, "web:a") is None
@@ -191,9 +200,9 @@ def test_a_model_configured_now_runs_though_its_name_once_was_an_alias() -> None
     spec = AliasSpec("proxy", "m")
     names.update({"vendor/x": spec, "local": spec})
     names.update({})
-    defaults = ModelDefaults("sonnet", downgrade="vendor/x", names=names)
+    defaults = _defaults("sonnet", downgrade="vendor/x", names=names)
     assert defaults.own("vendor/x", "web:a") is None  # a stored choice
     assert defaults.over_budget_model() == "vendor/x" == defaults.configured("vendor/x")
     assert defaults.configured("local") is None
-    defaults.model = "local"
+    defaults.set_default(model="local")
     assert defaults.own("local", "web:a") == "local" == defaults.configured("local")

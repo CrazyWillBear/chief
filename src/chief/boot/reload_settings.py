@@ -27,6 +27,15 @@ _PROVIDER = {
     "provider_backends",
     "provider_aliases",
 }
+# What the profiles, or the old keys that stand for one, are read from.
+_PROFILES = {
+    "models",
+    "default_effort",
+    "compaction_limit",
+    "model_profiles",
+    "default_profile",
+    "profile_notices",
+}
 # What the TypeSafe client is built from.
 _TYPESAFE = {
     "typesafe_api_key",
@@ -85,7 +94,6 @@ def build_apply_settings(
             else:  # a test's own provider has no backends to change
                 _refill(aliases, now.provider_aliases)
         if "models" in changed:
-            core.manager.set_default_model(now.default_model)
             defaults.downgrade = now.models.get("downgrade")
         if changed & {"models", "classifiers"}:
             # In place, as package hooks hold ``models``; and both handed over, as a
@@ -96,8 +104,8 @@ def build_apply_settings(
                 ClassifierModels(config.models, config.classifiers)
             )
         # Again for a new provider, which may take what the old one refused.
-        if changed & {"default_effort", *_PROVIDER}:
-            defaults.set_effort(now.default_effort)
+        if changed & (_PROFILES | _PROVIDER):
+            core.manager.set_profiles(*now.profiles(), now.profile_notices)
         if changed & _TYPESAFE:
             core.classifier.typesafe = build_typesafe(now, core.budget)
 
@@ -117,8 +125,6 @@ def build_apply_settings(
         if (touched("compaction_") or changed & _PROVIDER) and compactor is not None:
             settings = compaction_settings(now)
             compactor.configure(settings.pop("resolver"), **settings)
-        if "compaction_limit" in changed:
-            core.manager.set_default_autocompact(now.compaction_limit)
         if "compaction_idle_global_s" in changed:
             core.idle.global_s = now.compaction_idle_global_s
         if "compaction_idle_default_s" in changed:

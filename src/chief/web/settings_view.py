@@ -91,7 +91,9 @@ class SettingsView:
             "permissions": self._permissions(thread, others),
             "instructions": {"text": text, "problem": problem},
             "model": files.model(thread),
-            "default_model": self._manager.default_model,
+            "default_model": self._manager.defaults.inherited_model(
+                files.profile(thread)
+            ),
             "effort": files.effort(thread),
             "autocompact": None if limit is None else limit_text(limit),
             "always_here": list(files.rules(thread, "allow")),

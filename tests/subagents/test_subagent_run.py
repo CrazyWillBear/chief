@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.model_defaults import ModelDefaults
 from chief.budget import Budget
+from chief.config import ProfileSpec
 from chief.persistence.db import make_session_factory
 from chief.provider.base import Completion, ToolCall, ToolSpec, Usage
 from chief.subagents import AgentDef
@@ -243,7 +244,7 @@ async def test_a_run_with_no_effort_takes_the_default_on_the_default_model(
 ) -> None:
     provider = FakeProvider([text_turn("ok")])
     run = make_run(agent=replace(AGENT, model=model, effort=effort))
-    defaults = ModelDefaults("n", "high")
+    defaults = ModelDefaults({"one": ProfileSpec("n", "high")}, "one")
     deps = RunDeps(
         provider,
         lambda: defaults.model,

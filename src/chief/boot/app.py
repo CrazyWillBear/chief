@@ -395,6 +395,7 @@ async def _build_agent_core(
         audience=audience,
         phone=primary[1] if primary[0] == IMESSAGE_CHANNEL else None,
     )
+    manager.set_profiles(*config.profiles(), config.profile_notices)
 
     async def reads_all_chats(thread_key: str) -> bool | None:
         channel = await manager.channel(thread_key)

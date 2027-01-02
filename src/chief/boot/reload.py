@@ -86,13 +86,18 @@ def build_reload(
             models.pop(role, None)
             if role in asked.roles:
                 models[role] = asked.roles[role]
+        defaults = core.manager.defaults
+        # A file with no profiles has the old keys, overlaid below.
+        profiles = dict(defaults.profiles) if new.model_profiles else {}
         return replace(
             laid_over(running, saved=True),
+            model_profiles=profiles,
+            default_profile=defaults.default if profiles else "",
             models=models,
             classifiers=dict(asked.own),
             compaction_limit=running.compaction_limit if limit is None else limit,
             compaction_idle_global_s=core.idle.global_s,
-            default_effort=core.manager.defaults.effort,
+            default_effort=defaults.effort,
             tool_profiles=groups,
         )
 

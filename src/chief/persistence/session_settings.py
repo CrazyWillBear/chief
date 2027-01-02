@@ -11,6 +11,7 @@ from chief.permissions import read_permissions
 KNOWN_KEYS = frozenset(
     {
         "model",
+        "profile",
         "effort",
         "mcp",
         "pinned",
