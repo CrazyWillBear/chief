@@ -35,6 +35,9 @@
 .cbtn:hover,.cbtn[aria-expanded="true"]{background:var(--soft);}
 .cbtn:hover .l2{color:var(--ink);}
 .cbtn.room{flex:none;}
+#stopbtn{flex:none; margin-left:auto; min-width:2.75rem; font-size:.9rem;}
+#stopbtn::before{content:""; width:.7rem; height:.7rem; border-radius:2px;
+  background:currentColor;}
 .cbtn .two{display:grid; min-width:0;}
 .cbtn :is(.l1,.l2){overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .cbtn .l1{font-size:.9rem;}

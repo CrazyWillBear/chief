@@ -286,7 +286,7 @@ async function onCommand(f){
   if (/^\/squad\b/.test(f.command)) loadSessions();
   if (!live && !isWorking()) await resync(tk, true);
   if (tk !== state.current) return;
-  addEph("owner", f.command); addEph("chief", f.text);
+  addEph("owner", f.command); if (f.text) addEph("chief", f.text);
   log.append(...log.querySelectorAll(".approval[data-from]"));  /* under their count */
   follow();
 }

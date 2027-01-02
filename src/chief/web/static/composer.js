@@ -2,7 +2,12 @@
    popover. The server's `composer` frame says what they show, and the settings panel's
    own lines about them come from the same one. */
 const cbar = el("cbar"), modelButton = el("mbtn"), roomButton = el("rbtn");
-const modelMenu = el("mm"), roomPop = el("rm");
+const modelMenu = el("mm"), roomPop = el("rm"), stopButton = el("stopbtn");
+stopButton.onclick = async () => {
+  if (!TOUCH) input.focus();  /* the button goes with the turn */
+  const refused = await postJSON("/stop", {thread: state.current});
+  if (refused) notice(refused, "bad");
+};
 let boxState = null;      /* the open chat's last `composer` frame */
 let changedLater = false; /* a change the reply being written does not have */
 const shortening = new Set();  /* the chats being shortened from here */
@@ -43,6 +48,7 @@ function onComposer(f){
 }
 function turnChanged(){
   if (!isWorking()) changedLater = false;
+  stopButton.hidden = !isWorking();
   drawBox();
 }
 
