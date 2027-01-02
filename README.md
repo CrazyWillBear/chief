@@ -47,8 +47,10 @@ until the bundled `build-imessage` package sets it up.
 Chief has a Soul, its personality, from its first start
 (`~/.chief/data/memory/Soul.md`). In the first chat it asks how you'd like it to
 be. It only suggests changes, on a card showing the old and new text, and nothing
-is written before your yes. You edit it, and the instructions every chat follows,
-in the web UI under Settings, Personality & instructions.
+is written before your yes. For Soul alone you can answer "Always": later Soul
+suggestions from chats with nobody but you are then written without a card. You
+edit it, and the instructions every chat follows, in the web UI under Settings,
+Personality & instructions.
 
 Everything else (Google, a browser, memory, other channels) is a package. A
 package can be as simple as a setup script, or walk an OAuth flow and configure
