@@ -40,6 +40,7 @@ function openPanel(at){
 }
 function closePanel(){
   if (panel.hidden) return;
+  otherFor = null;
   panel.hidden = true; panelSeat = ""; polThread = null;  /* read again on opening */
   panelWaits = null; closePicker();
   el("pane").classList.remove("with-panel");
@@ -374,21 +375,51 @@ function drawPermissions(settings, page){
 }
 
 function drawModel(settings){
-  const {model, default_model: usual, effort, autocompact} = settings;
+  const {default_model: usual, autocompact, profile} = settings;
+  const choosing = choosingModel(), model = choosing ? null : settings.model;
+  const effort = settings.effort;
+  fillProfiles(el("cp-profile"), settings);
+  const other = choosing || profilePicked(settings) === OTHER_MODEL;
+  const words = other ? "" : changedWords(settings), here = el("cp-profile-here");
+  here.hidden = !other && !words;
+  here.replaceChildren(...other ? ["Only this chat. No profile changes."] : words
+    ? [changedHere(words, () => saveSetting("undo", {},
+      {said: "Undone", focus: "profile", from: "undo profile"}), "undo profile",
+    `Undo the changes made to ${profile ?? settings.default_profile} here`)] : []);
+  for (const [id, value] of [["cp-model", "model"], ["cp-effort", "effort"],
+    ["cp-limit", "shortening size"]])
+    el(id).closest("label").classList.toggle("changed",
+      !other && changedValues(settings).includes(value));
+  el("cp-window").textContent = settings.window ? `of ${shortTokens(settings.window)}` : "";
+  el("cp-edit-profile").textContent = other ? "Profiles in Settings"
+    : `Edit ${profile ?? settings.default_profile} in Settings`;
   const fill = (id, first, options, now) => {
     const all = now && !options.includes(now) ? [...options, now] : options;
     el(id).replaceChildren(new Option(first, ""), ...all.map((o) =>
       new Option(id === "cp-effort" ? capital(o) : o, o)));
     el(id).value = now ?? "";
   };
-  fill("cp-model", `The default (${usual})`, state.models, model);
-  fill("cp-effort", "The default", EFFORTS, effort);
+  fill("cp-model", choosing ? "Choose a model"
+    : profile ? `From ${profile} (${usual})` : `The default (${usual})`, state.models, model);
+  fill("cp-effort", profile && settings.profile_effort
+    ? `The profile\u2019s (${settings.profile_effort})` : "The default", EFFORTS, effort);
+  limitBox.placeholder = settings.profile_limit ?? "The default";
   /* a limit being typed stays, unless it is another chat's */
-  const limit = autocompact ?? "", other = limitBox.dataset.thread !== panelView.thread;
-  if (other || limitBox.value === limitBox.defaultValue) limitBox.value = limit;
+  const limit = autocompact ?? "", moved = limitBox.dataset.thread !== panelView.thread;
+  if (moved || limitBox.value === limitBox.defaultValue) limitBox.value = limit;
   limitBox.defaultValue = limit; limitBox.dataset.thread = panelView.thread;
 }
-el("cp-model").onchange = (e) => saveSetting("model", {model: e.target.value});
+onChosen(el("cp-profile"), (value) => {
+  /* the box's frame can be newer than what the panel last read */
+  const body = profilePick(value, boxState ?? panelView.settings);
+  if (body) saveSetting("profile", body); else drawPanel();
+});
+el("cp-edit-profile").onclick = () => {
+  const {settings} = panelView;
+  showProfile(profilePicked(settings) === OTHER_MODEL || choosingModel() ? null
+    : settings.profile ?? settings.default_profile);
+};
+el("cp-model").onchange = (e) => saveSetting(...modelChange(e.target.value));
 el("cp-effort").onchange = (e) => saveSetting("effort", {effort: e.target.value});
 /* Enter also fires the change */
 limitBox.onchange = async () => {

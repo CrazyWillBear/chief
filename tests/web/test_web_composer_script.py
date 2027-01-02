@@ -13,7 +13,9 @@ pytestmark = needs_node
 def js(expression: str) -> Any:
     """Evaluate an expression against the helpers."""
     return run_js(
-        read("composer_pure.js")
+        read("permission_groups_pure.js")
+        + read("runs_pure.js")
+        + read("composer_pure.js")
         + f"\nprocess.stdout.write(JSON.stringify({expression}));"
     )
 
@@ -53,6 +55,8 @@ def frame(**fields: Any) -> str:
         {
             "model": None,
             "default_model": "large",
+            "profile": None,
+            "default_profile": "Everyday",
             "running": "large",
             "spent": False,
             "effort": None,
@@ -70,17 +74,19 @@ def button(later: bool = False, **fields: Any) -> list[str]:
 
 
 def test_the_model_button_says_both_and_whose_they_are() -> None:
-    assert button() == ["large", "Default, medium effort"]
+    assert button() == ["large", "Default (Everyday), medium effort"]
     assert button(model="small", running="small") == [
         "small",
         "This chat only, medium effort",
     ]
     assert button(effort="low", effort_now="low") == [
         "large",
-        "This chat only, low effort",
+        "Default (Everyday), changed here, low effort",
     ]
-    assert button(effort_now="off") == ["large", "Default, effort off"]
-    assert button(effort_sent=False) == ["large", "Default, no effort levels"]
+    assert button(profile="Deep") == ["large", "Deep, medium effort"]
+    assert button(effort_now="off") == ["large", "Default (Everyday), effort off"]
+    none = "Default (Everyday), no effort levels"
+    assert button(effort_sent=False) == ["large", none]
     assert button(later=True) == ["large", "From the next reply"]
 
 

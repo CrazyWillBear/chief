@@ -15,9 +15,10 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
+from chief.autocompact_command import limit_text
 from chief.budget import BudgetState
 from chief.hub import Frame, ObserverHub
-from chief.model_settings import ModelSettings
+from chief.model_settings import ModelSettings, profile_fields
 from chief.persistence.stopping import finish_tasks
 from chief.subagents.pool import SubagentPool
 from chief.subagents.run import SubagentRun
@@ -184,7 +185,10 @@ class Composer:
             }
             for name in sorted(names)
         ]
+        limit = manager.files.autocompact(thread)
         return {
+            **profile_fields(manager.defaults, profile),
+            "autocompact": None if limit is None else limit_text(limit),
             "type": "composer",
             "thread": thread,
             "model": own,

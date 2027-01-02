@@ -9,7 +9,7 @@ const shortening = new Set();  /* the chats being shortened from here */
 
 /* another chat is opening: nothing of the last one may show on it */
 function resetBox(tk){
-  boxState = null; changedLater = false;
+  boxState = null; changedLater = false; otherFor = null;
   modelMenu.hidePopover(); roomPop.hidePopover();
   resetRuns(); drawBox();
   if (sessionOf(tk)?.draft) readDefaults(tk);
@@ -19,21 +19,27 @@ async function readDefaults(tk){
   const page = await getJSON("/profiles");
   if (!page || state.current !== tk || !sessionOf(tk)?.draft) return;
   const {model, effort_now, effort_source, effort_sent} = page.draft;
-  boxState = {draft: true, model: null, effort: null, default_model: model,
+  boxState = {draft: true, profile: null, default_profile: page.default,
+    profiles: page.profiles.map((p) => p.name), model: null, effort: null, default_model: model,
     running: model, spent: false, effort_now, effort_sent,
     effort_source, models: [], room: null, finished: false};
   drawBox();
 }
 
-const tuned = (f) => JSON.stringify([f.model, f.effort, f.default_model]);
+/* what a reply being written would lack, and what the pickers show */
+const tuned = (f) => JSON.stringify([f.model, f.effort, f.default_model, f.profile_effort]);
+const shown = (f) => JSON.stringify([tuned(f), f.profile, f.profiles, f.default_profile,
+  f.profile_limit, f.autocompact]);
 function onComposer(f){
   const was = boxState;
   boxState = f;
   const retuned = !!was && tuned(was) !== tuned(f);
   if (retuned && isWorking()) changedLater = true;
+  const repicked = !!was && shown(was) !== shown(f);
+  if (repicked) otherFor = null;
   drawBox();
   /* the panel's choices are read apart from this: changed elsewhere, they are read again */
-  if (retuned || (was && was.room?.limit !== f.room?.limit)) loadPanel(true);
+  if (repicked || (was && was.room?.limit !== f.room?.limit)) loadPanel(true);
 }
 function turnChanged(){
   if (!isWorking()) changedLater = false;
@@ -86,16 +92,68 @@ function drawBox(){
 function drawPanelLines(){
   const f = boxState;
   el("pol-runs").textContent = f ? chatRuns({model: modelLine(f).name, follows: !f.model,
-    effort: f.effort_now, source: f.effort_source, sent: f.effort_sent})
+    profile: !!f.profile, effort: f.effort_now, source: f.effort_source, sent: f.effort_sent})
     + (f.spent ? "\nThe spending budget is spent." : "") : "";
   el("cp-room").textContent = !f || boxFinished() ? ""
     : f.room ? `${roomWords(roomLeft(f.room))}. ${roomSizes(f.room)}` : `${roomWords(null)}.`;
 }
 
+/* ---- the profile picker, here and in the settings panel ---- */
+let otherFor = null;  /* the chat "Other model\u2026" was picked in, until it has a model */
+const choosingModel = () => otherFor === state.current;
+/* fills a picker with a chat's choices; `chat` as profileChoices takes it */
+function fillProfiles(select, chat){
+  /* a choice still being made by keys stays */
+  const held = select.dataset.pending === state.current ? select.value : null;
+  select.replaceChildren(...profileChoices(chat).map(([value, words]) =>
+    new Option(words, value)));
+  select.value = held ?? (choosingModel() ? OTHER_MODEL : profilePicked(chat));
+}
+/* A closed select fires `change` for every arrow key that passes over a choice (Linux,
+   Windows), so one made by keys waits for Enter or for the focus to leave. */
+function onChosen(select, choose){
+  let byKey = false, before = null;
+  const waiting = () => select.dataset.pending !== undefined;
+  const settle = () => {
+    const thread = select.dataset.pending;
+    if (thread === undefined) return;
+    delete select.dataset.pending;
+    if (thread === state.current) choose(select.value);
+  };
+  select.addEventListener("keydown", (e) => {
+    /* with nothing waiting, Enter is the select's own: it opens the list */
+    if (e.key === "Enter" && waiting()){ e.preventDefault(); return settle(); }
+    if (e.key === "Escape" && waiting()){
+      delete select.dataset.pending; select.value = before; return;
+    }
+    if (!waiting()) before = select.value;
+    /* the key's own `change` comes before the timer; one from the open list does not */
+    byKey = true; setTimeout(() => { byKey = false; });
+  });
+  select.addEventListener("change", () => {
+    if (byKey) select.dataset.pending = state.current;
+    else { delete select.dataset.pending; choose(select.value); }
+  });
+  /* after the focus has landed, so that a redraw can keep it there */
+  select.addEventListener("blur", () => setTimeout(settle));
+}
+/* what a pick sends to /settings/profile; null when nothing is to be saved: "Other
+   model\u2026" waits for its model, and what the chat already has stays */
+function profilePick(value, chat){
+  otherFor = value === OTHER_MODEL ? state.current : null;
+  return otherFor || value === profilePicked(chat) ? null
+    : {profile: value.slice(PROFILE.length)};
+}
+/* the route and body of a model choice: one made for "Other model\u2026" leaves the profile */
+function modelChange(model){
+  if (!choosingModel() || !model) return ["model", {model}];
+  otherFor = null; return ["profile", {profile: "", model}];
+}
+
 /* ---- the model and effort menu ---- */
 /* a saved change comes back in the next frame; a refused one is taken off the menu */
-async function tune(what, value){
-  const reason = await postJSON("/settings/" + what, {thread: state.current, [what]: value});
+async function tune(path, body){
+  const reason = await postJSON("/settings/" + path, {thread: state.current, ...body});
   if (!reason) return;
   notice(`Not saved: ${reason}`, "bad");
   delete modelMenu.dataset.drawn; drawMenu();
@@ -103,14 +161,16 @@ async function tune(what, value){
 function radio(what, value, now){
   const input = make("input");
   Object.assign(input, {type: "radio", name: "mm-" + what, value, checked: value === now,
-    onchange: () => tune(what, value)});
+    onchange: () => tune(...what === "model" ? modelChange(value)
+      : ["effort", {effort: value}])});
   input.dataset.key = `${what}=${value}`; return input;
 }
 function modelRow(value, label, ...notes){
   const row = make("label", "mm-row"), words = span("mm-words");
   const note = notes.filter(Boolean).join(" ");
   words.append(span(null, label), ...note ? [make("small", null, note)] : []);
-  row.append(radio("model", value, boxState.model ?? ""), words); return row;
+  row.append(radio("model", value, choosingModel() ? null : boxState.model ?? ""), words);
+  return row;
 }
 const fieldsetOf = (legend, ...parts) => {
   const set = make("fieldset"); set.append(make("legend", null, legend), ...parts); return set;
@@ -120,17 +180,28 @@ const modelNotes = (m) => [m && !m.effort && "No effort levels.",
 
 function drawMenu(){
   const f = boxState;
-  if (!f) return;
+  /* not drawn again under a choice still being made by keys */
+  if (!f || modelMenu.querySelector("[data-pending]")) return;
   if (f.draft) return modelMenu.replaceChildren(make("p", null,
     "This chat\u2019s model and effort can be changed after its first message."));
   const writing = isWorking();
-  const drawn = JSON.stringify([tuned(f), f.models, f.running, f.spent, f.effort_sent, writing]);
+  const drawn = JSON.stringify([shown(f), f.models, f.running, f.spent, f.effort_sent, writing,
+    choosingModel()]);
   if (modelMenu.dataset.drawn === drawn && modelMenu.childElementCount) return;
   modelMenu.dataset.drawn = drawn;
   const at = modelMenu.contains(document.activeElement) && document.activeElement.dataset.key;
+  const pick = make("select"); pick.dataset.key = "profile";
+  pick.setAttribute("aria-label", "Profile"); fillProfiles(pick, f);
+  onChosen(pick, (value) => {
+    const body = profilePick(value, boxState);
+    if (body) return tune("profile", body);
+    drawMenu(); drawPanel();
+  });
+  const usual = f.profile ? `From ${f.profile}` : "Default";
   const models = fieldsetOf("Model for this chat",
-    modelRow("", `Default (${f.default_model})`, "Changes when the default does.",
-      ...modelNotes(f.models.find((m) => m.name === f.default_model))),
+    ...choosingModel() ? [] : [modelRow("", `${usual} (${f.default_model})`,
+      `Changes when the ${f.profile ? "profile" : "default"} does.`,
+      ...modelNotes(f.models.find((m) => m.name === f.default_model)))],
     ...f.models.map((m) => modelRow(m.name, m.name, ...modelNotes(m))));
   const name = modelLine(f).name, levels = make("div", "set-states");
   const efforts = ["", ...EFFORTS];
@@ -141,7 +212,7 @@ function drawMenu(){
       span(null, level ? capital(level) : "Default"));
     return item;
   }));
-  modelMenu.replaceChildren(models,
+  modelMenu.replaceChildren(fieldsetOf("Profile", pick), models,
     fieldsetOf("Effort", f.effort_sent ? levels
       : make("p", "quiet", `${name} has no effort levels.`)),
     ...f.spent ? [make("p", "mm-foot", f.running
@@ -149,7 +220,9 @@ function drawMenu(){
       : "The spending budget is spent, so no reply can run.")] : [],
     make("p", "mm-foot", writing ? "The reply being written keeps what it started with. "
       + "A change counts from the next one." : "A change counts from the next reply."));
-  if (at) modelMenu.querySelector(`[data-key="${CSS.escape(at)}"]`)?.focus();
+  /* a row the redraw left out gives its focus to the first model */
+  if (at) (modelMenu.querySelector(`[data-key="${CSS.escape(at)}"]`)
+    ?? modelMenu.querySelector("input"))?.focus();
 }
 
 /* ---- the room's details ---- */
@@ -204,12 +277,15 @@ async function shortenNow(){
    Escape closes it, and the focus goes back. On a phone it is a sheet at the bottom
    (composer.css) */
 for (const [pop, button, draw, first] of [
-  [modelMenu, modelButton, drawMenu, "input:checked"],
+  [modelMenu, modelButton, drawMenu, "select"],
   [roomPop, roomButton, drawRoom, ".box:not(:disabled)"]]){
   pop.addEventListener("beforetoggle", (e) => {
     const opening = e.newState === "open";
     button.setAttribute("aria-expanded", String(opening));
-    if (!opening) return;
+    if (!opening){
+      if (pop === modelMenu && otherFor){ otherFor = null; drawPanel(); }
+      return;
+    }
     delete pop.dataset.drawn; draw();
     /* once it is shown, and before it is painted, so it never shows out of place */
     requestAnimationFrame(() => {

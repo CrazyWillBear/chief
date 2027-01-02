@@ -18,6 +18,7 @@ from chief.agent.steering import SENDS_UNASKED, steer_words
 from chief.agent.tool_names import SEND_MSG
 from chief.agent.tool_sets import ToolSets, always_offered
 from chief.autocompact_command import limit_text
+from chief.model_settings import profile_fields
 from chief.permissions import defaults
 from chief.persistence.session_files import LOCKED_TOOLS, read_instructions
 from chief.policy import Audience
@@ -77,7 +78,17 @@ class SettingsView:
         text, problem = read_instructions(files.instructions_path(thread))
         limit = files.autocompact(thread)
         asks = files.rules(thread, "ask")
+        defaults = self._manager.defaults
+        profile = files.profile(thread)
+        model = self._manager.model_of(thread)
+        window = None
+        if (compactor := self._manager.compactor) and await compactor.knows_window(
+            model
+        ):
+            window = (await compactor.usage([], model))[1].window
         return {
+            **profile_fields(defaults, profile),
+            "window": window,
             "notices": self._notices(thread, others),
             "finished": thread in await self._manager.squads.finished(),
             "other_people": others,
@@ -90,10 +101,8 @@ class SettingsView:
             "services_off": self.services_off(thread),
             "permissions": self._permissions(thread, others),
             "instructions": {"text": text, "problem": problem},
-            "model": files.model(thread),
-            "default_model": self._manager.defaults.inherited_model(
-                files.profile(thread)
-            ),
+            "model": defaults.own(files.model(thread), thread),
+            "default_model": defaults.inherited_model(profile),
             "effort": files.effort(thread),
             "autocompact": None if limit is None else limit_text(limit),
             "always_here": list(files.rules(thread, "allow")),

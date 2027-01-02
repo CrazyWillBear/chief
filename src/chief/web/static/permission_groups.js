@@ -27,7 +27,8 @@ function openSettings(section){
     el("settings-open").setAttribute("aria-current", "page");
     renderHeader(); renderBuffers();
   }
-  loadProfiles(); loadGroups(); loadClassifiers();
+  const profiles = loadProfiles(); loadGroups(); loadClassifiers();
+  return profiles;  /* showProfile waits for the table */
 }
 function closeSettings(){
   if (!state.settings) return true;

@@ -69,6 +69,8 @@
 .mm-words{display:grid; min-width:0;}
 .mm-row small{font-size:.8rem; color:var(--muted);}
 .mm-row:hover small{color:var(--ink);}
+.pop select{width:100%; min-height:2.3rem; padding:.3rem .5rem; background:var(--page);
+  border:2px solid var(--line); border-radius:8px;}
 .set-states{display:flex; flex-wrap:wrap; gap:.35rem;}
 .pop p.mm-foot{font-size:.8rem; color:var(--muted);}
 .pop h2{font-size:1.1rem; margin-bottom:.5rem;}
@@ -159,6 +161,6 @@
   .cbtn .l2{white-space:normal;}  /* what a chat follows is never cut */
 }
 @media (max-width:760px),(hover:none){
-  .hp-bar,.cbtn,.mm-row,#sheet button,.pop :is(button,.set-state){min-height:44px;}
+  .hp-bar,.cbtn,.mm-row,#sheet button,.pop :is(button,select,.set-state){min-height:44px;}
   .pop .set-state{display:grid; place-items:center; min-width:44px;}
 }

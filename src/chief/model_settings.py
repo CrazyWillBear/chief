@@ -8,13 +8,14 @@ import logging
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import yaml
 
 from chief.agent.manager import SessionManager
+from chief.agent.model_defaults import ModelDefaults
 from chief.agent.session import Session
-from chief.autocompact_command import lower_default_limit
+from chief.autocompact_command import limit_text, lower_default_limit
 from chief.config import (
     FIRST_PROFILE,
     OFF,
@@ -57,6 +58,27 @@ class Followers:
     chats: int
     model: int
     effort: int
+
+
+def profile_fields(defaults: ModelDefaults, stored: str | None) -> dict[str, Any]:
+    """What the page's profile picker shows of a chat, in its panel and at its box.
+
+    Args:
+        defaults: The live profiles.
+        stored: The profile the chat picked, if one; a gone one counts as none.
+
+    Returns:
+        The chat's profile (None follows the default), the choices, and the effort
+        and limit of the profile it is on.
+    """
+    spec = defaults.profiles[defaults.profile_of(stored)]
+    return {
+        "profile": stored if stored in defaults.profiles else None,
+        "profiles": list(defaults.profiles),
+        "default_profile": defaults.default,
+        "profile_effort": spec.effort,
+        "profile_limit": limit_text(spec.autocompact) if spec.autocompact else None,
+    }
 
 
 class ModelSettings:
