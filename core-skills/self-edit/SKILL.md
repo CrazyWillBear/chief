@@ -16,7 +16,9 @@ You shape your **instance**: your working directory, `~/.chief`.
   sandboxed shell can't write it. An unsandboxed one can, with
   `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>`,
   which deep-merges for you.
-- `skills/`, `agents/`, `classifiers/`, and your prompts — plain files.
+- `skills/`, `classifiers/`, and your prompts — plain files.
+- `agents/` — suggest a new agent or a change with `suggest_agent`; the owner
+  approves it on a card, or edits it on the web page (Settings, Agents).
 - installed packages and MCP servers.
 - monitors and schedules — their own tools, live at once.
 

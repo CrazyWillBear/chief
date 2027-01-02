@@ -245,7 +245,13 @@ core services call classifiers by name.
 
 ## Add a subagent
 
-Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
+Make one on the web page (Settings, Agents), or drop a `<name>.md` in `agents/`.
+The page edits the name, description, instructions, groups and model; it keeps every
+other field, and edits a file with an error as its whole text. Chief can't write these
+files on its own: it suggests one with `suggest_agent`, and you approve it on a card
+(its file tools and shell can't change `agents/` without your yes either).
+
+The frontmatter has `name`, `description`, optional
 `permission_groups` (a list such as `[readonly]`; the older `tool_profile: x` means
 `[x]`, and is invalid beside `permission_groups` or `tools`), `tools` (allow globs),
 `deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a

@@ -68,6 +68,8 @@ made.
 | `POST /prompt-files` | `{file: soul\|instructions, text, before}`: save one, as the owner. 200; 400 malformed; 409 with the reason when refused, a file that no longer reads as `before` included |
 | `GET /profiles` | the Settings page's Profiles section: `{default, notices, shortens, models, draft, profiles: [{name, model, effort, limit, view, chats: [{thread, own}]}]}`. `effort` and `limit` are `""` when the profile sets none; `view` is `{sent, window, assumed, tokens, most}`, with `window` null when it is not known and `assumed` what is used then; `draft` is what a chat not yet stored runs on |
 | `POST /profiles/check`, `/save`, `/default`, `/duplicate`, `/delete` | `check {was, model, limit}` says what a save would do and saves nothing. `save {was, name, model, effort, limit, before}` answers with a warning when the limit was lowered, and is 409 if `before` is not what the profile holds now; `was` is `""` for a new one, and a name any entry in the file has, working or not, is taken. A rename that would change agent files answers 202 with a question, having written nothing, and is sent again with it as `agreed`; a delete's question lists the files naming the profile too. `default {name}`, `duplicate {name}` (answers the new name) and `delete {name, agreed}` act at once; a delete first answers 200 with a question, and is sent again with it as `agreed` |
+| `GET /agents` | the Settings page's Agents section: `{groups, profiles, default, agents: [{file, version, name, description, instructions, groups, model, extra, problem, locked, text?}]}`. `extra` holds the file's `tools`, `deny_tools` and `effort`, which the page only names; `problem` is why a spawn would be refused, and then `text` is the whole file; `locked` is why chief won't write the file (a link, or no text file) |
+| `POST /agents/save`, `/delete` | `save {file, version, name, description, instructions, groups, model}` changes only what differs, `file` `""` making a new one, and renames the file with the agent (`general` keeps its name); a file with a `problem` takes `{file, version, text}` instead. `delete {file, version}`. 409 with the reason when refused, a file that changed since `version` included |
 | `GET /classifiers` | the Classifiers section's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
 | `POST /classifiers/seen` | `{file, version}`: stop pointing out the checks an update added to that file; they go on running |
 | `POST /classifiers/preview`, `/save` | a draft `{config_version, judge?, backup?, classifiers: {file: {version, …}}, agreed}`; one of the owner's own also takes `body` (its question), `answers` and `yes`, refused when a watch would then fire on something else. `preview` says what it changes and weakens. `save` answers 200 with the weaker sentences, saving nothing, until `agreed` holds them; 409 with the reason when refused |
@@ -948,12 +950,13 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   or returns early with `subagent X asks: … — still running, reply with
   send_msg(to=X)` on the run's first question, after which it is async.
   **Model and effort** precedence: the spawn's `model`/`effort`, then the agent
-  file's `model`/`effort`, then the live default model (a run with neither
-  effort takes the default effort on the default model, else the alias's level,
-  else medium: CONFIG.md, "Which effort a call sends"). A spawn
-  `model` is checked with the `/model` rules (`validate_model_name`: a configured
-  alias, the default, or a `vendor/model` name) and an unknown one returns
-  `error: …` before any run starts; there is no approval card. A file's `model`
+  file's `model`/`effort`, then the default profile. A `model` that names a model
+  profile brings that profile's model and effort (a run with neither effort takes
+  the profile's, else the default effort on the default model, else the alias's
+  level, else medium: CONFIG.md, "Which effort a call sends"). A spawn
+  `model` is a model profile, or a model checked with the `/model` rules
+  (`validate_model_name`: a configured alias, the default, or a `vendor/model` name),
+  and an unknown one returns `error: …` before any run starts; there is no approval card. A file's `model`
   is not re-checked. `effort` is passed through unvalidated, like `/effort`; a
   model that refuses it is handled by the provider's refusal path (see
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
@@ -988,8 +991,9 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).
 
 Lifecycle (`subagents/drive.py` `drive`): each turn is the standard
-`agent.loop.run_turn` on `definition.model or default_model` with its
-`definition.effort` or the default effort, with a no-op
+`agent.loop.run_turn` on the model `definition.model` names (a profile's, or the
+model itself), else the default profile's, with `definition.effort`, else the
+effort that profile or model gives, with a no-op
 `on_delta`, the core `post_tool` screen, the run's inbox as the loop's `drain`,
 and `stop` once `finish` was called. Cost is recorded under `subagent:<name>`
 per model call (`on_usage`), so a cancelled or failed turn's spend still counts.
@@ -1068,8 +1072,8 @@ layers read (`SubagentRun.groups`): the Settings page lists it under those group
 rename there changes them (`SubagentPool.using`, `rename_group`).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the
-filters**, so a subagent can never spawn further subagents, restart the daemon, act for
+`group_chat`, `squad_task`, `finish`, `text_owner`, `reply`, `chat_setup`, `suggest_change`, `suggest_agent`) before
+consulting the filters**, so a subagent can never spawn further subagents, restart the daemon, act for
 its parent in a squad, post, change its task board, finish its job, text the owner or
 reply in its parent's chat, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
@@ -1078,6 +1082,11 @@ For a subagent `send_msg` is always allowed, or a filtered agent could never
 reach its parent. The filter applies in both directions — `specs()` hides
 disallowed tools from the model, and `dispatch()` re-checks at call time and
 returns an error string.
+
+`suggest_agent` (`subagents/suggest.py`) writes a new or changed definition file,
+only on the owner's card (SECURITY.md). A change edits only the differing keys and
+the body, so other fields and frontmatter comments stay; a file that can't be edited
+that way is refused.
 
 **Subagents never fire hooks.** Only `Session._one_turn` does.
 

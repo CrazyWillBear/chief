@@ -10,7 +10,6 @@ read the others (:func:`private_paths`).
 """
 
 import contextlib
-import json
 import logging
 import os
 import re
@@ -28,12 +27,14 @@ from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.contacts import CONTACTS_NAME
 from chief.decision_records import DECISIONS_DIR
+from chief.frontmatter import definition_files
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+from chief.instance_seed import unlink_folder
 from chief.mcpclient.config import arguments, names_path, start_dir
 from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
@@ -72,15 +73,16 @@ def prepare_read_only(
         notices: Gets what the owner should be told of.
 
     Returns:
-        The code dir, config.yaml, the classifiers, the package dirs, the
+        The code dir, config.yaml, the classifiers, the agents, the package dirs, the
         "always allow" file, Soul.md, the global Instructions.md, the config
         history's dir, the audit log, the install registry, auto mode's state,
         the sessions dir, the state dir (database and in-flight record), the
         instance's git repo (only the daemon writes it), and the code the daemon
         runs unsandboxed, each one existing. A symlink at ``squads/``,
-        ``data/memory``, the "always allow" file, Soul.md or the global
+        ``data/memory``, the agents dir, the "always allow" file, Soul.md or the global
         Instructions.md is removed, its target left as it is. Soul.md or the global
-        Instructions.md with a second hard link is replaced by a copy.
+        Instructions.md or an agent file with a second hard link is replaced by a
+        copy.
     """
     squads = root / SQUADS_DIR
     if squads.is_symlink():
@@ -88,23 +90,19 @@ def prepare_read_only(
         # planted. Unlinked, not refused: the shell must not be able to stop boot.
         logger.warning("%s was a symlink; removed the link", squads)
         squads.unlink()
-    # Soul and the global Instructions are in it, and a link would let the shell swap
-    # the folder under them.
-    memory = root / INSTRUCTIONS_PATH.parent
-    if memory.is_symlink():
-        target = json.dumps(str(real_path(memory)), ensure_ascii=False)
-        logger.warning("%s was a symlink to %s; removed the link", memory, target)
-        memory.unlink()
-        if notices is not None:
-            notices.append(
-                f"{INSTRUCTIONS_PATH.parent} was a link to {target}. I removed the "
-                "link, left that folder as it was and made a real folder in its place. "
-                "Copy your notes back from there."
-            )
+    # Soul and the global Instructions are in one, the agents in the other, and a
+    # link would let the shell swap the folder under them.
+    for name, held in (
+        (INSTRUCTIONS_PATH.parent, "notes"),
+        (config.agents_dir, "agents"),
+    ):
+        unlink_folder(root, name, held, notices)
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
     directories = (
         root / config.classifiers_dir,
+        # Only a suggestion the owner approves, or the owner, changes an agent.
+        root / config.agents_dir,
         root / CLONED_PACKAGES_DIR,
         root / "packages",
         # The owner copies config.yaml back from what this holds.
@@ -142,6 +140,8 @@ def prepare_read_only(
         if not os.path.lexists(prompt_file):
             prompt_file.touch(mode=0o600)
         _unshare(prompt_file)
+    for agent in definition_files(root / config.agents_dir):
+        _unshare(agent)
     registry = root / INSTALLED_REGISTRY
     if not registry.exists():
         registry.parent.mkdir(parents=True, exist_ok=True)
@@ -518,11 +518,10 @@ def core_rules(
         # The agent must not grant itself MCP tools or rewrite its instructions.
         sessions=sessions,
         prompt_files=(root / SOUL_PATH, root / INSTRUCTIONS_PATH),
-        # Memory, skills, prompts and contacts; schedules, sessions and
-        # monitors have their own tools. Anything else is judged.
+        # Memory, skills and contacts; schedules, sessions and monitors have
+        # their own tools. Anything else is judged.
         housekeeping=(
             root / config.skills_dir,
-            root / config.agents_dir,
             root / INSTRUCTIONS_PATH.parent,
             root / config.db_path.parent / CONTACTS_NAME,
         ),

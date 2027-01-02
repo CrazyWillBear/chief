@@ -654,8 +654,10 @@ def test_seeding_reads_and_writes_through_no_link(tmp_path: Path) -> None:
     (home / "skills/other/SKILL.md").symlink_to(away / "not-there")
     (home / "agents").symlink_to(away)
 
-    assert seed_instance(code, home) == []
+    # The agents' link is replaced first, so the core agent lands in a folder of ours.
+    assert seed_instance(code, home) == ["agents/general.md"]
 
+    assert not (home / "agents").is_symlink()
     assert [p.name for p in away.iterdir()] == ["kept"]
     assert (away / "kept").read_text() == "kept\n"
 

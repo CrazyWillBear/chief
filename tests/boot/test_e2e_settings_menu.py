@@ -30,6 +30,7 @@ pytestmark = [
 # each entry's words, its section's id, and something the section loads
 SECTIONS = [
     ("Profiles", "#st-profiles", "#pr-table tbody"),
+    ("Agents", "#st-agents", "#ag-new"),
     ("Permission groups", "#st-groups", "#pg-list > li"),
     ("Classifiers", "#st-classifiers", "#cl-key:not(:empty)"),
     ("Personality & instructions", "#st-prompts", "#pf-soul:enabled"),
@@ -112,6 +113,7 @@ async def test_the_menu_works_by_keyboard(
         )
         await page.focus("#st-tab-profiles")
         for key, name in (
+            ("ArrowDown", "Agents"),
             ("ArrowDown", "Permission groups"),
             ("ArrowDown", "Classifiers"),
             ("ArrowDown", "Personality & instructions"),

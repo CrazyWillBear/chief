@@ -113,6 +113,11 @@ class FakeProvider:
             yield event
 
 
+def calls_prompted(provider: FakeProvider, prompt: str) -> list[int]:
+    """The index of each model call whose system prompt contains ``prompt``."""
+    return [i for i, c in enumerate(provider.calls) if prompt in str(c[0]["content"])]
+
+
 def disk_settings(thread_key: str) -> dict[str, object]:
     """A thread's ``Settings.yaml`` as written to disk; ``{}`` when absent or empty."""
     path = session_dir(thread_key) / SETTINGS_FILE

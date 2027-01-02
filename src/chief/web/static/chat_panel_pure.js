@@ -127,9 +127,9 @@ function draftAfterSave(now, sent){
 
 /* the line under a box, counted as the server saves it, without blank space at either
    end. A file already over the cap takes an edit no longer than it. */
-function instructionsCount(shown, draft){
+function instructionsCount(shown, draft, unsaved = ". Not saved"){
   const size = [...shown.trim()].length;
   const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(draft?.before ?? shown).trim()].length);
   return `${size} of ${INSTRUCTIONS_MAX}`
-    + (size > most ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
+    + (size > most ? ", so it can\u2019t be saved" : draft ? unsaved : "");
 }
