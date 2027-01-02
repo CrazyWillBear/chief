@@ -25,7 +25,7 @@ from chief.provider.base import (
     Usage,
     for_model,
 )
-from chief.provider.images import SENT_AT_KEY
+from chief.provider.images import IMAGES_KEY, SENT_AT_KEY
 from chief.tools import SentText, Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
@@ -666,3 +666,34 @@ async def test_a_sent_texts_time_outlives_a_screen_unseen_by_the_model() -> None
     assert (sent["content"], sent[SENT_AT_KEY]) == ("screened sent", 12.5)
     assert SENT_AT_KEY not in other
     assert SENT_AT_KEY not in for_model([sent])[0]
+
+
+async def test_a_refusal_after_usage_alone_is_retried_and_each_call_counted() -> None:
+    refused, answered = Usage(prompt_tokens=10, cost=0.25), Usage(cost=0.5)
+
+    class RefusesOnce(FakeProvider):
+        async def stream(self, **request: Any) -> Any:
+            self.calls.append(request["messages"])
+            if len(self.calls) == 1:
+                yield Progress(refused)
+                raise ProviderError("no photos here")
+            yield Completion(text="a stub, then", usage=answered)
+
+    provider = RefusesOnce([])
+    counted: list[Usage] = []
+
+    async def on_usage(usage: Usage) -> None:
+        counted.append(usage)
+
+    result = await run_turn(
+        provider=provider,
+        model="test-model",
+        messages=[{"role": "user", "content": "look", IMAGES_KEY: ["gone.png"]}],
+        tools=ToolRegistry(),
+        on_delta=DeltaSink(),
+        on_usage=on_usage,
+    )
+
+    assert result.text == "a stub, then"
+    assert len(provider.calls) == 2
+    assert counted == [refused, answered]
