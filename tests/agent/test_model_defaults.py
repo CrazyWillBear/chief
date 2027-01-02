@@ -244,3 +244,21 @@ def test_what_a_subagent_named_runs_on_follows_the_live_profiles() -> None:
 
     defaults.set({"Everyday": ProfileSpec("day/model")}, "Everyday")
     assert defaults.subagent_model("Deep") is None
+
+
+def test_a_bare_model_id_a_subagent_names_is_sent_as_written() -> None:
+    assert _two_profiles().subagent_model("llama3.2") == "llama3.2"
+
+
+def test_a_profile_deleted_before_a_restart_is_still_known_to_be_gone() -> None:
+    seen: set[str] = set()
+    profiles = {"Everyday": ProfileSpec("day/model"), "Deep": ProfileSpec("d/m")}
+    ModelDefaults(profiles, "Everyday", names=ModelNames(profiles=seen))
+
+    restarted = ModelDefaults(
+        {"Everyday": ProfileSpec("day/model")},
+        "Everyday",
+        names=ModelNames(profiles=seen),
+    )
+
+    assert restarted.subagent_model("Deep") is None

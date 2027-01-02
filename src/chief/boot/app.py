@@ -563,12 +563,13 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     await history.ensure()
     screened = list(config.typesafe_screen_tools)  # a reload changes it in place
-    # Every name that has been an alias is kept, to tell a removed one, and which
-    # chats have chosen a removed one as written.
+    # Every name that has been an alias or a profile is kept, to tell a removed
+    # one, and which chats have chosen a removed alias as written.
     state = state_dir(config.db_path)
     model_names = ModelNames(
         ToldNames(state / "model-aliases.json"),
         ToldNames(state / "models-as-written.json"),
+        ToldNames(state / "model-profiles.json"),
     )
     model_names.update(config.provider_aliases)
     core = await _build_agent_core(

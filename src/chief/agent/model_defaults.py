@@ -41,6 +41,10 @@ class ModelDefaults:
     # The (model, level) pairs a provider refused since the profiles were set.
     _refused: set[tuple[str, str]] = field(default_factory=set)
 
+    def __post_init__(self) -> None:
+        """Remember the profiles there are at the start."""
+        self.names.see_profiles(self.profiles)
+
     @property
     def spec(self) -> ProfileSpec:
         """The default profile."""
@@ -74,6 +78,7 @@ class ModelDefaults:
         """
         self.profiles, self.default = dict(profiles), default
         self.notices = notices
+        self.names.see_profiles(self.profiles)
         if not keep_refused:
             self._refused.clear()
 
@@ -135,6 +140,9 @@ class ModelDefaults:
     def subagent_model(self, named: str | None) -> str | None:
         """Return the model for a run whose spawn or agent file names one.
 
+        A model is sent as written: only a name that has been a profile, or an
+        alias, can be gone.
+
         Args:
             named: A profile or a model, if one is named.
 
@@ -145,11 +153,9 @@ class ModelDefaults:
             return None
         if named in self.profiles:
             return self.inherited_model(named)
-        try:
-            name = self.check_name(named, self.names.aliases)
-        except UnknownModelError:
+        if named not in self.names.aliases and self.names.was_profile(named):
             return None
-        return self.configured(name)
+        return self.configured(named)
 
     def over_budget_model(self) -> str | None:
         """Return the model for a spent budget; None to refuse the turn."""

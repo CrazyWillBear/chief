@@ -162,13 +162,14 @@ async def drive(
             run.model = model
             # The model for a spent budget is on no profile.
             named = None if exhausted else run.agent.model
+            run.effort = run.agent.effort or deps.default_effort(model, named)
             run.set_state("queued")
             async with _slot(run, deps):  # held only while a turn runs, never idle
                 run.set_state("working")
                 result = await run_turn(
                     provider=deps.provider,
                     model=model,
-                    effort=run.agent.effort or deps.default_effort(model, named),
+                    effort=run.effort,
                     messages=run.messages,
                     tools=tools,
                     on_delta=_drop_delta,

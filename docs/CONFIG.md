@@ -704,6 +704,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `state/model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `state/model-profiles.json` | every name that has been a model profile, to tell a deleted one from a model id |
 | `state/models-as-written.json` | which chats have chosen a removed alias as written since it went |
 | `state/missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `state/mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |

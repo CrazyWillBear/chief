@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from chief.boot.app import App
-from chief.config import AliasSpec
+from chief.config import AliasSpec, ProfileSpec
 from chief.provider.base import Completion, ProviderEvent, Usage
 from tests.boot.test_app import DAILY_CHECKIN
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -238,6 +238,31 @@ async def test_an_ended_run_past_the_cap_leaves_once_its_card_is_answered(
 
 def _room(frame: dict[str, Any]) -> dict[str, int]:
     return frame["room"] or {"used": 0, "limit": 0}
+
+
+async def test_a_subagents_row_shows_the_effort_its_profile_asks_for(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [reply("found")], hold=hold)
+    provider.route("from subagent", [text_turn("noted")])
+    provider.route("SPAWN-IT", [spawn(model="Deep"), text_turn("spawned it")])
+    profiles = {
+        "Everyday": ProfileSpec("test-model", "low"),
+        "Deep": ProfileSpec("deep/model", "high"),
+    }
+    async with cockpit(
+        tmp_path,
+        sock_path,
+        provider,
+        model_profiles=profiles,
+        default_profile="Everyday",
+    ) as page:
+        await page.send("SPAWN-IT")
+        [row] = await page.rows("working")
+        assert (row["model"], row["effort"]) == ("deep/model", "high")
+        hold.set()
 
 
 TINY: dict[str, Any] = {

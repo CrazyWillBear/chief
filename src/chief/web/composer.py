@@ -210,7 +210,7 @@ class Composer:
     def _row(self, run: SubagentRun, asking: bool) -> dict[str, Any]:
         effort = None
         if run.model and self._models.takes_effort(run.model):
-            effort = self._models.effort(run.agent.effort, run.model)[0]
+            effort = self._models.effort(run.effort, run.model)[0]
         return {
             "id": run.id,
             "name": run.agent.name,
