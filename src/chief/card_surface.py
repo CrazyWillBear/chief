@@ -183,7 +183,7 @@ class CardSurface:
 
         async def send(card: Card) -> None:
             card.channel, card.notice = ctx.channel, notice
-            card.addressee = ctx.addressee
+            card.addressee, card.answered = ctx.addressee, ctx.answered
             if ctx.subagent:
                 card.subagent = ctx.subagent
                 card.subagent_name = self._subagent_name(ctx.subagent)

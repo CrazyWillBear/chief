@@ -65,6 +65,8 @@ made.
 | `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `profile {profile, model?}` (pick a profile, `""` for the default, which drops the values set in the chat; with `model`, then give it that one-off model), `undo` (drop those values and keep the profile), `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `compact` (shorten now, as `/compact`: 200 with what it answers, "nothing to compact" included; 409 while a reply runs or when it failed), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
 | `POST /stop` | `{thread, turn}`: stop that chat's running turn or forced compaction, as `/stop` there does, but only the one `turn` names (the Stop button in the message box, shown while the chat works; it ignores a second press within 600 ms); a `turn` frame, and each `status` frame of a running turn, carry the id; 409 when that turn is not running |
 | `POST /subagents/cancel` | `{thread, id}`: cancel one of that chat's running subagents; 404 for an id that is not running or is another chat's |
+| `GET /prompt-files` | the Settings page's Personality & instructions section: `{soul, instructions}`, each `{text, problem}` |
+| `POST /prompt-files` | `{file: soul\|instructions, text, before}`: save one, as the owner. 200; 400 malformed; 409 with the reason when refused, a file that no longer reads as `before` included |
 | `GET /profiles` | the Settings page's Profiles section: `{default, notices, shortens, models, draft, profiles: [{name, model, effort, limit, view, chats: [{thread, own}]}]}`. `effort` and `limit` are `""` when the profile sets none; `view` is `{sent, window, assumed, tokens, most}`, with `window` null when it is not known and `assumed` what is used then; `draft` is what a chat not yet stored runs on |
 | `POST /profiles/check`, `/save`, `/default`, `/duplicate`, `/delete` | `check {was, model, limit}` says what a save would do and saves nothing. `save {was, name, model, effort, limit, before}` answers with a warning when the limit was lowered, and is 409 if `before` is not what the profile holds now; `was` is `""` for a new one, and a name any entry in the file has, working or not, is taken. A rename that would change agent files answers 202 with a question, having written nothing, and is sent again with it as `agreed`; a delete's question lists the files naming the profile too. `default {name}`, `duplicate {name}` (answers the new name) and `delete {name, agreed}` act at once; a delete first answers 200 with a question, and is sent again with it as `agreed` |
 | `GET /classifiers` | the Classifiers section's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
@@ -999,6 +1001,20 @@ turn that spends the rest mid-way is cut off after its tool batch
 the cap is still delivered. A
 kill or cancel notice's "last progress" is the run's latest assistant text, read
 off the live transcript, so a run killed mid-turn reports where it got to.
+
+**Compaction** (`subagents/compaction.py`, the chats' `Compactor`): before every
+model call, also in the middle of a turn, a run past its threshold folds its
+older work into a note. The threshold is the `autocompact` of the profile it is
+on (its spawn's or its agent file's `model`, where that names a profile), else
+the default profile's, read at each call so a live edit reaches a running run; a
+plain model, and the downgrade model of a spent budget, take the default's. The
+95% cap, the floor and the window are as for a chat. The task and every message
+from the parent stay word for word, the newest step stays whole, and the kept
+older steps are trimmed. A request the model refuses as too long is compacted by
+force (the newest step trimmed too) and sent once more. The note's cost counts
+like any call of the run's, and `stop` is checked again after it. A failed
+compaction leaves the history whole and is not tried again for 5 calls, so only
+the model's refusal can then end the run.
 A run that never messaged its parent auto-finishes with its last text; once it
 has, a turn ending means idle — it waits for a message, then continues; it ends
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and

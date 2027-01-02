@@ -104,3 +104,32 @@ function terminalNote(settings){
     + "folder, its squad\u2019s shared folder and worktree, and what they need to run. "
     + "Other files on this computer stay open to them.";
 }
+
+/* ---- editing an Instructions.md or a Soul.md ----
+   A draft is {text, before}: what is typed, and the file's text it was started from. */
+const INSTRUCTIONS_MAX = 8000;
+const asTyped = (text) => text.replace(/\r\n?/g, "\n");  /* a text box never holds a \r */
+
+const INSTRUCTIONS_CHANGED =
+  "The file changed after you started typing. Copy your text, then discard it to see the file.";
+
+/* the draft once `typed` is in the box and the file reads `text`; null for none */
+function draftOnType(draft, typed, text){
+  const before = draft?.before ?? text;
+  return typed === asTyped(before) && before === text ? null : {text: typed, before};
+}
+
+/* the draft once `sent` is saved: `now` may have been typed on while it was */
+function draftAfterSave(now, sent){
+  if (!now || now.text === sent.text) return null;
+  return {...now, before: sent.text.trim()};
+}
+
+/* the line under a box, counted as the server saves it, without blank space at either
+   end. A file already over the cap takes an edit no longer than it. */
+function instructionsCount(shown, draft){
+  const size = [...shown.trim()].length;
+  const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(draft?.before ?? shown).trim()].length);
+  return `${size} of ${INSTRUCTIONS_MAX}`
+    + (size > most ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
+}

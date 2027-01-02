@@ -252,7 +252,8 @@ iMessage chats with other people.
 ## Bootstrap & onboarding
 
 `install.sh` brings up the daemon + web UI (always works, any platform). The first
-conversation *is* onboarding: the agent introduces itself, offers packages, and when
+conversation *is* onboarding: the agent introduces itself, offers packages, asks how
+the owner would like it to be (and suggests a Soul from the answer), and when
 the owner says "set up iMessage" it runs BUILD-IMESSAGE — walking the Full Disk
 Access / Automation permission steps interactively (chief texts only the owner by
 default; engaging anyone else is a later, owner-driven ask).

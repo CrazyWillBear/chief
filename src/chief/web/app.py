@@ -36,6 +36,7 @@ from chief.web.composer import Composer
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes, readable_override
+from chief.web.prompt_file_routes import build_prompt_file_routes
 from chief.web.send_route import build_send_routes
 from chief.web.squad_routes import shown_schedules
 from chief.web.status_routes import build_status_routes
@@ -345,6 +346,7 @@ def build_web_app(
                     *(composer.routes() if composer else []),
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
+                    *build_prompt_file_routes(manager.setup.end),
                     *squad_routes,
                     *settings_routes,
                 ]

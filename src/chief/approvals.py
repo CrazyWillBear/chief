@@ -97,6 +97,8 @@ class Card:
     subagent_name: str = ""
     # Whom the message the card asks about is for, "" for any other call.
     addressee: str = ""
+    # Called once the owner answers, yes or no; never when it closes unanswered.
+    answered: Callable[[], None] | None = None
     timer: asyncio.TimerHandle | None = None
 
     def __post_init__(self) -> None:
@@ -504,7 +506,11 @@ class ApprovalBroker:
         tells the chat the call did not run.
         """
         if not self._stopping:
-            return self._settle(card_id, resolution)
+            card = self._cards.get(card_id)
+            settled = self._settle(card_id, resolution)
+            if settled and card is not None and card.answered is not None:
+                card.answered()
+            return settled
         if card_id in self._cards:
             self._refused.append(card_id)
         return True

@@ -84,6 +84,7 @@
         <button id="st-tab-profiles" type="button" role="tab" aria-controls="st-profiles" aria-selected="true">Profiles</button>
         <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="false" tabindex="-1">Permission groups</button>
         <button id="st-tab-classifiers" type="button" role="tab" aria-controls="st-classifiers" aria-selected="false" tabindex="-1">Classifiers</button>
+        <button id="st-tab-prompts" type="button" role="tab" aria-controls="st-prompts" aria-selected="false" tabindex="-1">Personality &amp; instructions</button>
       </div>
       <div class="st-main">
       <div id="st-body">
@@ -127,6 +128,28 @@
         </section>
         </div>
         <div id="cl-page" hidden></div>
+      </section>
+      <section id="st-prompts" class="sp-part" role="tabpanel" aria-labelledby="st-tab-prompts" hidden>
+        <form id="pf-soul-form" class="sp-form pf-form">
+          <h3 id="pf-soul-h">Soul</h3>
+          <p id="pf-soul-for" class="meta">Who chief is: its character and how it talks to you.</p>
+          <textarea id="pf-soul" rows="10" autocomplete="off" disabled
+            aria-labelledby="pf-soul-h" aria-describedby="pf-soul-for pf-soul-count"></textarea>
+          <p id="pf-soul-problem" class="set-notice" hidden></p>
+          <div class="sp-bar"><span id="pf-soul-count" class="meta"></span>
+            <span><button id="pf-soul-discard" class="link" type="button" hidden>Discard</button>
+              <button class="box" type="submit" disabled>Save</button></span></div>
+        </form>
+        <form id="pf-instructions-form" class="sp-form pf-form">
+          <h3 id="pf-instructions-h">Instructions for every chat</h3>
+          <p id="pf-instructions-for" class="meta">Your standing orders, which every chat and subagent follows.</p>
+          <textarea id="pf-instructions" rows="10" autocomplete="off" disabled
+            aria-labelledby="pf-instructions-h" aria-describedby="pf-instructions-for pf-instructions-count"></textarea>
+          <p id="pf-instructions-problem" class="set-notice" hidden></p>
+          <div class="sp-bar"><span id="pf-instructions-count" class="meta"></span>
+            <span><button id="pf-instructions-discard" class="link" type="button" hidden>Discard</button>
+              <button class="box" type="submit" disabled>Save</button></span></div>
+        </form>
       </section>
       </div>
       <div id="cl-bar" class="cl-bar" role="region" aria-label="Changes not saved" hidden>

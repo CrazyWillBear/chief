@@ -106,6 +106,8 @@ def build_peers(
         stopped=core.manager.stopped,
         charged_to=core.manager.charged_to,
         default_effort=core.manager.defaults.inherited_effort,
+        compactor=core.manager.compactor,
+        own_limit=lambda named: core.manager.defaults.limit_of(named, None),
     )
     pool = SubagentPool(
         deps,

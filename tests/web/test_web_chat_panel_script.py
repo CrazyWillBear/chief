@@ -244,3 +244,33 @@ def test_the_files_note_says_what_the_terminal_sees(
     permissions = {"internet": {"unset": unset}}
     settings = {"other_people": others, "permissions": permissions}
     assert said in call("terminalNote", settings)
+
+
+def test_a_draft_lasts_while_it_differs_and_counts_as_the_server_saves() -> None:
+    got = run_js(
+        "".join(read(file) for file in FILES)
+        + """
+        const typed = draftOnType(null, "a!", "a\\r\\n");
+        console.log(JSON.stringify({
+          typed,
+          back: draftOnType({text: "x", before: "a"}, "a", "a"),
+          moved: draftOnType({text: "x", before: "a"}, "a", "b"),
+          saved: draftAfterSave({text: "new ", before: "a"}, {text: "new "}),
+          typedOn: draftAfterSave({text: "newer", before: "a"}, {text: "new "}),
+          count: instructionsCount("  ab  ", typed),
+          over: instructionsCount("x".repeat(8001), {before: "a"}),
+          alreadyOver: instructionsCount("x".repeat(8001), {before: "y".repeat(8001)}),
+        }));
+        """
+    )
+
+    assert got == {
+        "typed": {"text": "a!", "before": "a\r\n"},
+        "back": None,
+        "moved": {"text": "a", "before": "a"},
+        "saved": None,
+        "typedOn": {"text": "newer", "before": "new"},
+        "count": "2 of 8000. Not saved",
+        "over": "8001 of 8000, so it can\u2019t be saved",
+        "alreadyOver": "8001 of 8000. Not saved",
+    }

@@ -51,9 +51,8 @@ OnToolResult = Callable[[ToolCall, str], Awaitable[None]]
 # depends on this landing in the store as it happens (#261).
 OnCommit = Callable[[dict[str, Any]], Awaitable[None]]
 
-# Shortens the transcript in place after a model refused it as too long. Given
-# where the turn starts, it returns where it starts now, or None when there is
-# nothing to shorten.
+# Shortens the transcript in place. Given where the turn starts, it returns
+# where it starts now, or None when it shortened nothing.
 Shorten = Callable[[list[dict[str, Any]], int], Awaitable[int | None]]
 
 # Perseveration breaker: the same tool call with identical arguments ran this
@@ -85,7 +84,8 @@ async def run_turn(
     start: int | None = None,
     reply: Reply | None = None,
     shorten: Shorten | None = None,
-    before_call: Callable[[], None] = lambda: None,
+    before_call: Shorten | None = None,
+    before_tool: Callable[[], None] = lambda: None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -134,7 +134,9 @@ async def run_turn(
             is an empty first answer stored.
         shorten: Called when a request is refused as too long; the request is
             then sent once more. Without one the refusal is raised.
-        before_call: Run before each tool call starts; raising leaves the calls
+        before_call: Called before each model call, to shorten a transcript
+            that has grown due; ``stop`` is checked again after it.
+        before_tool: Run before each tool call starts; raising leaves the calls
             left of the batch unstarted and unanswered.
 
     Returns:
@@ -170,6 +172,13 @@ async def run_turn(
     while True:
         if stop is not None and await stop():
             return finish(last_text)
+        if before_call is not None:
+            moved = await before_call(messages, turn.start)
+            if moved is not None:
+                turn = Turn(messages, moved)
+            # It may have taken long and spent the budget, even having failed.
+            if stop is not None and await stop():
+                return finish(last_text)
         call = partial(
             stream_once,
             provider,
@@ -242,7 +251,7 @@ async def run_turn(
                 on_commit,
                 on_tool,
                 on_tool_result,
-                before_call,
+                before_tool,
             )
         if injections is not None:
             joined = await injections.take()
@@ -278,11 +287,11 @@ async def _dispatch_calls(
     on_commit: OnCommit | None,
     on_tool: OnTool | None,
     on_tool_result: OnToolResult | None,
-    before_call: Callable[[], None],
+    before_tool: Callable[[], None],
 ) -> None:
     """Run a tool batch, noting the answers it sent."""
     for call in calls:
-        before_call()
+        before_tool()
         if on_tool is not None:
             await on_tool(call)
         key = (call.name, json.dumps(call.arguments, sort_keys=True))
