@@ -25,7 +25,7 @@ from chief.audit import AuditLog
 from chief.config.schema import ToolProfile
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
-from chief.gate import GatedTools, Settle, WipeCard, WipeRule
+from chief.gate import GatedTools, OwnerCard, OwnerRule, Settle
 from chief.gate_cards import Parked
 from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
@@ -48,7 +48,7 @@ LISTS = {
     "mail": ToolProfile(allow=("read_file", "server:mail")),
     "no-mail": ToolProfile(allow=("*",), deny=("mcp_mail_*",)),
 }
-EVERY_RUN = WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
+EVERY_RUN = OwnerCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
 
 
 def make_manager(
@@ -81,7 +81,7 @@ async def schedule_one_is_fresh(tool: str, row_id: int) -> WakeRow | None:
     )
 
 
-def wipe_rule(manager: SessionManager, find_row: FindRow = no_rows) -> WipeRule:
+def wipe_rule(manager: SessionManager, find_row: FindRow = no_rows) -> OwnerRule:
     """The rule over the real lists, as boot wires it."""
     return session_wipe_rule(
         manager, find_row, ToolSets(manager.files, LISTS), lambda: list(TOOLS)
@@ -122,7 +122,7 @@ async def test_the_owner_typing_in_a_session_makes_its_wipe_a_card(
     await store.append("web:mine", [owner_says])
     rule = wipe_rule(manager)
     wipe = session_call("delete", "web:mine")
-    assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE)
+    assert await rule(wipe, AGENT) == OwnerCard(WIPE_RULE)
 
 
 async def made_by_agent(
@@ -139,7 +139,7 @@ async def test_deleting_a_session_with_limits_the_agent_lacks_is_carded(
     await made_by_agent(store, manager, "web:mine")
     write_settings("web:mine", "ask:\n  - web_fetch\n")
     rule = wipe_rule(manager)
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+    assert await rule(session_call("delete", "web:mine"), AGENT) == OwnerCard(
         WIPE_RULE, LIMITS_REASON
     )
     assert await rule(session_call("clear", "web:mine"), AGENT) is None
@@ -164,7 +164,7 @@ async def test_owner_held_tools_the_agent_lacks_are_carded(
     await made_by_agent(store, manager, "web:quiet")
     for thread in ("web:held",):
         wipe = session_call("delete", thread)
-        assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+        assert await rule(wipe, AGENT) == OwnerCard(WIPE_RULE, LIMITS_REASON)
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
     await made_by_agent(store, manager, "web:limited")
     write_settings("web:limited", settings)
     wipe = session_call("delete", "web:limited")
-    assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+    assert await rule(wipe, AGENT) == OwnerCard(WIPE_RULE, LIMITS_REASON)
 
 
 @pytest.mark.parametrize(
@@ -258,7 +258,7 @@ async def test_the_chat_offer_is_carded_when_the_agent_would_offer_more(
     if agent is not None:
         write_settings("web:agent", agent)
     result = await rule(session_call("delete", "web:offer"), AGENT)
-    assert (result == WipeCard(WIPE_RULE, LIMITS_REASON)) is carded
+    assert (result == OwnerCard(WIPE_RULE, LIMITS_REASON)) is carded
 
 
 async def test_narrowing_a_chat_by_hand_makes_its_delete_a_card(
@@ -272,7 +272,7 @@ async def test_narrowing_a_chat_by_hand_makes_its_delete_a_card(
     delete = session_call("delete", "web:mine")
     assert await rule(delete, AGENT) is None
     write_settings("web:mine", "tools: {set: research}\n")
-    assert await rule(delete, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+    assert await rule(delete, AGENT) == OwnerCard(WIPE_RULE, LIMITS_REASON)
 
 
 @pytest.mark.parametrize(
@@ -313,7 +313,7 @@ async def test_a_chat_with_other_people_is_compared_with_a_fresh_texting_one(
     if agent is not None:
         write_settings("web:agent", agent)
     result = await wipe_rule(manager)(session_call("delete", "+15558888"), AGENT)
-    assert result == (WipeCard(WIPE_RULE, LIMITS_REASON) if carded else None)
+    assert result == (OwnerCard(WIPE_RULE, LIMITS_REASON) if carded else None)
 
 
 async def test_a_limit_the_agent_also_has_is_not_carded(store: MessageStore) -> None:
@@ -343,7 +343,7 @@ async def test_the_owner_commanding_a_chat_makes_its_delete_a_card(
     write_settings("web:temp", "auto: false\n")
     await manager.mark_owner_typed("web:temp")
     rule = wipe_rule(manager)
-    assert await rule(session_call("delete", "web:temp"), AGENT) == WipeCard(WIPE_RULE)
+    assert await rule(session_call("delete", "web:temp"), AGENT) == OwnerCard(WIPE_RULE)
 
 
 async def test_a_session_whose_limits_cannot_be_read_is_carded(
@@ -353,7 +353,7 @@ async def test_a_session_whose_limits_cannot_be_read_is_carded(
     await made_by_agent(store, manager, "web:mine")
     write_settings("web:mine", "ask: [\n")
     rule = wipe_rule(manager)
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+    assert await rule(session_call("delete", "web:mine"), AGENT) == OwnerCard(
         WIPE_RULE, LIMITS_REASON
     )
 
@@ -364,7 +364,7 @@ async def test_a_session_nobody_recorded_as_made_is_carded(
     manager = make_manager(store)
     await store.ensure_session("web:old", "web")
     rule = wipe_rule(manager)
-    assert await rule(session_call("delete", "web:old"), AGENT) == WipeCard(WIPE_RULE)
+    assert await rule(session_call("delete", "web:old"), AGENT) == OwnerCard(WIPE_RULE)
 
 
 async def test_a_session_another_agent_made_is_carded(store: MessageStore) -> None:
@@ -372,7 +372,7 @@ async def test_a_session_another_agent_made_is_carded(store: MessageStore) -> No
     await store.ensure_session("web:mine", "web")
     await manager.set_made_by("web:mine", "web:someone-else")
     rule = wipe_rule(manager)
-    assert await rule(session_call("clear", "web:mine"), AGENT) == WipeCard(WIPE_RULE)
+    assert await rule(session_call("clear", "web:mine"), AGENT) == OwnerCard(WIPE_RULE)
 
 
 async def test_a_guarded_session_gets_no_card_because_the_wipe_is_refused(
@@ -407,7 +407,7 @@ async def test_a_recycled_name_does_not_inherit_the_right_to_wipe(
     await manager.delete("web:agent")
     await store.ensure_session("web:agent", "web")
     rule = wipe_rule(manager)
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(WIPE_RULE)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == OwnerCard(WIPE_RULE)
 
 
 async def test_a_fresh_schedule_at_an_owner_chat_needs_the_owners_card(
@@ -520,7 +520,7 @@ async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
         context=AGENT,
         ask=ask,
         park=park,
-        wipe_rule=wipe_rule(manager, lambda _tool, row_id: cron.find(row_id)),
+        owner_rule=wipe_rule(manager, lambda _tool, row_id: cron.find(row_id)),
     )
     call = schedule_call(
         "create",
@@ -570,7 +570,7 @@ async def test_deleting_a_session_that_reads_fewer_chats_is_carded(
         ToolSets(manager.files, lists),
         lambda: list(TOOLS),
     )
-    expected = WipeCard(WIPE_RULE, LIMITS_REASON) if carded else None
+    expected = OwnerCard(WIPE_RULE, LIMITS_REASON) if carded else None
     assert await rule(session_call("delete", "web:mine"), AGENT) == expected
 
 
@@ -589,7 +589,7 @@ async def test_deleting_a_session_whose_schedules_would_end_is_carded_with_them(
     ending = await manager.ending_note(["web:mine"])
     rule = wipe_rule(manager)
     assert ending.text.startswith("web:mine's schedules end with it:")
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+    assert await rule(session_call("delete", "web:mine"), AGENT) == OwnerCard(
         WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
     )
     assert await rule(session_call("clear", "web:mine"), AGENT) is None
@@ -610,7 +610,7 @@ async def test_deleting_a_session_with_commands_names_them_as_ending(
     ending = await manager.ending_note(["web:mine"])
     assert ending.text.startswith("web:mine's scheduled commands end with it:")
     assert await wipe_rule(manager)(session_call("delete", "web:mine"), AGENT) == (
-        WipeCard(WIPE_RULE, ending.text, tuple(ending.ids["web:mine"]))
+        OwnerCard(WIPE_RULE, ending.text, tuple(ending.ids["web:mine"]))
     )
 
 
@@ -629,7 +629,7 @@ async def test_keeping_commands_cards_them_as_staying(
     ending = await manager.ending_note(["web:mine"], keep_commands=True)
     assert ending.text.startswith("web:mine's scheduled commands stay:")
     kept = session_call("delete", "web:mine", keep_commands=True)
-    assert await wipe_rule(manager)(kept, AGENT) == WipeCard(
+    assert await wipe_rule(manager)(kept, AGENT) == OwnerCard(
         WIPE_RULE, ending.text, tuple(ending.ids["web:mine"])
     )
 
@@ -649,7 +649,7 @@ async def test_limits_and_schedules_that_would_end_share_one_card(
     )
     ending = await manager.ending_note(["web:mine"])
     rule = wipe_rule(manager)
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(
+    assert await rule(session_call("delete", "web:mine"), AGENT) == OwnerCard(
         WIPE_RULE,
         f"{LIMITS_REASON}\n{ending.text}",
         tuple(ending.ids["web:mine"]),

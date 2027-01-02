@@ -683,7 +683,7 @@ RESEARCHER = AgentDef(
 def make_pool(tmp_path: Path, provider: FakeProvider) -> SubagentPool:
     return SubagentPool(
         RunDeps(provider, lambda: "m", asyncio.Semaphore(1)),
-        lambda parent, channel, run_id: ToolRegistry(),
+        lambda parent, channel, run_id, granted: ToolRegistry(),
         AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),
         idle_timeout=60.0,

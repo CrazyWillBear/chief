@@ -29,7 +29,10 @@ async def test_a_leader_takes_a_tool_from_its_member_until_it_is_given_back(
 ) -> None:
     agents = tmp_path / "agents"
     agents.mkdir()
-    (agents / "researcher.md").write_text(AGENT_MD)
+    # Same as the chat: `full` would be more than a member with a tool taken, and card.
+    (agents / "researcher.md").write_text(
+        AGENT_MD.replace("permission_groups: [full]\n", "")
+    )
     provider = FakeProvider([])
     provider.route(
         "LEADER",

@@ -23,6 +23,7 @@ from chief.skills import Skill, SkillLibrary, register_skill_tools
 from chief.subagents import (
     AgentRegistry,
     FilteredTools,
+    SpawnChecks,
     SubagentScope,
     register_spawn_tool,
 )
@@ -378,20 +379,16 @@ def spawn_registry(
     )
     pool = SubagentPool(
         deps,
-        lambda parent, channel, run: registry,
+        lambda parent, channel, run, granted: registry,
         AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
         lambda: "",
     )
-    register_spawn_tool(
-        registry,
-        make_agents(tmp_path),
-        pool,
-        model_aliases=model_aliases,
-        default_model=lambda: DEFAULT_MODEL,
-        groups=groups,
+    checks = SpawnChecks(
+        make_agents(tmp_path), groups, model_aliases, lambda: DEFAULT_MODEL
     )
+    register_spawn_tool(registry, checks, pool)
     return registry
 
 
