@@ -1,6 +1,7 @@
 """Agent-loop hooks: registry, resilient runner, session wiring, and boot loader."""
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import replace
@@ -34,17 +35,21 @@ from chief.hooks import (
 )
 from chief.hooks.context import NO_SQUADS, SquadFacts, SquadSeat, TurnResult
 from chief.hooks.loader import load_hooks
+from chief.hooks.messages import assemble_hook_messages
 from chief.hooks.posttool import VETO_NOTICE
 from chief.hooks.pretool import CoversHook, covered, keeps_cards
 from chief.hooks.runner import (
     HOOK_HEADER,
+    ContextEntry,
+    collect_context,
+    run_post_turn,
 )
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary, validate
 from chief.policy import Audience, owner_audience
 from chief.provider.anthropic_wire import to_anthropic_request
-from chief.provider.base import SECTION_TAGS, ToolCall, for_model
+from chief.provider.base import SECTION_TAGS, ProviderError, ToolCall, for_model
 from chief.screen import SCREEN_WITHHELD
 from chief.tools import ToolRegistry
 from tests.agent.test_loop import echo_registry
@@ -505,6 +510,145 @@ async def test_unpreserved_session_start_is_turn_one_only_and_unsaved(
     assert hook_texts(session._messages) == []
 
 
+class FailingOnce(FakeProvider):
+    """Raises on its first call, then plays its script."""
+
+    failed = False
+
+    async def stream(self, **kwargs: Any) -> Any:
+        if not self.failed:
+            self.failed = True
+            raise ProviderError("down")
+        async for event in super().stream(**kwargs):
+            yield event
+
+
+async def test_a_failed_first_turn_leaves_session_start_context_for_the_next(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def kept(_turn: TurnContext) -> str:
+        return "KEPT"
+
+    async def passing(_turn: TurnContext) -> str:
+        return "PASSING"
+
+    hooks.register_session_start("kept", kept)
+    hooks.register_session_start("passing", passing, preserve_message=False)
+    provider = FailingOnce([text_turn("a"), text_turn("b")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    with pytest.raises(ProviderError):
+        await session.run_turn("one", noop_delta, sender="owner")
+    await session.run_turn("two", noop_delta, sender="owner")
+    await session.run_turn("three", noop_delta, sender="owner")
+
+    # The saved block is in history already; only the unsaved one is run again.
+    second, third = (str(hook_texts(call)) for call in provider.calls)
+    assert second.count("KEPT") == 1 and second.count("PASSING") == 1
+    assert third.count("KEPT") == 1 and "PASSING" not in third
+    assert str(await store.load("cli:t")).count("KEPT") == 1
+
+
+def waiting_for_each_other(*names: str) -> dict[str, Callable[..., Any]]:
+    """Hooks that each finish only once all of them have started."""
+    started = {name: asyncio.Event() for name in names}
+
+    def hook(name: str) -> Callable[..., Any]:
+        async def run(*_args: Any) -> str:
+            started[name].set()
+            for event in started.values():
+                await event.wait()
+            return name
+
+        return run
+
+    return {name: hook(name) for name in names}
+
+
+async def test_context_hooks_run_side_by_side_in_their_order(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def boom(_turn: TurnContext) -> str:
+        raise RuntimeError("no")
+
+    async def hang(_turn: TurnContext) -> str:
+        await asyncio.Event().wait()
+        return "never"
+
+    both = waiting_for_each_other("b", "a")
+    entries: list[ContextEntry] = [
+        ("b", both["b"]),
+        ("hang", hang),
+        ("boom", boom),
+        ("a", both["a"]),
+    ]
+    turn = TurnContext("hi", [], "owner", "cli:t", "cli")
+    found = await collect_context(entries, turn, 0.2, logging.getLogger("test"))
+    assert found == [("b", "b"), ("a", "a")]
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 2
+
+
+async def test_saved_and_unsaved_context_hooks_run_side_by_side() -> None:
+    both = waiting_for_each_other("saved", "unsaved")
+    hooks = HookRegistry()
+    hooks.register_pre_turn("saved", both["saved"], preserve_message=True)
+    hooks.register_pre_turn("unsaved", both["unsaved"])
+    made = await assemble_hook_messages(
+        hooks=hooks,
+        turn=TurnContext("hi", [], "owner", "cli:t", "cli", owner_only=True),
+        first_turn=False,
+        timeout=0.2,
+        logger=logging.getLogger("test"),
+    )
+    assert made.saved is not None and made.ephemeral is not None
+
+
+async def test_post_turn_observers_run_side_by_side() -> None:
+    both = waiting_for_each_other("a", "b")
+    seen: list[str] = []
+
+    def observer(name: str) -> Callable[..., Any]:
+        async def run(*args: Any) -> None:
+            seen.append(await both[name](*args))
+
+        return run
+
+    entries = [(name, observer(name)) for name in both]
+    result = TurnResult(text="t")
+    await run_post_turn(entries, result, [], 0.2, logging.getLogger("test"))
+    assert sorted(seen) == ["a", "b"]
+
+
+CONTEXT_HOOK = (
+    "import json\n"
+    "def register(context, hooks):\n"
+    "    @hooks.pre_turn\n"
+    "    async def provide(turn):\n"
+    "        seen = context.data_dir / 'seen.json'\n"
+    "        seen.write_text(json.dumps(dict(context.config)))\n"
+)
+
+
+async def test_a_hook_gets_its_data_dir_and_only_the_config_keys_it_asked_for(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    write_hook_package(tmp_path, "asks", CONTEXT_HOOK)
+    manifest = tmp_path / "asks" / "manifest.yaml"
+    manifest.write_text(manifest.read_text() + "config_keys: [wanted, unset]\n")
+    registry = HookRegistry()
+    raw = {"wanted": {"a": 1}, "other": "not for it"}
+    load_fixture_hooks(
+        tmp_path, engine, registry, FakeProvider([]), {"asks": {}}, (), raw_config=raw
+    )
+
+    turn = TurnContext("hi", [], "owner", "cli:t", "cli", owner_only=True)
+    await run_context_hooks(registry.pre_turn(), turn, 5.0, logging.getLogger("t"))
+
+    written = tmp_path / "data" / "hooks" / "asks" / "seen.json"
+    assert json.loads(written.read_text()) == {"wanted": {"a": 1}}
+
+
 async def test_system_message_never_carries_hook_output(store: MessageStore) -> None:
     hooks = HookRegistry()
 
@@ -932,6 +1076,7 @@ def load_fixture_hooks(
     disabled: tuple[str, ...],
     classifiers: Path | None = None,
     squads: SquadFacts = NO_SQUADS,
+    raw_config: dict[str, Any] | None = None,
 ) -> None:
     load_hooks(
         library=PackageLibrary((root,)),
@@ -940,7 +1085,7 @@ def load_fixture_hooks(
         provider=provider,
         models={"default": "test-model"},
         budget=Budget(make_session_factory(engine), 0.0),
-        raw_config={},
+        raw_config=raw_config or {},
         disabled=disabled,
         data_root=root / "data" / "hooks",
         private_root=root / "data" / "state" / "hooks",

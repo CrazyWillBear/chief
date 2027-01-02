@@ -692,6 +692,9 @@ async def test_the_count_allows_a_long_file_an_edit_no_longer(
         await expect(text).to_have_value("o" * 9000)
         await text.fill("n" * 9000)
         await expect(count).to_have_text("9000 of 8000. Not saved")
+        # The server strips what is saved, so trailing blank space never counts.
+        await text.fill("n" * 9000 + "  \n\n")
+        await expect(count).to_have_text("9000 of 8000. Not saved")
         await text.fill("n" * 9001)
         await expect(count).to_contain_text("can\u2019t be saved")
 

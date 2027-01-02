@@ -143,6 +143,9 @@ async def test_a_group_is_made_moved_by_keyboard_renamed_and_deleted(
     async with _settings(tmp_path, sock_path, browser) as (app, page):
         await page.click("#pg-new")
         await page.fill("#pg-name", "notes")
+        await expect(page.locator("#pg-gives")).to_contain_text(
+            "To take a permission away, change it on the chat."
+        )
         await page.locator(".pg-choices label", has_text="Teal").click()
         await page.fill("#pg-filter", "write_file")  # by its real name
         await expect(page.locator(".pg-tool")).to_have_count(1)

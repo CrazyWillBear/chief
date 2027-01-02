@@ -345,7 +345,9 @@ class Session:
         self._messages = history
         self._outcome_owed = False  # whether a stored outcome waits for a turn
         self._typed = typed_by_owner(history)
+        # Set by the first turn that works; until then each turn starts again.
         self._session_started = False
+        self._start_saved = False  # a saved session_start block is in history
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
         self._last_system: str | None = None
@@ -776,12 +778,11 @@ class Session:
         system = await self._assemble_system(turn)
         self._last_system = system
         tasks = await self._read_tasks() if self._read_tasks else ""
-        first_turn = not self._session_started
-        self._session_started = True
         hooks = await assemble_hook_messages(
             hooks=self._hooks,
             turn=turn,
-            first_turn=first_turn,
+            first_turn=not self._session_started,
+            start_saved=self._start_saved,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )
@@ -797,6 +798,7 @@ class Session:
         # depends on this).
         if persisted:
             await self._store.append(self.thread_key, persisted)
+        self._start_saved = self._start_saved or hooks.saved_start
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
         # The unsaved blocks sit just before the user turn: the baseline is
@@ -848,6 +850,7 @@ class Session:
             undelivered=unstreamed(self._origin_channel),
             reply=self._reply,
         )
+        self._session_started = True
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
         elif not result.text and (held := await self._stop_text()):

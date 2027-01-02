@@ -22,7 +22,7 @@ from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import load_config
 from chief.config.schema import ToolProfile
 from chief.contacts import Roster
-from chief.home import chief_home, instance_id
+from chief.home import chief_home, code_dir, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
@@ -143,7 +143,9 @@ def build_app(
         factory,
         EventBus(),
         _no_wake,
-        Classifier(FakeProvider([]), ClassifierRegistry(Path("core-classifiers")), "m"),
+        Classifier(
+            FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"
+        ),
     )
     store = MessageStore(factory)
     files, servers = files or SessionFiles(), _tool_servers()

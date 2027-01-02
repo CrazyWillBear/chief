@@ -12,6 +12,7 @@ import yaml
 from chief.config import load_config
 from chief.mcpclient.config import start_dir
 from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, config_value, validate
+from chief.pkg.cli import verify_install
 
 REPO_PACKAGES = Path(__file__).parent.parent.parent / "packages"
 
@@ -127,6 +128,40 @@ def test_only_obsidian_memory_of_the_bundled_packages_has_mcp_servers() -> None:
         assert names == ({"chatnotes", "vault"} if ours else set()), package.name
 
 
+@pytest.mark.parametrize(
+    ("module", "body", "problem"),
+    [
+        ("typo.py", "def register(c, h): ...", "no Python file"),
+        ("hooks", "def register(c, h): ...", "no Python file"),
+        ("hooks.py", "def regster(c, h): ...", "no 'register'"),
+        ("hooks.py", "class Box:\n    def register(self): ...", "no 'register'"),
+        ("hooks.py", "def register(:", "can't be read"),
+        ("hooks.py", "async def register(c, h): ...", None),
+        ("hooks.py", "from elsewhere import setup as register", None),
+        ("hooks.py", "from elsewhere import *", None),
+        ("hooks.py", "try:\n    import register\nexcept ImportError: ...", None),
+        ("hooks.py", "register = build()", None),
+    ],
+)
+def test_a_hook_module_or_function_that_is_not_there_is_reported(
+    tmp_path: Path, module: str, body: str, problem: str | None
+) -> None:
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "manifest.yaml").write_text(
+        f"name: pkg\ndescription: d\nhooks:\n  module: {module}\n  register: register\n"
+    )
+    (pkg / "hooks.py").write_text(body)
+    (pkg / "hooks").write_text(body)
+    found = validate((tmp_path,))
+    assert (found == []) if problem is None else (problem in found[0])
+    # ``chief-pkg verify`` says the same, before the next start skips the package.
+    [package] = PackageLibrary((tmp_path,)).scan()
+    said = verify_install(package, {"pkg": {}}, {}, envs_root=tmp_path / "envs")
+    assert [line for line in found if line.endswith(tuple(said))] == found
+    assert len(said) == len(found)
+
+
 def test_only_a_package_that_needs_a_restart_asks_for_one() -> None:
     # A restart cuts off subagents and open approval cards; a skill goes live alone.
     for package in PackageLibrary((REPO_PACKAGES,)).scan():
@@ -134,6 +169,23 @@ def test_only_a_package_that_needs_a_restart_asks_for_one() -> None:
         for guide in ("INSTALL.md", "UNINSTALL.md"):
             asks = "`restart`" in (REPO_PACKAGES / package.name / guide).read_text()
             assert asks == needed, f"{package.name}/{guide}"
+
+
+def test_a_bundled_uninstall_ends_by_deregistering_and_deletes_no_tracked_file() -> (
+    None
+):
+    # The package folder is part of chief's checkout: the registry is the marker.
+    for package in PackageLibrary((REPO_PACKAGES,)).scan():
+        guide = (package.path / "UNINSTALL.md").read_text()
+        assert "Delete this `UNINSTALL.md`" not in guide, package.name
+        steps = re.split(r"^\d+\. ", guide, flags=re.M)[1:]
+        marked = [
+            at
+            for at, step in enumerate(steps)
+            if f"chief.registry_apply {package.name} --remove" in " ".join(step.split())
+        ]
+        after = steps[marked[0] + 1 :] if marked else steps
+        assert marked and all("restart" in step for step in after), package.name
 
 
 # --- installer static checks ------------------------------------------------
