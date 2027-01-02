@@ -171,6 +171,23 @@ def test_only_a_package_that_needs_a_restart_asks_for_one() -> None:
             assert asks == needed, f"{package.name}/{guide}"
 
 
+def test_a_bundled_uninstall_ends_by_deregistering_and_deletes_no_tracked_file() -> (
+    None
+):
+    # The package folder is part of chief's checkout: the registry is the marker.
+    for package in PackageLibrary((REPO_PACKAGES,)).scan():
+        guide = (package.path / "UNINSTALL.md").read_text()
+        assert "Delete this `UNINSTALL.md`" not in guide, package.name
+        steps = re.split(r"^\d+\. ", guide, flags=re.M)[1:]
+        marked = [
+            at
+            for at, step in enumerate(steps)
+            if f"chief.registry_apply {package.name} --remove" in " ".join(step.split())
+        ]
+        after = steps[marked[0] + 1 :] if marked else steps
+        assert marked and all("restart" in step for step in after), package.name
+
+
 # --- installer static checks ------------------------------------------------
 #
 # Package installers are the one executable surface the done-check never runs:

@@ -357,8 +357,10 @@ Steps 3 and 4 need a shell that can write `config.yaml` and
 `write_file` / `edit_file` (the owner approves each floor write) and hands the
 owner any step needing the network or an environment build.
 
-Uninstall mirrors it, and the **final step deletes `UNINSTALL.md` itself — the
-vanished file is the completion signal**.
+Uninstall mirrors it, and its **last step before any `restart` is
+`registry_apply <name> --remove`**: a package no longer in `data/installed.yaml`
+is uninstalled. It deletes nothing from the package's own folder, which is part
+of a git checkout.
 
 Bundled beats cloned on a name collision (`packages/` is scanned before
 `data/packages/`). A bundled package changes with core's release; a cloned one with
