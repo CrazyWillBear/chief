@@ -130,8 +130,13 @@ def build_peers(
         return run.agent.name if run else ""
 
     core.cards.set_subagent_names(agent_name)
+    # A run has a card open when it made the call, or the call sends it a message.
     pool.set_asking(
-        lambda: {card.subagent for card in core.cards.approvals.open_cards()}
+        lambda: {
+            run_id
+            for card in core.cards.approvals.open_cards()
+            for run_id in (card.subagent, card.addressee)
+        }
     )
     # A card answered can put its run over the list's cap.
     core.cards.also_on_change(pool.trim)

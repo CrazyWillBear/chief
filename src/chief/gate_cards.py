@@ -35,7 +35,7 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
-from chief.recipients import REPLY
+from chief.recipients import REPLY, recipients_of
 from chief.tools import SentText, ToolContext
 
 # Raises a card (context, question by card number, call) and blocks for the answer.
@@ -177,7 +177,9 @@ class CardFlow:
         carded = replace(carded, stored=await self._stored(carded.call))
         if self.park is None:
             answer = await self.ask(
-                self.context, self._question(carded), leader_call_text(carded.call)
+                self._card_context(carded.call),
+                self._question(carded),
+                leader_call_text(carded.call),
             )
             self._record(carded, answer.value)
             if answer is Approval.DENY:
@@ -199,7 +201,7 @@ class CardFlow:
         self._record(carded, "pending")
         settle = partial(self._settle, park, carded)
         card = await park(
-            self.context,
+            self._card_context(carded.call),
             self._question(carded),
             settle,
             notice,
@@ -209,6 +211,11 @@ class CardFlow:
             self._record(carded, "held")
             return held_text(card.id, carded.reason)
         return pending_text(card.id, carded.reason)
+
+    def _card_context(self, call: ToolCall) -> ToolContext:
+        """The context a call's card is raised in, naming whom a message is for."""
+        to = recipients_of(call.arguments) if call.name == "send_msg" else None
+        return replace(self.context, addressee=to.threads[0]) if to else self.context
 
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""

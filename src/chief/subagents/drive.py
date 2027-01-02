@@ -3,8 +3,9 @@
 A run that never messaged its parent auto-finishes when a turn ends, its last
 text the result. Once it has, a turn ending means idle — it waits for the
 parent's answer and finishes only by calling ``finish`` (or is killed by the
-idle timeout). Spend is recorded per model call, so a cancel loses none, and a
-spent budget downgrades the run's model or stops it.
+idle timeout, which waits while a card of its is open). Spend is recorded per model
+call, so a cancel loses none, and a spent budget downgrades the run's model or stops
+it.
 """
 
 import asyncio
@@ -104,6 +105,7 @@ async def drive(
     deps: RunDeps,
     report: Report,
     idle_timeout: Callable[[], float],
+    on_card: Callable[[], bool] = lambda: False,
 ) -> None:
     """Run turns until the run finishes, times out idle, fails, or is cancelled.
 
@@ -116,6 +118,8 @@ async def drive(
         report: Hands the run's ending to the pool.
         idle_timeout: Returns the idle limit in seconds, read when the run goes
             idle so a retune applies.
+        on_card: Whether a card of the run waits for an answer; the run is then not
+            stopped for being idle.
     """
 
     async def committed(_message: dict[str, Any]) -> None:
@@ -181,9 +185,11 @@ async def drive(
                 how = "failed" if result.from_host else "finished"
                 return await end(how, result.text)
             timeout = idle_timeout()
-            if not await _await_message(run, timeout):
-                how = run.ended(f"killed: idle {_span(timeout)}")
-                return await end("timed_out", how)
+            while not await _await_message(run, timeout):
+                # The owner may take longer over a card than a run may sit idle.
+                if not on_card():
+                    how = run.ended(f"killed: idle {_span(timeout)}")
+                    return await end("timed_out", how)
             run.messages.extend(await run.take())
     except asyncio.CancelledError:
         if run.cancelled_by is not None:

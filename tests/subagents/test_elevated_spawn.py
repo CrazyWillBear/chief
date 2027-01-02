@@ -24,6 +24,7 @@ from tests.subagents.test_subagents_async import (
     SPAWN_PASSES,
     SUB_PROMPT,
     daemon,
+    pool,
     spawn,
     sub_calls,
     tool_results,
@@ -353,6 +354,41 @@ async def test_a_follow_up_to_an_elevated_run_needs_the_owners_yes(
         assert "sent " in await answer(app, "always 2", outcomes=2)
         await until(lambda: len(sub_calls(provider)) == 3)
         assert MORE_WORK in json.dumps(sub_calls(provider)[2])
+
+
+@pytest.mark.parametrize("card", ["follow-up", "own call"])
+async def test_a_run_outlasts_its_idle_limit_while_a_card_of_its_waits(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, card: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    if card == "own call":  # before the routes below, so that this one counts
+        question = tool_turn("send_msg", {"text": "which file?"})
+        read = tool_turn("read_file", {"path": "x.txt"})
+        provider.route(SUB_PROMPT, [question, read, text_turn("waiting")])
+    follow_up(provider, monkeypatch)
+    async with lean_chat(
+        tmp_path, sock_path, provider, gate_always_ask=("read_file",)
+    ) as app:
+        await ask(app, provider)
+        pool(app).idle_timeout = 0.5
+        await answer(app, "yes 1")
+        if card == "own call":
+            await until(lambda: len(sub_calls(provider)) == 3)
+        else:
+            await until(lambda: len(sub_calls(provider)) == 2)
+            await app.dispatcher.handle(owner("web", CHAT, "MORE"))
+        [waiting] = cards(app)
+        assert waiting.id == 2
+
+        await asyncio.sleep(1.2)
+        assert pool(app).get(RUN) is not None
+
+        # Once it is answered, the run is as idle as any other.
+        await answer(app, "no 2", outcomes=2)
+        await until(lambda: pool(app).get(RUN) is None)
+        [run] = pool(app).listed(CHAT)
+        assert run.outcome == "timed_out"
 
 
 async def test_no_session_or_squad_add_takes_a_runs_id(

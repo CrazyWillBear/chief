@@ -995,7 +995,8 @@ off the live transcript, so a run killed mid-turn reports where it got to.
 A run that never messaged its parent auto-finishes with its last text; once it
 has, a turn ending means idle — it waits for a message, then continues; it ends
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and
-last progress). Every ending reaches the parent through
+last progress). The idle limit waits while an approval card is open for a call of
+the run's, or for a message to it. Every ending reaches the parent through
 `SubagentPool._result` → the router's inject-or-wake, as a message headed
 `[message m-… from subagent <id> (<name>)]`. While that message is being saved
 the run can no longer be messaged, listed or cancelled, but a restart or a wiped

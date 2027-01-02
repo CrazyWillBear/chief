@@ -115,6 +115,8 @@ class SubagentPool:
     def set_asking(self, asking: Callable[[], set[str]]) -> None:
         """Set what names the runs that have an open approval card.
 
+        Such a run stays listed, and is not stopped for being idle.
+
         Late-bound like the rest: the cards are built apart from the pool.
 
         Args:
@@ -246,7 +248,14 @@ class SubagentPool:
         self._runs[run.id] = self._listed[run.id] = run
         self._on_change(parent_key)
         job = asyncio.get_running_loop().create_task(
-            drive(run, tools, self._deps, self._result, lambda: self.idle_timeout)
+            drive(
+                run,
+                tools,
+                self._deps,
+                self._result,
+                lambda: self.idle_timeout,
+                lambda: run.id in self._asking(),
+            )
         )
         self._tasks[run.id] = job
         job.add_done_callback(lambda _t: self._forget(run.id))
