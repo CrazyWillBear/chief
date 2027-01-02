@@ -1,21 +1,23 @@
 """Picking a model profile where the owner chats, in a real browser against a live
 daemon: only the model is faked."""
 
+import os
 import re
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import yaml
-from playwright.async_api import Browser, Locator, Page, expect
+from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
 
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import ProviderError
 from tests.boot.browser import login, open_settings
-from tests.boot.test_e2e_permission_groups import DESKTOP, SPILLING
+from tests.boot.test_e2e_permission_groups import DESKTOP
 from tests.boot.test_e2e_profiles import _open, _profiles, _Rig
 from tests.boot.test_e2e_squads import browser
-from tests.boot.test_settings_panel import PHONE
+from tests.boot.test_settings_panel import PHONE, SPILLING
 from tests.fakes import text_turn
 
 __all__ = ["browser"]  # fixture
@@ -226,6 +228,85 @@ async def _say_command(page: Page, command: str) -> None:
     await expect(page.locator("#input")).to_have_value("")
 
 
+@pytest.mark.parametrize("where", ["panel", "menu"])
+async def test_keys_passing_over_profiles_save_nothing_until_enter_or_leaving(
+    tmp_path: Path, sock_path: Path, browser: Browser, where: str
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        await _go(page, "web:Errands")  # on Deep, with an effort of its own
+        saved: list[str] = []
+        page.on(
+            "request",
+            lambda r: saved.append(r.url) if "/settings/profile" in r.url else None,
+        )
+        if where == "panel":
+            box = await _panel(page)
+        else:
+            await page.click("#mbtn")
+            box = page.locator("#mm").get_by_role("combobox", name="Profile")
+        await expect(box).to_have_value("profile:Deep")
+        await box.focus()
+
+        # Down to "Other model\u2026", up to the default, and back where it was.
+        for key in ["ArrowDown", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown"]:
+            await page.keyboard.press(key)
+        await expect(box).to_have_value("profile:Everyday")
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("Tab")
+        await expect(box).not_to_be_focused()
+        assert saved == []
+        assert _stored("web:Errands") == {"profile": "Deep", "effort": "low"}
+
+        await box.focus()
+        await page.keyboard.press("ArrowUp")
+        assert saved == []
+        await page.keyboard.press("Enter")
+        await expect(page.locator("#mbtn")).to_contain_text("Everyday, medium")
+        await expect(box).to_be_focused()
+        assert _stored("web:Errands") == {"profile": "Everyday"}
+        # The panel has read the saved choice too.
+        await expect(page.locator("#cp-profile-here")).to_be_hidden()
+
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("Tab")
+        await expect(page.locator("#mbtn")).to_contain_text("Deep, high effort")
+        assert len(saved) == 2
+
+
+#: The message box's menu is a popover, outside what the panel's check looks at.
+MENU_SPILLING = SPILLING.replace("#topbar *, #chat-panel *", "#mm *")
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+async def test_the_picker_fits_and_is_drawn(
+    tmp_path: Path,
+    sock_path: Path,
+    browser: Browser,
+    size: ViewportSize,
+    theme: Literal["light", "dark"],
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser, size, theme) as rig:
+        page = rig.page
+        shots = os.environ.get("CHIEF_SHOTS")
+        await _go(page, "web:Errands")
+        await expect(await _panel(page)).to_have_value("profile:Deep")
+        await page.locator("#cp-profile").scroll_into_view_if_needed()
+        assert await page.evaluate(SPILLING) == []
+        if shots:
+            name = f"picker-panel-{size['width']}-{theme}.png"
+            await page.screenshot(path=f"{shots}/{name}", animations="disabled")
+
+        await page.keyboard.press("Escape")
+        await page.click("#mbtn")
+        await expect(page.locator("#mm select")).to_be_focused()
+        assert await page.evaluate(MENU_SPILLING) == []
+        if shots:
+            name = f"picker-menu-{size['width']}-{theme}.png"
+            await page.screenshot(path=f"{shots}/{name}", animations="disabled")
+
+
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 async def test_by_keyboard_the_link_lands_on_the_profiles_open_row(
     tmp_path: Path, sock_path: Path, browser: Browser, size: dict[str, int]
@@ -235,7 +316,6 @@ async def test_by_keyboard_the_link_lands_on_the_profiles_open_row(
         await _go(page, "web:Errands")
         pick = await _panel(page)
         await expect(pick).to_have_value("profile:Deep")
-        assert await page.evaluate(SPILLING) == []
         undo = page.locator("#cp-profile-here button")
         await undo.focus()
         await page.keyboard.press("Enter")

@@ -409,10 +409,11 @@ function drawModel(settings){
   if (moved || limitBox.value === limitBox.defaultValue) limitBox.value = limit;
   limitBox.defaultValue = limit; limitBox.dataset.thread = panelView.thread;
 }
-el("cp-profile").onchange = (e) => {
-  const body = profilePick(e.target.value, panelView.settings);
+onChosen(el("cp-profile"), (value) => {
+  /* the box's frame can be newer than what the panel last read */
+  const body = profilePick(value, boxState ?? panelView.settings);
   if (body) saveSetting("profile", body); else drawPanel();
-};
+});
 el("cp-edit-profile").onclick = () => {
   const {settings} = panelView;
   showProfile(profilePicked(settings) === OTHER_MODEL || choosingModel() ? null

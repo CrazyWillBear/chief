@@ -103,9 +103,39 @@ let otherFor = null;  /* the chat "Other model\u2026" was picked in, until it ha
 const choosingModel = () => otherFor === state.current;
 /* fills a picker with a chat's choices; `chat` as profileChoices takes it */
 function fillProfiles(select, chat){
+  /* a choice still being made by keys stays */
+  const held = select.dataset.pending === state.current ? select.value : null;
   select.replaceChildren(...profileChoices(chat).map(([value, words]) =>
     new Option(words, value)));
-  select.value = choosingModel() ? OTHER_MODEL : profilePicked(chat);
+  select.value = held ?? (choosingModel() ? OTHER_MODEL : profilePicked(chat));
+}
+/* A closed select fires `change` for every arrow key that passes over a choice (Linux,
+   Windows), so one made by keys waits for Enter or for the focus to leave. */
+function onChosen(select, choose){
+  let byKey = false, before = null;
+  const waiting = () => select.dataset.pending !== undefined;
+  const settle = () => {
+    const thread = select.dataset.pending;
+    if (thread === undefined) return;
+    delete select.dataset.pending;
+    if (thread === state.current) choose(select.value);
+  };
+  select.addEventListener("keydown", (e) => {
+    /* with nothing waiting, Enter is the select's own: it opens the list */
+    if (e.key === "Enter" && waiting()){ e.preventDefault(); return settle(); }
+    if (e.key === "Escape" && waiting()){
+      delete select.dataset.pending; select.value = before; return;
+    }
+    if (!waiting()) before = select.value;
+    /* the key's own `change` comes before the timer; one from the open list does not */
+    byKey = true; setTimeout(() => { byKey = false; });
+  });
+  select.addEventListener("change", () => {
+    if (byKey) select.dataset.pending = state.current;
+    else { delete select.dataset.pending; choose(select.value); }
+  });
+  /* after the focus has landed, so that a redraw can keep it there */
+  select.addEventListener("blur", () => setTimeout(settle));
 }
 /* what a pick sends to /settings/profile; null when nothing is to be saved: "Other
    model\u2026" waits for its model, and what the chat already has stays */
@@ -150,7 +180,8 @@ const modelNotes = (m) => [m && !m.effort && "No effort levels.",
 
 function drawMenu(){
   const f = boxState;
-  if (!f) return;
+  /* not drawn again under a choice still being made by keys */
+  if (!f || modelMenu.querySelector("[data-pending]")) return;
   if (f.draft) return modelMenu.replaceChildren(make("p", null,
     "This chat\u2019s model and effort can be changed after its first message."));
   const writing = isWorking();
@@ -161,11 +192,11 @@ function drawMenu(){
   const at = modelMenu.contains(document.activeElement) && document.activeElement.dataset.key;
   const pick = make("select"); pick.dataset.key = "profile";
   pick.setAttribute("aria-label", "Profile"); fillProfiles(pick, f);
-  pick.onchange = () => {
-    const body = profilePick(pick.value, f);
+  onChosen(pick, (value) => {
+    const body = profilePick(value, boxState);
     if (body) return tune("profile", body);
     drawMenu(); drawPanel();
-  };
+  });
   const usual = f.profile ? `From ${f.profile}` : "Default";
   const models = fieldsetOf("Model for this chat",
     ...choosingModel() ? [] : [modelRow("", `${usual} (${f.default_model})`,
