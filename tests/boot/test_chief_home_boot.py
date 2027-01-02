@@ -120,7 +120,7 @@ async def test_the_daemon_boots_from_chief_home(
     saved = yaml.safe_load((home / "config.yaml").read_text())
     assert saved["model_profiles"]["Everyday"]["model"] == "test-model"
     assert saved["default_profile"] == "Everyday"
-    assert "default" not in saved["models"]
+    assert "models" not in saved  # it held nothing else, so it is gone
     config = booted[0].config
     assert config.web_password == "from-the-instance"
     assert config.max_concurrent_sessions == 3

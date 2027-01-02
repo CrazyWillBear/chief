@@ -75,13 +75,14 @@ def cockpit(tmp_path: Path, sock_path: Path, browser: Browser) -> Open:
         settings: str = "",
         thread: str = "web:Research",
         service: bool = False,
+        **overrides: Any,
     ) -> AsyncIterator[tuple[App, Page]]:
         servers = {}
         if service:
             (tmp_path / "server.py").write_text(SERVICE)
             command = [sys.executable, str(tmp_path / "server.py")]
             servers = {"testsrv": {"command": command}}
-        config = live_config(tmp_path, sock_path, mcp_servers=servers)
+        config = live_config(tmp_path, sock_path, mcp_servers=servers, **overrides)
         (config.db_path.parent / CONTACTS_NAME).write_text(f"{ANA}: Ana Silva\n")
         async with serving(config, provider or FakeProvider([])) as (app, base):
             for web in ("web:main", "web:Trip", "web:Research"):
@@ -700,7 +701,9 @@ async def test_instructions_that_changed_meanwhile_are_not_overwritten(
 
 async def test_every_other_setting_saves_at_once(cockpit: Open) -> None:
     settings = "allow: [web_search]\nask: ['shell: git push']\n"
-    async with cockpit(settings=settings) as (_, page):
+    # A window that is only assumed would lower nothing.
+    known = {"test-model": 60_000}
+    async with cockpit(settings=settings, compaction_windows=known) as (_, page):
         files = SessionFiles()
         await _panel(page)
         await page.click("#cp-rename")
