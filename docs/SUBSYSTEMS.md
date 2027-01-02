@@ -1435,7 +1435,7 @@ schedule sent to a stopped member stays in its transcript, and its turn replies
 transcript alone. The leader is never held and is told of the stop. Resume clears the
 flag, tells the leader, and wakes each member that has a channel, so held input is
 answered. Resume also reruns any member whose transcript ends unanswered, which
-includes a turn that ended on the budget cap, the iteration limit or a provider
+includes a turn that ended on the budget cap or a provider
 error, so it can run a turn nobody held. The flag is stored, so a restart makes no
 call for a stopped member until `/squad resume`. `/squad list` shows `(stopped)`, its
 `--json` has `stopped`, and the leader's `<squad>` section says so. A member removed
@@ -1496,8 +1496,8 @@ Each squad has one group chat, which every one of its sessions reads.
   twice; `group_chat` refuses the rest, counted from the turn's own transcript. Both
   start over at each message of the owner's that the turn reads as theirs (typed, or a
   post that woke the session), so each can be answered; another session's post starts
-  nothing over. The refusal does not end the turn: only the model, the budget, a stopped
-  squad or the loop's 100 model calls (`MAX_ITERATIONS`) do.
+  nothing over. The refusal does not end the turn: only the model, the budget or a stopped
+  squad does.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
   session in the middle of a turn reads it after its next tool batch, like mail; only a
   post that names it keeps a turn going that would have ended.

@@ -375,7 +375,8 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
 
 ## 6. The tool loop — `agent/loop.py`
 
-`run_turn` loops up to `MAX_ITERATIONS`:
+`run_turn` loops with no cap on model calls, until step 3 returns or `stop`, a cancel
+or an error ends the turn:
 
 1. `stream_once` (`agent/model_call.py`) iterates `provider.stream(...)` over
    `for_model(messages)`, asking for the thread's `/effort` level, else the
@@ -409,7 +410,7 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    taken mid-turn (step 5) is owed its own answers, so a reminder comes at most once
    per batch, not once per turn. The reminder is never stored, and
    neither is a text-only answer to it; an answer that calls a tool is stored
-   and the loop goes on. A spent budget or the last iteration skips it.
+   and the loop goes on. A spent budget skips it.
 4. Per `ToolCall`: the key is `(name, canonical-json args)`. Seen more than
    `REPEAT_LIMIT` times *this turn* → refused with a course-correcting error
    string instead of running. Otherwise `tools.dispatch(call)`, then the
@@ -426,7 +427,6 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    the tool-result turn. Then `stop()` returning True ends the turn with the
    last assistant text (a subagent's `finish`, or `SpendStop` once the turn
    has spent what the budget had left).
-6. Exhausting the iteration cap returns an explicit error string.
 
 ### Gate, then registry
 
@@ -469,8 +469,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
   is `TEXTED`) shows in the cockpit as a chief message where its tool step stood,
   live (a `text` frame) and from history; a failed one stays a tool step. What
   chief itself writes still goes out: `result.notice`, errors, command answers,
-  and a `result.text` that is `from_host` (a budget refusal or stop, the
-  iteration-cap error).
+  and a `result.text` that is `from_host` (a budget refusal or stop, a stopped
+  squad's reply).
 - iMessage passes handle and text to JXA as **argv, never spliced into the
   script**.
 - Socket writes to the writer stored for that thread; with no live connection the

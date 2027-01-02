@@ -46,12 +46,6 @@ OnCommit = Callable[[dict[str, Any]], Awaitable[None]]
 # cancelled midway (a detached subagent) still records what it spent.
 OnUsage = Callable[[Usage], Awaitable[None]]
 
-# Backstop against a model that never stops calling tools; generous because
-# real multi-step work legitimately chains many calls. REPEAT_LIMIT catches
-# identical repeats and the session's SpendStop a spent budget; this catches
-# the rest.
-MAX_ITERATIONS = 100
-
 # Perseveration breaker: the same tool call with identical arguments ran this
 # many times in one turn — a fourth run cannot yield new information, only
 # burn spend (prod once repeated an identical mkdir/git-commit pair ~30 times
@@ -75,7 +69,6 @@ async def run_turn(
     on_reasoning: OnDelta | None = None,
     stop: Callable[[], Awaitable[bool]] | None = None,
     on_usage: OnUsage | None = None,
-    max_iterations: int = MAX_ITERATIONS,
     effort: str | None = None,
     undelivered: bool = False,
     on_progress: Callable[[], None] | None = None,
@@ -83,6 +76,9 @@ async def run_turn(
     reply: Reply | None = None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
+
+    There is no cap on model calls: long work runs until it is done, unless
+    ``stop``, a cancel or an error ends it first.
 
     Owner messages injected mid-turn join the transcript after each tool batch.
     One still waiting when the model answers text-only means the owner spoke
@@ -109,7 +105,6 @@ async def run_turn(
             the last assistant text, so a stop already set costs no call (a
             subagent that called ``finish`` costs no further model call).
         on_usage: Sees each model call's usage as it lands.
-        max_iterations: Cap on model calls in the turn.
         effort: Reasoning effort each call asks for; None leaves it to the
             model's default.
         undelivered: Text beside tool calls never reaches the user on this
@@ -127,7 +122,7 @@ async def run_turn(
 
     Returns:
         The final text and summed usage, with what providers refused along
-        the way; an error text on hitting the cap.
+        the way.
 
     Raises:
         ProviderError: The model answered with nothing at all, and again after
@@ -146,19 +141,16 @@ async def run_turn(
     owed.took(messages[turn.start :])
     reminder: list[dict[str, Any]] = []  # sent with the next call only
 
-    def finish(
-        text: str, *, from_host: bool = False, prompt_tokens: int = 0
-    ) -> TurnResult:
+    def finish(text: str, *, prompt_tokens: int = 0) -> TurnResult:
         return TurnResult(
             text=text,
             usage=usage,
             last_prompt_tokens=prompt_tokens,
-            from_host=from_host,
             notes=tuple(notes),
             rejected_effort=rejected,
         )
 
-    for iteration in range(max_iterations):
+    while True:
         if stop is not None and await stop():
             return finish(last_text)
         completion = await stream_once(
@@ -180,13 +172,8 @@ async def run_turn(
         usage = usage + completion.usage
         if on_usage is not None:
             await on_usage(completion.usage)
-        # A spent budget pays for no reminder, and the last iteration leaves no
-        # call to send one with.
-        can_remind = (
-            bool(owed.due())
-            and iteration < max_iterations - 1
-            and not (stop is not None and await stop())
-        )
+        # A spent budget pays for no reminder.
+        can_remind = bool(owed.due()) and not (stop is not None and await stop())
         nothing = not answered and is_empty(completion)
         if nothing and not can_remind:
             # Answering a fresh message with nothing at all is a dead backend,
@@ -205,11 +192,8 @@ async def run_turn(
             messages.append(message)
             if on_commit is not None:
                 await on_commit(message)
-        # Never take on the last iteration: the model could not see the text,
-        # so leave it for the inbox's close to hand back for requeueing.
-        inbox = injections if iteration < max_iterations - 1 else None
         if not completion.tool_calls:
-            if inbox is None or not inbox.pending():
+            if injections is None or not injections.pending():
                 if not can_remind:
                     return finish(answer, prompt_tokens=last_prompt)
                 reminder = owed.remind()
@@ -228,15 +212,14 @@ async def run_turn(
                 on_tool,
                 on_tool_result,
             )
-        if inbox is not None:
-            joined = await inbox.take()
+        if injections is not None:
+            joined = await injections.take()
             owed.took(joined)
             for user_message in joined:
                 messages.append(user_message)
                 if on_commit is not None:
                     await on_commit(user_message)
-            inbox.committed()
-    return finish("error: turn exceeded the tool-call iteration limit", from_host=True)
+            injections.committed()
 
 
 async def _drop(text: str) -> None:
