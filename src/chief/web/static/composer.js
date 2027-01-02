@@ -99,7 +99,8 @@ function drawBox(){
     !busy && left !== null && left <= SOON ? "Shortens soon" : "";
   roomButton.setAttribute("aria-label", `${busy ? head : roomWords(left)}. Details`);
   if (modelMenu.matches(":popover-open")) drawMenu();
-  if (roomPop.matches(":popover-open")) drawRoom();
+  /* placed again: a redraw can change its height, and it hangs from its button */
+  if (roomPop.matches(":popover-open")){ drawRoom(); placeAt(roomPop, roomButton); }
 }
 
 /* what the settings panel says of the same */

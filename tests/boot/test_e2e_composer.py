@@ -343,6 +343,9 @@ async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> No
             await expect(page.locator("#rm .meter")).to_be_visible()
             await expect(lines).to_have_count(0)
             await _asked(asked, asks)
+            # The shorter popup is still at its button, not where the taller one was.
+            popup, button = await _box(page, "#rm"), await _box(page, "#rbtn")
+            assert popup["y"] + popup["height"] == pytest.approx(button["y"] - 6, abs=2)
         held.set()
         await expect(lines).to_contain_text(["Earlier summary"])
         assert len(asked) == 3
