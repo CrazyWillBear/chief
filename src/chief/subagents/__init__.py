@@ -14,30 +14,19 @@ parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
 can never spawn further subagents.
 """
 
-import logging
-from collections.abc import Callable, Sequence, Set
+from collections.abc import Callable, Set
 from copy import copy
 from dataclasses import dataclass, replace
-from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
 from chief.gate import OwnerCard
 from chief.peers.envelope import is_reply_id
-from chief.private_file import write_private
 from chief.provider.base import ToolCall, ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.provider.model_names import UnknownModelError
 from chief.recipients import recipients_of
-from chief.subagents.definition import (
-    AgentDef,
-    DefinitionError,
-    are_names,
-    read_definition,
-    with_values,
-)
+from chief.subagents.definition import AgentDef, AgentRegistry, are_names
 from chief.subagents.tool_filter import (
     SUBAGENT_NEVER,
     FilteredTools,
@@ -46,7 +35,6 @@ from chief.subagents.tool_filter import (
     ToolFilterError,
 )
 from chief.tools import Tool, ToolContext, ToolRegistry
-from chief.tools.nofollow import read_no_link
 
 __all__ = [
     "DEFAULT_AGENT",
@@ -64,8 +52,6 @@ if TYPE_CHECKING:  # the pool imports this module's AgentDef
     from chief.subagents.passable import PassableGroups
     from chief.subagents.pool import SubagentPool
     from chief.subagents.run import SubagentRun
-
-logger = logging.getLogger(__name__)
 
 # Prepended to every definition's prompt (PRD #308): runs are detached, and
 # messaging is for questions and blockers, never status chatter. A subagent
@@ -97,121 +83,6 @@ _FOLLOW_UP_REASON = (
 )
 # The spawn arguments that decide what a run may do and whether it can start.
 _CHECKED_ARGUMENTS = ("name", "model", "permission_groups", "tools", "deny_tools")
-
-
-class AgentRegistry:
-    """Scans the agents dir for definitions."""
-
-    def __init__(self, root: Path) -> None:
-        """Point the registry at an agents directory.
-
-        Args:
-            root: Directory holding the ``*.md`` definitions.
-        """
-        self._root = root
-
-    def scan(self) -> list[AgentDef]:
-        """Parse every definition file in the directory.
-
-        Returns:
-            The definitions, sorted by file name; a file that cannot be read or
-            has no valid frontmatter is skipped with a warning.
-        """
-        files = frontmatter.definition_files(self._root)
-        return [d for f in files if (d := _parse(f, self._root))]
-
-    def get(self, name: str) -> AgentDef | None:
-        """Look up a definition by name.
-
-        Args:
-            name: The agent's name.
-
-        Returns:
-            The definition, or None when no file declares that name.
-        """
-        return next((d for d in self.scan() if d.name == name), None)
-
-    def using(self, group: str) -> dict[Path, AgentDef]:
-        """Return the files that name a permission group, each with its definition.
-
-        Args:
-            group: The group's name.
-        """
-        files = self.by_file()
-        return {p: d for p, d in files.items() if group in d.permission_groups}
-
-    def naming_model(self, name: str) -> list[Path]:
-        """Return the files whose ``model`` is ``name``.
-
-        Args:
-            name: A profile's name or a model's.
-        """
-        return [p for p, d in self.by_file().items() if d.model == name]
-
-    def by_file(self) -> dict[Path, AgentDef]:
-        """Return each file that parses, with its definition."""
-        files = frontmatter.definition_files(self._root)
-        return {p: d for p in files if (d := _parse(p, self._root))}
-
-    def set_groups(self, path: Path, groups: Sequence[str]) -> None:
-        """Change the permission groups one definition file names, and only that.
-
-        A list written over several lines becomes one line, without the comments
-        between its items.
-
-        Args:
-            path: A file from :meth:`using`.
-            groups: The groups it is to name, at least one; exactly one for a file
-                with the older ``tool_profile``.
-
-        Raises:
-            OSError: The file is a symlink, or it or its groups can't be rewritten;
-                it is left as it was.
-        """
-        change = partial(_with_groups, groups=list(groups))
-        _rewrite(path, change, "permission groups")
-
-    def set_model(self, path: Path, model: str) -> None:
-        """Change the ``model`` one definition file names, and only that.
-
-        Args:
-            path: A file from :meth:`naming_model`.
-            model: What it is to name.
-
-        Raises:
-            OSError: The file is a symlink, or it or its model can't be rewritten;
-                it is left as it was.
-        """
-        _rewrite(path, partial(with_values, changes={"model": model}), "model")
-
-
-def _rewrite(path: Path, change: Callable[[str], str | None], what: str) -> None:
-    """Replace a definition file with what ``change`` makes of its text."""
-    try:
-        new = change(read_no_link(path).decode())
-    except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as error:
-        raise OSError(f"{path} could not be changed: {error}") from error
-    if new is None:
-        raise OSError(f"{path}: chief can't change its {what}")
-    mode = path.stat().st_mode & 0o777
-    write_private(path, new.encode(), mode, follow_link=False)
-
-
-def _with_groups(text: str, groups: list[str]) -> str | None:
-    """The definition with other groups, or None if anything else would change."""
-    if frontmatter.parse(text)[0].get("permission_groups"):
-        return with_values(text, {"permission_groups": groups})
-    return with_values(text, {"tool_profile": groups[0]})
-
-
-def _parse(path: Path, root: Path) -> AgentDef | None:
-    try:
-        return read_definition(path, root)
-    except DefinitionError as error:
-        # One bad file must not hide the other agents; spawn_agent then reports
-        # this one as unknown.
-        logger.warning("subagent %s: skipped: %s", path, error)
-        return None
 
 
 _GLOBS = {"type": "array", "items": {"type": "string"}}
