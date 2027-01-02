@@ -13,8 +13,8 @@ from typing import Any, Literal, NamedTuple
 import yaml
 
 from chief.agent.manager import SessionManager
-from chief.agent.session import Session
 from chief.agent.model_defaults import ModelDefaults
+from chief.agent.session import Session
 from chief.autocompact_command import limit_text, lower_default_limit
 from chief.config import (
     FIRST_PROFILE,

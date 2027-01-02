@@ -15,9 +15,9 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
+from chief.autocompact_command import limit_text
 from chief.budget import BudgetState
 from chief.hub import Frame, ObserverHub
-from chief.autocompact_command import limit_text
 from chief.model_settings import ModelSettings, profile_fields
 from chief.persistence.stopping import finish_tasks
 from chief.subagents.pool import SubagentPool
