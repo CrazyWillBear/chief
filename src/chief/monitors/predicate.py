@@ -118,7 +118,8 @@ def build_predicate(
     """Build a monitor's predicate from the tool's creation forms.
 
     Exactly one of pattern/instruction/classifier must be given; ``field`` only
-    applies to the pattern form; a named classifier needs a declared fire_label,
+    applies to the pattern form and ``fire_label`` only to the classifier one;
+    a named classifier needs a declared fire_label,
     or none when it names its yes label (``counts_as_yes``) and that is the one.
     A classifier form must also be scoped to one sender or one thread; a pattern
     takes no scope.
@@ -144,6 +145,8 @@ def build_predicate(
         return "error: give exactly one of pattern, instruction, or classifier"
     if field is not None and pattern is None:
         return "error: field only applies to the pattern form"
+    if fire_label is not None and classifier is None:
+        return "error: fire_label only applies to the classifier form"
     if field is not None and field not in MATCHABLE_FIELDS:
         return (
             f"error: '{field}' is not a matchable event field "
