@@ -22,7 +22,6 @@ from pathlib import Path
 from chief.agent.timestamps import STAMP_NOTE
 from chief.hooks.context import TurnContext
 from chief.hooks.runner import collect_context
-from chief.persistence.store import MessageStore
 from chief.provider.base import SECTION_TAGS, neutralize_tags
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.tools.nofollow import read_no_link
@@ -44,7 +43,7 @@ SOUL_PATH = Path("data/memory/Soul.md")
 # Persistent operational instructions — how to work, not who I am.
 INSTRUCTIONS_PATH = Path("data/memory/Instructions.md")
 
-# For the first chat of a fresh install: that conversation *is* onboarding.
+# For the owner's turns while first-chat setup lasts (agent.first_setup).
 ONBOARDING_SUFFIX = (
     "\n\nThis is a fresh install and this first conversation is onboarding: "
     "introduce yourself briefly, mention the owner can create monitors and "
@@ -100,18 +99,6 @@ def boot_prompt(extras: str) -> str:
     _warn_if_system_md_left()
     notes = (DEFAULT_SYSTEM_PROMPT, MARKERS_NOTE, STAMP_NOTE, HOOK_NOTE)
     return "\n\n".join(notes) + extras
-
-
-async def first_chat_note(store: MessageStore) -> str:
-    """Return the onboarding text, or nothing once any chat has existed.
-
-    Read at boot, before Main is made. The session manager adds it to the prompt
-    of one chat only.
-
-    Args:
-        store: Message store, checked for existing sessions.
-    """
-    return "" if await store.has_sessions() else ONBOARDING_SUFFIX
 
 
 def read_owner_file(path: Path) -> str:

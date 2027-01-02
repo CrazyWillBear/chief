@@ -131,9 +131,12 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   persisted**, so prompt, soul, instructions, session instructions and package
   edits apply to existing threads on the next turn. `ONBOARDING_SUFFIX`
   (introduce yourself, offer packages, ask how to be and suggest a Soul from the
-  answer) is not part of that base: when boot finds no chat, the
-  `SessionManager` adds it to the first owner-only chat it builds, and to no
-  other, until a restart.
+  answer) is not part of that base. The boot that makes the database leaves a
+  marker in the state dir (`src/chief/agent/first_setup.py`). The first chat the
+  owner writes in alone claims it, squad members aside, and the text is added to
+  the owner's own turns there. Setup ends, and the marker goes, on an answer to a
+  Soul card, a Soul saved in Settings, a clear or delete of that chat, or the
+  owner's fifth message in it.
 - **Compaction** — the limit (`Limit`: the chat's own, else the default, set as tokens or a share of the window) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model

@@ -186,6 +186,7 @@ class Session:
         reply: Reply | None = None,
         mail_messages: AsMessages = one_each,
         on_mail_drained: Callable[[], None] | None = None,
+        setup_note: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -261,6 +262,8 @@ class Session:
             mail_messages: Builds the user messages the thread's unread mail is
                 read as; one per message by default.
             on_mail_drained: Called each time a turn has read all of its unread mail.
+            setup_note: Told of each message the owner writes here; returns the
+                first-chat setup text its turn's prompt gets, if any.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -304,6 +307,7 @@ class Session:
         self._read_session_instructions = session_instructions_reader or (lambda: "")
         self._session_instructions_path = session_instructions_path
         self._read_squad_instructions = squad_instructions_reader
+        self._setup_note = setup_note
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -411,6 +415,14 @@ class Session:
         Returns:
             False when no turn is running, else True.
         """
+        if self._setup_note is not None and item.sender == "owner":
+            note, consumed = self._setup_note, item.on_consumed
+
+            async def counted() -> None:
+                await consumed()
+                await note()  # one of the messages setup lasts for
+
+            item = replace(item, on_consumed=counted)
         return self._inbox.offer(item)
 
     def offer_mail(self, mail_id: str, on_leftover: Callable[[], None]) -> bool:
@@ -779,7 +791,11 @@ class Session:
         on_usage = self._on_usage(spend, woken_by)
         await self._maybe_compact(on_usage, on_compact)
         turn = self._turn_context(user_text, sender, is_group)
-        system = await self._assemble_system(turn)
+        # adapters.base.OWNER is not imported here (cycle).
+        note = ""
+        if self._setup_note is not None and sender == "owner":
+            note = await self._setup_note()
+        system = await self._assemble_system(turn, note)
         self._last_system = system
         tasks = await self._read_tasks() if self._read_tasks else ""
         hooks = await assemble_hook_messages(
@@ -1056,9 +1072,9 @@ class Session:
             owner_only=self._owner_only,
         )
 
-    async def _assemble_system(self, turn: TurnContext) -> str:
+    async def _assemble_system(self, turn: TurnContext, note: str = "") -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
-        base = self._base_system()
+        base = self._base_system() + note
         if self._read_standing and (standing := await self._read_standing()):
             base = f"{base}\n\n{standing}"
         return await assemble_system(

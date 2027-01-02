@@ -22,10 +22,11 @@ from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import run_imsg_subprocess
 from chief.agent.chat_reply import register_reply_tool
 from chief.agent.cross_chat_card import argument_refusal, moved_row
+from chief.agent.first_setup import FirstSetup
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
-from chief.agent.prompt import boot_prompt, first_chat_note
+from chief.agent.prompt import boot_prompt
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.suggest import SUGGEST, suggestion_refusal, suggestion_rule
 from chief.agent.text_owner import (
@@ -433,7 +434,7 @@ async def _build_agent_core(
         default_model=config.default_model,
         default_effort=config.default_effort,
         system_prompt=boot_prompt(shell_prompt_line() + PENDING_NOTE + desktop_note()),
-        first_chat_note=await first_chat_note(store),
+        setup=FirstSetup(state_dir(config.db_path)),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
         max_concurrent_members=config.squads_max_concurrent,

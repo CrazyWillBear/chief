@@ -15,9 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult
+from chief.agent.first_setup import FirstSetup
 from chief.agent.inbox import WokenBy
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.model_defaults import ModelDefaults
+from chief.agent.prompt import ONBOARDING_SUFFIX
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import (
@@ -78,7 +80,7 @@ class SessionManager:
         default_model: str,
         default_effort: str | None = None,
         system_prompt: str,
-        first_chat_note: str = "",
+        setup: FirstSetup | None = None,
         max_concurrent: int,
         max_concurrent_members: int | None = None,
         budget: Budget | None = None,
@@ -107,8 +109,7 @@ class SessionManager:
             default_model: Model for threads with no override.
             default_effort: Effort for threads on that model with none of their own.
             system_prompt: System prompt for every session.
-            first_chat_note: Added to the prompt of the first session built for
-                a chat only the owner reads, and to no other.
+            setup: The first-chat setup, if it may still be pending.
             max_concurrent: Cap on turns running at once across threads.
             max_concurrent_members: Cap on squad members' turns running at once,
                 apart from ``max_concurrent``; None leaves members under it.
@@ -145,7 +146,7 @@ class SessionManager:
             model_names or ModelNames(),
         )
         self._system_prompt = system_prompt
-        self._first_chat_note = first_chat_note
+        self.setup = setup or FirstSetup()
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._member_semaphore: asyncio.Semaphore | None = None
         if max_concurrent_members is not None:
@@ -169,7 +170,7 @@ class SessionManager:
         self._create_lock = asyncio.Lock()
         # When each chat deleted by this process was last deleted (monotonic).
         self._deleted_at: dict[str, float] = {}
-        self._on_wipe: list[Callable[[str], None]] = []
+        self._on_wipe: list[Callable[[str], None]] = [self.setup.wiped]
         self._on_clear: list[Callable[[str], None]] = []
         self._on_delete: list[Callable[[str], None]] = []
         self._on_schedules_ended: list[
@@ -261,9 +262,6 @@ class SessionManager:
         # Before tools_factory: its MCP filter reads these live.
         self.mcp.load(thread_key)
         owner_only = self._audience(origin or channel, thread_key)
-        note = ""
-        if owner_only:
-            note, self._first_chat_note = self._first_chat_note, ""
         session = Session(
             thread_key=thread_key,
             provider=self._provider,
@@ -274,7 +272,8 @@ class SessionManager:
             defaults=self.defaults,
             settings_problem=partial(self._files.take_problem, thread_key),
             clear_effort=partial(self._files.set, thread_key, "effort", None),
-            system_prompt=self._system_prompt + note,
+            system_prompt=self._system_prompt,
+            setup_note=partial(self._setup_note, thread_key, origin or channel),
             history=history,
             turn_semaphore=self._semaphore,
             member_slot=partial(self._member_slot, thread_key),
@@ -963,6 +962,14 @@ class SessionManager:
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))
+
+    async def _setup_note(self, thread_key: str, channel: str) -> str:
+        """Give the setup text for a message the owner wrote, where it applies."""
+        if not self._audience(channel, thread_key):
+            return ""
+        if await self.is_member(thread_key) or not self.setup.wrote(thread_key):
+            return ""
+        return ONBOARDING_SUFFIX
 
     async def _squad_instructions(self, thread_key: str) -> str:
         """Read the squad's Instructions.md a thread's prompt carries, if it has one."""

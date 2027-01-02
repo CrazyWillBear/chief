@@ -134,6 +134,8 @@ def suggestion_rule(
             replaces=before,
             always=SOUL_ALWAYS if offers else None,
             covers=_ALWAYS_COVERS if offers else "",
+            # The owner has had their say on who chief is to be.
+            answered=manager.setup.end if file == "soul" else None,
         )
 
     return rule

@@ -14,7 +14,7 @@ from chief.web.prompt_file_routes import build_prompt_file_routes
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
     monkeypatch.chdir(tmp_path)
-    app = Starlette(routes=build_prompt_file_routes())
+    app = Starlette(routes=build_prompt_file_routes(lambda: None))
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://chief"
     )

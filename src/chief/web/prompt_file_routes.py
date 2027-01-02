@@ -4,6 +4,8 @@ A save carries the text the page was opened with, and is refused with a 409 and 
 reason when the file no longer reads that way.
 """
 
+from collections.abc import Callable
+
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
@@ -15,8 +17,11 @@ from chief.persistence.session_files import read_instructions
 from chief.web.json_routes import Body, Refusal, answering, string
 
 
-def build_prompt_file_routes() -> list[Route]:
+def build_prompt_file_routes(soul_saved: Callable[[], None]) -> list[Route]:
     """Build the routes that show and save the two files.
+
+    Args:
+        soul_saved: Called after each save of Soul.md.
 
     Returns:
         ``GET /prompt-files``, giving each file's ``text`` and ``problem`` by name,
@@ -40,6 +45,8 @@ def build_prompt_file_routes() -> list[Route]:
             )
         except (InstructionsError, OSError) as error:
             raise Refusal(str(error)) from error
+        if name == "soul":
+            soul_saved()
         return PlainTextResponse("")
 
     return [

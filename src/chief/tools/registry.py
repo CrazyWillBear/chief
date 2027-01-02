@@ -32,7 +32,8 @@ class ToolContext:
     showed its row holds. And so is ``granted``, on an approved spawn: the tools
     beyond its chat's that the card listed. So is ``replaces``, on an approved
     suggestion: the text the card showed. ``addressee`` is set by the gate as it
-    raises the card of a message: whom the message is for.
+    raises the card of a message: whom the message is for. So is ``answered``, for
+    a card that wants to hear of the owner's answer.
     """
 
     thread_key: str
@@ -45,6 +46,7 @@ class ToolContext:
     granted: tuple[str, ...] = ()
     replaces: str | None = None
     addressee: str = ""
+    answered: Callable[[], None] | None = None
 
 
 class NeedsNetwork(str):

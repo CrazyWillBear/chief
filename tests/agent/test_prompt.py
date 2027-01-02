@@ -8,12 +8,11 @@ import pytest
 from chief.agent.prompt import (
     DEFAULT_SYSTEM_PROMPT,
     HOOK_NOTE,
+    ONBOARDING_SUFFIX,
     boot_prompt,
-    first_chat_note,
     read_owner_file,
 )
 from chief.agent.timestamps import STAMP_NOTE
-from chief.persistence.store import MessageStore
 
 
 def test_read_owner_file_returns_stripped_text(tmp_path: Path) -> None:
@@ -69,16 +68,9 @@ def test_a_box_on_the_default_prompt_is_told_about_the_stamp_once(
     assert prompt.count(STAMP_NOTE) == 1  # not also inside the default itself
 
 
-async def test_only_a_fresh_install_is_asked_how_chief_should_be(
-    store: MessageStore,
-) -> None:
-    fresh = await first_chat_note(store)
-    await store.ensure_session("main", "web")
-    upgraded = await first_chat_note(store)
-
+def test_the_setup_text_asks_how_chief_should_be() -> None:
     for part in ("how they would like you to be", "suggest_change"):
-        assert part in fresh
-    assert upgraded == ""
+        assert part in ONBOARDING_SUFFIX
 
 
 def test_a_leftover_system_md_is_ignored_and_warned_about(

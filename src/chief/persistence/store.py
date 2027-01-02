@@ -165,12 +165,6 @@ class MessageStore(SidebarStore):
                 return True
             return False
 
-    async def has_sessions(self) -> bool:
-        """Report whether any thread has ever existed; False means a fresh install."""
-        async with self._factory() as db:
-            row = await db.scalar(select(SessionRow.thread_key).limit(1))
-            return row is not None
-
     async def list_sessions(self) -> list[dict[str, Any]]:
         """List every thread with its channel, message count and activity.
 
