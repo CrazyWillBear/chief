@@ -44,7 +44,7 @@ SOUL_PATH = Path("data/memory/Soul.md")
 # Persistent operational instructions — how to work, not who I am.
 INSTRUCTIONS_PATH = Path("data/memory/Instructions.md")
 
-# Appended on a fresh install: the first conversation *is* onboarding.
+# For the first chat of a fresh install: that conversation *is* onboarding.
 ONBOARDING_SUFFIX = (
     "\n\nThis is a fresh install and this first conversation is onboarding: "
     "introduce yourself briefly, mention the owner can create monitors and "
@@ -88,14 +88,10 @@ def _warn_if_system_md_left() -> None:
         )
 
 
-async def boot_prompt(store: MessageStore, extras: str) -> str:
+def boot_prompt(extras: str) -> str:
     """Build the boot-time prompt: base, then the host notes, then extras.
 
-    The host's notes follow the built-in base. The onboarding suffix is
-    added while no session exists yet.
-
     Args:
-        store: Message store, checked for existing sessions.
         extras: Skill and shell lines appended after the stamp explanation.
 
     Returns:
@@ -103,10 +99,19 @@ async def boot_prompt(store: MessageStore, extras: str) -> str:
     """
     _warn_if_system_md_left()
     notes = (DEFAULT_SYSTEM_PROMPT, MARKERS_NOTE, STAMP_NOTE, HOOK_NOTE)
-    prompt = "\n\n".join(notes) + extras
-    if not await store.has_sessions():
-        prompt += ONBOARDING_SUFFIX
-    return prompt
+    return "\n\n".join(notes) + extras
+
+
+async def first_chat_note(store: MessageStore) -> str:
+    """Return the onboarding text, or nothing once any chat has existed.
+
+    Read at boot, before Main is made. The session manager adds it to the prompt
+    of one chat only.
+
+    Args:
+        store: Message store, checked for existing sessions.
+    """
+    return "" if await store.has_sessions() else ONBOARDING_SUFFIX
 
 
 def read_owner_file(path: Path) -> str:
