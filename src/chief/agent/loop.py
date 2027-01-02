@@ -54,9 +54,8 @@ OnCommit = Callable[[dict[str, Any]], Awaitable[None]]
 # cancelled midway (a detached subagent) still records what it spent.
 OnUsage = Callable[[Usage], Awaitable[None]]
 
-# Shortens the transcript in place after a model refused it as too long. Given
-# where the turn starts, it returns where it starts now, or None when there is
-# nothing to shorten.
+# Shortens the transcript in place. Given where the turn starts, it returns
+# where it starts now, or None when it shortened nothing.
 Shorten = Callable[[list[dict[str, Any]], int], Awaitable[int | None]]
 
 # Backstop against a model that never stops calling tools; generous because
@@ -95,6 +94,7 @@ async def run_turn(
     start: int | None = None,
     reply: Reply | None = None,
     shorten: Shorten | None = None,
+    before_call: Shorten | None = None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -140,6 +140,8 @@ async def run_turn(
             is an empty first answer stored.
         shorten: Called when a request is refused as too long; the request is
             then sent once more. Without one the refusal is raised.
+        before_call: Called before each model call, to shorten a transcript
+            that has grown due; ``stop`` is checked again after it.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -177,6 +179,13 @@ async def run_turn(
     for iteration in range(max_iterations):
         if stop is not None and await stop():
             return finish(last_text)
+        if before_call is not None:
+            moved = await before_call(messages, turn.start)
+            if moved is not None:
+                turn = Turn(messages, moved)
+            # It may have taken long and spent the budget, even having failed.
+            if stop is not None and await stop():
+                return finish(last_text)
         call = partial(
             stream_once,
             provider,

@@ -63,8 +63,10 @@ def instruction(prompt_file: Path, split: Split, focus: str | None, cap: int) ->
     if not text:
         raise CompactionError(f"{prompt_file} is empty")
     kept = f"The last {len(split.tail)} messages stay word for word after your note"
-    if split.pinned:
+    if len(split.pinned) == 1:
         kept += ", along with the request they follow from"
+    elif split.pinned:
+        kept += ", along with the requests before them"
     parts = [text, f"{kept}. Keep the note under {cap} tokens."]
     if focus:
         parts.append(f"Focus: {focus}")
