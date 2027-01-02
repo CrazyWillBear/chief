@@ -89,11 +89,13 @@ def read_profiles(
             notices.append(f"model_profiles.{name} is left out: {why}")
     if not specs:
         return {}, "", notices
-    default = raw.get("default_profile")
-    if default not in specs:
+    named = raw.get("default_profile")
+    # A hand edit may leave a number here, or a list, which is no name at all.
+    default = "" if isinstance(named, list | Mapping) else str(named)
+    if named is None or default not in specs:
         first = next(iter(specs))
         notices.append(
-            f"default_profile names no profile that works ({default!r}), so "
+            f"default_profile names no profile that works ({named!r}), so "
             f"{first} is the default"
         )
         default = first
@@ -107,4 +109,4 @@ def read_profiles(
             "profiles decide. Change the default profile with /model-global, "
             "/effort-global or /autocompact default, or under model_profiles"
         )
-    return specs, str(default), notices
+    return specs, default, notices

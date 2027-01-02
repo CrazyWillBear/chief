@@ -252,3 +252,24 @@ def test_a_block_the_first_save_empties_goes_and_keeps_its_comments(
         line[line.index("#") :] for line in text.split("\n") if "#" in line
     ]:
         assert comment in written
+
+
+def test_a_default_named_by_a_bare_number_finds_that_profile(tmp_path: Path) -> None:
+    text = "model_profiles:\n  One: {model: a/b}\n  '2': {model: c/d}\n"
+
+    config, _ = load(tmp_path, f"{text}default_profile: 2\n")
+
+    assert config.profiles()[1] == "2" and config.default_model == "c/d"
+    assert config.profile_notices == ()
+
+
+@pytest.mark.parametrize("named", ["[One]", "{One: x}"])
+def test_a_default_that_is_no_name_is_told_and_never_stops_the_load(
+    tmp_path: Path, named: str
+) -> None:
+    text = f"model_profiles:\n  One: {{model: a/b}}\ndefault_profile: {named}\n"
+
+    config, _ = load(tmp_path, text)
+
+    assert config.profiles()[1] == "One"
+    assert "default_profile" in config.profile_notices[0]
