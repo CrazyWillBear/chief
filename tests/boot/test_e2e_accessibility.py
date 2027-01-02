@@ -7,9 +7,11 @@ from pathlib import Path
 import pytest
 from playwright.async_api import Browser, Page, expect
 
+from chief.web.assets import STYLES
 from tests.boot.browser import PASSWORD, live_config, login, open_settings, serving
 from tests.boot.test_e2e_squads import browser
 from tests.fakes import FakeProvider
+from tests.web.test_colour_schemes import TEXT_CONTRAST, contrast
 
 __all__ = ["browser"]  # fixture
 
@@ -41,10 +43,16 @@ async def _chief(tmp_path: Path, sock_path: Path) -> AsyncIterator[str]:
         yield base
 
 
+async def _settled(page: Page) -> None:
+    """Wait for the chat's header: its button arrives late and moves ``#theme``."""
+    await expect(page.locator("#policy-btn")).to_be_visible()
+
+
 async def _signed_in(browser: Browser, base: str) -> Page:
     """A browser of its own, with its own cookies and storage: a second device."""
     page = await (await browser.new_context()).new_page()
     await login(page, base)
+    await _settled(page)
     return page
 
 
@@ -82,7 +90,7 @@ async def test_a_choice_saved_in_one_browser_shows_in_another(
 
         await expect(second.locator("html")).to_have_attribute("data-motion", "reduced")
         assert await second.evaluate(colour) != standard
-        await second.wait_for_function("typeof loadSessions === 'function'")
+        await _settled(second)
         assert await second.evaluate(MOVING) == 0
         assert await _pull(second) == ""
         await _open_section(second)
@@ -143,6 +151,10 @@ async def test_the_section_works_by_keyboard_and_names_its_previews(
             preview = page.get_by_role("img", name=f"{name} preview")
             await expect(preview).to_be_visible()
             await expect(preview).to_contain_text("Error")
+            held = await preview.locator(".part").evaluate_all(
+                "parts => parts.map((part) => part.dataset.part)"
+            )
+            assert held == await page.evaluate("ROOM_PARTS.map(([key]) => key)")
 
         await page.get_by_role("radio", name="Standard").focus()
         await page.keyboard.press("ArrowDown")
@@ -175,3 +187,44 @@ async def test_a_choice_that_is_not_saved_is_taken_back(
             page.get_by_role("radio", name="Same as my device")
         ).to_be_checked()
         await expect(page.locator("html")).to_have_attribute("data-motion", "device")
+
+
+# the two places that put text in a status colour on a button that fills when hovered
+FILLED = """
+<button class="cbtn room" aria-expanded="false"><span class="meter low"><i></i></span>
+  <span class="two"><span class="l1">5% left</span>
+  <span class="l2">Shortens soon</span></span></button>
+<button class="hp-sum"><span class="hp-word" data-state="needs_ok">Needs your OK</span>
+  <span class="hp-word" data-state="failed">Failed</span></button>
+"""
+# each such text's colour and the fill it lies on, as #rrggbb
+ON_FILL = """(button) => {
+  const code = (rgb) => "#" + rgb.match(/[0-9]+/g).slice(0, 3)
+    .map((v) => Number(v).toString(16).padStart(2, "0")).join("");
+  const fill = code(getComputedStyle(button).backgroundColor);
+  return [...button.querySelectorAll(".l1,.l2,.hp-word")].map((text) =>
+    [text.textContent, code(getComputedStyle(text).color), fill]);
+}"""
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("colours", ["standard", "red-green", "blue-yellow", "none"])
+async def test_status_text_can_be_read_on_a_filled_button(
+    browser: Browser, colours: str, theme: str
+) -> None:
+    page = await (await browser.new_context(reduced_motion="reduce")).new_page()
+    await page.set_content(
+        f'<html data-colours="{colours}" data-theme="{theme}">'
+        f"<style>{STYLES}</style>{FILLED}"
+    )
+
+    async def check(selector: str) -> None:
+        for text, colour, fill in await page.locator(selector).evaluate(ON_FILL):
+            assert contrast(colour, fill) >= TEXT_CONTRAST, (text, colour, fill)
+
+    for selector in (".cbtn", ".hp-sum"):
+        await page.hover(selector)
+        await check(selector)
+    await page.mouse.move(0, 600)
+    await page.locator(".cbtn").evaluate("b => b.setAttribute('aria-expanded', true)")
+    await check(".cbtn")

@@ -481,7 +481,8 @@ elsewhere at its next reload, or when Settings is opened. The login page gets
   and no colour (achromatopsia). A scheme is the values of `--bad`, `--ok`, `--need` and
   the eight `--part-*` colours in `app.css`, light and dark, and nothing else;
   `tests/web/test_colour_schemes.py` holds each apart under a simulation and its text at
-  4.5 to 1. Link and permission group colours stay.
+  4.5 to 1 on the page. On a button filled by hover or opening, status words turn ink,
+  since their colour is too faint there. Link and permission group colours stay.
 
 Colour is never the only sign, in any scheme:
 

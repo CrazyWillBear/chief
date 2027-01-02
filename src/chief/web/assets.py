@@ -36,7 +36,6 @@ SCRIPT_PARTS = (
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
     "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
     "permission_groups.js",  # the settings page and its permission groups
-    "accessibility.js",  # the settings page's motion and colour choices
     "chat_panel_pure.js",  # how a chat's groups rank, and what they add up to
     "chat_panel.js",  # the open chat's settings panel, and the rank in the header
     "chat_panel_groups.js",  # its permission groups: the chips and the search to add
@@ -45,6 +44,7 @@ SCRIPT_PARTS = (
     "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
     "runs_pure.js",  # what a chat's settings say about its model and effort
     "composer_pure.js",  # what the message box and the line above it say
+    "accessibility.js",  # the settings page's motion and colour choices
     "profiles_pure.js",  # what the settings page's Profiles section says
     "profiles.js",  # that section: its table and the open profile
     "composer.js",  # the chat's model, effort and room, at the message box
