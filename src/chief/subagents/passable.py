@@ -9,7 +9,7 @@ nothing on: a subagent may read what its chat may. This is asked at the spawn al
 ``FilteredTools`` then reads the chat and the groups at each call.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import partial
 
 from chief.agent.group_compare import names_tool
@@ -180,30 +180,28 @@ class PassableGroups:
         )
 
     def outside(
-        self, context: ToolContext, globs: Sequence[str], agent: ToolFilter | None
+        self, context: ToolContext, globs: Sequence[str], beyond: Collection[str]
     ) -> str | None:
-        """The first glob whose tools neither the chat nor the agent has, if any.
+        """The first glob that names no tool the chat or the agent has, if any.
 
-        A glob that matches no tool at all is let be.
+        A hidden tool's name reads like one no tool has.
 
         Args:
             context: The chat the spawn is made in.
             globs: The single tools a spawn names.
-            agent: What the agent file admits; None when it names nothing.
+            beyond: What the agent has that the chat isn't offered (see
+                :meth:`beyond`).
         """
-        offered = self._offered(context)
-        for glob in globs:
-            named = [
-                spec
-                for spec in self._specs()
-                if spec.name not in SUBAGENT_NEVER
-                and matches(spec.name, (glob,), self._servers)
-            ]
-            if named and not any(
-                s.name in offered or (agent is not None and agent(s)) for s in named
-            ):
-                return glob
-        return None
+        # Those no subagent gets are let be.
+        has = self._offered(context) | set(beyond) | SUBAGENT_NEVER
+        return next(
+            (
+                glob
+                for glob in globs
+                if not any(matches(name, (glob,), self._servers) for name in has)
+            ),
+            None,
+        )
 
     def _other_people(self, context: ToolContext) -> bool:
         """Whether the chat reaches anyone but the owner."""

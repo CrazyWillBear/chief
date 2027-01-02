@@ -14,6 +14,7 @@ from chief.config import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolSpec
+from chief.subagents import AgentRegistry, SpawnChecks
 from chief.subagents.passable import PassableGroups
 from chief.subagents.tool_filter import ToolFilterError
 from chief.tools import ToolContext
@@ -227,3 +228,46 @@ def test_a_tool_hidden_from_the_chat_is_nothing_beyond_it(tmp_path: Path) -> Non
     mcp.set_hidden(THREAD, ("mcp_*",))
 
     assert groups.beyond(CONTEXT, admits, ["docs"], ()) == []
+
+
+def spawn_naming(
+    tmp_path: Path, groups: PassableGroups, agent: str, tool: str
+) -> str | None:
+    """The refusal of a spawn of ``agent`` that names ``tool``, None if it starts."""
+    root = tmp_path / "agents"
+    root.mkdir(exist_ok=True)
+    (root / "a.md").write_text(f"---\nname: a\ndescription: d\n{agent}\n---\nGo.\n")
+    checks = SpawnChecks(AgentRegistry(root), groups, set(), lambda: "m")
+    plan = checks.plan(CONTEXT, "a", permission_groups=["readonly"], tools=[tool])
+    return plan if isinstance(plan, str) else None
+
+
+@pytest.mark.parametrize("agent", ["permission_groups: [full]", "tools: ['*']"])
+def test_a_spawn_naming_an_opt_in_tool_nobody_has_is_refused(
+    tmp_path: Path, agent: str
+) -> None:
+    groups, mcp, _ = passable(tmp_path)
+    mcp.registered.add("mcp_docs_search")
+    mcp.opt_in.add("mcp_docs_search")
+
+    refused = spawn_naming(tmp_path, groups, agent, "mcp_docs_search")
+
+    assert refused is not None and "'mcp_docs_search' is beyond" in refused
+    named = "permission_groups: [full]\ntools: [server:docs]"
+    assert spawn_naming(tmp_path, groups, named, "mcp_docs_search") is None
+
+
+def test_a_hidden_tool_is_refused_in_the_words_of_an_unknown_one(
+    tmp_path: Path,
+) -> None:
+    groups, mcp, _ = passable(tmp_path)
+    mcp.registered.add("mcp_docs_search")
+    mcp.load(THREAD)
+    mcp.set_hidden(THREAD, ("mcp_*",))
+    agent = "permission_groups: [full]\ntools: [mcp_docs_search]"
+
+    hidden = spawn_naming(tmp_path, groups, agent, "mcp_docs_search")
+    unknown = spawn_naming(tmp_path, groups, agent, "mcp_docs_ghost")
+
+    assert hidden is not None and "is beyond" in hidden
+    assert unknown == hidden.replace("mcp_docs_search", "mcp_docs_ghost")

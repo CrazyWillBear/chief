@@ -958,8 +958,9 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   that names neither groups nor `tools` is "Same as the chat": it adds no cap, so
   with a spawn that names none either the run has what its chat has, live. A spawn
   may name only groups its chat is offered (`spawn_agent`'s
-  description lists them) or the agent file names, and a `tools` glob whose every
-  match is beyond both is refused. Its `tools` without `permission_groups` is refused, as it
+  description lists them) or the agent file names, and a `tools` glob that matches
+  no tool the chat or the agent has is refused, a hidden tool's name in the words of
+  an unknown one. Its `tools` without `permission_groups` is refused, as it
   only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.

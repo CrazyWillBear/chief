@@ -548,10 +548,11 @@ def _layers(
         second = groups.layer(context, asked, allow, deny)
     except ToolFilterError as exc:
         return f"error: {exc}"
-    agent = first if _caps(definition) else None
-    if beyond := groups.outside(context, allow, agent):
+    capped = _caps(definition)
+    agents = groups.beyond(context, [first], own, definition.tools) if capped else []
+    if refused := groups.outside(context, allow, agents):
         return (
-            f"error: tools '{beyond}' is beyond what this chat and agent "
+            f"error: tools '{refused}' is beyond what this chat and agent "
             f"'{definition.name}' have"
         )
     return [first, second]
