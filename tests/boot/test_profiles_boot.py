@@ -213,3 +213,38 @@ async def test_an_upgraded_instance_runs_every_chat_as_before(
     upgrade_profiles(box.app.manager)
     assert path.read_text() == written
     assert await _settled(box) == before
+
+
+async def test_model_default_says_the_chat_leaves_its_profile(box: Box) -> None:
+    _write(box, Deep=DEEP)
+    await box.start(*[text_turn("ok")] * 4)
+    await _say(box, "/model Deep")
+
+    assert "left the profile Deep" in await _say(box, "/model default")
+
+    assert await _turn(box) == ("test-model", None)
+
+
+async def test_a_profiles_removed_model_is_told(box: Box) -> None:
+    backends = {"gone-soon": {"backend": "default", "model": "v/m"}}
+    profiles = {"Everyday": EVERYDAY, "Deep": {"model": "gone-soon"}}
+    box.write(
+        {},
+        models={},
+        model_profiles=profiles,
+        default_profile="Everyday",
+        provider_aliases=backends,
+    )
+    await box.start(*[text_turn("ok")] * 10)
+    await _say(box, "/model Deep")
+
+    box.write({}, models={}, model_profiles=profiles, default_profile="Everyday")
+    await box.reload()
+
+    said = await _say(box, "/model")
+    assert "until gone-soon is set up again" in said and "profile Deep" in said
+    async with asyncio.timeout(10):
+        history = ""
+        while "gone-soon" not in history or "no longer set up" not in history:
+            await asyncio.sleep(0.05)
+            history = str(await box.app.store.load("web:main"))

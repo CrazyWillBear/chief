@@ -6,6 +6,7 @@ import pytest
 
 from chief.config import (
     Config,
+    ConfigError,
     ProfileSpec,
     load_config,
     load_raw,
@@ -145,3 +146,26 @@ def test_the_first_save_makes_the_profile_and_drops_the_old_keys(
     assert raw["compaction"] == {"keep_chat": 3}
     assert "# mine" in path.read_text()
     assert load_config(path).profile_notices == ()
+
+
+def test_when_no_profile_works_the_notice_says_what_runs_instead(
+    tmp_path: Path,
+) -> None:
+    config, _ = load(tmp_path, "model_profiles:\n  Everyday: {model: a/b, efort: x}\n")
+
+    said = config.profile_notices[-1]
+    assert config.default_model in said
+    assert "300000 tokens" in said and "effort" in said
+
+
+@pytest.mark.parametrize("entry", ["{model: a/b, efort: low}", "nope", "{effort: low}"])
+def test_a_save_into_a_broken_entry_is_refused(tmp_path: Path, entry: str) -> None:
+    path = tmp_path / "config.yaml"
+    text = f"model_profiles:\n  Everyday: {entry}\n"
+    path.write_text(text)
+
+    with pytest.raises(ConfigError, match="Everyday"):
+        spec = ProfileSpec("a/b", "high")
+        save_default_profile("Everyday", spec, ("effort",), path)
+
+    assert path.read_text() == text

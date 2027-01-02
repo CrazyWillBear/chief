@@ -132,3 +132,19 @@ async def test_the_profile_survives_a_resumed_session(
         manager, provider = _manager(store, tmp_path)
 
     assert (await _turn(manager, provider))[0] == "deep/model"
+
+
+async def test_clearing_the_model_keeps_the_profile_and_the_chats_other_values(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    # What the "Default (model)" choice of the web does: it names the profile's model.
+    manager, provider = _manager(store, tmp_path)
+    await manager.pick_profile("cli:t", "cli", "Deep")
+    await manager.set_model("cli:t", "cli", "own/model")
+    await manager.set_effort("cli:t", "cli", "xhigh")
+    await manager.set_autocompact("cli:t", "cli", 50_000)
+
+    await manager.clear_model("cli:t", "cli")
+
+    assert manager.files.profile("cli:t") == "Deep"
+    assert await _turn(manager, provider) == ("deep/model", "xhigh", 50_000)

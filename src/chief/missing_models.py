@@ -72,7 +72,18 @@ class MissingModels:
         gone: list[tuple[str, str]] = []
         for row in await self._manager.list_sessions():
             thread = row["thread"]
-            if (profile := files.profile(thread)) is None:
+            profile = files.profile(thread)
+            # A chat with a model of its own does not use its profile's.
+            if defaults.own(files.model(thread), thread) is None:
+                name = defaults.profile_of(profile)
+                model = defaults.profiles[name].model
+                key = json.dumps(["profile model", thread, model])
+                if defaults.lost_model(profile) is None:
+                    self._told.discard(key)
+                elif key not in self._told:
+                    line = f"- {json.dumps(thread)}: {json.dumps(model)}"
+                    models.append((key, f"{line}, from the profile {name}"))
+            if profile is None:
                 continue
             key = json.dumps(["profile", thread, profile])
             if profile in defaults.profiles:

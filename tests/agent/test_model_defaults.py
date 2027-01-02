@@ -1,5 +1,6 @@
 """The default effort: which chats take it, and what a refused one does."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,6 +15,13 @@ from chief.provider.sampling import SamplingPolicy
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
+
+
+@pytest.fixture(autouse=True)
+def _own_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Changing the default profile writes config.yaml.
+    monkeypatch.chdir(tmp_path)
+
 
 DEFAULT_MODEL = "sonnet"
 REFUSED_DEFAULT = (
@@ -102,12 +110,10 @@ async def test_a_live_change_reaches_a_chats_next_turn(store: MessageStore) -> N
     provider = FakeProvider([text_turn("1"), text_turn("2"), text_turn("3")])
     manager = _manager(store, provider, None)
     await _turn(manager)
-    manager.defaults.set_default(effort="high")
+    manager.change_default_profile(effort="high")
     await _turn(manager)
     # The effort goes with whatever is the default.
-    manager.defaults.set_default(
-        model="opus"
-    )  # the effort goes with whatever is the default
+    manager.change_default_profile(model="opus")
     await _turn(manager)
 
     assert [s.effort for s in provider.samplings] == [None, "high", "high"]
@@ -138,11 +144,11 @@ async def test_a_refusal_counts_only_for_the_model_that_refused(
     assert await _turn(manager) == REFUSED_DEFAULT
 
     picky[0] = False
-    manager.defaults.set_default(model="opus")
+    manager.change_default_profile(model="opus")
     assert await _turn(manager) is None
     assert backend.sent[-1].effort == "xhigh"  # not medium, which opus never needed
 
-    manager.defaults.set_default(model=DEFAULT_MODEL)
+    manager.change_default_profile(model=DEFAULT_MODEL)
     assert await _turn(manager) is None
     assert backend.sent[-1].effort == "medium"  # still remembered
 
@@ -152,7 +158,7 @@ def test_setting_the_default_effort_forgets_what_was_refused() -> None:
     assert defaults.refused("sonnet", "xhigh")
     assert not defaults.refused("sonnet", "xhigh")  # a turn beside it said so already
     assert defaults.effort_for("sonnet") == "medium"
-    defaults.set_default(effort="xhigh")
+    defaults.set({"one": ProfileSpec("sonnet", "xhigh")}, "one")
     assert defaults.effort_for("sonnet") == "xhigh"
 
 
@@ -204,5 +210,5 @@ def test_a_model_configured_now_runs_though_its_name_once_was_an_alias() -> None
     assert defaults.own("vendor/x", "web:a") is None  # a stored choice
     assert defaults.over_budget_model() == "vendor/x" == defaults.configured("vendor/x")
     assert defaults.configured("local") is None
-    defaults.set_default(model="local")
+    defaults.set({"one": ProfileSpec("local")}, "one")
     assert defaults.own("local", "web:a") == "local" == defaults.configured("local")

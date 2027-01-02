@@ -250,10 +250,16 @@ class CommandSet:
         if not args:
             return f"model: {session.model} ({self._model_source(session)})"
         if args == DEFAULT:
-            await self._manager.clear_model(tk, channel)
+            if (profile := session.profile) is None:
+                await self._manager.clear_model(tk, channel)
+                return (
+                    f"model reset to default ({self._manager.default_model}) "
+                    "for this thread"
+                )
+            await self._manager.pick_profile(tk, channel, None)
             return (
-                f"model reset to default ({self._manager.default_model}) "
-                "for this thread"
+                f"this thread left the profile {profile}, and what was set here, "
+                f"for the default ({self._manager.default_model})"
             )
         if args in defaults.profiles:
             await self._manager.pick_profile(tk, channel, args)
@@ -283,6 +289,9 @@ class CommandSet:
             parts.append(f"default, until the profile {profile} is set up again")
         elif profile:
             parts.append(f"profile {profile}")
+        own = stored and defaults.own(stored, session.thread_key)
+        if not own and (lost := defaults.lost_model(profile)):
+            parts.append(f"default model, until {lost} is set up again")
         return ", ".join(parts) or "default"
 
     async def _model_global(self, args: str, message: Message) -> str:

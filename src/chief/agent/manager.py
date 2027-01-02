@@ -609,17 +609,14 @@ class SessionManager:
         self.retuned()
 
     async def clear_model(self, thread_key: str, channel: str) -> None:
-        """Return a thread to the default model, live and on disk.
+        """Drop a thread's own model, live and on disk.
 
-        A chat on a profile leaves it, and with it the values set in the chat.
+        It runs on its profile's then; the profile and its other values stay.
 
         Args:
             thread_key: Thread to reset.
             channel: Channel the thread belongs to.
         """
-        if self._files.profile(thread_key) is not None:
-            await self.pick_profile(thread_key, channel, None)
-            return
         session = await self.get_or_create(thread_key, channel)
         self._files.set(thread_key, "model", None)
         session.model_override = None
@@ -630,6 +627,8 @@ class SessionManager:
         profiles: dict[str, ProfileSpec],
         default: str,
         notices: tuple[str, ...] = (),
+        *,
+        keep_refused: bool = False,
     ) -> None:
         """Change the live profiles; chats on them follow at once.
 
@@ -637,8 +636,9 @@ class SessionManager:
             profiles: Each profile by name (not persisted here).
             default: The name of the default one.
             notices: What was wrong with them.
+            keep_refused: Whether efforts a provider refused stay refused.
         """
-        self.defaults.set(profiles, default, notices)
+        self.defaults.set(profiles, default, notices, keep_refused=keep_refused)
         if self._compactor is not None:
             self._compactor.default_limit = self.defaults.spec.autocompact
         self.retuned()
@@ -656,7 +656,13 @@ class SessionManager:
         name, notices = self.defaults.default, self.defaults.notices
         spec = replace(self.defaults.spec, **changes)  # type: ignore[arg-type]
         save_default_profile(name, spec, tuple(changes))
-        self.set_profiles({**self.defaults.profiles, name: spec}, name, notices)
+        self.set_profiles(
+            {**self.defaults.profiles, name: spec},
+            name,
+            notices,
+            # Only setting the effort again is a reason to try a refused one.
+            keep_refused="effort" not in changes,
+        )
 
     def make_default_profile(self, name: str) -> None:
         """Save which profile is the default one in config.yaml, then make it so.
@@ -669,7 +675,9 @@ class SessionManager:
             OSError: The write failed.
         """
         save_default_profile(name, self.defaults.profiles[name], ())
-        self.set_profiles(self.defaults.profiles, name, self.defaults.notices)
+        self.set_profiles(
+            self.defaults.profiles, name, self.defaults.notices, keep_refused=True
+        )
 
     async def set_autocompact(
         self,

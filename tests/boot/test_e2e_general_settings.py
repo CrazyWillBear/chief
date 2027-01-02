@@ -103,7 +103,7 @@ async def test_a_chats_settings_say_when_it_follows_the_defaults(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _general(tmp_path, sock_path, browser) as (manager, page):
-        manager.defaults.set_default(effort="high")
+        manager.change_default_profile(effort="high")
         runs = page.locator("#pol-runs")
         for chat, said in (
             ("Research", ["test-model (follows the default)", "high (follows the"]),

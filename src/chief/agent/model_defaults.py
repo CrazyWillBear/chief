@@ -9,7 +9,7 @@ the chat's own effort is its spawn's or its file's.
 alias and then medium, and an alias's ``effort: off`` beats all.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from chief.config import ProfileSpec
 from chief.provider.model_names import ModelNames
@@ -56,6 +56,8 @@ class ModelDefaults:
         profiles: dict[str, ProfileSpec],
         default: str,
         notices: tuple[str, ...] = (),
+        *,
+        keep_refused: bool = False,
     ) -> None:
         """Change the live profiles, and try an effort even where it was refused.
 
@@ -63,10 +65,12 @@ class ModelDefaults:
             profiles: Each profile by name.
             default: The name of the default one.
             notices: What was wrong with them.
+            keep_refused: Whether a refused effort stays refused instead.
         """
         self.profiles, self.default = dict(profiles), default
         self.notices = notices
-        self._refused.clear()
+        if not keep_refused:
+            self._refused.clear()
 
     def own(self, stored: str | None, thread: str) -> str | None:
         """Return a stored choice that can run.
@@ -120,6 +124,15 @@ class ModelDefaults:
         """
         spec = self.profiles[self.profile_of(stored)]
         return self.configured(spec.model) or self.model
+
+    def lost_model(self, stored: str | None) -> str | None:
+        """Name the model of a chat's profile if it can't run, so another does.
+
+        Args:
+            stored: The profile the chat picked, if one.
+        """
+        model = self.profiles[self.profile_of(stored)].model
+        return None if self.configured(model) else model
 
     def model_of(self, thread: str, profile: str | None, own: str | None) -> str:
         """Return the model a chat runs on.
@@ -176,18 +189,6 @@ class ModelDefaults:
             return own
         spec = self.profiles.get(profile or "")
         return (spec.autocompact or None) if spec else None
-
-    def set_default(self, **changes: object) -> None:
-        """Change values of the default profile, live only.
-
-        Args:
-            changes: Fields of :class:`ProfileSpec`.
-        """
-        spec = replace(self.spec, **changes)  # type: ignore[arg-type]  # by name
-        refused = set(self._refused)
-        self.set({**self.profiles, self.default: spec}, self.default, self.notices)
-        if "effort" not in changes:
-            self._refused |= refused
 
     def refused(self, model: str, level: str, profile: str | None = None) -> bool:
         """Go on at medium on ``model`` if its provider refused a profile's effort.

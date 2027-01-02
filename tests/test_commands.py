@@ -168,7 +168,10 @@ async def _noop_delta(text: str) -> None:
 
 
 async def test_model_default_clears_the_override_and_follows_the_live_default(
-    engine: AsyncEngine, store: MessageStore
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     factory = make_session_factory(engine)
     provider = FakeProvider([text_turn("1"), text_turn("2"), text_turn("3")])
@@ -188,7 +191,8 @@ async def test_model_default_clears_the_override_and_follows_the_live_default(
     await turn()
     assert provider.models[-1] == "default-model"
 
-    manager.defaults.set_default(model="y")
+    monkeypatch.chdir(tmp_path)  # it writes config.yaml
+    manager.change_default_profile(model="y")
     await turn()
     assert provider.models[-1] == "y"
     assert await commands.run(msg("/model")) == "model: y (default)"
@@ -805,12 +809,16 @@ async def test_bare_model_global_shows_default(
 
 
 async def test_effort_command_says_when_a_thread_follows_the_default(
-    engine: AsyncEngine, store: MessageStore
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     aliases = {"opus": AliasSpec("proxy", "real", effort="low")}
     factory = make_session_factory(engine)
     commands, manager, *_ = make_commands(FakeProvider([]), store, factory, aliases)
-    manager.defaults.set_default(effort="high")
+    monkeypatch.chdir(tmp_path)  # it writes config.yaml
+    manager.change_default_profile(effort="high")
     follows = "effort: high (follows the default)"
     assert await commands.run(msg("/effort")) == follows
     await commands.run(msg("/effort xhigh"))

@@ -12,7 +12,6 @@ from typing import Literal, NamedTuple
 
 import yaml
 
-from chief.agent.compaction import DEFAULT_LIMIT_TOKENS, DEFAULT_RATIO
 from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.autocompact_command import lower_default_limit
@@ -211,13 +210,10 @@ def upgrade_profiles(manager: SessionManager, path: Path = Path("config.yaml")) 
         if not path.exists() or "model_profiles" in load_raw(path):
             return
         config = load_config(path)
-        # What a chat with no limit of its own was compacted at.
-        ratio = config.compaction_ratio
-        unset = DEFAULT_LIMIT_TOKENS if ratio == DEFAULT_RATIO else ratio
         spec = ProfileSpec(
             config.default_model,
             config.default_effort,
-            config.compaction_limit or unset,
+            config.unprofiled_limit,
         )
         # A profile can't have a model's name.
         name = FIRST_PROFILE

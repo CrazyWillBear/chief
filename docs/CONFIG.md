@@ -191,14 +191,18 @@ Changes count after `reload`, with no restart.
   is on a one-off model: its effort is its own, else the alias's, else `medium`,
   unless that model is the default profile's.
 - **Commands.** `/model <profile or model>`, `/effort` and `/autocompact` change
-  this chat only. `/model-global <model>` (owner only), `/effort-global`,
+  this chat only. `/model default` leaves the chat's profile, clearing what was
+  set there; the web's "Default" model choice only clears the chat's own model.
+  `/model-global <model>` (owner only), `/effort-global`,
   `/autocompact default` and the General page change the default profile;
   `/model-global <profile>` makes that one the default.
 - **Names.** A profile can't be named after a model, an alias, `default` or `jev`.
 - **What is wrong is said.** A broken entry is left out, a missing or unknown
   `default_profile` means the first one, and a chat whose profile is gone runs on
-  the default and keeps its choice. The owner is told of each once, and `/model`
-  says so too.
+  the default and keeps its choice. A profile whose model was removed runs on the
+  default profile's model. The owner is told of each once, and `/model` says so
+  too. With no profile that works, the notice names what runs instead, and a
+  change to a broken entry is refused until it is mended.
 - **Older instances.** The first start writes one profile, `Everyday`, from
   `models.default`, `models.default_effort` and `compaction.limit` (or `ratio`),
   and removes those keys. Set by hand afterwards they do nothing but bring a

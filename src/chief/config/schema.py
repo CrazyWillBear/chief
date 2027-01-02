@@ -103,6 +103,9 @@ class ProfileSpec:
     autocompact: int | float = 0
 
 
+#: Where a chat is compacted when nothing sets it.
+DEFAULT_LIMIT_TOKENS = 300_000
+
 #: The profile made of the keys that came before profiles.
 FIRST_PROFILE = "Everyday"
 
@@ -339,6 +342,14 @@ class Config:
     def default_model(self) -> str:
         """The model of the ``default`` role."""
         return self.models["default"]
+
+    @property
+    def unprofiled_limit(self) -> int | float:
+        """What a chat with no limit of its own is compacted at, as set here."""
+        if self.compaction_limit:
+            return self.compaction_limit
+        ratio = self.compaction_ratio
+        return DEFAULT_LIMIT_TOKENS if ratio == type(self).compaction_ratio else ratio
 
     def profiles(self) -> tuple[dict[str, ProfileSpec], str]:
         """The profiles and the default one's name.

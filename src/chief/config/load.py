@@ -242,6 +242,14 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
 def _with_profiles(config: Config, raw: dict[str, Any]) -> Config:
     """Add the profiles, and put the default one's values where the old keys are."""
     profiles, default, notices = read_profiles(raw, config.provider_aliases.keys())
+    # Said here, as only the whole config knows what runs in their place.
+    if notices and not profiles:
+        limit = config.unprofiled_limit
+        size = f"{limit} tokens" if type(limit) is int else f"{limit:.0%} of the window"
+        notices.append(
+            f"no model profile works, so chats run on {config.default_model}, "
+            f"effort {config.default_effort or 'not set'}, shortened at {size}"
+        )
     for notice in notices:
         logger.warning("%s", notice)
     config = dataclasses.replace(config, profile_notices=tuple(notices))

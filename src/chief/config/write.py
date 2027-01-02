@@ -78,9 +78,17 @@ def save_default_profile(
         path: The config file.
 
     Raises:
-        ConfigError: When the result would not load; the file is left as it was.
+        ConfigError: When the result would not load, or the profile in it would
+            not work; the file is left as it was.
         OSError: The write failed.
     """
+
+    def works(written: Path) -> None:
+        # A broken entry only gets a notice, and would be lost on the next boot.
+        config = load_config(written)
+        if name not in config.model_profiles:
+            why = "; ".join(config.profile_notices)
+            raise ConfigError(f"mend model_profiles.{name} in {path} first: {why}")
 
     def change(document: CommentedMap) -> None:
         loaded = load_raw(path)
@@ -106,7 +114,7 @@ def save_default_profile(
                     _set_keys(node, dict.fromkeys(gone))
 
     try:
-        _edit(path, change)
+        _edit(path, change, works)
     except (yaml.YAMLError, RoundTripError) as exc:
         raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
 
@@ -349,13 +357,17 @@ def turn_off(
     return True
 
 
-def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
+def _edit(
+    path: Path,
+    change: Callable[[CommentedMap], None],
+    check: Callable[[Path], object] = load_config,
+) -> None:
     """Round-trip config.yaml through ``change``; rewrite it once the result loads."""
     load_raw(path)  # the strict loader names a duplicated key; ruamel would not
     text = path.read_text() if path.exists() else ""
     data = edit_yaml(text, change).encode()
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    write_private(path, data, mode, check=load_config, in_place=True)
+    write_private(path, data, mode, check=check, in_place=True)
 
 
 def edit_yaml(

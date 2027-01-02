@@ -38,7 +38,9 @@ def _missing(tmp_path: Path, notices: Notices) -> MissingModels:
             own=lambda model, thread: None,
             model="a/b",
             default="",
-            profiles={},
+            profiles={"": SimpleNamespace(model="a/b")},
+            profile_of=lambda profile: "",
+            lost_model=lambda profile: None,
             notices=(),
         ),
     )
