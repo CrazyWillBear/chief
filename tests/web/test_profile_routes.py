@@ -12,6 +12,7 @@ from chief.config import AliasSpec, ProfileSpec, load_config
 from chief.model_settings import ModelSettings, apply_profiles
 from chief.persistence.store import MessageStore
 from chief.profile_renames import finish_renames
+from chief.subagents import AgentRegistry
 from chief.web.profile_routes import build_profile_routes
 from tests.test_autocompact_command import home, manager_for
 
@@ -23,6 +24,8 @@ model_profiles:
   Deep: {model: big, effort: high, autocompact: 500000}  # the careful one
 default_profile: Everyday
 """
+
+AGENT = "---\nname: helper\ndescription: d\nmodel: Deep\n---\nDo it.\n"
 
 Page = tuple[httpx.AsyncClient, SessionManager]
 
@@ -43,7 +46,11 @@ def page(store: MessageStore, home: Path) -> Page:
     apply_profiles(manager, home / "config.yaml")
     models = ModelSettings(manager, frozenset(aliases), aliases)
     routes = build_profile_routes(
-        manager, models, home / "config.yaml", renames=home / "renames.json"
+        manager,
+        models,
+        home / "config.yaml",
+        renames=home / "renames.json",
+        agents=AgentRegistry(home / "agents"),
     )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     return httpx.AsyncClient(transport=transport, base_url="http://web"), manager
@@ -198,6 +205,56 @@ async def test_one_chat_that_cant_be_saved_does_not_stop_a_rename(
     monkeypatch.undo()
     await finish_renames(manager, home / "renames.json")  # as a start does
     assert manager.files.profile(failed) == "Deeper"
+
+
+def _agent(home: Path) -> Path:
+    (home / "agents").mkdir()
+    file = home / "agents" / "helper.md"
+    file.write_text(AGENT)
+    return file
+
+
+async def test_a_rename_asks_about_agent_files_then_updates_them(
+    page: Page, home: Path
+) -> None:
+    file = _agent(home)
+
+    asked = await _save(page, "Deep", name="Deeper")
+
+    assert asked.status_code == 202
+    assert "helper.md" in asked.text and "Deeper" in asked.text
+    assert (home / "config.yaml").read_text() == CONFIG
+    assert file.read_text() == AGENT
+
+    done = await _save(page, "Deep", name="Deeper", agreed=asked.text)
+
+    assert (done.status_code, done.text) == (200, "")
+    assert file.read_text() == AGENT.replace("model: Deep", 'model: "Deeper"')
+
+
+async def test_an_agent_file_that_cant_be_changed_is_told(
+    page: Page, home: Path
+) -> None:
+    file = _agent(home)
+    target = home / "agents" / "real"
+    file.rename(target)
+    file.symlink_to(target)
+    asked = await _save(page, "Deep", name="Deeper")
+
+    done = await _save(page, "Deep", name="Deeper", agreed=asked.text)
+
+    assert done.status_code == 200 and "helper.md" in done.text
+    assert "Deeper" in _saved(home) and file.read_text() == AGENT
+
+
+async def test_deleting_lists_the_agent_files_that_name_the_profile(
+    page: Page, home: Path
+) -> None:
+    _agent(home)
+
+    asked = await page[0].post("/profiles/delete", json={"name": "Deep"})
+
+    assert "helper.md" in asked.text and "Deep" in _saved(home)
 
 
 async def test_saving_over_a_change_made_elsewhere_is_refused(

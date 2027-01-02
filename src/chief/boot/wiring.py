@@ -404,6 +404,7 @@ def build_adapters(
                     core.manager,
                     commands.models,
                     renames=renames_file(config.db_path),
+                    agents=AgentRegistry(config.agents_dir),
                 ),
                 *build_permission_group_routes(
                     PermissionGroups(

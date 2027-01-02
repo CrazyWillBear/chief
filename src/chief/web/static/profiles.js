@@ -235,13 +235,18 @@ async function prCheck(){
 }
 
 /* ---- saving, and what acts at once ---- */
-async function prSave(){
+async function prSave(agreed = ""){
   prSeq++;
   const {model, effort, limit} = prBefore, sent = {...prDraft};
-  let warning = "";
+  let warning = "", question = "";
   const reason = await postJSON("/profiles/save",
-    {was: prOpen, ...sent, before: {model, effort, limit}}, (t) => { warning = t; });
+    {was: prOpen, ...sent, before: {model, effort, limit}, agreed},
+    (t, asks) => { if (asks) question = t; else warning = t; });
   if (reason) return notice(reason, "bad");
+  if (question){
+    if (await ask(`Rename ${prOpen}?`, question, "Rename") && prDraft) return prSave(question);
+    return notice("Nothing was changed.");
+  }
   prDrop(); prOpen = sent.name.trim();
   await loadProfiles();
   prWarning = warning;

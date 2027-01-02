@@ -19,6 +19,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence, Set
 from copy import copy
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
 
@@ -150,9 +151,21 @@ class AgentRegistry:
         Args:
             group: The group's name.
         """
+        files = self._by_file()
+        return {p: d for p, d in files.items() if group in d.permission_groups}
+
+    def naming_model(self, name: str) -> list[Path]:
+        """Return the files whose ``model`` is ``name``.
+
+        Args:
+            name: A profile's name or a model's.
+        """
+        return [p for p, d in self._by_file().items() if d.model == name]
+
+    def _by_file(self) -> dict[Path, AgentDef]:
+        """Each file that parses, with its definition."""
         files = frontmatter.definition_files(self._root)
-        parsed = {path: _parse(path, self._root) for path in files}
-        return {p: d for p, d in parsed.items() if d and group in d.permission_groups}
+        return {p: d for p in files if (d := _parse(p, self._root))}
 
     def set_groups(self, path: Path, groups: Sequence[str]) -> None:
         """Change the permission groups one definition file names, and only that.
@@ -169,23 +182,45 @@ class AgentRegistry:
             OSError: The file is a symlink, or it or its groups can't be rewritten;
                 it is left as it was.
         """
-        try:
-            text = read_no_link(path).decode()
-            new = _with_groups(text, list(groups))
-        except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as error:
-            raise OSError(f"{path} could not be changed: {error}") from error
-        if new is None:
-            raise OSError(f"{path}: chief can't change its permission groups")
-        mode = path.stat().st_mode & 0o777
-        write_private(path, new.encode(), mode, follow_link=False)
+        change = partial(_with_groups, groups=list(groups))
+        _rewrite(path, change, "permission groups")
+
+    def set_model(self, path: Path, model: str) -> None:
+        """Change the ``model`` one definition file names, and only that.
+
+        Args:
+            path: A file from :meth:`naming_model`.
+            model: What it is to name.
+
+        Raises:
+            OSError: The file is a symlink, or it or its model can't be rewritten;
+                it is left as it was.
+        """
+        _rewrite(path, partial(_with_value, key="model", value=model), "model")
+
+
+def _rewrite(path: Path, change: Callable[[str], str | None], what: str) -> None:
+    """Replace a definition file with what ``change`` makes of its text."""
+    try:
+        new = change(read_no_link(path).decode())
+    except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as error:
+        raise OSError(f"{path} could not be changed: {error}") from error
+    if new is None:
+        raise OSError(f"{path}: chief can't change its {what}")
+    mode = path.stat().st_mode & 0o777
+    write_private(path, new.encode(), mode, follow_link=False)
 
 
 def _with_groups(text: str, groups: list[str]) -> str | None:
     """The definition with other groups, or None if anything else would change."""
+    if frontmatter.parse(text)[0].get("permission_groups"):
+        return _with_value(text, "permission_groups", groups)
+    return _with_value(text, "tool_profile", groups[0])
+
+
+def _with_value(text: str, key: str, value: object) -> str | None:
+    """The definition with one key changed, or None if anything else would."""
     meta, body = frontmatter.parse(text)
-    several = bool(meta.get("permission_groups"))
-    key = "permission_groups" if several else "tool_profile"
-    value = groups if several else groups[0]
     _, head, rest = text.split("---", 2)
     entries = yaml.compose(head, Loader=yaml.SafeLoader).value
     found = next(((name, old) for name, old in entries if name.value == key), None)

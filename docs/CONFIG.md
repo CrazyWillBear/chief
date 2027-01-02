@@ -188,7 +188,8 @@ Settings, Profiles, on the web page. A save there counts at once and is written 
 `config.yaml`; renaming a profile moves its chats with it, and deleting one moves
 them to the default and drops the values set in them. A chat a rename couldn't
 move, through a crash or an unwritable file, is moved at the next start. The
-default one can't be deleted.
+page lists the agent files that name a profile before a rename, which changes
+them, and before a delete. The default one can't be deleted.
 
 A chat's profile is picked in its settings panel or from the model button under the
 message box: a profile, "Default (name)" to follow the default, or "Other model…".

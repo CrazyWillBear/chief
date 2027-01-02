@@ -40,6 +40,7 @@ from chief.owner import WEB_MAIN
 from chief.profile_renames import finish_renames, note_rename
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.provider.sampling import DEFAULT
+from chief.subagents import AgentRegistry
 from chief.web.json_routes import Body, Refusal, answering, string
 
 logger = logging.getLogger(__name__)
@@ -81,8 +82,10 @@ class _Page:
         models: ModelSettings,
         path: Path,
         renames: Path,
+        agents: AgentRegistry,
     ) -> None:
         self._manager = manager
+        self._agents = agents
         self._models = models
         self._path = path
         self._renames = renames
@@ -197,8 +200,13 @@ class _Page:
             "problem": problem,
         }
 
-    async def save(self, body: Body) -> str:
-        """Write a new or changed profile; return the warning, if any."""
+    async def save(self, body: Body) -> tuple[int, str]:
+        """Write a new or changed profile.
+
+        Returns:
+            200 and the warning, if any; or 202 and a question to put first,
+            with nothing written.
+        """
         found = self._read()
         was, name = string(body, "was"), string(body, "name").strip()
         if was:
@@ -228,6 +236,14 @@ class _Page:
             kept = profile_values(old)
             values = {k: v for k, v in values.items() if v != kept[k]}
         renamed = (was, name) if was and name != was else None
+        files = self._agents.naming_model(was) if renamed else []
+        if files:
+            question = (
+                f"These agent files name {was} and will be changed to {name}: "
+                f"{_names(files)}."
+            )
+            if string(body, "agreed") != question:
+                return 202, question
         if renamed:
             self._note(*renamed)
         failed = ""
@@ -244,11 +260,17 @@ class _Page:
             if renamed:
                 failed = await finish_renames(self._manager, self._renames)
         if failed:
-            warning = (
-                f"{warning} The profile was renamed, but not every chat could be "
-                f"saved: {failed}. Chief tries again when it next starts."
-            ).strip()
-        return warning
+            warning += (
+                f" The profile was renamed, but not every chat could be saved: "
+                f"{failed}. Chief tries again when it next starts."
+            )
+        for file in files:
+            try:
+                self._agents.set_model(file, name)
+            except OSError as error:
+                logger.error("could not rename the profile in %s: %s", file, error)
+                warning += f" Change it by hand: {error}."
+        return 200, warning.strip()
 
     def _note(self, old: str, new: str) -> None:
         try:
@@ -342,6 +364,11 @@ class _Page:
                 f"These chats move to the default, {found.default}, and lose the "
                 f"values set in them: {', '.join(users)}."
             )
+        if named := self._agents.naming_model(name):
+            question += (
+                " These agent files name it, and will run on the default: "
+                f"{_names(named)}."
+            )
         if agreed != question:
             return question
         self._write(found, {name: None})
@@ -381,6 +408,10 @@ class _Page:
         apply_profiles(self._manager, self._path, keep_refused=keep_refused)
 
 
+def _names(files: list[Path]) -> str:
+    return ", ".join(file.name for file in files)
+
+
 def _shown(spec: ProfileSpec) -> dict[str, str]:
     """A profile's values as the page was sent them."""
     return {
@@ -396,6 +427,7 @@ def build_profile_routes(
     path: Path = Path("config.yaml"),
     *,
     renames: Path,
+    agents: AgentRegistry,
 ) -> list[Route]:
     """Build the routes that show and change the model profiles.
 
@@ -404,11 +436,12 @@ def build_profile_routes(
         models: The model names there are, and the effort each runs on.
         path: The config file.
         renames: Where a rename is written down until its chats have it.
+        agents: The agent files, which may name a profile.
 
     Returns:
         ``GET /profiles`` and the ``POST`` routes below it.
     """
-    page = _Page(manager, models, path, renames)
+    page = _Page(manager, models, path, renames, agents)
 
     async def show(request: Request) -> Response:
         return JSONResponse(await page.show())
@@ -418,7 +451,8 @@ def build_profile_routes(
         return JSONResponse(said)
 
     async def save(body: Body) -> Response:
-        return PlainTextResponse(await page.save(body))
+        status, said = await page.save(body)
+        return PlainTextResponse(said, status)
 
     async def make_default(body: Body) -> Response:
         await page.make_default(string(body, "name"))

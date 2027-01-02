@@ -330,3 +330,27 @@ async def test_the_section_fits_and_is_drawn(
         assert await page.evaluate(SPILLING) == []
         if shots := os.environ.get("CHIEF_SHOTS"):
             await page.screenshot(path=f"{shots}/profiles-{size['width']}-{theme}.png")
+
+
+async def test_a_rename_asks_before_changing_agent_files(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        agent = Path("agents/helper.md")
+        agent.parent.mkdir(exist_ok=True)
+        agent.write_text("---\nname: helper\nmodel: Deep\n---\nDo it.\n")
+        await _open(page, "Deep")
+        await page.fill("#pr-name", "Deeper")
+        await page.click("#pr-save")
+        await expect(page.locator("#ask-body")).to_contain_text("helper.md")
+        await page.click("#ask-cancel")
+        assert "Deep" in _saved() and "model: Deep\n" in agent.read_text()
+        await expect(page.locator("#pr-name")).to_have_value("Deeper")
+
+        await page.click("#pr-save")
+        await page.click("#ask-ok")
+
+        await expect(_row(page, "Deeper")).to_be_visible()
+        assert list(_saved()) == ["Everyday", "Deeper"]
+        assert 'model: "Deeper"' in agent.read_text()
