@@ -1,4 +1,4 @@
-/* What the General tab and a chat's settings say in words. */
+/* What the General section and a chat's settings say in words. */
 const EFFORT_FROM = {chat: "set for this chat", default: "follows the default",
   config: "the model\u2019s own", "built-in": "built in"};
 const noEffort = (model) => `${model} has no effort levels, so none is sent.`;

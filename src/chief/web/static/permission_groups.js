@@ -1,5 +1,5 @@
-/* The settings page, in place of the chat, and its permission groups tab.
-   Each shows its color, one sentence and who uses it, with buttons to move, change
+/* The settings page, in place of the chat, with its side menu, and its permission
+   groups section. Each group shows its color, one sentence and who uses it, with buttons to move, change
    and delete it. The editor holds a draft of one group; a refused save keeps it. */
 const pgDialog = el("pg-dialog"), pgTools = el("pg-tools"), pgFilter = el("pg-filter"),
   pgName = el("pg-name"), pgDelete = el("pg-delete"), pgInstead = el("pg-instead");
@@ -10,8 +10,16 @@ let pgSome = new Set();  /* services set to Some that have no tool ticked yet */
 let pgPlaceAsked = 0;   /* the newest question of where a new group goes */
 const SERVICE_CHOICES = [["none", "None"], ["some", "Some"], ["all", "All"]];
 
-function openSettings(){
+/* a section is a tab of the menu, st-tab-<name>, and the panel it controls */
+function showSection(tab){
+  openTab(tab); el("st-body").scrollTop = 0;
+}
+wireTabs(el("st-tabs"), showSection);
+
+/* opens at `section`, or at the one open last */
+function openSettings(section){
   closeDrawer(); closePanel();
+  if (section) showSection(el("st-tab-" + section));
   if (!state.settings){
     closePage();
     state.settings = true;
@@ -319,7 +327,7 @@ el("pg-delete-form").onsubmit = async (e) => {
   pgDelete.close(); notice(changed ? `${name} is back to the original.` : `Deleted ${name}.`); await loadGroups();
 };
 
-el("settings-open").onclick = openSettings;
+el("settings-open").onclick = () => openSettings();
 el("pg-new").onclick = () => { if (pgPage) editGroup(null); };
 el("pg-cancel").onclick = () => pgDialog.close();
 el("pg-delete-cancel").onclick = () => pgDelete.close();

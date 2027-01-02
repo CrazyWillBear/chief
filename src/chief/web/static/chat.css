@@ -127,9 +127,9 @@ details[open]::details-content{height:auto; opacity:1;}
    and a notice stays */
 :is(#pane.on-page,#pane.on-group) #scroll, #pane.on-page #dock > :not(#toast),
 .on-group #jump, #pane:not(.on-group) #sp-jump{display:none !important;}
-:is(#squadpage,#settingspage){flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
+:is(#squadpage,#st-body){flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
   scrollbar-gutter:stable both-edges; overflow-wrap:anywhere;}
-#settingspage > *{max-width:var(--column); margin:0 auto 1.8rem;}
+#st-body > *{max-width:var(--column); margin:0 auto 1.8rem;}
 #squadpage{padding-bottom:1rem; position:relative;}
 #squadpage > *{max-width:var(--column); margin:0 auto;}
 #sp-older{display:block; margin-bottom:1.1rem;}
@@ -168,7 +168,7 @@ details[open]::details-content{height:auto; opacity:1;}
 #sp-waiting #sp-cards li{display:block;}
 .sp-tabs{display:flex; gap:.25rem; overflow-x:auto; box-shadow:inset 0 -2px var(--soft);
   margin-bottom:0;}
-:is(#cp-squad,#settingspage) > [role=tabpanel]{margin-top:.9rem;}
+#cp-squad > [role=tabpanel]{margin-top:.9rem;}
 #sp-tabs [role=tab]{padding:.5rem .55rem; font-size:.92rem;}
 #cp-squad .meta + .sp-tabs{margin-top:.4rem;}
 .sp-tabs [role=tab]{background:none; border:0; border-radius:0;
@@ -176,7 +176,6 @@ details[open]::details-content{height:auto; opacity:1;}
   font:inherit; color:var(--muted); white-space:nowrap; cursor:pointer;}
 .sp-tabs [aria-selected=true]{color:var(--ink); border-bottom-color:var(--ink);}
 .sp-tabs [role=tab]:focus-visible{outline:2px solid var(--ink); outline-offset:2px;}
-#st-tabs{flex-wrap:wrap;}  /* three do not fit a phone in one row */
 .sp-bar{display:flex; align-items:center; justify-content:space-between; gap:.75rem;}
 .sp-bar h3{margin:0;}
 .sp-list{list-style:none; margin:0; padding:0; display:grid; gap:.6rem;}
@@ -219,14 +218,29 @@ details[open]::details-content{height:auto; opacity:1;}
   background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.35rem .5rem;}
 #task-edit textarea{width:100%; resize:vertical;}
 
-/* ---- the settings page's General tab, and what the open chat runs on ---- */
+/* ---- the settings page's General section, and what the open chat runs on ---- */
 #st-general .sp-form{margin-top:1.6rem;}
 #st-general .sp-form label{font-weight:700;}
 #st-general :is(input,select){font-weight:400; width:min(24rem,100%);}
 #pol-runs{margin-bottom:.4rem; color:var(--muted); font-size:.85rem; white-space:pre-line;
   overflow-wrap:anywhere;}
 
-/* ---- the settings page ---- */
+/* ---- the settings page ----
+   its menu, and beside it the open section with the classifiers' save bar under it */
+#settingspage{flex:1; min-height:0; display:flex; overflow-wrap:anywhere;}
+.st-main{flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;}
+#st-tabs{flex:0 0 12rem; display:flex; flex-direction:column; gap:.25rem; overflow-y:auto;
+  margin-top:.5rem; padding:.3rem .6rem; border-right:2px solid var(--soft);}
+#st-tabs [role=tab]{padding:.5rem .6rem; text-align:left;}
+#st-tabs [aria-selected=true]{background:var(--ink); color:var(--page); font-weight:700;}
+/* with no room for a column, a block of switches above the section */
+@media (max-width:900px){
+  #settingspage{flex-direction:column;}
+  #st-tabs{flex:none; flex-direction:row; flex-wrap:wrap; margin:0 .75rem; padding:2px;
+    overflow:visible;  /* else it cuts the focus ring off */
+    border:2px solid var(--soft); border-radius:12px;}
+  #st-tabs [role=tab]{flex:1 1 40%; min-height:44px; text-align:center;}
+}
 #settings-open{display:flex; align-items:center; gap:.4rem; margin-bottom:.4rem;
   padding:.3rem 0; color:var(--ink);}
 #settings-open svg{width:1.15rem; height:1.15rem;}
@@ -281,14 +295,14 @@ details[open]::details-content{height:auto; opacity:1;}
 .cl-delete{justify-self:start; color:var(--bad);}
 .cl-adv > summary{display:flex; align-items:center; gap:.45rem; cursor:pointer;}
 .cl-badge{font-size:.75rem; font-weight:400; margin-left:.5rem; padding:0 .45rem; border:1px solid var(--soft); border-radius:999px;}
-/* the classifiers tab's save bar, under the scrolling page and gone with the tab */
+/* the classifiers section's save bar, under the scrolling part and gone with it */
 .cl-bar{flex:none; max-height:45vh; overflow-y:auto; padding:.8rem 1.5rem 1rem; border-top:2px solid var(--soft);}
 .cl-bar-in{display:flex; align-items:flex-end; gap:1.2rem; max-width:var(--column); margin:0 auto;}
 .cl-say{flex:1; min-width:0; display:grid; gap:.4rem; font-size:.94rem; line-height:1.4; overflow-wrap:anywhere;}
 .cl-bar ul{margin:0; padding-left:1.2rem;}
 .cl-bar ul:has(> li:only-child){padding-left:0; list-style:none;}  /* one change is a sentence */
 .cl-bar-buttons{flex:none; display:flex; gap:.5rem;}
-#settingspage[hidden] ~ .cl-bar, #settingspage:has(#st-classifiers[hidden]) ~ .cl-bar{display:none;}
+#st-body:has(#st-classifiers[hidden]) ~ .cl-bar{display:none;}
 @media (max-width:760px){
   .cl-bar{padding:.7rem 1rem .9rem;}
   .cl-bar-in{flex-direction:column; align-items:stretch; gap:.7rem;}
@@ -323,7 +337,9 @@ details[open]::details-content{height:auto; opacity:1;}
 #pg-hand{list-style:none; overflow-wrap:anywhere;}
 :is(#pg-delete-body,#pg-problem,#pg-delete-problem,#ask-body){white-space:pre-line; overflow-wrap:anywhere;}
 #pg-instead-row{display:grid; gap:.25rem; margin-top:.8rem;}
-@media (max-width:760px){
+/* by the list's own width: the chat list and the menu leave a wide window little */
+#pg-list{container-type:inline-size;}
+@container (max-width:36rem){
   .pg-group{grid-template-columns:auto minmax(0,1fr);}
   .pg-acts{grid-column:2; margin-left:-.4rem;}
 }

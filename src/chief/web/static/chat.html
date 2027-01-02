@@ -80,11 +80,13 @@
       <ol id="sp-posts"></ol>
     </section>
     <section id="settingspage" hidden aria-label="Settings">
-      <div id="st-tabs" class="sp-tabs" role="tablist" aria-label="Settings sections">
+      <div id="st-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button id="st-tab-general" type="button" role="tab" aria-controls="st-general" aria-selected="true">General</button>
         <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="false" tabindex="-1">Permission groups</button>
         <button id="st-tab-classifiers" type="button" role="tab" aria-controls="st-classifiers" aria-selected="false" tabindex="-1">Classifiers</button>
       </div>
+      <div class="st-main">
+      <div id="st-body">
       <section id="st-general" class="sp-part" role="tabpanel" aria-labelledby="st-tab-general">
         <p class="meta">These count for every chat that has none of its own. A change
           applies from a chat's next reply.</p>
@@ -146,19 +148,21 @@
         </div>
         <div id="cl-page" hidden></div>
       </section>
-    </section>
-    <div id="cl-bar" class="cl-bar" role="region" aria-label="Changes not saved" hidden>
-      <div class="cl-bar-in">
-        <div class="cl-say">
-          <ul id="cl-changes"></ul>
-          <p id="cl-bar-note" class="set-notice" hidden></p>
-        </div>
-        <div class="cl-bar-buttons">
-          <button id="cl-undo" class="box" type="button">Undo</button>
-          <button id="cl-save" class="box on" type="button" disabled>Save</button>
+      </div>
+      <div id="cl-bar" class="cl-bar" role="region" aria-label="Changes not saved" hidden>
+        <div class="cl-bar-in">
+          <div class="cl-say">
+            <ul id="cl-changes"></ul>
+            <p id="cl-bar-note" class="set-notice" hidden></p>
+          </div>
+          <div class="cl-bar-buttons">
+            <button id="cl-undo" class="box" type="button">Undo</button>
+            <button id="cl-save" class="box on" type="button" disabled>Save</button>
+          </div>
         </div>
       </div>
-    </div>
+      </div>
+    </section>
     <div id="dock">
       <button id="jump" class="box jump" type="button" hidden>New messages below</button>
       <button id="sp-jump" class="box jump" type="button" hidden>New messages below</button>

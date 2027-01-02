@@ -1,4 +1,4 @@
-/* The settings page's General tab: the default model, the default effort and when chats
+/* The settings page's General section: the default model, the default effort and when chats
    are shortened, each saved on its own. */
 const GENERAL = ["model", "effort", "limit"];
 
@@ -32,5 +32,3 @@ for (const name of GENERAL)
     notice("Saved. It applies from each chat\u2019s next reply.");
     await loadGeneral();
   };
-
-wireTabs(el("st-tabs"), openTab);

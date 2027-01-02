@@ -1,4 +1,4 @@
-"""The settings page's classifiers tab, in a real browser against a live daemon."""
+"""The settings page's classifiers section, in a real browser against a live daemon."""
 
 import json
 import shutil
@@ -42,7 +42,7 @@ async def _classifiers(
     prepare: Callable[[Path], None] | None = None,
     rows: int = len(SHIPPED),
 ) -> AsyncIterator[tuple[App, Page]]:
-    """A daemon whose instance is the test folder, with the classifiers tab open.
+    """A daemon whose instance is the test folder, with the classifiers section open.
 
     The instance has core's classifiers and the auto-tool-approval package's, and its
     config.yaml names the models the daemon was started with. ``prepare`` may change
@@ -70,7 +70,7 @@ async def _classifiers(
         await page.close()
 
 
-async def test_the_tab_lists_each_classifier_with_its_facts(
+async def test_the_section_lists_each_classifier_with_its_facts(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser) as (_, page):
@@ -137,14 +137,12 @@ async def test_a_classifier_opens_a_page_of_its_own_and_back_returns_to_the_list
     async with _classifiers(tmp_path, sock_path, browser, key=KEY) as (_, page):
         own = await _open(page, "Auto mode's checks")
         await expect(page.locator("#cl-list")).to_be_hidden()
-        await expect(page.locator("#st-tabs")).to_be_hidden()
         await expect(own).to_contain_text(
             "Is chief doing this because an email, web page or other person told it to?"
         )
         await expect(own).to_contain_text("If nothing can answer, you get a card")
         await expect(own).not_to_contain_text("outsider")
         await _back(page)
-        await expect(page.locator("#st-tabs")).to_be_visible()
 
 
 async def test_leaving_a_changed_page_asks_and_drops_the_change(
@@ -184,14 +182,14 @@ async def test_a_change_lists_in_the_bar_and_undo_drops_it(
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
-async def test_the_save_bar_sits_under_the_page_of_its_own_tab(
+async def test_the_save_bar_sits_under_the_page_of_its_own_section(
     tmp_path: Path, sock_path: Path, browser: Browser, size: ViewportSize
 ) -> None:
     async with _classifiers(tmp_path, sock_path, browser, size=size) as (_, page):
         bar = page.locator("#cl-bar")
         await page.locator("#cl-judge").select_option("test-model")
         await expect(page.locator("#cl-changes")).to_contain_text("Judge model")
-        above = await page.locator("#settingspage").bounding_box()
+        above = await page.locator("#st-body").bounding_box()
         box = await bar.bounding_box()
         assert above and box
         assert above["y"] + above["height"] <= box["y"] + 1

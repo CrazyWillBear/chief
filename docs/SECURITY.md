@@ -420,7 +420,7 @@ The judge never refuses a call itself. What keeps it honest:
 - When neither the judge's model nor its backup answers, it is ASK (a card), never an
   allow. So is a classifier file with no usable checks, such as an older ALLOW/DENY
   copy, and a call too long to show the judge whole.
-- The owner changes judges, scores and wording on the Settings page's Classifiers tab,
+- The owner changes judges, scores and wording on the Settings page's Classifiers section,
   whose routes need the same login as the rest. The server, not the page, refuses a
   change that weakens a check (a higher score, a judge without scores, no separate backup
   or new wording) until the owner has agreed to the sentence that says so, and any
@@ -1168,7 +1168,7 @@ any wake lines it did not cover, up to 50 — the owner's own lines included, fo
 context) and screened tool output go to the models above, TypeSafe for `jev`
 (owner-accepted). The audit log gets a `screen` row per check — where, verdict, score,
 source — and every classifier run a `classifier` row — which one, the model that
-answered, whether it was the backup — **never content**. A change on the Classifiers tab
+answered, whether it was the backup — **never content**. A change on the Classifiers section
 leaves a `classifier_settings` row, without the wording. The screen sits in front of,
 not instead of, the scope rule and the untrusted frame above; all three stay.
 

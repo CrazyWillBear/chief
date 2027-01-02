@@ -1,4 +1,4 @@
-"""What the General tab and a chat's settings say (``general_pure.js``), run under
+"""What the General section and a chat's settings say (``general_pure.js``), run under
 node. Skipped without node."""
 
 import json

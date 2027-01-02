@@ -184,7 +184,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `/squad`, `/proxy`, `/session`, …). These run *before* a turn. Commands that take
   words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
   The default model and effort are read and saved in `src/chief/model_settings.py`,
-  which the Settings page's General tab shares.
+  which the Settings page's General section shares.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
   every membership rule with `creation.py`, `proxies.py` who speaks to the owner for
   whom, `view.py` who may type to, message or wipe a member, `command.py` is `/squad`
@@ -213,8 +213,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `src/chief/imessage_chats.py`, outside it. Wired by `src/chief/boot/chats.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#chats-with-others--srcchiefchats).
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
-  `permission_groups_pure.js`) is the page and its Permission groups tab, and
-  `general.js` (with `general_pure.js`) its General tab, over
+  `permission_groups_pure.js`) is the page, its side menu and its Permission groups section, and
+  `general.js` (with `general_pure.js`) its General section, over
   `src/chief/web/general_routes.py`. The groups go over
   `src/chief/web/permission_group_routes.py`; the rules are in
   `src/chief/web/permission_groups.py`. What a chat is offered is decided in
