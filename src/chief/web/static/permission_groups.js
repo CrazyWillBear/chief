@@ -189,7 +189,8 @@ function redraft(draft){ pgDraft = {...pgDraft, ...draft}; drawEditor(); }
 /* what the chats with the group may do, beside its tools. A group only gives, so each
    is a switch */
 function permissionSection(){
-  const box = section("Permissions", "");
+  const box = section("Permissions",
+    "A group only gives. To take a permission away, change it on the chat.");
   box.append(...GIVES.map((give) => {
     const row = make("div", "pg-gives"), label = make("label"), input = make("input", "switch");
     input.type = "checkbox"; input.dataset.key = "gives " + give.name;
