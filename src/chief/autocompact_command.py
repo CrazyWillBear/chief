@@ -189,11 +189,12 @@ async def lower_default_limit(manager: SessionManager) -> str:
     compactor, setting = manager.compactor, manager.defaults.spec.autocompact
     if compactor is None or not setting:
         return ""
-    model = manager.default_model
+    name, model = manager.defaults.default, manager.default_model
     _, limit = await compactor.usage([], model)
     known = await compactor.knows_window(model)
     held, warning = lowered(setting, model, limit, known=known)
-    if not warning:
+    # The write goes to the default profile, which may be another one by now.
+    if not warning or manager.defaults.default != name:
         return ""
     try:
         manager.change_default_profile(autocompact=held)

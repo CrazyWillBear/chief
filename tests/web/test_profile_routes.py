@@ -224,6 +224,32 @@ async def test_one_chat_that_cant_be_saved_does_not_stop_a_rename(
     assert manager.files.profile(failed) == "Deeper"
 
 
+@pytest.mark.parametrize("name", ["Everyday", "Daily"])
+async def test_a_save_does_not_undo_a_default_chosen_meanwhile(
+    page: Page, home: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    client, manager = page
+    shown = await _profile(page, "Everyday")
+    before = {key: shown[key] for key in ("model", "effort", "limit")}
+    compactor = manager.compactor
+    assert compactor
+    usage = compactor.usage
+
+    async def chosen_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        manager.make_default_profile("Deep")  # as /model-global does
+        return await usage(*args, **kwargs)
+
+    monkeypatch.setattr(compactor, "usage", chosen_meanwhile)
+    body = {"was": "Everyday", **before, "before": before, "name": name}
+
+    reply = await client.post("/profiles/save", json={**body, "limit": "100k"})
+
+    assert reply.status_code == 200, reply.text
+    config = load_config(home / "config.yaml")
+    assert config.default_profile == "Deep"
+    assert config.model_profiles[name].autocompact == 100_000
+
+
 def _agent(home: Path) -> Path:
     (home / "agents").mkdir()
     file = home / "agents" / "helper.md"

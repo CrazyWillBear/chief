@@ -16,6 +16,7 @@ from chief.autocompact_command import (
     parse_limit,
 )
 from chief.config import load_config
+from chief.model_settings import apply_profiles
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.tools import ToolRegistry
@@ -233,6 +234,33 @@ async def test_an_assumed_window_lowers_nothing_and_is_not_said_as_fact(
     )
     assert await lower_default_limit(manager) == ""
     assert load_config(home / "config.yaml").compaction_limit == 195_000
+
+
+async def test_lowering_does_not_land_on_a_default_chosen_meanwhile(
+    store: MessageStore, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home / "config.yaml").write_text(
+        "model_profiles:\n"
+        "  Everyday: {model: m, autocompact: 500000}\n"
+        "  Deep: {model: big, autocompact: 500000}\n"
+        "default_profile: Everyday\n"
+    )
+    manager = manager_for(store, home, window=200_000)
+    apply_profiles(manager, home / "config.yaml")
+    compactor = manager.compactor
+    assert compactor
+    knows = compactor.knows_window
+
+    async def chosen_meanwhile(model: str) -> bool:
+        manager.make_default_profile("Deep")
+        return await knows(model)
+
+    monkeypatch.setattr(compactor, "knows_window", chosen_meanwhile)
+
+    assert await lower_default_limit(manager) == ""
+    config = load_config(home / "config.yaml")
+    assert config.default_profile == "Deep"
+    assert config.model_profiles["Deep"].autocompact == 500_000
 
 
 @pytest.mark.parametrize(

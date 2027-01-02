@@ -255,12 +255,14 @@ class _Page:
         if renamed:
             self._note(*renamed)
         failed = ""
+        # Read again: /model-global may have run during the awaits above.
+        takes_default = renamed and was == self._read().default
         try:
             self._write(
                 found,
                 {was or name: values},
                 renamed=renamed,
-                default=name if was == found.default else None,
+                default=name if takes_default else None,
                 keep_refused=old is not None and effort == old.effort,
             )
         finally:
