@@ -278,8 +278,10 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
    (`agent/compaction_note.py`); a `CompactionError` is logged and
    the turn goes ahead on the full history — a compaction that fails changes
    nothing. A request the model then refuses as too long (`loop.run_turn`'s
-   `shorten`) is compacted by force and sent once more, mid-turn too; the
-   unsaved blocks and the turn's start are put back where they were.
+   `shorten`) is compacted by force and sent once more, mid-turn too, unless
+   a stop came meanwhile; everything since the turn began stays word for word
+   (tool output trimmed), and the unsaved blocks and the turn's start are put
+   back where they were.
 3. `_assemble_system(turn)`, then commits the user message to the
    store immediately (never lost to a mid-turn crash) and builds the transcript
    (its order is below), recording a baseline index. The

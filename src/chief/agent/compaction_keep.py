@@ -6,7 +6,9 @@ any kind — tool steps count toward the cap but not toward ``keep_chat``, so a
 long tool run cannot keep the whole run. A tail never opens on a tool result
 (its call is gone), and when it opens inside a turn the user message that
 started that turn is pinned in front of it: the latest request survives
-verbatim even after a long tool run.
+verbatim even after a long tool run. A compaction in the middle of a turn asks
+for more: ``keep_last`` messages, and back to the request before them, are all
+kept whatever the caps say, so no tool call of the turn is folded and run again.
 
 Trimming is for what is kept: a tool result or tool-call argument over the
 budget keeps its first and last half around a marker. Everything else, user
@@ -38,7 +40,11 @@ class Split:
 
 
 def split_tail(
-    messages: list[dict[str, Any]], *, keep_chat: int, keep_recent: int
+    messages: list[dict[str, Any]],
+    *,
+    keep_chat: int,
+    keep_recent: int,
+    keep_last: int = 0,
 ) -> Split | None:
     """Divide ``messages`` into the part to fold and the tail to keep.
 
@@ -47,6 +53,8 @@ def split_tail(
             next one, never kept.
         keep_chat: Chat messages to keep.
         keep_recent: Hard cap on kept messages of any kind.
+        keep_last: Messages at the end that are kept despite both caps, along
+            with whatever is between them and the user message before them.
 
     Returns:
         The split, or None when nothing but the note would be folded.
@@ -59,6 +67,11 @@ def split_tail(
         chat += _is_chat(messages[start])
     while start < end and messages[start]["role"] == "tool":
         start += 1  # its call was cut off; a lone result means nothing
+    if keep_last:
+        must = max(floor, end - keep_last)
+        while must > floor and messages[must]["role"] != "user":
+            must -= 1
+        start = min(start, must)
     pin = None
     if start < end and messages[start]["role"] != "user":
         pin = next(

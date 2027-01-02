@@ -302,6 +302,7 @@ class Compactor:
         tools: Sequence[ToolSpec] = (),
         on_usage: OnUsage | None = None,
         own_limit: int | float | None = None,
+        keep_last: int = 0,
     ) -> Shortened | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
@@ -326,6 +327,7 @@ class Compactor:
             own_limit: The chat's own limit, if it has one, as tokens or a share
                 of the window; it beats the default and the ratio. Ignored when
                 ``force`` is set.
+            keep_last: The running turn's messages, all of which stay verbatim.
 
         Returns:
             The compacted transcript and its kept tail's length, or None when
@@ -335,7 +337,7 @@ class Compactor:
             CompactionError: If no note could be written; ``messages`` is
                 untouched.
         """
-        split = self._split(messages)
+        split = self._split(messages, keep_last)
         if split is None:
             return None
         if not force and not await self._due(
@@ -406,9 +408,14 @@ class Compactor:
         share = setting if isinstance(setting, float) else None
         return Limit(tokens, source, asked, window, floor, share)
 
-    def _split(self, messages: list[dict[str, Any]]) -> Split | None:
+    def _split(
+        self, messages: list[dict[str, Any]], keep_last: int = 0
+    ) -> Split | None:
         return split_tail(
-            messages, keep_chat=self._keep_chat, keep_recent=self._keep_recent
+            messages,
+            keep_chat=self._keep_chat,
+            keep_recent=self._keep_recent,
+            keep_last=keep_last,
         )
 
     def _floor(self, messages: list[dict[str, Any]], overhead: int) -> int:

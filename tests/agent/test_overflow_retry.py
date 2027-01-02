@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from chief.adapters.base import OWNER
+from chief.agent.loop import run_turn
 from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.hooks.pretool import CURRENT_TURN
@@ -45,7 +46,7 @@ async def _run(
     """A chat with ``history`` messages, a side-effect tool and a scripted model."""
     ran: list[list[dict[str, Any]]] = []  # the turn so far, at each run of the tool
 
-    async def act() -> str:
+    async def act(n: int = 0) -> str:
         turn = CURRENT_TURN.get()
         assert turn is not None
         ran.append(turn.messages[turn.start :])
@@ -116,6 +117,57 @@ async def test_a_tool_after_a_shortening_still_sees_where_its_turn_began(
 
     assert "go please" in ran[0][0]["content"]
     assert [m["role"] for m in ran[0]] == ["user", "assistant"]
+
+
+async def test_a_long_turn_keeps_every_call_it_made(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    # Far more tool steps than a compaction usually keeps word for word.
+    steps: list[Turn] = [
+        [Completion(text="", tool_calls=(ToolCall(f"c{n}", "act", {"n": n}),))]
+        for n in range(15)
+    ]
+    manager, provider, ran = await _run(
+        store, tmp_path, [*steps, TOO_LONG, said("note"), said("hello")]
+    )
+
+    assert await _say(manager) == "hello"
+
+    assert len(ran) == 15
+    retried = provider.calls[-1]
+    assert [m["tool_call_id"] for m in retried if m["role"] == "tool"] == [
+        f"c{n}" for n in range(15)
+    ]
+    assert _size(retried) < _size(provider.calls[-3])
+
+
+async def test_a_stop_during_the_shortening_sends_no_second_request() -> None:
+    provider = FakeProvider([TOO_LONG, said("unwanted")])
+    stopped = False
+
+    async def shorten(messages: list[dict[str, Any]], start: int) -> int:
+        nonlocal stopped
+        stopped = True
+        return start
+
+    async def stop() -> bool:
+        return stopped
+
+    async def drop(text: str) -> None:
+        pass
+
+    result = await run_turn(
+        provider=provider,
+        model="m",
+        messages=[{"role": "user", "content": "go"}],
+        tools=ToolRegistry(),
+        on_delta=drop,
+        stop=stop,
+        shorten=shorten,
+    )
+
+    assert result.text == ""
+    assert len(provider.calls) == 1
 
 
 @pytest.mark.parametrize(

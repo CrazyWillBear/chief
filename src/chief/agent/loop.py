@@ -198,6 +198,9 @@ async def run_turn(
             if start is None:
                 raise
             turn = Turn(messages, start)
+            # The shortening took time and may have spent the budget itself.
+            if stop is not None and await stop():
+                return finish(last_text)
             completion = await call(messages=[*messages, *reminder])
         notes.extend(completion.notes)
         if completion.rejected_effort is not None:

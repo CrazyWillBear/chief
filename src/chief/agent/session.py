@@ -841,7 +841,10 @@ class Session:
             before_end -= len(unsaved)
 
         async def shorten(sent: list[dict[str, Any]], start: int) -> int | None:
-            if not await self._shorten_refused(model, system, on_usage, on_compact):
+            in_turn = before_end + len(appended)
+            if not await self._shorten_refused(
+                model, system, in_turn, on_usage, on_compact
+            ):
                 return None
             rebuilt = [sent[0], *self._messages]
             end = len(rebuilt)
@@ -1092,6 +1095,7 @@ class Session:
         self,
         model: str,
         system: str,
+        in_turn: int,
         on_usage: OnUsage,
         on_compact: Callable[[], Awaitable[None]] | None,
     ) -> bool:
@@ -1108,6 +1112,7 @@ class Session:
                 on_start=on_compact,
                 tools=self._tools.specs(),
                 on_usage=on_usage,
+                keep_last=in_turn,
             )
         except CompactionError as error:
             # The turn then fails with the model's own refusal.
