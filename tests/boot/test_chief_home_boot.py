@@ -407,3 +407,28 @@ async def test_a_fresh_instance_boots_with_the_starter_soul_in_its_prompt(
     assert (home / "data/memory/Soul.md").read_text().strip() == starter
     assert f"<soul>\n{starter}\n</soul>" in provider.calls[0][0]["content"]
     assert (home / "skills/soul/SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("exists", [True, False])
+async def test_a_linked_agents_folder_is_replaced_before_seeding(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool
+) -> None:
+    home, theirs = tmp_path / "home", tmp_path / "theirs"
+    if exists:
+        _write(theirs / "owl.md", "---\nname: owl\n---\nHoot.\n")
+    home.mkdir()
+    (home / "agents").symlink_to(theirs)
+    told: list[str] = []
+
+    async def look(app: boot_app.App) -> None:
+        told.append(json.dumps(await app.store.load("web:main")))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, look)
+
+    assert not (home / "agents").is_symlink()
+    assert (home / "agents/general.md").is_file()
+    assert os.path.realpath(theirs) in told[0]
+    assert "Copy your agents back" in told[0]
+    assert theirs.exists() == exists
+    if exists:
+        assert os.listdir(theirs) == ["owl.md"]

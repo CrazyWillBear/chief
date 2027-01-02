@@ -5,6 +5,7 @@ its own. Where the two directories are is :mod:`chief.home`'s.
 """
 
 import contextlib
+import json
 import logging
 import os
 import shutil
@@ -61,6 +62,7 @@ def seed_instance(
     home: Path,
     packages: Collection[str] = (),
     kept: list[tuple[str, Path | None]] | None = None,
+    notices: list[str] | None = None,
 ) -> list[str]:
     """Lay out the instance and copy in core's and the packages' files.
 
@@ -69,7 +71,8 @@ def seed_instance(
     goes on describing what core no longer does. A core file listed in
     ``_RETIRED`` is removed the same way; any other one core drops stays. A
     classifier is judged by its record of what core last laid down, and an
-    edited one keeps its wording (see :func:`_seed_classifier`).
+    edited one keeps its wording (see :func:`_seed_classifier`). A link in place of
+    ``agents/`` is removed first, its target left as it is.
 
     Args:
         code: The checkout holding the source copies.
@@ -81,10 +84,12 @@ def seed_instance(
             ``(instance-relative path, None)`` for each retired core file left
             alone for the same reason: "no longer shipped". None skips the
             report.
+        notices: Gets what the owner should be told of.
 
     Returns:
         The instance-relative paths of the files copied or changed.
     """
+    unlink_folder(home, Path("agents"), "agents", notices)
     for name, mode in (("data", 0o777), ("agents", 0o777), ("secrets", 0o700)):
         (home / name).mkdir(parents=True, exist_ok=True, mode=mode)
     seeded: list[str] = []
@@ -102,6 +107,32 @@ def seed_instance(
     for source_name, target_name, relative in _RETIRED:
         _retire(code, home, source_name, target_name, relative, kept)
     return seeded
+
+
+def unlink_folder(root: Path, name: Path, held: str, notices: list[str] | None) -> None:
+    """Replace a symlink in place of one of the instance's folders with a folder.
+
+    The folder it led to is left as it is.
+
+    Args:
+        root: The instance dir.
+        name: The instance's folder.
+        held: What the owner keeps in it, for the notice.
+        notices: Gets what the owner should be told of.
+    """
+    folder = root / name
+    if not folder.is_symlink():
+        return
+    target = json.dumps(str(real_path(folder)), ensure_ascii=False)
+    logger.warning("%s was a symlink to %s; removed the link", folder, target)
+    folder.unlink()
+    folder.mkdir()
+    if notices is not None:
+        notices.append(
+            f"{name} was a link to {target}. I removed the link, left that folder as "
+            f"it was and made a real folder in its place. Copy your {held} back from "
+            "there."
+        )
 
 
 def _retire(

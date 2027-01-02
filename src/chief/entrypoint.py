@@ -280,6 +280,7 @@ async def amain() -> None:
     try:
         from chief.boot.app import build_app
         from chief.config import load_config
+        from chief.owner import primary_target
         from chief.persistence.stopping import end_tasks
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
         from chief.restart.dropped_cards import tell_dropped
@@ -296,11 +297,16 @@ async def amain() -> None:
         kept: list[tuple[str, Path | None]] = []
         from chief.instance_seed import seed_instance
 
-        for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
+        notices: list[str] = []
+        for seeded in seed_instance(code_dir(), instance_dir, bundled, kept, notices):
             logger.info("seeded %s", seeded)
         config = load_config()
         bring_back_records(config, code_dir())
         app = await build_app(config)
+        app.boot_checks += tuple(
+            partial(app.dispatcher.keep_notice, *primary_target(app.config), text)
+            for text in notices
+        )
         # Before anything can park a card: the ones the last process left open.
         dropped = await app.open_cards.left_open()
         # The messages the last process died holding. Their threads are held

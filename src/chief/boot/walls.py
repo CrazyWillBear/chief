@@ -10,7 +10,6 @@ read the others (:func:`private_paths`).
 """
 
 import contextlib
-import json
 import logging
 import os
 import re
@@ -35,6 +34,7 @@ from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+from chief.instance_seed import unlink_folder
 from chief.mcpclient.config import arguments, names_path, start_dir
 from chief.persistence.session_dirs import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
@@ -96,7 +96,7 @@ def prepare_read_only(
         (INSTRUCTIONS_PATH.parent, "notes"),
         (config.agents_dir, "agents"),
     ):
-        _unlink_folder(root, name, held, notices)
+        unlink_folder(root, name, held, notices)
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
     directories = (
@@ -169,25 +169,6 @@ def prepare_read_only(
     else:
         logger.warning("%s is missing; the shell can create it", config_path)
     return tuple(paths)
-
-
-def _unlink_folder(
-    root: Path, name: Path, held: str, notices: list[str] | None
-) -> None:
-    """Remove a symlink in place of one of the instance's folders, and tell of it."""
-    folder = root / name
-    if not folder.is_symlink():
-        return
-    target = json.dumps(str(real_path(folder)), ensure_ascii=False)
-    logger.warning("%s was a symlink to %s; removed the link", folder, target)
-    folder.unlink()
-    folder.mkdir()
-    if notices is not None:
-        notices.append(
-            f"{name} was a link to {target}. I removed the link, left that folder as "
-            f"it was and made a real folder in its place. Copy your {held} back from "
-            "there."
-        )
 
 
 def _unshare(path: Path) -> None:
