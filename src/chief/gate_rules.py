@@ -54,6 +54,8 @@ class CoreRules:
         floor_paths: Safety files and dirs; writing one is owner-only.
         sessions: The sessions dir; each session's ``Settings.yaml`` and
             ``Instructions.md`` in it are on the floor too.
+        prompt_files: Soul.md and the global Instructions.md, on the floor by any
+            spelling of their names.
         housekeeping: Where a file write is allowed outright.
         private: Parts of ``housekeeping`` that are not.
         always_ask: Tools config marks owner-only (``gate.always_ask``).
@@ -67,6 +69,7 @@ class CoreRules:
     instance: Path | None = None
     floor_paths: tuple[Path, ...] = ()
     sessions: Path | None = None
+    prompt_files: tuple[Path, ...] = ()
     housekeeping: tuple[Path, ...] = ()
     private: tuple[Path, ...] = ()
     always_ask: frozenset[str] = frozenset()
@@ -104,7 +107,9 @@ class CoreRules:
         """
         target = self.target(call)
         if target is not None and (
-            is_within(target, self.floor_paths) or self._is_session_file(target)
+            is_within(target, self.floor_paths)
+            or self._is_session_file(target)
+            or self._is_prompt_file(target)
         ):
             return FLOOR
         return ALWAYS_ASK if call.name in self.always_ask else None
@@ -174,6 +179,17 @@ class CoreRules:
             self.sessions is not None
             and target.name.casefold() in _SESSION_FLOOR_NAMES
             and is_within(target, (self.sessions,))
+        )
+
+    def _is_prompt_file(self, target: Path) -> bool:
+        """Whether a write lands on Soul.md or the global Instructions.md."""
+        name, folder = target.name.casefold(), target.parent
+        return any(
+            name == path.name.casefold()
+            # The same folder: each within the other.
+            and is_within(folder, (path.parent,))
+            and is_within(path.parent, (folder,))
+            for path in self.prompt_files
         )
 
     def target(self, call: ToolCall) -> Path | None:

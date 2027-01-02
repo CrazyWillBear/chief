@@ -517,6 +517,7 @@ def core_rules(
         ),
         # The agent must not grant itself MCP tools or rewrite its instructions.
         sessions=sessions,
+        prompt_files=(root / SOUL_PATH, root / INSTRUCTIONS_PATH),
         # Memory, skills, prompts and contacts; schedules, sessions and
         # monitors have their own tools. Anything else is judged.
         housekeeping=(
