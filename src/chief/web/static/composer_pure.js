@@ -13,6 +13,26 @@ function roomLeft(room){
 const roomWords = (left) => left === null ? "Room not known yet"
   : `${left}% room left${left <= SOON ? ", shortens soon" : ""}`;
 
+/* the parts of a chat's context, in the bar's order, so a colour always means one part */
+const ROOM_PARTS = [["prompt", "Chief\u2019s own prompt"], ["files", "Soul and Instructions"],
+  ["notes", "Skills and package notes"], ["tools", "Tool descriptions"],
+  ["people", "Messages from people"], ["replies", "Chief\u2019s messages"],
+  ["results", "Tool results"], ["summary", "Summary of earlier messages"]];
+
+/* the server's estimate of each part, scaled so they add up to `used`; none for a part
+   with nothing in it */
+function roomParts(estimates, used){
+  const parts = ROOM_PARTS.filter(([key]) => estimates?.[key] > 0);
+  const total = parts.reduce((sum, [key]) => sum + estimates[key], 0);
+  let run = 0, given = 0;
+  return parts.map(([key, name]) => {
+    run += estimates[key];
+    const upTo = Math.round(used * run / total), tokens = upTo - given;
+    given = upTo;
+    return {key, name, tokens};
+  });
+}
+
 const effortWords = ({effort_sent: sent, effort_now: level}) => !sent ? "no effort levels"
   : level === "off" ? "effort off" : `${level} effort`;
 

@@ -75,6 +75,36 @@
 .pop p.mm-foot{font-size:.8rem; color:var(--muted);}
 .pop h2{font-size:1.1rem; margin-bottom:.5rem;}
 .pop > .meter{width:100%; height:.9rem; margin-bottom:.6rem;}
+/* what fills the room: the bar of parts, whose empty end is the room left, and its list */
+.parts [data-part="prompt"]{--part:var(--part-prompt);}
+.parts [data-part="files"]{--part:var(--part-files);}
+.parts [data-part="notes"]{--part:var(--part-notes);}
+.parts [data-part="tools"]{--part:var(--part-tools);}
+.parts [data-part="people"]{--part:var(--part-people);}
+.parts [data-part="replies"]{--part:var(--part-replies);}
+.parts [data-part="results"]{--part:var(--part-results);}
+.parts [data-part="summary"]{--part:var(--part-summary);}
+.parts{margin-bottom:.6rem;}
+.parts-bar{display:flex; gap:2px; height:1.2rem; padding:2px; border:1.5px solid var(--line);
+  border-radius:5px;}
+.parts-bar.low{border-color:var(--need);}
+.parts-bar .part{flex:0 1 0; min-width:6px; border-radius:1px; background:var(--part);}
+.parts-list{list-style:none; margin-top:.4rem; font-size:.85rem;}
+.parts-list li{display:flex; align-items:baseline; gap:.5rem; padding:.1rem .35rem;
+  border-radius:7px;}
+.parts-list .dot{flex:none; width:.65rem; height:.65rem; border-radius:50%;
+  background:var(--part);}
+.parts-list .name{min-width:0;}
+.parts-list .size{margin-left:auto; white-space:nowrap; color:var(--muted);}
+.parts-list li.on{background:var(--soft);}
+.parts-list li.on .size{color:var(--ink);}
+.parts.picked .part:not(.on){opacity:.3;}
+/* the label lies over what follows the list, so it covers neither the bar nor the list */
+.tip-slot{position:relative;}
+.pop p.part-tip{position:absolute; top:.25rem; left:0; z-index:1; margin:0; padding:.25rem .6rem;
+  border-radius:8px; font-size:.8rem; background:var(--ink); color:var(--page);
+  pointer-events:none;}
+.pop h2.low{color:var(--need);}
 .pop p.small{font-size:.85rem;}
 .pop p .link{padding-left:0; text-align:left;}
 .pop > .box{margin-bottom:.5rem;}
