@@ -68,6 +68,20 @@ async def test_a_box_on_the_default_prompt_is_told_about_the_stamp_once(
     assert prompt.count(STAMP_NOTE) == 1  # not also inside the default itself
 
 
+async def test_only_a_fresh_install_is_asked_how_chief_should_be(
+    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    fresh = await boot_prompt(store, "")
+    await store.ensure_session("main", "web")
+    upgraded = await boot_prompt(store, "")
+
+    for part in ("how they would like you to be", "suggest_change"):
+        assert part in fresh
+        assert part not in upgraded
+
+
 async def test_a_leftover_system_md_is_ignored_and_warned_about(
     store: MessageStore,
     tmp_path: Path,

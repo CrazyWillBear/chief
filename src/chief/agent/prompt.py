@@ -6,8 +6,9 @@ Two pieces with different lifecycles:
   (how to read a stamp, the shell line and the pending note) are appended after
   it at boot. To change how chief behaves, edit ``Instructions.md`` below.
 - The **soul** (``data/memory/Soul.md``, seeded at boot when missing) and the
-  **instructions** (``data/memory/Instructions.md``) are the owner's files. They
-  are edited with the ordinary file/git tools and need no restart, so
+  **instructions** (``data/memory/Instructions.md``) are the owner's files. The
+  owner edits them, chief suggests changes (:mod:`chief.agent.suggest`), and
+  neither needs a restart, so
   ``read_owner_file`` is called by the session per turn, and each file gets its
   own tagged section of the system message. Edits take effect on the next turn.
 - The **skills index** is not part of the boot prompt. It is a section of its
@@ -48,7 +49,8 @@ ONBOARDING_SUFFIX = (
     "\n\nThis is a fresh install and this first conversation is onboarding: "
     "introduce yourself briefly, mention the owner can create monitors and "
     "recurring schedules by asking, and offer to help set up additional "
-    "channels or packages."
+    "channels or packages. Also ask the owner how they would like you to be, "
+    "and suggest a Soul.md from their answer with suggest_change."
 )
 
 SOUL_INTRO = "This is your Soul.md, your personality:"

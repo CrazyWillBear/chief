@@ -95,7 +95,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   validates what `config.yaml` sets against it (see [CONFIG.md](./CONFIG.md)).
   `mcp_servers` in particular is a runtime value read straight from `config.yaml`.
 - **System prompt** — the boot-static base is `src/chief/agent/prompt.py`
-  (`DEFAULT_SYSTEM_PROMPT` + `ONBOARDING_SUFFIX`); `boot_prompt` there appends the
+  (`DEFAULT_SYSTEM_PROMPT` + `ONBOARDING_SUFFIX`, the latter only when boot finds no
+  chat: introduce yourself, offer packages, ask how to be and suggest a Soul from the
+  answer); `boot_prompt` there appends the
   host's own notes after it — the stamp explanation (`STAMP_NOTE`, defined
   beside `stamp()` in `timestamps.py`; it says what the sent and read times
   mean, that a message's relative times count from the sent time, that the
