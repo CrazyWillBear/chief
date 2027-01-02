@@ -14,11 +14,12 @@ from playwright.async_api import (
     Dialog,
     Locator,
     Page,
+    Route,
     expect,
 )
 
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH
-from tests.boot.browser import live_config, open_settings, serving
+from tests.boot.browser import live_config, open_settings, serving, wait_for
 from tests.boot.test_e2e_squads import browser, signed_in
 from tests.fakes import FakeProvider, text_turn
 
@@ -165,3 +166,26 @@ async def test_deleting_the_chat_behind_settings_leaves_unsaved_text_alone(
     await expect(page.locator("#buflist")).not_to_contain_text("other")
     await expect(page.locator("#pf-soul")).to_have_value("half written")
     assert not asked
+
+
+async def test_a_save_is_the_files_text_before_it_is_read_again(live: Live) -> None:
+    page, _ = live
+    await _open(page)
+    await page.fill("#pf-soul", "first")
+
+    async def no_reading(route: Route) -> None:
+        if route.request.method == "GET":
+            await route.abort()
+        else:
+            await route.continue_()
+
+    await page.route("**/prompt-files", no_reading)
+    await _save(page, "soul").click()
+    await expect(page.locator("#toast")).to_contain_text("Couldn\u2019t load")
+    await expect(_save(page, "soul")).to_be_disabled()
+    await page.fill("#pf-soul", "second")
+    await expect(page.locator("#pf-soul-problem")).to_be_hidden()
+
+    await _save(page, "soul").click()
+
+    await wait_for(lambda: SOUL_PATH.read_text() == "second\n")

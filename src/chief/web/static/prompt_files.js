@@ -49,6 +49,9 @@ for (const name of PROMPT_FILES){
     if (reason) notice(`Not saved: ${reason}`, "bad");
     else {
       pfDrafts[name] = draftAfterSave(pfDrafts[name], sent);
+      /* the file reads this now, whether or not the reload below gets through */
+      pfFiles[name] = {text: sent.text.trim(), problem: null};
+      pfDraw(name);
       notice("Saved");
     }
     await loadPromptFiles();
