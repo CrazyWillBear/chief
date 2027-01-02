@@ -27,6 +27,7 @@ from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
 from chief.agent.reply_reminder import GROUP_CHAT
+from chief.agent.suggest import SUGGEST, suggestion_refusal, suggestion_rule
 from chief.agent.text_owner import (
     IMESSAGE_CHANNEL,
     TEXT_OWNER,
@@ -269,6 +270,7 @@ async def _build_agent_core(
     async def refusal(call: ToolCall, context: ToolContext) -> str | None:
         return (
             argument_refusal(call)
+            or suggestion_refusal(call)
             or await beyond(call, context)
             or await send_refusal(store, manager.squads, call, context)
         )
@@ -280,6 +282,9 @@ async def _build_agent_core(
         return await owner_send_rule(store, audience, call, context, on=on)
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
+        # Its owner rule cards every suggestion but those Soul's "always" covers.
+        if call.name == SUGGEST:
+            return True
         cut_off = manager.squads.cut_off(context.thread_key)
         if not cut_off and in_shared_folder(await seat(context.thread_key), call):
             return True
@@ -390,6 +395,7 @@ async def _build_agent_core(
                     tool_sets,
                     lambda: [spec.name for spec in registry.specs()],
                 ),
+                suggestion_rule(manager, files, gate.policy),
             ),
             stored=stored,
             lead_rule=judged_lead,
@@ -566,7 +572,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     skills = SkillLibrary(config.skills_dir)
     # Built before the core: cron runs command schedules on these shells.
     root = Path.cwd()
-    read_only = prepare_read_only(config, root)
+    notices: list[str] = []
+    read_only = prepare_read_only(config, root, notices)
     sealed = prepare_hidden(config, root)
     private = private_paths(config, root)
     blocked, sandbox, shell_service = await build_shell(
@@ -832,6 +839,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         restart=core.restart,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
+            *(partial(core.dispatcher.keep_notice, *primary, text) for text in notices),
             lambda: history.notify(tell_owner),
             lambda: start_notices.warn(mcp_configs),
             missing.tell_owner,

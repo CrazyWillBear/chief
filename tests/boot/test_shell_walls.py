@@ -1,6 +1,7 @@
 """Which paths boot hands the shell sandbox as read-only, and the socket wall."""
 
 import errno
+import json
 import logging
 import os
 import shlex
@@ -37,6 +38,7 @@ from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import FakeProvider
+from tests.peers.test_peers import running
 from tests.tools.test_shell_sandbox import require_sandbox
 
 
@@ -196,6 +198,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
     assert set(paths) == {
         code_dir(),
         *directories,
+        tmp_path / "data/memory/Soul.md",
+        tmp_path / "data/memory/Instructions.md",
         data / "gate_approved.json",
         data / "audit.jsonl",
         data / "installed.yaml",
@@ -252,6 +256,61 @@ def test_the_approved_file_is_chiefs_own(target_exists: bool, tmp_path: Path) ->
     assert (data / "gate_approved.json").read_text() == "[]"
     assert other.exists() == target_exists
     assert not target_exists or other.read_text() == '["shell"]'
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_linked_memory_folder_is_made_real(tmp_path: Path, exists: bool) -> None:
+    vault = tmp_path / "vault"
+    if exists:
+        vault.mkdir()
+        (vault / "Soul.md").write_text("mine\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "memory").symlink_to(vault)
+    notices: list[str] = []
+
+    prepare_read_only(Config(), tmp_path, notices)
+
+    memory = tmp_path / "data" / "memory"
+    assert memory.is_dir() and not memory.is_symlink()
+    [notice] = notices
+    assert os.path.realpath(vault) in notice
+    assert vault.exists() == exists
+    if exists:
+        assert os.listdir(vault) == ["Soul.md"]
+        assert (vault / "Soul.md").read_text() == "mine\n"
+
+
+async def test_boot_tells_the_owner_where_linked_memory_led(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "memory").symlink_to(tmp_path / "vault")
+
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _, _):
+        told = json.dumps(await app.store.load("web:main"))
+
+    assert os.path.realpath(tmp_path / "vault") in told
+
+
+@pytest.mark.parametrize("mode", [0o600, 0])
+def test_a_prompt_file_with_a_second_name_gets_a_copy_of_its_own(
+    tmp_path: Path, mode: int
+) -> None:
+    prepare_read_only(Config(), tmp_path)
+    memory = tmp_path / "data" / "memory"
+    for name in ("Soul.md", "Instructions.md"):
+        (memory / name).write_text("mine\n")
+        os.link(memory / name, tmp_path / name)
+        (memory / name).chmod(mode)
+
+    prepare_read_only(Config(), tmp_path)
+
+    for name in ("Soul.md", "Instructions.md"):
+        assert (memory / name).stat().st_nlink == 1
+        (tmp_path / name).chmod(0o600)
+        (tmp_path / name).write_text("theirs\n")
+        assert (memory / name).read_text() == "mine\n"
 
 
 def test_session_files_are_not_housekeeping(tmp_path: Path) -> None:

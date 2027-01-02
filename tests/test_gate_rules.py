@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from chief.boot.walls import core_rules, prepare_read_only
 from chief.config import Config
 from chief.gate_rules import ALWAYS_ASK, FLOOR, CoreRules
@@ -186,6 +188,35 @@ def test_agent_writes_to_a_sessions_own_files_are_floor(tmp_path: Path) -> None:
     notes = _call("write_file", path="data/sessions/cli%3Aself/notes.md")
     assert rules.owner_only(notes) is None
     assert rules.owner_only(_call("write_file", path="config.yaml")) == FLOOR
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_soul_and_the_global_instructions_are_floor_in_any_case(
+    tmp_path: Path, there: bool
+) -> None:
+    """A disk that ignores case opens any spelling of them, so each one is floored,
+    whether or not the file is there."""
+    config = Config()
+    rules = core_rules(
+        config,
+        tmp_path,
+        prepare_read_only(config, tmp_path),
+        (),
+        shell_offline=False,
+        mcp_servers={},
+    )
+    if not there:
+        for name in ("Soul.md", "Instructions.md"):
+            (tmp_path / "data" / "memory" / name).unlink()
+    for name in ("soul.md", "SOUL.MD", "Soul.md", "instructions.MD"):
+        path = f"data/memory/{name}"
+        for spelled in (path, str(tmp_path / path)):
+            call = rules.pin(_call("write_file", path=spelled, content="x"))
+            assert rules.owner_only(call) == FLOOR, spelled
+    # Controls: another file there, and one of these names further down.
+    for name in ("notes.md", "facts/soul.md"):
+        call = rules.pin(_call("write_file", path=f"data/memory/{name}"))
+        assert rules.owner_only(call) is None, name
 
 
 def test_agent_writes_to_a_squads_instructions_are_floor(tmp_path: Path) -> None:

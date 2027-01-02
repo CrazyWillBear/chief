@@ -10,15 +10,17 @@ read the others (:func:`private_paths`).
 """
 
 import contextlib
+import json
 import logging
 import os
 import re
+import stat
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from chief.agent.prompt import INSTRUCTIONS_PATH
+from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH
 from chief.audit import AUDIT_NAME
 from chief.boot.hooks import package_private_folders, serverless_packages
 from chief.boot.monitors import PHOTOS_DIR
@@ -40,6 +42,7 @@ from chief.pkg.env import PACKAGE_ENVS_DIR
 from chief.pkg.loader import PackageLibrary
 from chief.pkg.sync import lock_of
 from chief.policy import normalize_handle
+from chief.private_file import write_private
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.squads.instructions import SQUADS_DIR
 from chief.squads.shared import SHARED_DIR
@@ -57,22 +60,27 @@ _AUTO_MODE_STATE = Path("data/hooks/auto-tool-approval")
 _WATCHER_STATE = Path("data/watcher-state")
 
 
-def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
+def prepare_read_only(
+    config: Config, root: Path, notices: list[str] | None = None
+) -> tuple[Path, ...]:
     """List what the sandboxed shell may not change, creating what is missing.
 
     Args:
         config: Supplies the classifiers, packages, data and skills dirs and
             the MCP servers.
         root: The instance dir.
+        notices: Gets what the owner should be told of.
 
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
-        "always allow" file, the config history's dir, the audit log, the
-        install registry, auto mode's state, the sessions dir, the state dir
-        (database and in-flight record), the instance's git repo (only the
-        daemon writes it), and the code the daemon runs unsandboxed, each one
-        existing. A symlink at ``squads/`` or the "always allow" file is removed,
-        its target left as it is.
+        "always allow" file, Soul.md, the global Instructions.md, the config
+        history's dir, the audit log, the install registry, auto mode's state,
+        the sessions dir, the state dir (database and in-flight record), the
+        instance's git repo (only the daemon writes it), and the code the daemon
+        runs unsandboxed, each one existing. A symlink at ``squads/``,
+        ``data/memory``, the "always allow" file, Soul.md or the global
+        Instructions.md is removed, its target left as it is. Soul.md or the global
+        Instructions.md with a second hard link is replaced by a copy.
     """
     squads = root / SQUADS_DIR
     if squads.is_symlink():
@@ -80,6 +88,19 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         # planted. Unlinked, not refused: the shell must not be able to stop boot.
         logger.warning("%s was a symlink; removed the link", squads)
         squads.unlink()
+    # Soul and the global Instructions are in it, and a link would let the shell swap
+    # the folder under them.
+    memory = root / INSTRUCTIONS_PATH.parent
+    if memory.is_symlink():
+        target = json.dumps(str(real_path(memory)), ensure_ascii=False)
+        logger.warning("%s was a symlink to %s; removed the link", memory, target)
+        memory.unlink()
+        if notices is not None:
+            notices.append(
+                f"{INSTRUCTIONS_PATH.parent} was a link to {target}. I removed the "
+                "link, left that folder as it was and made a real folder in its place. "
+                "Copy your notes back from there."
+            )
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
     directories = (
@@ -108,11 +129,31 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         save_approved(set(), approved)
     audit = root / config.db_path.parent / AUDIT_NAME
     audit.touch()
+    # Soul and the global Instructions, which every prompt carries: only a
+    # suggestion the owner approves, or the owner, changes them. Seeding has run,
+    # so one still missing is made empty, which reads as none.
+    prompt_files = (root / SOUL_PATH, root / INSTRUCTIONS_PATH)
+    for prompt_file in prompt_files:
+        prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        if prompt_file.is_symlink():
+            # Never read through; a link would let the shell replace it.
+            logger.warning("%s was a symlink; removed the link", prompt_file)
+            prompt_file.unlink()
+        if not os.path.lexists(prompt_file):
+            prompt_file.touch(mode=0o600)
+        _unshare(prompt_file)
     registry = root / INSTALLED_REGISTRY
     if not registry.exists():
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text("{}\n")
-    paths = [code_dir(), *dict.fromkeys(directories), approved, audit, registry]
+    paths = [
+        code_dir(),
+        *dict.fromkeys(directories),
+        *prompt_files,
+        approved,
+        audit,
+        registry,
+    ]
     # A .git file is walled as it is (instance history stays off then).
     git_dir = root / ".git"
     # lexists: mkdir on a dangling link would raise (history turns itself off).
@@ -128,6 +169,17 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     else:
         logger.warning("%s is missing; the shell can create it", config_path)
     return tuple(paths)
+
+
+def _unshare(path: Path) -> None:
+    """Give a file with a second name a copy of its own, whole or not at all."""
+    found = path.lstat()
+    # A folder has several links too.
+    if not stat.S_ISREG(found.st_mode) or found.st_nlink == 1:
+        return
+    logger.warning("%s had a second name; made a copy of its own", path)
+    path.chmod(0o600)  # a mode without read must not stop boot
+    write_private(path, path.read_bytes(), 0o600, follow_link=False)
 
 
 def prepare_hidden(config: Config, root: Path) -> tuple[Path, ...]:
@@ -465,6 +517,7 @@ def core_rules(
         ),
         # The agent must not grant itself MCP tools or rewrite its instructions.
         sessions=sessions,
+        prompt_files=(root / SOUL_PATH, root / INSTRUCTIONS_PATH),
         # Memory, skills, prompts and contacts; schedules, sessions and
         # monitors have their own tools. Anything else is judged.
         housekeeping=(

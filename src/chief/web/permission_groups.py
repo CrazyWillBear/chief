@@ -21,6 +21,7 @@ from chief.config.coerce import READONLY, tool_profile
 from chief.config.schema import FULL, TEXTING
 from chief.permissions import Permissions, read_permissions
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
+from chief.private_file import DamagedFile
 from chief.subagents import AgentRegistry
 from chief.subagents.pool import SubagentPool
 from chief.tools.registry import group_admits, matches
@@ -543,7 +544,9 @@ class PermissionGroups:
                 except (GroupError, OSError):
                     logger.exception("could not undo a change of group %s", old)
             self._sets.set_profiles(lists)
-            raise GroupError(f"Nothing was changed: {error}") from error
+            damaged = isinstance(error.__cause__, DamagedFile)
+            said = "" if damaged else "Nothing was changed: "
+            raise GroupError(f"{said}{error}") from error
         self._sets.set_profiles(read_groups(self._path).profiles)
         if new:
             self._runs.rename_group(old, agents_get)

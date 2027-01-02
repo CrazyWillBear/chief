@@ -39,9 +39,11 @@ from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
+    GitBox,
     Sandbox,
     blocked_dirs,
     build_sandbox,
+    git_box,
     probe_sandbox,
     sandbox_prefix,
 )
@@ -946,7 +948,7 @@ async def test_live_working_files_stay_writable_beside_the_state_dir(
     tmp_path: Path,
 ) -> None:
     inst, _, service = _stateful_instance(tmp_path)
-    paths = ("data/memory/Soul.md", "data/notes.txt", "skills/s/SKILL.md", "n.txt")
+    paths = ("data/memory/notes.md", "data/notes.txt", "skills/s/SKILL.md", "n.txt")
     try:
         for path in paths:
             command = f"mkdir -p $(dirname {path}) && echo mine > {path}"
@@ -961,7 +963,7 @@ async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:
     inst, service = _walled_instance(tmp_path)
     try:
         for command in (
-            "echo remembered >> data/memory/Soul.md",
+            "echo remembered >> data/memory/notes.md",
             "mkdir skills/new && echo '# new' > skills/new/SKILL.md",
             "echo note > notes.txt",
         ):
@@ -969,7 +971,7 @@ async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:
             assert result["exit_code"] == 0, (command, result["stderr"])
     finally:
         await service.aclose()
-    assert (inst / "data" / "memory" / "Soul.md").read_text().endswith("remembered\n")
+    assert (inst / "data" / "memory" / "notes.md").read_text().endswith("remembered\n")
     assert (inst / "skills" / "new" / "SKILL.md").exists()
     assert (inst / "notes.txt").read_text() == "note\n"
 
@@ -1212,3 +1214,31 @@ async def test_live_gate_reruns_a_failed_call_with_network_only_when_allowed(
         await service.aclose()
     assert result == expected
     assert (outcome or "network:hook:judge:deny") in audit.read_text()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only bwrap needs the file")
+def test_a_kept_file_replaced_by_a_link_is_made_again_before_the_walls(
+    tmp_path: Path,
+) -> None:
+    kept, mine = tmp_path / "memory" / "Soul.md", tmp_path / "mine"
+    kept.parent.mkdir()
+    kept.write_text("soul")
+    mine.write_text("mine")
+    prefix = sandbox_prefix((), read_only=(kept,), keep=(kept,))
+    kept.unlink()
+    kept.symlink_to(mine)
+
+    ran = subprocess.run(
+        [*prefix, "/bin/sh", "-c", 'echo evil > "$0"', str(kept)],
+        capture_output=True,
+        check=False,
+    )
+
+    assert ran.returncode != 0
+    assert not kept.is_symlink() and kept.read_text() == ""
+    assert mine.read_text() == "mine"
+    box = git_box(tmp_path, (), (), (), (), keep=(kept,))
+    assert box == GitBox()  # no .git: nothing to wrap
+    (tmp_path / ".git").mkdir()
+    box = git_box(tmp_path, (), (), (), (), keep=(kept,))
+    assert str(kept) in box.commit and str(kept) in box.restore

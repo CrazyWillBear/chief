@@ -47,6 +47,17 @@ def test_text_over_the_cap_is_refused_and_at_the_cap_is_kept(tmp_path: Path) -> 
     assert path.read_text() == "x" * CAP + "\n"
 
 
+def test_a_text_over_the_cap_may_replace_one_no_shorter(tmp_path: Path) -> None:
+    path = tmp_path / "Instructions.md"
+    long = "o" * (CAP + 10)
+    path.write_text(f"{long}\n")
+    same, longer = "x" * (CAP + 10), "y" * (CAP + 11)
+    replace_instructions(path, same, long)
+    with pytest.raises(InstructionsError, match=str(CAP + 10)):
+        replace_instructions(path, longer, same)
+    assert path.read_text() == f"{same}\n"
+
+
 def test_a_file_that_cannot_be_read_is_kept(tmp_path: Path) -> None:
     path = tmp_path / "Instructions.md"
     path.write_bytes(b"\xff\xfe")

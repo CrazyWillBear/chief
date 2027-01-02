@@ -6,7 +6,12 @@ import os
 import stat
 import tempfile
 from collections.abc import Callable
+from io import FileIO
 from pathlib import Path
+
+
+class DamagedFile(OSError):
+    """A failed in-place write whose old bytes could not be put back."""
 
 
 def write_private(
@@ -24,7 +29,7 @@ def write_private(
     The file is never readable wider than ``mode``, and an interrupted write
     leaves the old ``path`` whole. ``in_place`` gives up the second promise: an
     existing file is rewritten rather than replaced, so a crash during that one
-    small write can leave it short.
+    small write can leave it short. A write that fails there puts the old bytes back.
 
     Args:
         path: The file to replace. A symlink is followed: its target is
@@ -40,6 +45,7 @@ def write_private(
         follow_link: Whether a symlink at ``path`` is written through.
 
     Raises:
+        DamagedFile: An in-place write failed, and so did putting the old bytes back.
         OSError: The write or the rename failed.
         Exception: Whatever ``check`` raised. Either way the temp file is gone.
     """
@@ -63,7 +69,7 @@ def write_private(
         # over it detaches the bind and leaves the new file writable.
         if in_place and path.exists():
             _rewrite(path, data, mode)
-            tmp.unlink()
+            tmp.unlink(missing_ok=True)
         else:
             tmp.chmod(mode)
             os.replace(tmp, path)
@@ -152,8 +158,27 @@ def _rewrite(path: Path, data: bytes, mode: int) -> None:
     """Overwrite an existing file's bytes, keeping its inode."""
     # Narrowed before the write, so the new bytes are never readable wider.
     path.chmod(mode)
-    with path.open("r+b") as handle:
-        handle.truncate(0)
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    # Unbuffered, so nothing left over from a failed write lands later.
+    with path.open("r+b", buffering=0) as handle:
+        old = handle.read()
+        try:
+            _overwrite(handle, data)
+        except OSError as failed:
+            try:
+                _overwrite(handle, old)
+            except OSError as again:
+                why = f"{failed.strerror}, and the old text could not be put back"
+                raise DamagedFile(
+                    failed.errno, f"{why}, so the file may be damaged", str(path)
+                ) from again
+            raise
+
+
+def _overwrite(handle: FileIO, data: bytes) -> None:
+    """Make an unbuffered file hold ``data``, on disk."""
+    handle.seek(0)
+    handle.truncate()
+    left = memoryview(data)
+    while left:
+        left = left[handle.write(left) :]
+    os.fsync(handle.fileno())
