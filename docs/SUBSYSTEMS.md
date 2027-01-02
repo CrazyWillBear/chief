@@ -998,6 +998,20 @@ turn that spends the rest mid-way is cut off after its tool batch
 the cap is still delivered. A
 kill or cancel notice's "last progress" is the run's latest assistant text, read
 off the live transcript, so a run killed mid-turn reports where it got to.
+
+**Compaction** (`subagents/compaction.py`, the chats' `Compactor`): before every
+model call, also in the middle of a turn, a run past its threshold folds its
+older work into a note. The threshold is the `autocompact` of the profile it is
+on (its spawn's or its agent file's `model`, where that names a profile), else
+the default profile's, read at each call so a live edit reaches a running run; a
+plain model, and the downgrade model of a spent budget, take the default's. The
+95% cap, the floor and the window are as for a chat. The task and every message
+from the parent stay word for word, the newest step stays whole, and the kept
+older steps are trimmed. A request the model refuses as too long is compacted by
+force (the newest step trimmed too) and sent once more. The note's cost counts
+like any call of the run's, and `stop` is checked again after it. A failed
+compaction leaves the history whole and is not tried again for 5 calls, so only
+the model's refusal can then end the run.
 A run that never messaged its parent auto-finishes with its last text; once it
 has, a turn ending means idle — it waits for a message, then continues; it ends
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and

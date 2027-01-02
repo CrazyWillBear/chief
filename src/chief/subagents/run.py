@@ -74,6 +74,10 @@ class SubagentRun:
     # Set once its ending is being reported: it can't be messaged or cancelled
     # any more, but stays in the pool until the report is saved.
     ending: bool = False
+    # Model calls to skip the threshold check for, after a compaction failed.
+    compact_backoff: int = 0
+    # The last text said, once a compaction folded it away.
+    folded_said: str | None = None
 
     def set_state(self, state: str) -> None:
         """Move to another living state, and say so."""
@@ -85,6 +89,19 @@ class SubagentRun:
         if self.outcome is None:
             self.outcome, self.ended_at = outcome, time.time()
             self.changed()
+
+    def adopt_history(self, history: list[dict[str, Any]]) -> None:
+        """Put a compacted history in place of everything after the system prompt.
+
+        The list is changed in place, as the running turn holds it.
+
+        Args:
+            history: The note, then what was kept.
+        """
+        said = self._said()
+        self.messages[1:] = history
+        if self._said() is None:
+            self.folded_said = said
 
     def shed(self) -> None:
         """Drop the transcript of a run that is over, keeping what its row shows."""
@@ -135,7 +152,7 @@ class SubagentRun:
             if m["role"] == "assistant" and m.get("content")
         )
         text = next(said, None)
-        return None if text is None else _cut(text)
+        return self.folded_said if text is None else _cut(text)
 
     def ended(self, how: str) -> str:
         """Build a kill/cancel notice body: what happened, the task, the progress.

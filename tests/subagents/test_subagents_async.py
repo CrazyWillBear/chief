@@ -19,7 +19,7 @@ import pytest
 
 from chief.agent.tool_sets import ToolSets
 from chief.boot.app import App, build_app
-from chief.config import ToolProfile
+from chief.config import ProfileSpec, ToolProfile
 from chief.entrypoint import deliver_subagent_notices
 from chief.install.update_tool import register_update_tool
 from chief.peers.envelope import PeerMessage
@@ -950,3 +950,42 @@ async def test_a_handover_check_on_a_broken_config_tells_the_owner_once(
         web = app.dispatcher.adapter("web")
         assert isinstance(web, CapturingAdapter)
         assert sum("Not restarted" in t for _, t in web.sent) == 1
+
+
+async def test_a_spawn_profile_threshold_compacts_the_run_through_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for n in (1, 2):
+        (tmp_path / f"big{n}.txt").write_text("x" * 40_000)
+    (tmp_path / "prompt.md").write_text("WRITE-THE-NOTE")
+
+    def read(n: int) -> list[Any]:
+        return tool_turn("read_file", {"path": str(tmp_path / f"big{n}.txt")})
+
+    provider = FakeProvider([])
+    provider.route("WRITE-THE-NOTE", [text_turn("the note")])
+    provider.route(SUB_PROMPT, [read(1), read(2), text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN-SMALL", [spawn(model="Small"), text_turn("spawned it")])
+    profiles = {
+        "Everyday": ProfileSpec("test-model"),
+        "Small": ProfileSpec("test-model", autocompact=4000),
+    }
+    async with daemon(
+        tmp_path,
+        sock_path,
+        provider,
+        model_profiles=profiles,
+        default_profile="Everyday",
+        compaction_windows={"test-model": 1_000_000},
+        compaction_note_max_tokens=100,
+        compaction_keep_recent=2,
+        compaction_prompt_file=tmp_path / "prompt.md",
+        **SPAWN_PASSES,
+    ) as (app, cli, _ticks):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-SMALL"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+    asked = [c for c in provider.calls if "WRITE-THE-NOTE" in str(c[-1]["content"])]
+    assert len(asked) == 1
+    assert "findings: 42" in json.dumps(provider.calls[-1])
