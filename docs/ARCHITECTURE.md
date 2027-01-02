@@ -101,7 +101,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   mean, that a message's relative times count from the sent time, that the
   newest time in any stamp approximates now, and that nothing is scheduled
   before it), the shell line and the pending note. To change how chief
-  behaves, edit `data/memory/Instructions.md` (read fresh every turn); a
+  behaves, edit `data/memory/Instructions.md` (read fresh every turn; the
+  agent changes it, and Soul, only through `suggest_change`, SECURITY.md); a
   leftover `data/system.md` is ignored with a boot warning. A subagent's
   `PREAMBLE` carries `STAMP_NOTE` too; its system message is that preamble,
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions

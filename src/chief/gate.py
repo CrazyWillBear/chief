@@ -99,6 +99,11 @@ class OwnerCard:
         shown: What the card shows beside the call's arguments; the chat that
             called is not told.
         granted: The tools beyond its chat's that the approved call may hand on.
+        replaces: The text the card showed as what the call replaces; the approved
+            call writes only over that.
+        always: The rule an "always" answer saves; None counts it as once. The
+            rule that names the card is what reads it.
+        covers: What that rule covers, in words.
     """
 
     rule: str
@@ -106,9 +111,12 @@ class OwnerCard:
     schedules: tuple[str, ...] = ()
     shown: Mapping[str, object] = field(default_factory=dict)
     granted: tuple[str, ...] = ()
+    replaces: str | None = None
+    always: str | None = None
+    covers: str = ""
 
 
-# The card a call needs, or None; the card is never skipped.
+# The card a call needs, or None; a card it names is never skipped.
 OwnerRule = Callable[[ToolCall, ToolContext], Awaitable[OwnerCard | None]]
 # Whether this chat's commands get the internet, asked at each one that needs it.
 InternetNow = Callable[[], Internet]
@@ -365,6 +373,9 @@ class GatedTools:
             schedules=card.schedules,
             shown=card.shown,
             granted=card.granted,
+            replaces=card.replaces,
+            always=card.always,
+            covers=card.covers,
         )
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:
@@ -458,6 +469,7 @@ class GatedTools:
             schedules=carded.schedules,
             stored=carded.stored,
             granted=carded.granted,
+            replaces=carded.replaces,
         )
         result = await self._registry.dispatch(call, context)
         if not isinstance(result, NeedsNetwork):

@@ -101,6 +101,20 @@ def blocked_dirs(
     return tuple(dirs)
 
 
+#: Run by ``sh`` outside the walls: ``<file>... -- <argv>...``. A deleted file is
+#: made again, empty, and a link left in its place removed, before ``argv`` starts.
+#: ``command -p``: never a program the shell could have planted on PATH.
+_RESTORE_KEPT = """
+while [ "$1" != -- ]; do
+    [ -L "$1" ] && command -p rm -f -- "$1"
+    [ -e "$1" ] || { command -p mkdir -p -- "${1%/*}" && (umask 077; : >>"$1"); }
+    shift
+done
+shift
+exec "$@"
+"""
+
+
 def sandbox_prefix(
     hidden: Sequence[Path],
     sockets: Sequence[Path] = (),
@@ -115,6 +129,7 @@ def sandbox_prefix(
     closed: Path | None = None,
     shown: Sequence[Path] = (),
     env_set: Sequence[str] = (),
+    keep: Sequence[Path] = (),
 ) -> tuple[str, ...]:
     """The argv prefix that runs a command inside the sandbox's walls.
 
@@ -135,6 +150,8 @@ def sandbox_prefix(
         shown: Its entries to leave. One that is missing, is not inside it, or has
             a link above it is left out.
         env_set: ``NAME=value`` settings to start with.
+        keep: Files in ``read_only`` made empty again at each start where they are
+            gone: bwrap binds only what is there.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
@@ -186,7 +203,11 @@ def sandbox_prefix(
             closed=shut,
             shown=view,
         )
-        return (*mark, tool, *args, "--")
+        restore: tuple[str, ...] = ()
+        if keep:
+            files = (str(real_path(p.parent) / p.name) for p in keep)
+            restore = ("/bin/sh", "-c", _RESTORE_KEPT, "sh", *files, "--")
+        return (*mark, *restore, tool, *args, "--")
     return ()
 
 
@@ -209,6 +230,7 @@ def git_box(
     sockets: Sequence[Path],
     strip_env: Sequence[str],
     read_only: Sequence[Path],
+    keep: Sequence[Path] = (),
 ) -> GitBox:
     """Wall the daemon's git off the way the shell is.
 
@@ -218,6 +240,7 @@ def git_box(
         sockets: Unix sockets git must not connect to.
         strip_env: Secret-bearing environment variables to drop.
         read_only: The shell's read-only paths, the instance's ``.git`` included.
+        keep: As in :func:`sandbox_prefix`.
 
     Returns:
         The two prefixes; bare when ``root`` has no ``.git`` directory of its
@@ -227,7 +250,7 @@ def git_box(
     if git_dir.is_symlink() or not git_dir.is_dir():
         return GitBox()
     walls = tuple(p for p in read_only if real_path(p) != real_path(git_dir))
-    prefix = partial(sandbox_prefix, hidden, sockets, strip_env)
+    prefix = partial(sandbox_prefix, hidden, sockets, strip_env, keep=keep)
     return GitBox(
         commit=prefix(read_only=(*walls, root), writable=(git_dir,)),
         # A restore writes where a swapped link leads, and the daemon trusts .git.
@@ -327,6 +350,7 @@ async def probe_sandbox(
     instance: Path | None = None,
     private: Sequence[Path] = (),
     repo_walls: Walls = _NO_MORE,
+    keep: Sequence[Path] = (),
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -340,6 +364,7 @@ async def probe_sandbox(
         instance: The instance dir, to box its git in the same walls.
         private: More to hide, from the chats that may not read the others.
         repo_walls: More ``wrapper`` is walled off from.
+        keep: As in :func:`sandbox_prefix`.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
@@ -363,6 +388,7 @@ async def probe_sandbox(
             closed=walls.closed,
             shown=(*walls.shown, *(walls.shown_to_all if every_chat else ())),
             env_set=walls.env,
+            keep=keep,
         )
 
     sandbox = await asyncio.to_thread(
@@ -397,5 +423,5 @@ async def probe_sandbox(
     sandbox = replace(shells(), wrapper=wrapper, guest_walls=shells)
     if instance is None:
         return sandbox
-    box = git_box(instance, hidden, sockets, strip_env, read_only)
+    box = git_box(instance, hidden, sockets, strip_env, read_only, keep)
     return replace(sandbox, git=box)

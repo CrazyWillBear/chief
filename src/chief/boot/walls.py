@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from chief.agent.prompt import INSTRUCTIONS_PATH
+from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH
 from chief.audit import AUDIT_NAME
 from chief.boot.hooks import package_private_folders, serverless_packages
 from chief.boot.monitors import PHOTOS_DIR
@@ -67,11 +67,12 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
 
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
-        "always allow" file, the config history's dir, the audit log, the
-        install registry, auto mode's state, the sessions dir, the state dir
-        (database and in-flight record), the instance's git repo (only the
-        daemon writes it), and the code the daemon runs unsandboxed, each one
-        existing. A symlink at ``squads/`` or the "always allow" file is removed,
+        "always allow" file, Soul.md, the global Instructions.md, the config
+        history's dir, the audit log, the install registry, auto mode's state,
+        the sessions dir, the state dir (database and in-flight record), the
+        instance's git repo (only the daemon writes it), and the code the daemon
+        runs unsandboxed, each one existing. A symlink at ``squads/``, the
+        "always allow" file, Soul.md or the global Instructions.md is removed,
         its target left as it is.
     """
     squads = root / SQUADS_DIR
@@ -108,11 +109,30 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         save_approved(set(), approved)
     audit = root / config.db_path.parent / AUDIT_NAME
     audit.touch()
+    # Soul and the global Instructions, which every prompt carries: only a
+    # suggestion the owner approves, or the owner, changes them. Seeding has run,
+    # so one still missing is made empty, which reads as none.
+    prompt_files = (root / SOUL_PATH, root / INSTRUCTIONS_PATH)
+    for prompt_file in prompt_files:
+        prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        if prompt_file.is_symlink():
+            # Never read through; a link would let the shell replace it.
+            logger.warning("%s was a symlink; removed the link", prompt_file)
+            prompt_file.unlink()
+        if not os.path.lexists(prompt_file):
+            prompt_file.touch(mode=0o600)
     registry = root / INSTALLED_REGISTRY
     if not registry.exists():
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text("{}\n")
-    paths = [code_dir(), *dict.fromkeys(directories), approved, audit, registry]
+    paths = [
+        code_dir(),
+        *dict.fromkeys(directories),
+        *prompt_files,
+        approved,
+        audit,
+        registry,
+    ]
     # A .git file is walled as it is (instance history stays off then).
     git_dir = root / ".git"
     # lexists: mkdir on a dangling link would raise (history turns itself off).

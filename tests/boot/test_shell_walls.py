@@ -196,6 +196,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
     assert set(paths) == {
         code_dir(),
         *directories,
+        tmp_path / "data/memory/Soul.md",
+        tmp_path / "data/memory/Instructions.md",
         data / "gate_approved.json",
         data / "audit.jsonl",
         data / "installed.yaml",

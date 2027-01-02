@@ -30,7 +30,8 @@ class ToolContext:
     approved on a card: the identities of the schedules that card named, in id order.
     So is ``stored``, on an approved move of a schedule or monitor: what the card
     showed its row holds. And so is ``granted``, on an approved spawn: the tools
-    beyond its chat's that the card listed. ``addressee`` is set by the gate as it
+    beyond its chat's that the card listed. So is ``replaces``, on an approved
+    suggestion: the text the card showed. ``addressee`` is set by the gate as it
     raises the card of a message: whom the message is for.
     """
 
@@ -42,6 +43,7 @@ class ToolContext:
     schedules: tuple[str, ...] | None = None
     stored: Mapping[str, object] | None = None
     granted: tuple[str, ...] = ()
+    replaces: str | None = None
     addressee: str = ""
 
 
