@@ -304,6 +304,7 @@ function drawRoom(){
   if (left === null) return roomPop.replaceChildren(head,
     make("p", null, "Chief knows how long this chat is after its first reply."));
   const at = roomPop.contains(document.activeElement) && document.activeElement.dataset.key;
+  delete roomPop.dataset.key;
   const parts = roomParts(split?.thread === state.current && split.parts, f.room.used);
   let filled;
   if (parts.length) filled = [partsView(parts, f.room.limit, low)];
@@ -329,7 +330,12 @@ function drawRoom(){
     shorten,
     ...writing ? [make("p", "small quiet", "You can shorten once this reply is written.")] : []);
   /* a reply starting disables "Shorten now": the focus stays in here all the same */
-  if (at) (roomPop.querySelector(`[data-key="${at}"]:not(:disabled)`) || change).focus();
+  if (!at) return;
+  const same = roomPop.querySelector(`[data-key="${at}"]:not(:disabled)`);
+  if (same) return same.focus();
+  if (!at.startsWith("part-")) return change.focus();
+  /* a part gone with the old split: the popup holds its place until a redraw has it */
+  roomPop.dataset.key = at; roomPop.focus();
 }
 
 async function shortenNow(){

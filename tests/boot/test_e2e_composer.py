@@ -351,6 +351,36 @@ async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> No
         assert len(asked) == 3
 
 
+async def test_a_part_of_the_bar_keeps_the_focus_through_a_new_split(
+    cockpit: Open,
+) -> None:
+    async with cockpit() as (app, page):
+        asked: list[str] = []
+        held = asyncio.Event()
+
+        async def answer(route: Route) -> None:
+            asked.append(route.request.url)
+            if len(asked) > 1:
+                await held.wait()
+            await route.fulfill(json={"parts": {"people": 1, "results": 1}})
+
+        await page.route("**/context?*", answer)
+        _composer(app)
+        await expect(page.locator("#rbtn")).to_contain_text("30% room left")
+        await page.click("#rbtn")
+        part = page.locator('#rm .part[data-part="results"]')
+        await part.focus()
+
+        _composer(app, room={"used": 200_000, "limit": 400_000})
+        await expect(part).to_have_count(0)
+        await expect(page.locator("#rm")).to_be_focused()
+        # Drawn again while the parts are still gone.
+        _composer(app, room={"used": 240_000, "limit": 400_000})
+        await expect(page.locator("#rm h2")).to_have_text("40% room left")
+        held.set()
+        await expect(part).to_be_focused()
+
+
 async def test_the_way_to_change_the_point_leads_to_the_panels_field(
     cockpit: Open,
 ) -> None:
