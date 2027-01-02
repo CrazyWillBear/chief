@@ -29,7 +29,9 @@ class ToolContext:
     other apps act too. ``schedules`` is set by the gate alone too, on a call the owner
     approved on a card: the identities of the schedules that card named, in id order.
     So is ``stored``, on an approved move of a schedule or monitor: what the card
-    showed its row holds.
+    showed its row holds. And so is ``granted``, on an approved spawn: the tools
+    beyond its chat's that the card listed. ``addressee`` is set by the gate as it
+    raises the card of a message: whom the message is for.
     """
 
     thread_key: str
@@ -39,6 +41,8 @@ class ToolContext:
     apps: bool = False
     schedules: tuple[str, ...] | None = None
     stored: Mapping[str, object] | None = None
+    granted: tuple[str, ...] = ()
+    addressee: str = ""
 
 
 class NeedsNetwork(str):

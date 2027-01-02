@@ -29,12 +29,12 @@ from chief.gate import (
     GatedTools,
     LeadRule,
     Outright,
+    OwnerCard,
+    OwnerRule,
     OwnerSend,
     ParkApproval,
     Reveal,
     Settle,
-    WipeCard,
-    WipeRule,
 )
 from chief.gate_cards import Parked
 from chief.gate_held import held_notice, held_text
@@ -175,7 +175,7 @@ def make_gated(
     parks: bool = True,
     rules: CoreRules | None = None,
     approved: set[str] | None = None,
-    wipe_rule: WipeRule | None = None,
+    owner_rule: OwnerRule | None = None,
     lead_rule: LeadRule | None = None,
     outright: Outright | None = None,
     here: SessionFiles | None = None,
@@ -249,7 +249,7 @@ def make_gated(
         announce=announce if announced is not None else None,
         pre_tool=pre_tool,
         post_tool=post_tool,
-        wipe_rule=wipe_rule,
+        owner_rule=owner_rule,
         lead_rule=lead_rule,
         outright=outright,
         here=here,
@@ -263,10 +263,10 @@ def make_gated(
 async def test_a_call_the_wipe_rule_names_is_carded_though_it_is_approved(
     tmp_path: Path,
 ) -> None:
-    async def names_echo(call: ToolCall, context: ToolContext) -> WipeCard | None:
-        return WipeCard("test_wipe") if call.name == "echo" else None
+    async def names_echo(call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        return OwnerCard("test_wipe") if call.name == "echo" else None
 
-    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_echo)
+    gated, questions = make_gated(tmp_path, Approval.ONCE, owner_rule=names_echo)
     result = await gated.dispatch(
         ToolCall(id="1", name="echo", arguments={"text": "x"})
     )
@@ -277,10 +277,10 @@ async def test_a_call_the_wipe_rule_names_is_carded_though_it_is_approved(
 async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
     tmp_path: Path,
 ) -> None:
-    async def names_nothing(call: ToolCall, context: ToolContext) -> WipeCard | None:
+    async def names_nothing(call: ToolCall, context: ToolContext) -> OwnerCard | None:
         return None
 
-    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_nothing)
+    gated, questions = make_gated(tmp_path, Approval.ONCE, owner_rule=names_nothing)
     await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
     assert questions == []
 
@@ -288,10 +288,10 @@ async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
 async def test_a_wipe_cards_multi_line_reason_shows_every_line(tmp_path: Path) -> None:
     reason = "limits lost\nBob's schedules end with it:\nevery 5m: check"
 
-    async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
-        return WipeCard("test_wipe", reason)
+    async def wipes(call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        return OwnerCard("test_wipe", reason)
 
-    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=wipes)
+    gated, questions = make_gated(tmp_path, Approval.ONCE, owner_rule=wipes)
     await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
     question = questions[0]
     assert isinstance(question, CallQuestion)
@@ -304,8 +304,8 @@ async def test_a_wipe_cards_multi_line_reason_shows_every_line(tmp_path: Path) -
 async def test_an_approved_call_is_told_which_schedules_its_card_named(
     tmp_path: Path, always_asked: bool
 ) -> None:
-    async def wipes(call: ToolCall, context: ToolContext) -> WipeCard | None:
-        return WipeCard("test_wipe", "ends #7", ("7",))
+    async def wipes(call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        return OwnerCard("test_wipe", "ends #7", ("7",))
 
     async def told(context: ToolContext) -> str:
         return f"named {context.schedules}"
@@ -328,7 +328,7 @@ async def test_an_approved_call_is_told_which_schedules_its_card_named(
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
         ask=approve,
-        wipe_rule=wipes,
+        owner_rule=wipes,
     )
     reply = await gated.dispatch(ToolCall(id="1", name="told", arguments={}))
     assert reply == "named ('7',)"

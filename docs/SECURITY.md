@@ -224,6 +224,12 @@ path the shell can write and then opens it must do the same, resolving with
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
      sandboxed shell cannot write them either; the file tools hit the floor.
+   - **An agent with more than its chat** (`elevated_agent+card:<answer>`,
+     `subagents.SpawnChecks.card`): a `spawn_agent` whose agent file would give the run
+     tools the chat isn't offered raises a card only the owner can answer, once per run.
+     The run gets the chat's tools plus the ones the card listed, whatever the file or
+     its groups say by then. A parent's later `send_msg` to such a run gives it new work,
+     so it raises the same card, showing the message.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
@@ -1262,9 +1268,9 @@ approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
 is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
-so a parent can narrow a subagent's tools but never widen them past its agent file, and
-a file that names neither groups nor `tools` leaves the choice to the parent, capped at what the parent's
-own chat is offered. An agent whose file names only `readonly`, and no `tools`, never gets
+so a parent can narrow a subagent's tools but never widen them past its agent file.
+A file that names neither groups nor `tools` (the shipped `general`) adds no cap of its own:
+the run has the same permissions as the chat that started it, and no more. An agent whose file names only `readonly`, and no `tools`, never gets
 a shell. An older file with `tool_profile` and `tools` runs nothing: its `tools` narrowed
 the profile and would now add to it. A spawn's `tools` with no groups named is refused
 too, since the caller meant to limit the run. In a chat with other people, the

@@ -9,7 +9,7 @@ from chief.agent.manager import VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import WIPE_RULE, session_wipe_rule
-from chief.gate import WipeCard
+from chief.gate import OwnerCard
 from chief.owner import deletable
 from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
@@ -89,7 +89,7 @@ async def test_a_delete_of_main_is_never_carded_but_a_clear_still_is(
     _, manager = make_registry(store)
     rule = session_wipe_rule(manager, no_rows, ToolSets(manager.files), list)
     assert await rule(call("delete", thread_key=MAIN), CTX) is None
-    assert await rule(call("clear", thread_key=MAIN), CTX) == WipeCard(WIPE_RULE)
+    assert await rule(call("clear", thread_key=MAIN), CTX) == OwnerCard(WIPE_RULE)
 
 
 @guarded_or_not

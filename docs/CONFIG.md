@@ -740,7 +740,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
 | `packages/` | clone of `packages_repo`, moved forward by the `update` tool, `chief update` and `chief-pkg` |
 | `hooks/<package>/` | per-package hook scratch state |
-| `memory/` | soul + memory vault (its own git repo when the package is installed) |
+| `memory/` | `Soul.md` (boot writes a starter when it is missing and never changes an existing one; empty means no Soul), the global `Instructions.md`, and a memory package's notes (its own git repo when one makes it so) |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
 
 ### `secrets/`
@@ -776,8 +776,9 @@ The wizard sets these; re-run it any time with `chief wizard`.
 - **`skills/`** — one dir per skill with `SKILL.md`. Installed skills are
   **copies** of `core-skills/` and `packages/*/skills/` that chief may edit.
 - **`agents/`** — one `<name>.md` per subagent (frontmatter: `name`,
-  `description`, optional `tools` allowlist and `model`; body: its system
-  prompt). `general.md` is seeded from `core-agents/` and is the default a
+  `description`, optional `permission_groups`, `tools` allowlist and `model`;
+  body: its system prompt). With neither groups nor `tools` it has the same
+  permissions as the chat that starts it. `general.md` is seeded from `core-agents/` and is the default a
   no-name spawn runs: edit it in place, or delete it to get core's back at the
   next boot.
 - **`classifiers/`** — one `<name>.md` per classifier (format in

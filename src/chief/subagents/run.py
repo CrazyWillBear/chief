@@ -45,6 +45,8 @@ class SubagentRun:
     # The permission groups its tool filters read at each call: its file's, then its
     # spawn's. A group's rename changes them in place.
     groups: Sequence[list[str]] = ()
+    # Tools beyond its parent chat's that the owner approved on its spawn's card.
+    granted: tuple[str, ...] = ()
     started: float = field(default_factory=time.monotonic)
     # Epoch seconds, as the page shows them.
     started_at: float = field(default_factory=time.time)

@@ -37,6 +37,7 @@ from chief.squads.text import (
     reserved_problem,
     short_name,
     short_names,
+    subagent_problem,
 )
 from chief.squads.wake import Wake, wake_held
 
@@ -61,12 +62,15 @@ class Seat:
 def new_key_problem(thread_key: str, channel: str) -> str | None:
     """Say why no new session may have a thread key; None when one may.
 
-    Only a web session's name is checked: other keys follow rules of their own.
+    A subagent's id is no session's key. Beyond that only a web session's name is
+    checked: other keys follow rules of their own.
 
     Args:
         thread_key: The key asked for.
         channel: The channel the session would be on.
     """
+    if problem := subagent_problem(thread_key):
+        return problem
     bare = channel == WEB_CHANNEL and ":" not in thread_key
     if not (thread_key.startswith(WEB_PREFIX) or bare):
         return None
@@ -147,6 +151,8 @@ class Seats:
                 a new one can't have that name or model, or it has finished.
         """
         who = tidy_key(who)  # as clean_name stores a new session's name
+        if problem := subagent_problem(who):
+            raise SquadError(problem)
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue

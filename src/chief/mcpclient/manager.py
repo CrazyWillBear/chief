@@ -8,7 +8,7 @@ reconnects with backoff when it dies. Discovered tools register as
 
 import asyncio
 import logging
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence, Set
 from typing import TYPE_CHECKING, Any
 
 from chief.agent.mcp_globs import mcp_hidden, mcp_offered
@@ -63,6 +63,7 @@ class McpVisibility(FilteredDispatcher):
         registered: set[str],
         hidden: Callable[[], tuple[str, ...]] = tuple,
         named: Callable[[str], bool] = lambda name: False,
+        granted: Set[str] = frozenset(),
     ) -> None:
         """Filter a session's dispatcher.
 
@@ -74,6 +75,8 @@ class McpVisibility(FilteredDispatcher):
                 only ever drop these, so a native tool can't be hidden.
             hidden: Returns the session's current hide globs.
             named: Whether the session's permission groups name a tool now.
+            granted: Tools the owner approved for this dispatcher, seen whatever
+                the globs say.
         """
         super().__init__(inner)
         self._opt_in = opt_in
@@ -81,6 +84,7 @@ class McpVisibility(FilteredDispatcher):
         self._registered = registered
         self._hidden = hidden
         self._named = named
+        self._granted = granted
 
     def allowed(self, name: str) -> bool:
         """Admit every tool except a hidden one or an unlisted opt-in one.
@@ -91,7 +95,7 @@ class McpVisibility(FilteredDispatcher):
         Returns:
             Whether the session sees it.
         """
-        return mcp_offered(
+        return name in self._granted or mcp_offered(
             name,
             opt_in=self._opt_in,
             registered=self._registered,

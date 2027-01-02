@@ -45,7 +45,7 @@ from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
 from chief.squads.task_tool import register_squad_task_tool
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import short_name
+from chief.squads.text import short_name, subagent_problem
 from chief.squads.tool_add import SquadAdder
 from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
@@ -286,6 +286,9 @@ def build_squads(
         return await keeps_cards(core.hooks.keeps_cards(), thread_key, timeout, logger)
 
     async def send_one(sender: str, to: str, text: str) -> str:
+        # A run takes a message only through send_msg, which has the owner's card.
+        if problem := subagent_problem(to):
+            return f"error: {problem}"
         return await router.send(sender, Recipients((to,)), text)
 
     adder = register_squad_tool(

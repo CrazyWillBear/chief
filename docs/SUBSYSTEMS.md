@@ -957,13 +957,30 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
   downgrade wins over every override once the budget is spent.
   **Tools**: the spawn's `permission_groups`/`tools`/`deny_tools` are a second
-  filter layer on the file's (below), so they only narrow what the file allows. A file
-  that names neither groups nor `tools` leaves the groups to the spawn, which must
-  name some; a spawn may name only groups its chat is offered (`spawn_agent`'s
-  description lists them). Its `tools` without `permission_groups` is refused, as it
+  filter layer on the file's (below), so they only narrow what the file allows. A
+  run has no more than its chat, unless the file asks for more and the owner says yes
+  (**More than its chat**, below). A file
+  that names neither groups nor `tools` is "Same as the chat": it adds no cap, so
+  with a spawn that names none either the run has what its chat has, live. A spawn
+  may name only groups its chat is offered (`spawn_agent`'s
+  description lists them) or the agent file names, and a `tools` glob that matches
+  no tool the chat or the agent has is refused, a hidden tool's name in the words of
+  an unknown one. Its `tools` without `permission_groups` is refused, as it
   only adds to them. An invalid file
   returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
   either starts no run.
+  **More than its chat**: when a file that names groups or `tools` would give a
+  run tools the chat isn't offered, the gate cards the call (`SpawnChecks.card`,
+  through the same seam as the wipe rules, so only the owner answers: no `pre_tool`
+  hook, saved rule or squad leader, and no "always"). The card shows the chat, the
+  agent, those tools (`permissions_beyond_this_chat`) and the task. Until a yes
+  nothing starts. The approved call carries the listed tools
+  (`ToolContext.granted`), which the run's dispatcher admits on top of the chat's;
+  a file or group changed since can't add to them, as the run gets nothing else
+  beyond the chat. As for a chat, an `opt_in` MCP server's tool counts only when a
+  group or `tools` names it or its server. Every call in the run is still gated. The
+  run keeps what it was granted (`SubagentRun.granted`), and each `send_msg` its parent
+  sends it raises the same card, showing the message, as it gives the run new work.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
   the run to wind down and the parent is told `cancelled by parent`. The owner's
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).
@@ -984,7 +1001,8 @@ off the live transcript, so a run killed mid-turn reports where it got to.
 A run that never messaged its parent auto-finishes with its last text; once it
 has, a turn ending means idle — it waits for a message, then continues; it ends
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and
-last progress). Every ending reaches the parent through
+last progress). The idle limit waits while an approval card is open for a call of
+the run's, or for a message to it. Every ending reaches the parent through
 `SubagentPool._result` → the router's inject-or-wake, as a message headed
 `[message m-… from subagent <id> (<name>)]`. While that message is being saved
 the run can no longer be messaged, listed or cancelled, but a restart or a wiped

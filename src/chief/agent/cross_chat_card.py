@@ -9,7 +9,7 @@ the card as well when it can watch any other chat.
 from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
-from chief.gate import WipeCard
+from chief.gate import OwnerCard
 from chief.persistence.models import ScheduleRow, WakeRow
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -69,7 +69,7 @@ def argument_refusal(call: ToolCall) -> str | None:
 
 async def cross_chat_card(
     manager: SessionManager, call: ToolCall, context: ToolContext, row: WakeRow | None
-) -> WipeCard | None:
+) -> OwnerCard | None:
     """Name the card a call needs for the chats its schedule or monitor ties together.
 
     Args:
@@ -97,14 +97,14 @@ async def cross_chat_card(
     if caller == target == now:
         watches = call.name == "monitor" and action == "create"
         if watches and joins_others and not _watches_only(call, target):
-            return WipeCard(CROSS_CHAT_RULE, WATCH_REASON)
+            return OwnerCard(CROSS_CHAT_RULE, WATCH_REASON)
         return None
     if joins_others:
-        return WipeCard(CROSS_CHAT_RULE, TARGET_REASON)
+        return OwnerCard(CROSS_CHAT_RULE, TARGET_REASON)
     if not manager.owner_only(context.channel, caller):
-        return WipeCard(CROSS_CHAT_RULE, ASKER_REASON)
+        return OwnerCard(CROSS_CHAT_RULE, ASKER_REASON)
     if row is not None and not manager.owner_only(row.wake_channel, now):
-        return WipeCard(CROSS_CHAT_RULE, NOW_REASON)
+        return OwnerCard(CROSS_CHAT_RULE, NOW_REASON)
     return None
 
 

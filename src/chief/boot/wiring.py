@@ -63,8 +63,7 @@ from chief.screen import Screen
 from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.squads.changes import HeldSquads
-from chief.subagents import AgentRegistry
-from chief.subagents.passable import PassableGroups
+from chief.subagents import AgentRegistry, SpawnChecks
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.tools.files import Confine
@@ -122,7 +121,7 @@ class Core:
     # Which tools each chat is offered; one instance, so a bad list is told once.
     tool_sets: ToolSets
     # What a spawn may be given; reads the same live state as tool_sets.
-    spawn_groups: PassableGroups
+    spawn_checks: SpawnChecks
     # The one classifier: the settings page reads it and both that and a reload
     # change what answers.
     classifier: Classifier

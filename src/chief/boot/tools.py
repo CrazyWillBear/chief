@@ -46,8 +46,7 @@ from chief.restart.controller import RestartController
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.squads.worktrees import WORKTREES_DIR
-from chief.subagents import AgentRegistry, register_spawn_tool
-from chief.subagents.passable import PassableGroups
+from chief.subagents import SpawnChecks, register_spawn_tool
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import Confine, register_file_tools
@@ -160,10 +159,9 @@ def register_native_tools(
     audit: AuditLog,
     skills: SkillLibrary,
     shell_service: ShellService,
-    agents_dir: Path,
     root: Path,
     tool_sets: ToolSets,
-    spawn_groups: PassableGroups,
+    spawn_checks: SpawnChecks,
     confine: Confine,
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
@@ -191,10 +189,9 @@ def register_native_tools(
         audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
-        agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
         tool_sets: Answers which tools each session is offered.
-        spawn_groups: The permission groups ``spawn_agent`` offers and checks.
+        spawn_checks: Decides what each ``spawn_agent`` call may be given.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
         private: What they keep from a chat that may not read the others.
@@ -273,10 +270,4 @@ def register_native_tools(
     if router is not None:
         register_send_msg_tool(registry, router)
     if pool is not None:
-        register_spawn_tool(
-            registry,
-            AgentRegistry(agents_dir),
-            pool,
-            check_model=lambda name: manager.defaults.check_name(name, model_aliases),
-            groups=spawn_groups,
-        )
+        register_spawn_tool(registry, spawn_checks, pool)

@@ -442,7 +442,7 @@ def test_the_checkout_seeds_the_general_agent() -> None:
     general = AgentRegistry(code_dir() / "core-agents").get("general")
     assert general is not None
     assert general.invalid is None
-    assert general.permission_groups == ("full",)
+    assert general.permission_groups == ()  # same as its chat
     assert general.tools == ()
     assert general.model is None
     assert general.system_prompt
@@ -679,3 +679,80 @@ def test_a_pipe_among_the_agents_is_not_opened(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "pipe.md")
 
     assert AgentRegistry(tmp_path).scan() == []
+
+
+SOUL = "data/memory/Soul.md"
+
+
+def test_a_missing_soul_is_seeded(tmp_path: Path) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    _write(code / "core-memory/Soul.md", "starter\n")
+
+    assert seed_instance(code, home) == [SOUL]
+    assert (home / SOUL).read_text() == "starter\n"
+    assert seed_instance(code, home) == []
+
+
+@pytest.mark.parametrize("held", ["the owner's\n", ""])
+def test_an_existing_soul_is_never_changed(tmp_path: Path, held: str) -> None:
+    """Not even an older starter, and an empty one means no Soul."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "core-memory/Soul.md", held)
+    _commit(code, "core-memory/Soul.md", "newer starter\n")
+    _write(home / SOUL, held)
+
+    assert seed_instance(code, home) == []
+    assert (home / SOUL).read_text() == held
+
+
+def test_the_soul_is_not_seeded_through_a_link(tmp_path: Path) -> None:
+    code, home, elsewhere = (tmp_path / n for n in ("code", "home", "elsewhere"))
+    _write(code / "core-memory/Soul.md", "starter\n")
+    elsewhere.mkdir()
+    (home / "data").mkdir(parents=True)
+    (home / "data/memory").symlink_to(elsewhere)
+
+    assert seed_instance(code, home) == []
+    assert not list(elsewhere.iterdir())
+
+
+def test_a_file_where_the_soul_folder_goes_does_not_stop_boot(tmp_path: Path) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    _write(code / "core-memory/Soul.md", "starter\n")
+    _write(home / "data/memory", "in the way\n")
+
+    assert seed_instance(code, home) == []
+
+
+def test_every_soul_package_skill_is_replaced_by_cores(tmp_path: Path) -> None:
+    """A box with the soul package keeps one soul skill, now core's."""
+    shipped = (code_dir() / "core-skills/soul/SKILL.md").read_bytes()
+    versions = _versions("packages/soul/skills/soul/SKILL.md")
+    if not versions:
+        pytest.skip("this checkout's history has no soul package (shallow?)")
+    for number, blob in enumerate(versions):
+        home = tmp_path / f"home{number}"
+        target = home / "skills/soul/SKILL.md"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(blob)
+        _write(home / SOUL, "who I am\n")
+
+        seed_instance(code_dir(), home)
+
+        assert target.read_bytes() == shipped, number
+        assert (home / SOUL).read_text() == "who I am\n"
+        named = [s for s in SkillLibrary(home / "skills").scan() if s.name == "soul"]
+        assert len(named) == 1
+
+
+def test_an_edited_soul_skill_is_kept(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _write(home / "skills/soul/SKILL.md", "the owner's own soul skill\n")
+
+    seed_instance(code_dir(), home)
+
+    assert (home / "skills/soul/SKILL.md").read_text() == (
+        "the owner's own soul skill\n"
+    )

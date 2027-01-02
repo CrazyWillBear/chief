@@ -6,7 +6,7 @@ rules first, and a hook-scoped call whose value moved carded again instead.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -35,7 +35,7 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
-from chief.recipients import REPLY
+from chief.recipients import REPLY, recipients_of
 from chief.tools import SentText, ToolContext
 
 # Raises a card (context, question by card number, call) and blocks for the answer.
@@ -88,6 +88,10 @@ class Carded:
             the chat that called is not told.
         schedules: The identities of the schedules the reason names, in id order; a
             delete the card approves takes no other.
+        shown: What the card shows beside the call's arguments; the chat that called
+            is not told.
+        granted: The tools beyond its chat's that the card listed; a spawn it
+            approves hands on no other.
     """
 
     call: ToolCall
@@ -100,12 +104,15 @@ class Carded:
     reason: str = ""
     stored: Mapping[str, object] | None = None
     schedules: tuple[str, ...] = ()
+    shown: Mapping[str, object] = field(default_factory=dict)
+    granted: tuple[str, ...] = ()
 
-    def with_stored(self) -> ToolCall:
+    def as_shown(self) -> ToolCall:
         """The call as the owner sees it."""
-        if self.stored is None:
-            return self.call
-        arguments = {**self.call.arguments, "stored": dict(self.stored)}
+        stored = {} if self.stored is None else {"stored": dict(self.stored)}
+        # First, so a long argument can't bury them nor one of theirs pose as them.
+        given = {k: v for k, v in self.call.arguments.items() if k not in self.shown}
+        arguments = {**self.shown, **given, **stored}
         return replace(self.call, arguments=arguments)
 
 
@@ -170,7 +177,9 @@ class CardFlow:
         carded = replace(carded, stored=await self._stored(carded.call))
         if self.park is None:
             answer = await self.ask(
-                self.context, self._question(carded), leader_call_text(carded.call)
+                self._card_context(carded.call),
+                self._question(carded),
+                leader_call_text(carded.call),
             )
             self._record(carded, answer.value)
             if answer is Approval.DENY:
@@ -192,7 +201,7 @@ class CardFlow:
         self._record(carded, "pending")
         settle = partial(self._settle, park, carded)
         card = await park(
-            self.context,
+            self._card_context(carded.call),
             self._question(carded),
             settle,
             notice,
@@ -203,9 +212,14 @@ class CardFlow:
             return held_text(card.id, carded.reason)
         return pending_text(card.id, carded.reason)
 
+    def _card_context(self, call: ToolCall) -> ToolContext:
+        """The context a call's card is raised in, naming whom a message is for."""
+        to = recipients_of(call.arguments) if call.name == "send_msg" else None
+        return replace(self.context, addressee=to.threads[0]) if to else self.context
+
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
-        call = carded.with_stored()
+        call = carded.as_shown()
         subagent = self.context.subagent is not None
         to = self.context.thread_key if call.name == REPLY else ""
         if carded.network is not None:

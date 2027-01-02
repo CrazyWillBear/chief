@@ -46,7 +46,8 @@ async def between_owner_threads(
     parent = context.thread_key if context.subagent is not None else None
     recipients = recipients_of(call.arguments, parent)
     # A message to a subagent extends its brief, so it is judged as the spawn
-    # was. Told by prefix, as ``send`` routes: a session row can bear any name.
+    # was (one to a run with more than its chat is carded first). Told by prefix,
+    # as ``send`` routes: a session row can bear any name.
     if recipients is None or any(
         t.startswith(SUBAGENT_PREFIX) for t in recipients.threads
     ):
