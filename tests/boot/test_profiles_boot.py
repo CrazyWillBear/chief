@@ -204,7 +204,8 @@ async def test_an_upgraded_instance_runs_every_chat_as_before(
         "Everyday": {"model": "test-model", "effort": "high", "autocompact": 50_000}
     }
     assert saved["default_profile"] == "Everyday"
-    assert "default" not in saved["models"] and "limit" not in saved["compaction"]
+    # Both blocks held nothing else, so they are gone.
+    assert "models" not in saved and "compaction" not in saved
     assert await _settled(box) == before
 
     await box.stop()
