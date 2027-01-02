@@ -30,6 +30,8 @@ async function readDefaults(tk){
 const tuned = (f) => JSON.stringify([f.model, f.effort, f.default_model, f.profile_effort]);
 const shown = (f) => JSON.stringify([tuned(f), f.profile, f.profiles, f.default_profile,
   f.profile_limit, f.autocompact]);
+/* a split read for a total since dropped, or under another limit, is not this one's */
+const outgrown = (was, now) => !was || !now || now.used < was.used || now.limit !== was.limit;
 function onComposer(f){
   const was = boxState;
   boxState = f;
@@ -37,6 +39,8 @@ function onComposer(f){
   if (retuned && isWorking()) changedLater = true;
   const repicked = !!was && shown(was) !== shown(f);
   if (repicked) otherFor = null;
+  /* before the redraw: it drops the old split at once */
+  if (was && outgrown(was.room, f.room) && roomPop.matches(":popover-open")) readSplit();
   drawBox();
   /* the panel's choices are read apart from this: changed elsewhere, they are read again */
   if (repicked || (was && was.room?.limit !== f.room?.limit)) loadPanel(true);

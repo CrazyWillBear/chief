@@ -306,6 +306,41 @@ async def test_the_room_details_show_what_fills_the_chat(
         assert await details.evaluate("e => e.scrollWidth <= e.clientWidth")
 
 
+async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> None:
+    async with cockpit() as (app, page):
+        asked: list[str] = []
+        held = asyncio.Event()
+
+        async def answer(route: Route) -> None:
+            asked.append(route.request.url)
+            if len(asked) > 1:
+                await held.wait()
+            part = "results" if len(asked) == 1 else "summary"
+            await route.fulfill(json={"parts": {part: 1}})
+
+        await page.route("**/context?*", answer)
+        _composer(app)
+        await expect(page.locator("#rbtn")).to_contain_text("30% room left")
+        await page.click("#rbtn")
+        lines = page.locator("#rm").get_by_role("listitem")
+        await expect(lines).to_contain_text(["Tool results"])
+
+        # A larger total keeps the split, scaled to it.
+        _composer(app, room={"used": 300_000, "limit": 400_000})
+        await expect(lines).to_contain_text(["about 300k"])
+        assert len(asked) == 1
+
+        # A smaller one, or another limit, drops it until the new one is here.
+        for room in ({"used": 100_000, "limit": 400_000}, {"used": 100_000, "limit": 2}):
+            before = len(asked)
+            _composer(app, room=room)
+            await expect(page.locator("#rm .meter")).to_be_visible()
+            await expect(lines).to_have_count(0)
+            await wait_for(lambda seen=before: len(asked) > seen)
+        held.set()
+        await expect(lines).to_contain_text(["Earlier summary"])
+
+
 async def test_the_way_to_change_the_point_leads_to_the_panels_field(
     cockpit: Open,
 ) -> None:
