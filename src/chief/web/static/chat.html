@@ -82,6 +82,7 @@
     <section id="settingspage" hidden aria-label="Settings">
       <div id="st-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button id="st-tab-profiles" type="button" role="tab" aria-controls="st-profiles" aria-selected="true">Profiles</button>
+        <button id="st-tab-agents" type="button" role="tab" aria-controls="st-agents" aria-selected="false" tabindex="-1">Agents</button>
         <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="false" tabindex="-1">Permission groups</button>
         <button id="st-tab-classifiers" type="button" role="tab" aria-controls="st-classifiers" aria-selected="false" tabindex="-1">Classifiers</button>
       </div>
@@ -94,6 +95,12 @@
         <div id="pr-notices"></div>
         <table id="pr-table" aria-label="Model profiles"></table>
         <datalist id="pr-models"></datalist>
+      </section>
+      <section id="st-agents" class="sp-part" role="tabpanel" aria-labelledby="st-tab-agents" hidden>
+        <div class="sp-bar"><p class="meta">An agent is what a chat starts to do a task on
+            the side. It brings its own instructions, permissions and model.</p>
+          <button id="ag-new" class="box" type="button">New agent</button></div>
+        <ul id="ag-list" class="sp-list"></ul>
       </section>
       <section id="st-groups" class="sp-part" role="tabpanel" aria-labelledby="st-tab-groups" hidden>
         <p class="meta">A permission group is a list of tools a chat may use. A chat's
@@ -418,6 +425,34 @@
     <p id="pg-delete-problem" class="set-notice" role="alert" hidden></p>
     <div class="row"><button class="box" type="button" id="pg-delete-cancel">Cancel</button>
       <button class="box on" id="pg-delete-ok">Delete</button></div>
+  </form>
+</dialog>
+<dialog id="ag-dialog" class="pg-dialog" aria-labelledby="ag-title">
+  <form id="ag-form" autocomplete="off">
+    <h2 id="ag-title"></h2>
+    <div id="ag-body">
+      <p id="ag-broken" class="set-notice" hidden></p>
+      <label id="ag-text-row">The whole file <textarea id="ag-text" rows="14" spellcheck="false"></textarea></label>
+      <div id="ag-fields">
+        <label class="pg-name">Name <input id="ag-name" aria-describedby="ag-name-note"></label>
+        <p id="ag-name-note" class="meta" hidden>This agent comes with chief, so it keeps its name.</p>
+        <label>Description <input id="ag-description"></label>
+        <label>Instructions <textarea id="ag-instructions" rows="8" aria-describedby="ag-count"></textarea></label>
+        <p id="ag-count" class="meta"></p>
+        <fieldset id="ag-cap"><legend>Permissions</legend>
+          <label><input type="radio" name="ag-cap" value="same" id="ag-same"> <span id="ag-same-words"></span></label>
+          <label><input type="radio" name="ag-cap" value="own" id="ag-own"> Its own permission groups</label>
+          <div id="ag-groups"></div>
+          <p class="meta">An agent that may do more than the chat starting it waits for your
+            yes on a card, each time.</p>
+        </fieldset>
+        <label>Model profile <select id="ag-model"></select></label>
+        <p id="ag-extra" class="meta" hidden></p>
+      </div>
+    </div>
+    <p id="ag-problem" class="set-notice" role="alert" hidden></p>
+    <div class="row"><button class="box" type="button" id="ag-cancel">Cancel</button>
+      <button class="box on" id="ag-save">Save</button></div>
   </form>
 </dialog>
 <dialog id="squad-ask"><form method="dialog" id="sq-form">
