@@ -9,7 +9,8 @@ A file with neither groups nor `tools` means "Same as the chat": its runs get th
 permissions of the chat that started them, as they are at each call (a spawn may
 still narrow them). `general` ships this way. One with `tools` alone gets those.
 A file that asks for more than its chat has starts only after the owner's yes on a
-card, each time. Core's `PREAMBLE`
+card, each time, and so does each later message from that chat to the run. Core's
+`PREAMBLE`
 is prepended to every prompt, so leave it out. The owner's global `<instructions>`
 (`data/memory/Instructions.md`) follows it, then the body. A subagent never gets
 Soul or a session's own instructions, so do not copy either into a body.

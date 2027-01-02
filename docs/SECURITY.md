@@ -228,7 +228,8 @@ path the shell can write and then opens it must do the same, resolving with
      `subagents.SpawnChecks.card`): a `spawn_agent` whose agent file would give the run
      tools the chat isn't offered raises a card only the owner can answer, once per run.
      The run gets the chat's tools plus the ones the card listed, whatever the file or
-     its groups say by then.
+     its groups say by then. A parent's later `send_msg` to such a run gives it new work,
+     so it raises the same card, showing the message.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose

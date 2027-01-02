@@ -234,6 +234,7 @@ class SubagentPool:
                 user_message(task, sender="agent"),
             ],
             groups=groups,
+            granted=granted,
             changed=lambda: self._on_update(parent_key),
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id, granted)

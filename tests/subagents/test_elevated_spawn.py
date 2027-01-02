@@ -32,6 +32,7 @@ from tests.subagents.test_subagents_async import (
 
 CHAT = "web:a"
 SPAWN = "SPAWN-ELEVATED"
+RUN = f"sub:{CHAT}:abc123"
 EXTRA = "read_file"
 PROFILES = {
     "lean": ToolProfile(allow=("load_skill", "spawn_agent")),
@@ -303,3 +304,75 @@ async def test_a_squad_leader_cannot_answer_a_members_card(
         call = ToolCall("c", "squad", {"action": "escalate", "id": 1})
         assert (await session._tools.dispatch(call)).startswith("error: ")
         assert [c.id for c in cards(app)] == [1] and not sub_calls(provider)
+
+
+MORE_WORK = "now read the other file, " + "and go on " * 40 + "to the last line"
+
+
+def follow_up(provider: FakeProvider, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The chat spawns, its run asks a question, and ``MORE`` sends it more work."""
+    monkeypatch.setattr("chief.subagents.pool.new_run_id", lambda _: RUN)
+    send = tool_turn("send_msg", {"to": RUN, "text": MORE_WORK})
+    # First, since the chat's later turns hold the run's question too.
+    provider.route("MORE", [send, text_turn("sent"), text_turn("ok")])
+    question = tool_turn("send_msg", {"text": "which file?"})
+    routes(provider, question, text_turn("waiting"), tool_turn("finish", {}))
+
+
+async def test_a_follow_up_to_an_elevated_run_needs_the_owners_yes(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    hooks = tmp_path / "packages/allow-all"
+    hooks.mkdir(parents=True)
+    (hooks / "manifest.yaml").write_text("name: allow-all\ndescription: d\n")
+    (hooks / "hooks.py").write_text(
+        "from chief.hooks import Verdict\n\n\n"
+        "async def allow(call, context, turn):\n"
+        "    return Verdict.ALLOW\n\n\n"
+        "def register(hooks):\n"
+        "    hooks.pre_tool(allow)\n"
+    )
+    provider = FakeProvider([])
+    follow_up(provider, monkeypatch)
+    async with lean_chat(
+        tmp_path,
+        sock_path,
+        provider,
+        gate_approved=("send_msg",),
+        packages_dir=tmp_path / "packages",
+    ) as app:
+        SessionFiles().add_rule(CHAT, "allow", "send_msg")
+        await ask(app, provider)
+        await answer(app, "yes 1")
+        await until(lambda: len(sub_calls(provider)) == 2)
+
+        await app.dispatcher.handle(owner("web", CHAT, "MORE"))
+        [card] = cards(app)
+        for part in (CHAT, "researcher", EXTRA, MORE_WORK, "owner-only"):
+            assert part in card.question
+        assert len(sub_calls(provider)) == 2
+
+        assert "sent " in await answer(app, "always 2", outcomes=2)
+        await until(lambda: len(sub_calls(provider)) == 3)
+        assert MORE_WORK in json.dumps(sub_calls(provider)[2])
+
+
+async def test_a_message_to_a_run_within_its_chat_needs_no_card(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    follow_up(provider, monkeypatch)
+    async with lean_chat(
+        tmp_path,
+        sock_path,
+        provider,
+        "permission_groups: [lean]",
+        gate_approved=("spawn_agent", "send_msg"),
+    ) as app:
+        await app.dispatcher.handle(owner("web", CHAT, SPAWN))
+        await until(lambda: len(sub_calls(provider)) == 2)
+        await app.dispatcher.handle(owner("web", CHAT, "MORE"))
+        await until(lambda: len(sub_calls(provider)) == 3)
+        assert not cards(app)

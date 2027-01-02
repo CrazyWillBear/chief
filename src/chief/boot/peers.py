@@ -117,6 +117,7 @@ def build_peers(
         restarting=core.restart.holds_spawns,
     )
     router.pool = pool
+    core.spawn_checks.runs = pool.get
     core.manager.set_on_wipe(pool.cancel_children)
 
     async def owner_said(thread_key: str, text: str) -> None:

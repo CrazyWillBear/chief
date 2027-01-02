@@ -972,7 +972,9 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   (`ToolContext.granted`), which the run's dispatcher admits on top of the chat's;
   a file or group changed since can't add to them, as the run gets nothing else
   beyond the chat. As for a chat, an `opt_in` MCP server's tool counts only when a
-  group or `tools` names it or its server. Every call in the run is still gated.
+  group or `tools` names it or its server. Every call in the run is still gated. The
+  run keeps what it was granted (`SubagentRun.granted`), and each `send_msg` its parent
+  sends it raises the same card, showing the message, as it gives the run new work.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
   the run to wind down and the parent is told `cancelled by parent`. The owner's
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).

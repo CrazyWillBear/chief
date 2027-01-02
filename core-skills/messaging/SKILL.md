@@ -132,6 +132,7 @@ as your chat. Your `tools` adds single tools to the groups you name with it, so 
 is refused on its own; `deny_tools` takes tools away. The subagent never gets more
 than your own chat is offered, unless its agent file asks for more: then the owner
 gets a card, nothing starts until they say yes, and you're told the result.
+Each `send_msg` you send such a run gets the same card.
 Carry on with the owner meanwhile.
 
 - Its result arrives later as a message from it:

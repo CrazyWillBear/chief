@@ -6,7 +6,8 @@ effort; body: its system prompt). What the file grants caps the run, and a
 spawn's own groups and tools only narrow it (``chief.subagents.tool_filter``).
 A file with neither groups nor ``tools`` caps nothing: same as the chat.
 Only the file can ask for more than the spawning chat has, and such a spawn needs
-the owner's card (``SpawnChecks.card``): its run gets just what the card listed.
+the owner's card (``SpawnChecks.card``): its run gets just what the card listed,
+and each later message from its parent needs that card too.
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
@@ -31,6 +32,7 @@ from chief.private_file import write_private
 from chief.provider.base import ToolCall, ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.recipients import recipients_of
 from chief.subagents.tool_filter import (
     SUBAGENT_NEVER,
     FilteredTools,
@@ -56,6 +58,7 @@ __all__ = [
 if TYPE_CHECKING:  # the pool imports this module's AgentDef
     from chief.subagents.passable import PassableGroups
     from chief.subagents.pool import SubagentPool
+    from chief.subagents.run import SubagentRun
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +87,9 @@ DEFAULT_AGENT = "general"
 # The rule the card of a spawn with more permissions than its chat is recorded under.
 _ELEVATED_RULE = "elevated_agent"
 _ELEVATED_REASON = "this agent has permissions this chat doesn't have"
+_FOLLOW_UP_REASON = (
+    "this message gives more work to an agent with permissions this chat doesn't have"
+)
 # The spawn arguments that decide what a run may do and whether it can start.
 _CHECKED_ARGUMENTS = ("name", "model", "permission_groups", "tools", "deny_tools")
 
@@ -328,7 +334,16 @@ def _nothing_withheld(thread_key: str) -> Set[str]:
     return frozenset()
 
 
-@dataclass(frozen=True)
+def _no_run(run_id: str) -> "SubagentRun | None":
+    return None
+
+
+def _elevated(reason: str, chat: str, agent: str, extra: tuple[str, ...]) -> OwnerCard:
+    shown = {"chat": chat, "agent": agent, "permissions_beyond_this_chat": list(extra)}
+    return OwnerCard(_ELEVATED_RULE, reason=reason, shown=shown, granted=extra)
+
+
+@dataclass
 class SpawnChecks:
     """What a spawn may be given, asked by the tool and by the gate's card.
 
@@ -340,6 +355,7 @@ class SpawnChecks:
         default_model: The live default model, read at each spawn to validate
             a ``model`` against.
         withheld: Tools a thread's subagents never get, whoever approves.
+        runs: Looks up a live run; set once the pool, which is built later, is.
     """
 
     agents: AgentRegistry
@@ -347,6 +363,7 @@ class SpawnChecks:
     model_aliases: Set[str]
     default_model: Callable[[], str]
     withheld: Callable[[str], Set[str]] = _nothing_withheld
+    runs: "Callable[[str], SubagentRun | None]" = _no_run
 
     def plan(
         self,
@@ -395,17 +412,22 @@ class SpawnChecks:
         return _Plan(definition, admits, (own, asked))
 
     async def card(self, call: ToolCall, context: ToolContext) -> OwnerCard | None:
-        """Name the owner's card a spawn needs, if it asks for more than its chat.
+        """Name the owner's card for giving work to more than its chat may do.
+
+        That is a spawn asking for more than its chat, and a parent's message to a
+        run that got more.
 
         Args:
             call: Any tool call.
             context: The chat it is made in.
 
         Returns:
-            None for any other call, a spawn that will fail anyway, and one whose
-            run gets nothing its chat lacks.
+            None for any other call, a spawn or message that will fail anyway, and
+            one whose run gets nothing its chat lacks.
         """
         arguments = call.arguments
+        if call.name == "send_msg":
+            return self._message_card(call, context)
         if call.name != _SPAWN_SPEC.name or arguments.get("action", "spawn") != "spawn":
             return None
         plan = self.plan(
@@ -419,13 +441,24 @@ class SpawnChecks:
         extra = tuple(tool for tool in beyond if tool not in withheld)
         if not extra:
             return None
-        shown = {
-            "chat": context.thread_key,
-            "agent": plan.definition.name,
-            "permissions_beyond_this_chat": list(extra),
-        }
-        return OwnerCard(
-            _ELEVATED_RULE, reason=_ELEVATED_REASON, shown=shown, granted=extra
+        return _elevated(
+            _ELEVATED_REASON, context.thread_key, plan.definition.name, extra
+        )
+
+    def _message_card(self, call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        """The card of a parent's message to its run that got more than the chat."""
+        # A run's own message goes up to its parent, and carries the parent's thread.
+        if context.subagent is not None:
+            return None
+        recipients = recipients_of(call.arguments)
+        # The router refuses a message to a run that is copied to anyone else.
+        if recipients is None or len(recipients.threads) != 1:
+            return None
+        run = self.runs(recipients.threads[0])
+        if run is None or run.parent_key != context.thread_key or not run.granted:
+            return None
+        return _elevated(
+            _FOLLOW_UP_REASON, context.thread_key, run.agent.name, run.granted
         )
 
 
