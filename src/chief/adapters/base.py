@@ -76,6 +76,11 @@ Inject = Callable[[Message, Requeue], Awaitable[bool]]
 SendNow = Callable[[str, str], bool]
 
 
+def is_stop(text: str) -> bool:
+    """Whether a message is ``/stop``, which never waits behind a running turn."""
+    return text.partition(" ")[0] == "/stop"
+
+
 class Adapter(ABC):
     """A channel endpoint.
 

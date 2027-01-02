@@ -19,6 +19,7 @@ from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.approvals import ApprovalBroker
+from chief.commands import NOTHING_TO_STOP
 from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
@@ -190,6 +191,14 @@ def build_web_app(
         session = manager.peek(thread)
         return session is not None and session.busy
 
+    async def stop(request: Request) -> Response:
+        """Stop a chat's running turn, as ``/stop`` there does."""
+        body = await request.json()
+        session = manager.peek(str(body.get("thread", "")))
+        if session is None or not await session.stop_turn():
+            return PlainTextResponse(NOTHING_TO_STOP, status_code=409)
+        return PlainTextResponse("", status_code=200)
+
     async def history_tool(request: Request) -> Response:
         """Return one tool call's args and result, fetched on a row click."""
         thread = request.query_params.get("thread", "")
@@ -296,6 +305,7 @@ def build_web_app(
                         typing_refusal,
                     ),
                     Route("/sessions", sessions),
+                    Route("/stop", stop, methods=["POST"]),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/delete", ending, methods=["GET"]),
                     Route("/pin", pin, methods=["POST"]),
