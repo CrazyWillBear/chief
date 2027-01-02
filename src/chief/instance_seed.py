@@ -6,6 +6,7 @@ its own. Where the two directories are is :mod:`chief.home`'s.
 
 import contextlib
 import logging
+import os
 import shutil
 import subprocess
 from collections.abc import Collection
@@ -25,6 +26,7 @@ from chief.classifier_files import (
     write,
 )
 from chief.gitrun import run_git
+from chief.private_file import write_private
 from chief.tools.nofollow import real_path
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,13 @@ _SEEDS = (
     ("core-skills", "skills"),
     ("core-agents", "agents"),
 )
+
+#: Instance files that were once tracked somewhere else too, so an unedited copy from
+#: there is replaced like any other: instance path -> earlier paths in the checkout.
+_MOVED = {
+    # The soul package, before Soul was built in.
+    "skills/soul/SKILL.md": ("packages/soul/skills/soul/SKILL.md",),
+}
 
 #: Core files no longer shipped, to remove from the instance when unedited:
 #: (source dir, instance dir, path under both).
@@ -81,6 +90,7 @@ def seed_instance(
     seeded: list[str] = []
     for source_name, target_name in _SEEDS:
         _seed_tree(code, home, source_name, target_name, seeded)
+    _seed_soul(code, home, seeded)
     records = load_records(home / "classifiers")
     loaded = dict(records)
     package_dirs = [code / "packages" / name for name in packages]
@@ -143,12 +153,41 @@ def _seed_tree(
         if target.exists() and target.read_bytes() == original.read_bytes():
             continue
         # The second path is where these were tracked before the move.
-        tracked = (f"{source_name}/{relative.as_posix()}", shipped_as)
+        tracked = (
+            f"{source_name}/{relative.as_posix()}",
+            shipped_as,
+            *_MOVED.get(shipped_as, ()),
+        )
         if target.exists() and not _shipped_before(code, target, *tracked):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
+
+
+def _seed_soul(code: Path, home: Path, seeded: list[str]) -> None:
+    """Write the starter Soul where there is none.
+
+    Soul is the owner's and chief's to change, so unlike core's other files
+    whatever is there stays: an older starter, or an empty file for no Soul.
+    A failure is logged and boot goes on without a Soul.
+    """
+    original = code / "core-memory" / "Soul.md"
+    target = home / "data" / "memory" / "Soul.md"
+    if not original.is_file() or os.path.lexists(target):
+        return
+    shipped_as = target.relative_to(home).as_posix()
+    if _linked(home, target):
+        logger.warning("%s is reached through a link; not seeded", shipped_as)
+        return
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Whole or not at all: half a file would be kept for good.
+        write_private(target, original.read_bytes(), 0o600, follow_link=False)
+    except OSError:
+        logger.warning("%s could not be seeded", shipped_as, exc_info=True)
+        return
+    seeded.append(shipped_as)
 
 
 def _linked(home: Path, target: Path) -> bool:
