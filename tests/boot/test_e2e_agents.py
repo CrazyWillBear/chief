@@ -17,7 +17,7 @@ from tests.boot.browser import live_config, open_settings, serving
 from tests.boot.test_e2e_permission_groups import SPILLING
 from tests.boot.test_e2e_squads import browser, provider, signed_in
 from tests.boot.test_settings_panel import PHONE
-from tests.fakes import FakeProvider, Turn, text_turn, tool_turn
+from tests.fakes import FakeProvider, Turn, calls_prompted, text_turn, tool_turn
 from tests.subagents.test_subagents_async import until
 
 __all__ = ["browser", "provider"]  # fixtures
@@ -110,11 +110,7 @@ async def _spawn(page: Page, provider: FakeProvider, marker: str, prompt: str) -
 
 def _run_models(provider: FakeProvider, prompt: str) -> list[str]:
     """The model of each call a subagent with these instructions made."""
-    return [
-        model
-        for messages, model in zip(provider.calls, provider.models, strict=True)
-        if prompt in str(messages[0])
-    ]
+    return [provider.models[i] for i in calls_prompted(provider, prompt)]
 
 
 async def test_an_agent_is_made_changed_and_deleted_and_runs_use_it(

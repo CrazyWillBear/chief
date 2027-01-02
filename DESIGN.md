@@ -93,9 +93,11 @@ its first call.
   existing open skills drop into chief-packages unmodified. Loading is **progressive
   disclosure**: the system prompt carries name + description one-liners only; the
   agent pulls a skill's full body via tool call when relevant.
-- **Subagents: full registry.** Named agent definitions (custom system prompt, tool
-  allowlist, optional model) live in the harness dir; packages can ship agents; the
-  agent can author its own in its instance. A spawn runs a detached
+- **Subagents: full registry.** Named agent definitions (standing instructions,
+  permission groups and tools, optional model profile) live in the harness dir;
+  packages can ship agents; the owner edits them on the web page, and the agent only
+  suggests one, which the owner approves on a card. An agent may have permissions
+  its chat lacks, with the owner's yes for each run. A spawn runs a detached
   sub-session (async by default; `wait=true` blocks) that is just another peer: it
   can `send_msg` its parent a question and only its parent, and the parent answers
   it the same way. It auto-finishes when a turn ends if it never messaged; once it
