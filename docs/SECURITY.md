@@ -240,7 +240,8 @@ path the shell can write and then opens it must do the same, resolving with
      asks, and other chats' cards offer no "always". The Instructions card never does.
      Subagents don't have the tool. Both files are on the floor (above).
      A chat's `ask` rule, unusable settings or `gate.always_ask` raise this same card,
-     with no "always".
+     with no "always". The owner edits both files directly on the Settings page, behind
+     the web password, with no card.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose

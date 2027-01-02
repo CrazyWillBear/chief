@@ -421,7 +421,8 @@ const clUnsaved = () => clDraft !== null || clHalf();
 function mayLeaveSettings(){
   if (prUnsaved() && !confirm("Leave Settings without saving your profile changes?")) return false;
   if (clUnsaved() && !confirm("Leave Settings without saving your classifier changes?")) return false;
-  prDrop(); clDrop();
+  if (pfUnsaved() && !confirm("Leave Settings without saving your Soul or instructions?")) return false;
+  prDrop(); clDrop(); pfDrop();
   clView = null;
   if (clPage) drawClassifiers();
   return true;
