@@ -12,6 +12,7 @@ import yaml
 from chief.config import load_config
 from chief.mcpclient.config import start_dir
 from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, config_value, validate
+from chief.pkg.cli import verify_install
 
 REPO_PACKAGES = Path(__file__).parent.parent.parent / "packages"
 
@@ -125,6 +126,40 @@ def test_only_obsidian_memory_of_the_bundled_packages_has_mcp_servers() -> None:
         names = {server.name for server in package.mcp_servers}
         ours = package.name == "obsidian-memory"
         assert names == ({"chatnotes", "vault"} if ours else set()), package.name
+
+
+@pytest.mark.parametrize(
+    ("module", "body", "problem"),
+    [
+        ("typo.py", "def register(c, h): ...", "no Python file"),
+        ("hooks", "def register(c, h): ...", "no Python file"),
+        ("hooks.py", "def regster(c, h): ...", "no 'register'"),
+        ("hooks.py", "class Box:\n    def register(self): ...", "no 'register'"),
+        ("hooks.py", "def register(:", "can't be read"),
+        ("hooks.py", "async def register(c, h): ...", None),
+        ("hooks.py", "from elsewhere import setup as register", None),
+        ("hooks.py", "from elsewhere import *", None),
+        ("hooks.py", "try:\n    import register\nexcept ImportError: ...", None),
+        ("hooks.py", "register = build()", None),
+    ],
+)
+def test_a_hook_module_or_function_that_is_not_there_is_reported(
+    tmp_path: Path, module: str, body: str, problem: str | None
+) -> None:
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "manifest.yaml").write_text(
+        f"name: pkg\ndescription: d\nhooks:\n  module: {module}\n  register: register\n"
+    )
+    (pkg / "hooks.py").write_text(body)
+    (pkg / "hooks").write_text(body)
+    found = validate((tmp_path,))
+    assert (found == []) if problem is None else (problem in found[0])
+    # ``chief-pkg verify`` says the same, before the next start skips the package.
+    [package] = PackageLibrary((tmp_path,)).scan()
+    said = verify_install(package, {"pkg": {}}, {}, envs_root=tmp_path / "envs")
+    assert [line for line in found if line.endswith(tuple(said))] == found
+    assert len(said) == len(found)
 
 
 def test_only_a_package_that_needs_a_restart_asks_for_one() -> None:
