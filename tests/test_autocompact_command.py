@@ -191,18 +191,66 @@ async def test_a_default_share_of_40_percent_really_applies(
     )
 
 
-async def test_a_share_above_80_percent_uses_80_and_says_so(
+@pytest.mark.parametrize(
+    ("text", "saved", "shown"),
+    [
+        ("99%", 0.95, "95% of the window, 190k tokens"),
+        ("195k", 190_000, "190k tokens"),
+    ],
+)
+async def test_a_limit_above_95_percent_is_stored_as_95_with_a_warning(
+    store: MessageStore, home: Path, text: str, saved: float, shown: str
+) -> None:
+    warning = " m holds 200k, so this was lowered to 190k."
+    manager = manager_for(store, home, window=200_000)
+
+    assert await say(manager, text) == f"This chat is now shortened at {shown}." + (
+        warning
+    )
+    assert manager.files.autocompact("web:a") == saved
+
+    assert await say(manager, f"default {text}") == (
+        f"Default limit is now {shown}. 1 of 1 chats keep their own." + warning
+    )
+    assert load_config(home / "config.yaml").compaction_limit == saved
+
+
+@pytest.mark.parametrize(("text", "saved"), [("95%", 0.95), ("190k", 190_000)])
+async def test_a_limit_at_95_percent_is_kept_as_set(
+    store: MessageStore, home: Path, text: str, saved: float
+) -> None:
+    manager = manager_for(store, home, window=200_000)
+
+    assert "lowered" not in await say(manager, text)
+    assert "lowered" not in await say(manager, f"default {text}")
+    assert manager.files.autocompact("web:a") == saved
+    assert load_config(home / "config.yaml").compaction_limit == saved
+
+
+async def test_the_default_is_held_to_the_default_models_window(
     store: MessageStore, home: Path
 ) -> None:
-    manager = manager_for(store, home, window=1_000_000)
-    note = " 90% of the window is above 80% of the window, so 800k is used."
+    manager = manager_for(store, home, window=1_000_000, windows={"small": 100_000})
+    await manager.set_model("web:a", "web", "small")
 
-    assert await say(manager, "90%") == (
-        "This chat is now shortened at 90% of the window, 900k tokens." + note
+    reply = await say(manager, "default 500k")
+
+    assert "lowered" not in reply
+    assert load_config(home / "config.yaml").compaction_limit == 500_000
+    # This chat's smaller model is still held when the limit is used.
+    assert reply.endswith(" 500k is above 95% of the window, so 95k is used.")
+
+
+async def test_a_stored_limit_is_checked_again_against_the_window_in_use(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, windows={"small": 100_000})
+    await say(manager, "500k")
+    await manager.set_model("web:a", "web", "small")
+
+    assert (await say(manager, "")).endswith(
+        " 500k is above 95% of the window, so 95k is used."
     )
-    status = await say(manager, "")
-    assert status.startswith("Compacts at 800k tokens, set for this chat.")
-    assert status.endswith(note)
 
 
 @pytest.mark.parametrize("text", ["1%", "default 1%"])
@@ -216,16 +264,6 @@ async def test_a_share_below_the_smallest_that_works_is_refused(
     )
     assert manager.files.autocompact("web:a") is None
     assert not (home / "config.yaml").exists()
-
-
-async def test_a_limit_above_80_percent_of_the_window_uses_80_and_says_so(
-    store: MessageStore, home: Path
-) -> None:
-    manager = manager_for(store, home, window=10_000_000)
-    reply = await say(manager, "9m")
-    assert reply.startswith("This chat is now shortened at 9000k tokens.")
-    assert "above 80% of the window, so 8000k is used" in reply
-    assert manager.files.autocompact("web:a") == 9_000_000
 
 
 async def test_a_limit_below_the_smallest_that_works_is_refused(
@@ -272,7 +310,8 @@ async def test_zero_is_refused_naming_the_smallest_that_works(
         # A floor above the cap: the cap still decides, so both are said.
         (
             5000,
-            "need at least {floor}. {floor} is above 80% of the window, so 4k is used.",
+            "need at least {floor}. "
+            "{floor} is above 95% of the window, so 4,750 is used.",
         ),
     ],
 )
@@ -339,20 +378,6 @@ async def test_default_with_a_number_saves_it_and_counts_chats_with_their_own(
     assert "200k tokens before compaction" in await session.context()
 
 
-async def test_an_over_80_percent_default_is_said_even_when_this_chat_has_its_own(
-    store: MessageStore, home: Path
-) -> None:
-    manager = manager_for(store, home, window=10_000_000)
-    await say(manager, "100k")
-
-    reply = await say(manager, "default 9m")
-
-    assert reply == (
-        "Default limit is now 9000k tokens. 1 of 1 chats keep their own."
-        " 9000k is above 80% of the window, so 8000k is used."
-    )
-
-
 async def test_a_default_reply_never_names_this_chats_own_limit(
     store: MessageStore, home: Path
 ) -> None:
@@ -371,7 +396,7 @@ async def test_default_clear_says_the_built_in_default_is_capped_on_a_small_wind
 
     reply = await say(manager, "default clear")
 
-    assert "300k is above 80% of the window, so 160k is used." in reply
+    assert "300k is above 95% of the window, so 190k is used." in reply
 
 
 async def test_default_clear_notes_the_cap_like_a_number_when_this_chat_has_its_own(
@@ -379,9 +404,11 @@ async def test_default_clear_notes_the_cap_like_a_number_when_this_chat_has_its_
 ) -> None:
     manager = manager_for(store, home, window=200_000)
     await say(manager, "50k")
-    note = "300k is above 80% of the window, so 160k is used."
+    note = "300k is above 95% of the window, so 190k is used."
 
-    assert (await say(manager, "default 300k")).endswith(note)
+    assert (await say(manager, "default 300k")).endswith(
+        "m holds 200k, so this was lowered to 190k."
+    )
     assert (await say(manager, "default clear")).endswith(note)
 
 

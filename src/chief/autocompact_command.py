@@ -4,7 +4,7 @@ import re
 import time
 
 from chief.adapters.base import OWNER, Message
-from chief.agent.compaction import Limit, limit_tokens
+from chief.agent.compaction import SAFE_RATIO, Limit, limit_tokens
 from chief.agent.manager import SessionManager
 from chief.idle_commands import save_compaction
 
@@ -89,12 +89,29 @@ def _explain(limit: Limit) -> str:
         )
         name = _format(limit.floor)
     if max(asked, limit.floor) > limit.safe:
-        note += f" {name} is above 80% of the window, so {_format(limit.safe)} is used."
+        note += f" {name} is above 95% of the window, so {_format(limit.safe)} is used."
     return note
 
 
 class LimitRefused(ValueError):
-    """A chat's limit that was not saved; the text says why."""
+    """A limit that was not saved; the text says why."""
+
+
+def _lowered(
+    setting: int | float | None, model: str, limit: Limit
+) -> tuple[int | float | None, str]:
+    """Hold a setting to what ``model``, whose window ``limit`` has, can take.
+
+    Returns:
+        The setting to save, and the warning when it was lowered ("" when not).
+    """
+    if setting is None or limit_tokens(setting, limit.window) <= limit.safe:
+        return setting, ""
+    warning = (
+        f" {model} holds {_format(limit.window)}, so this was lowered to "
+        f"{_format(limit.safe)}."
+    )
+    return (SAFE_RATIO if isinstance(setting, float) else limit.safe), warning
 
 
 async def set_chat_limit(
@@ -109,7 +126,8 @@ async def set_chat_limit(
         setting: Tokens, or a share of the window (see :func:`parse_limit`).
 
     Returns:
-        What the limit is now, for the owner.
+        What the limit is now, for the owner. A setting above what the chat's
+        model can take is saved lowered, and the text says so.
 
     Raises:
         LimitRefused: If it is too small to work, or could not be saved.
@@ -123,6 +141,7 @@ async def set_chat_limit(
         raise LimitRefused(NOT_CONFIGURED)
     if (refusal := _refusal(setting, measured[1])) is not None:
         raise LimitRefused(refusal)
+    setting, warning = _lowered(setting, session.model, measured[1])
     try:
         await manager.set_autocompact(thread_key, channel, setting, taken=taken)
     except OSError as error:
@@ -138,7 +157,7 @@ async def set_chat_limit(
         if setting is None
         else f"This chat is now shortened at {_shown(setting, limit.window)}."
     )
-    return lead + _explain(limit)
+    return lead + warning + _explain(limit)
 
 
 class AutocompactCommand:
@@ -208,8 +227,10 @@ class AutocompactCommand:
         if message.sender != OWNER:
             return OWNER_ONLY
         thread, channel = message.thread_key, message.channel
-        if (error := await self.save_default(setting, thread, channel)) is not None:
-            return error
+        try:
+            warning = await self.save_default(setting, thread, channel)
+        except LimitRefused as error:
+            return str(error)
         measured = await self._usage(message, own=False)
         if measured is None:
             return NOT_CONFIGURED
@@ -224,7 +245,8 @@ class AutocompactCommand:
             shown = _shown(limit.share or limit.asked, limit.window)
             lead = f"Default limit is now {built_in}{shown}."
         own, chats = await self.own_count()
-        return f"{lead} {own} of {chats} chats keep their own." + _explain(limit)
+        counted = f"{lead} {own} of {chats} chats keep their own."
+        return counted + warning + _explain(limit)
 
     async def save_default(
         self,
@@ -232,7 +254,7 @@ class AutocompactCommand:
         thread: str,
         channel: str,
         name: str = "this chat",
-    ) -> str | None:
+    ) -> str:
         """Save the default limit in config.yaml and live, or with None clear it.
 
         Args:
@@ -242,19 +264,27 @@ class AutocompactCommand:
             name: What a refusal calls that chat.
 
         Returns:
-            Why nothing changed, or None once it is saved.
+            The warning when it was saved lowered to what the default model can
+            take, else "".
+
+        Raises:
+            LimitRefused: If it is too small to work, or could not be saved.
         """
         session = await self._manager.get_or_create(thread, channel)
         measured = await session.usage()
-        if measured is None:
-            return NOT_CONFIGURED
+        compactor = self._manager.compactor
+        if measured is None or compactor is None:
+            raise LimitRefused(NOT_CONFIGURED)
         if (refusal := _refusal(setting, measured[1], name)) is not None:
-            return refusal
+            raise LimitRefused(refusal)
+        model = self._manager.default_model
+        _, of_default = await compactor.usage([], model)
+        setting, warning = _lowered(setting, model, of_default)
         saved = setting or 0  # 0 in config.yaml means none is set
         if (error := save_compaction("limit", saved)) is not None:
-            return error
+            raise LimitRefused(error)
         self._manager.set_default_autocompact(saved)
-        return None
+        return warning
 
     async def own_count(self) -> tuple[int, int]:
         """Count the chats with their own limit, and all chats."""

@@ -10,7 +10,7 @@ nothing; callers decide whether that is fatal (it never is for a turn).
 
 The threshold is a token limit (:class:`Limit`): the chat's own ``/autocompact``
 setting, else the default one, else the shipped 300k. A setting is a token count (an
-int) or a share of the window (a float, 0.4 for 40%). It is capped at 80% of the
+int) or a share of the window (a float, 0.4 for 40%). It is capped at 95% of the
 window (which tracks the thread's *current* model, resolved per turn by
 :class:`~chief.agent.windows.WindowResolver`) and raised to the floor, the least
 the prompt, tools and kept messages allow. A ``compaction.ratio`` other than the
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_RATIO = 0.40
 DEFAULT_LIMIT_TOKENS = 300_000
 # Leaves room in the window for the reply, the note and the chars/4 estimate's error.
-SAFE_RATIO = 0.8
+SAFE_RATIO = 0.95
 KEEP_CHAT = 10
 KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000
@@ -397,7 +397,8 @@ class Compactor:
             and not self.default_limit
             and self._ratio != DEFAULT_RATIO
         ):
-            return Limit(int(self._ratio * window), "ratio", None, window, floor)
+            tokens = min(int(self._ratio * window), _safe_tokens(window))
+            return Limit(tokens, "ratio", None, window, floor)
         source: Literal["chat", "default"] = "chat" if own_limit else "default"
         setting = own_limit or self.default_limit or DEFAULT_LIMIT_TOKENS
         asked = limit_tokens(setting, window)
