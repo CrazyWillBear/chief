@@ -71,7 +71,7 @@ class CompactResult:
 
 def _safe_tokens(window: int) -> int:
     """The most of a model's window a compaction limit may take."""
-    return int(window * SAFE_RATIO)
+    return limit_tokens(SAFE_RATIO, window)  # rounded as a setting of 95% is
 
 
 def _folds(split: Split | None, budget: int) -> bool:

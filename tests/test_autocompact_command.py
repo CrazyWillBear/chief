@@ -215,14 +215,22 @@ async def test_a_limit_above_95_percent_is_stored_as_95_with_a_warning(
     assert load_config(home / "config.yaml").compaction_limit == saved
 
 
-@pytest.mark.parametrize(("text", "saved"), [("95%", 0.95), ("190k", 190_000)])
+@pytest.mark.parametrize(
+    ("text", "saved", "window"),
+    [
+        ("95%", 0.95, 200_000),
+        ("190k", 190_000, 200_000),
+        ("95%", 0.95, 262_144),  # where 95% is no whole number of tokens
+    ],
+)
 async def test_a_limit_at_95_percent_is_kept_as_set(
-    store: MessageStore, home: Path, text: str, saved: float
+    store: MessageStore, home: Path, text: str, saved: float, window: int
 ) -> None:
-    manager = manager_for(store, home, window=200_000)
+    manager = manager_for(store, home, window=window)
 
-    assert "lowered" not in await say(manager, text)
-    assert "lowered" not in await say(manager, f"default {text}")
+    for args in (text, f"default {text}"):
+        reply = await say(manager, args)
+        assert "lowered" not in reply and "is above" not in reply
     assert manager.files.autocompact("web:a") == saved
     assert load_config(home / "config.yaml").compaction_limit == saved
 
