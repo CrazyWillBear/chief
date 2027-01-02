@@ -142,14 +142,23 @@ async def _with_squads(
                 "Nothing was changed: the squads that start new members on it "
                 "could not be saved."
             ) from error
-        saved = False
+        saved, failed = False, None
         try:
             question = change(squads={**had, **moves}, others=await others())
             saved = question is None
             return question
+        except GroupError as error:
+            failed = error
+            raise
         finally:
             if not saved:
                 try:
                     await squads.start_members_on({ids[n]: had[n] for n in moves})
-                except SQLAlchemyError:
+                except SQLAlchemyError as error:
                     logger.exception("could not put back the groups of %s", [*moves])
+                    # The cause, as the refusal itself may say nothing changed.
+                    why = f" {failed.__cause__ or failed}" if failed else ""
+                    raise GroupError(
+                        "Not all of it could be undone: check which groups these "
+                        f"squads start new members on: {', '.join(moves)}.{why}"
+                    ) from error

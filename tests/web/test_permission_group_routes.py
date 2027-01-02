@@ -221,6 +221,65 @@ async def test_a_damaged_config_is_not_said_to_be_unchanged(
     assert "Nothing was changed" not in refused.text
 
 
+def _fail_the_undo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the squads be moved, then fail to put them back."""
+    save = SquadStore.set_permission_groups
+    saved = False
+
+    async def once(store: SquadStore, groups: Mapping[int, Sequence[str]]) -> None:
+        nonlocal saved
+        if saved:
+            raise OperationalError("UPDATE squads", {}, Exception("disk is full"))
+        saved = True
+        await save(store, groups)
+
+    monkeypatch.setattr(SquadStore, "set_permission_groups", once)
+
+
+@pytest.mark.parametrize(("action", "body"), [("save", RENAME), ("delete", DELETE)])
+async def test_squads_that_cannot_be_put_back_are_not_said_to_be_unchanged(
+    web: WebParts,
+    squads: SquadStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    body: object,
+) -> None:
+    web[4].files.set_tools_list("web:a", ["mine"])
+    stuck = tmp_path / "agents" / "z.md"
+    stuck.parent.mkdir(exist_ok=True)
+    stuck.write_text("---\nname: z\ntool_profile: &g mine\nmodel: *g\n---\nhi\n")
+    _fail_the_undo(monkeypatch)
+
+    refused = await _post(web, action, body)
+
+    assert refused.status_code == 409
+    assert refused.text.startswith("Not all of it could be undone: ")
+    assert "crew, site" in refused.text and "z.md" in refused.text
+    assert "Nothing was changed" not in refused.text
+
+
+async def test_a_question_is_not_asked_over_squads_that_cannot_be_put_back(
+    web: WebParts, squads: SquadStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = await _agreed_delete(web)
+    _fail_the_undo(monkeypatch)
+    once = SquadStore.set_permission_groups
+
+    async def with_later(
+        store: SquadStore, groups: Mapping[int, Sequence[str]]
+    ) -> None:
+        await once(store, groups)
+        await _make_later(web)
+
+    monkeypatch.setattr(SquadStore, "set_permission_groups", with_later)
+
+    refused = await _post(web, "delete", body)
+
+    assert refused.status_code == 409
+    assert refused.text.startswith("Not all of it could be undone: ")
+
+
 async def test_a_question_moves_no_squad(web: WebParts, squads: SquadStore) -> None:
     web[4].files.set_tools_list(STRANGER, ["mine"])
     asked = await _post(web, "delete", {"name": "mine", "replacement": "developer"})
