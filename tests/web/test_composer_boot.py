@@ -419,3 +419,29 @@ async def test_a_profile_is_picked_and_what_a_chat_changed_is_undone(
         refused = await page.post("/settings/profile", profile="", model="no such")
         assert refused.status_code == 409
         assert page.app.manager.files.model(CHAT) == "big"
+
+
+async def test_a_chat_whose_own_model_is_gone_reads_alike_in_panel_and_box(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with cockpit(
+        tmp_path,
+        sock_path,
+        FakeProvider([]),
+        model_profiles={"Everyday": ProfileSpec("test-model")},
+        default_profile="Everyday",
+        provider_aliases={"big": AliasSpec("proxy", "b")},
+    ) as page:
+        await page.opened()
+        assert (await page.post("/settings/model", model="big")).is_success
+        await page.latest("composer", lambda f: f["model"] == "big")
+
+        manager = page.app.manager
+        manager.defaults.names.update({})
+        manager.retuned()
+        frame = await page.latest("composer", lambda f: f["model"] is None)
+        shown = (await page.client.get("/settings", params={"thread": CHAT})).json()
+        for key in ("model", "default_model", "profile", "effort", "autocompact"):
+            assert shown[key] == frame[key], key
+        # Kept for when the alias is back.
+        assert manager.files.model(CHAT) == "big"

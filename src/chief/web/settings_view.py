@@ -101,7 +101,7 @@ class SettingsView:
             "services_off": self.services_off(thread),
             "permissions": self._permissions(thread, others),
             "instructions": {"text": text, "problem": problem},
-            "model": files.model(thread),
+            "model": defaults.own(files.model(thread), thread),
             "default_model": defaults.inherited_model(profile),
             "effort": files.effort(thread),
             "autocompact": None if limit is None else limit_text(limit),
