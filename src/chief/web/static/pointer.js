@@ -17,7 +17,10 @@ function rippleOrigin(x, y, w, h){
 }
 
 if (typeof document !== "undefined"){
+  /* chosen in Settings: nothing is aimed, so no circle grows from an edge or leans */
+  const still = () => document.documentElement.dataset.motion === "reduced";
   const setAt = (node, x, y) => {
+    if (still()) return;
     node.style.setProperty("--x", x + "px"); node.style.setProperty("--y", y + "px");
   };
   const aim = (e, node) => {

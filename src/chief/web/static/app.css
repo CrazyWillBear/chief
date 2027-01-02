@@ -12,18 +12,6 @@
   --soft:light-dark(#d8dbe0,#3b3631);
   --muted:light-dark(#6a7282,#9b958c);
   --link:light-dark(#1f74e0,#d3aa7f);
-  --bad:light-dark(#b42318,#ff9d85);
-  --ok:light-dark(#2f7d4f,#8fbf8a);
-  --need:light-dark(#a85a00,#ffb84d);
-  /* one colour for each part of a chat's context (composer.css) */
-  --part-prompt:light-dark(#257de0,#338ced);
-  --part-files:light-dark(#f47230,#e76624);
-  --part-notes:light-dark(#00b894,#00a888);
-  --part-tools:light-dark(#f2a600,#d28e05);
-  --part-people:light-dark(#ee7fac,#e24d8b);
-  --part-replies:light-dark(#008a17,#0aac23);
-  --part-results:light-dark(#6a4ce2,#9887ef);
-  --part-summary:light-dark(#ec4647,#eb6263);
   --sans:Lato,system-ui,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
   --column:46rem;
@@ -31,6 +19,40 @@
   font-size:17px; background:var(--page); color:var(--ink);
   transition:background-color .6s ease,color .6s ease;
 }
+/* the status colours, and one colour for each part of a chat's context
+   (composer.css) */
+:root,[data-colours="standard"]{
+  --bad:light-dark(#b42318,#ff9d85);
+  --ok:light-dark(#2f7d4f,#8fbf8a);
+  --need:light-dark(#a85a00,#ffb84d);
+  --part-prompt:light-dark(#257de0,#338ced);
+  --part-files:light-dark(#f47230,#e76624);
+  --part-notes:light-dark(#00b894,#00a888);
+  --part-tools:light-dark(#f2a600,#d28e05);
+  --part-people:light-dark(#ee7fac,#e24d8b);
+  --part-replies:light-dark(#008a17,#0aac23);
+  --part-results:light-dark(#6a4ce2,#9887ef);
+  --part-summary:light-dark(#ec4647,#eb6263);}
+/* the colour-blind schemes: other values for the status and context bar colours, held
+   apart by tests/web/test_colour_schemes.py. A preview carries the attribute too */
+[data-colours="red-green"]{
+  --bad:light-dark(#7f0a0a,#ff7a66); --ok:light-dark(#005fcc,#7ab8ff); --need:light-dark(#8f6a00,#ffe08a);
+  --part-prompt:light-dark(#486100,#754076); --part-files:light-dark(#c3c3d1,#8daa19);
+  --part-notes:light-dark(#565ed2,#6467de); --part-tools:light-dark(#889b10,#cad6e6);
+  --part-people:light-dark(#3b4870,#905100); --part-replies:light-dark(#8b94ff,#ab9eff);
+  --part-results:light-dark(#c0d032,#bde34c); --part-summary:light-dark(#65828c,#6a8e90);}
+[data-colours="blue-yellow"]{
+  --bad:light-dark(#b3001b,#ff7b72); --ok:light-dark(#007377,#4fd6c9); --need:light-dark(#7a3e9d,#e9c6ff);
+  --part-prompt:light-dark(#9f5eca,#d44834); --part-files:light-dark(#00d9fd,#07b283);
+  --part-notes:light-dark(#76267b,#814323); --part-tools:light-dark(#00a866,#d7db53);
+  --part-people:light-dark(#c2333c,#305d4e); --part-replies:light-dark(#d2c782,#ff83cd);
+  --part-results:light-dark(#0a6657,#00eaff); --part-summary:light-dark(#ff76b2,#9f6bc5);}
+[data-colours="none"]{
+  --bad:light-dark(#1c1c1c,#ffffff); --ok:light-dark(#474747,#c4c4c4); --need:light-dark(#747474,#909090);
+  --part-prompt:light-dark(#1b1b1b,#484848); --part-files:light-dark(#757575,#a9a9a9);
+  --part-notes:light-dark(#2f2f2f,#606060); --part-tools:light-dark(#8f8f8f,#c3c3c3);
+  --part-people:light-dark(#454545,#787878); --part-replies:light-dark(#a9a9a9,#dddddd);
+  --part-results:light-dark(#5d5d5d,#909090); --part-summary:light-dark(#c4c4c4,#f8f8f8);}
 :root[data-theme="dark"]{color-scheme:dark;}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
@@ -589,5 +611,13 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   #buflist .squad .acts{position:absolute;}
   .squad :is(.add,.kill){display:none;}
 }
+/* no motion: as the device asks, or as chosen in Settings, which pointer.js follows too.
+   ::details-content needs rules of its own: "*" does not reach it, and a browser that
+   does not know it drops the whole list it is in */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;
-  transition:none !important;}}
+  transition:none !important;}
+  ::details-content{transition:none !important;}}
+:root[data-motion="reduced"],:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,:root[data-motion="reduced"] *::after{
+  animation:none !important; transition:none !important;}
+:root[data-motion="reduced"] ::details-content{transition:none !important;}

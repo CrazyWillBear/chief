@@ -271,7 +271,8 @@ async def test_the_room_details_show_what_fills_the_chat(
             "parts => parts.map((p) => p.getBoundingClientRect().width)"
         )
         assert (
-            min(widths) >= 6 and sum(widths) < (await _box(page, ".parts-bar"))["width"]
+            min(widths) >= 6
+            and sum(widths) < (await _box(page, "#rm .parts-bar"))["width"]
         )
 
         soul = lines.filter(has_text="Soul and Instructions")

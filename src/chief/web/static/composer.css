@@ -49,6 +49,8 @@
 .meter.low i{background:var(--need);}
 .meter.unknown{border-style:dashed;}
 .cbtn.room:has(.meter.low) :is(.l1,.l2){color:var(--need); font-weight:700;}
+/* a status colour is too faint on the filled button: its words say it in ink there */
+.cbtn.room:is(:hover,[aria-expanded="true"]):has(.meter.low) :is(.l1,.l2){color:var(--ink);}
 #finished-model:empty{display:none;}
 #cp-room{margin-top:.5rem;}
 
@@ -143,7 +145,7 @@
   align-items:center; width:100%; min-height:3.5rem; padding:.4rem .5rem; text-align:left;
   line-height:1.35; border-radius:8px;}
 .hp-sum:hover{background:var(--soft);}
-.hp-sum:hover :is(.hp-task,.hp-meta,.hp-lists){color:var(--ink);}
+.hp-sum:hover :is(.hp-task,.hp-meta,.hp-lists,.hp-word){color:var(--ink);}
 .hp-sum:focus-visible{outline-offset:-2px;}
 .hp-who{display:block; min-width:0;}
 .hp-top{display:flex; flex-wrap:wrap; align-items:center; gap:0 .7rem; min-width:0;}

@@ -44,6 +44,7 @@ SCRIPT_PARTS = (
     "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
     "runs_pure.js",  # what a chat's settings say about its model and effort
     "composer_pure.js",  # what the message box and the line above it say
+    "accessibility.js",  # the settings page's motion and colour choices
     "profiles_pure.js",  # what the settings page's Profiles section says
     "profiles.js",  # that section: its table and the open profile
     "composer.js",  # the chat's model, effort and room, at the message box
