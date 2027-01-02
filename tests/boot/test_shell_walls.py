@@ -293,6 +293,26 @@ async def test_boot_tells_the_owner_where_linked_memory_led(
     assert os.path.realpath(tmp_path / "vault") in told
 
 
+@pytest.mark.parametrize("mode", [0o600, 0])
+def test_a_prompt_file_with_a_second_name_gets_a_copy_of_its_own(
+    tmp_path: Path, mode: int
+) -> None:
+    prepare_read_only(Config(), tmp_path)
+    memory = tmp_path / "data" / "memory"
+    for name in ("Soul.md", "Instructions.md"):
+        (memory / name).write_text("mine\n")
+        os.link(memory / name, tmp_path / name)
+        (memory / name).chmod(mode)
+
+    prepare_read_only(Config(), tmp_path)
+
+    for name in ("Soul.md", "Instructions.md"):
+        assert (memory / name).stat().st_nlink == 1
+        (tmp_path / name).chmod(0o600)
+        (tmp_path / name).write_text("theirs\n")
+        assert (memory / name).read_text() == "mine\n"
+
+
 def test_session_files_are_not_housekeeping(tmp_path: Path) -> None:
     # Writes to a thread's own files are judged by the gate, so no path under
     # data/sessions/ may be housekeeping (tests/test_gate_rules.py pins the gate).

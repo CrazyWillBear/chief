@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import stat
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -41,6 +42,7 @@ from chief.pkg.env import PACKAGE_ENVS_DIR
 from chief.pkg.loader import PackageLibrary
 from chief.pkg.sync import lock_of
 from chief.policy import normalize_handle
+from chief.private_file import write_private
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.squads.instructions import SQUADS_DIR
 from chief.squads.shared import SHARED_DIR
@@ -77,7 +79,8 @@ def prepare_read_only(
         instance's git repo (only the daemon writes it), and the code the daemon
         runs unsandboxed, each one existing. A symlink at ``squads/``,
         ``data/memory``, the "always allow" file, Soul.md or the global
-        Instructions.md is removed, its target left as it is.
+        Instructions.md is removed, its target left as it is. Soul.md or the global
+        Instructions.md with a second hard link is replaced by a copy.
     """
     squads = root / SQUADS_DIR
     if squads.is_symlink():
@@ -138,6 +141,7 @@ def prepare_read_only(
             prompt_file.unlink()
         if not os.path.lexists(prompt_file):
             prompt_file.touch(mode=0o600)
+        _unshare(prompt_file)
     registry = root / INSTALLED_REGISTRY
     if not registry.exists():
         registry.parent.mkdir(parents=True, exist_ok=True)
@@ -165,6 +169,17 @@ def prepare_read_only(
     else:
         logger.warning("%s is missing; the shell can create it", config_path)
     return tuple(paths)
+
+
+def _unshare(path: Path) -> None:
+    """Give a file with a second name a copy of its own, whole or not at all."""
+    found = path.lstat()
+    # A folder has several links too.
+    if not stat.S_ISREG(found.st_mode) or found.st_nlink == 1:
+        return
+    logger.warning("%s had a second name; made a copy of its own", path)
+    path.chmod(0o600)  # a mode without read must not stop boot
+    write_private(path, path.read_bytes(), 0o600, follow_link=False)
 
 
 def prepare_hidden(config: Config, root: Path) -> tuple[Path, ...]:

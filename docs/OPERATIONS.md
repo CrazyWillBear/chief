@@ -587,7 +587,8 @@ is kept. The starter Soul (`core-memory/Soul.md`) is different: it is written to
 `data/memory/Soul.md` only when nothing is there, and never updated.
 `Soul.md` and `data/memory/Instructions.md` are read-only to the shell, and
 `/rollback` never restores them. Boot makes an empty one where it is missing and
-removes a symlink at either. A symlink at `data/memory` is removed too: boot makes
+removes a symlink at either, and gives one that has a second hard link a copy of
+its own. A symlink at `data/memory` is removed too: boot makes
 a real folder, leaves the linked one as it is and tells the owner which it was, to
 copy the notes back from. Deleting one of the two is like emptying it: on Linux the next
 shell to start makes it again, empty. A shell already running can write a file
