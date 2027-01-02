@@ -4,7 +4,10 @@ transcript at the next tool boundary instead of queuing behind the turn."""
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from functools import partial
 from typing import Any
+
+import pytest
 
 from chief.adapters.base import SYSTEM, Message, Requeue
 from chief.agent.activity import read_activity
@@ -724,3 +727,26 @@ async def test_a_note_read_in_a_turn_is_not_among_who_woke_it() -> None:
     inbox.open()
     await inbox.take_mail()
     assert inbox.mail_from() == frozenset({("web:b", None)})
+
+
+async def test_a_cancelled_take_hands_every_message_back() -> None:
+    """Nothing a cancelled take drained is stored, so each is requeued once."""
+    handed_back: list[str] = []
+
+    async def fine() -> None:
+        pass
+
+    async def cancelled() -> None:
+        raise asyncio.CancelledError
+
+    inbox = Inbox()
+    inbox.open()
+    for text, consumed in (("one", fine), ("two", cancelled), ("three", fine)):
+        leftover = partial(handed_back.append, text)
+        inbox.offer(Injected(text, consumed, leftover, sender="owner"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await inbox.take()
+    inbox.close()
+
+    assert handed_back == ["one", "two", "three"]

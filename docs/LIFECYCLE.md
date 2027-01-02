@@ -224,8 +224,10 @@ before iMessage queues it, and it does not wait for a boot resume's hold.
 
 The turn's long steps (a wait for a slot, compaction, the model and tool loop) each
 run in a task of their own (`agent/stoppable.py`), and only that task is cancelled,
-with `end_tasks`. No further tool call of a batch starts once a stop is asked. The
-task holding the turn then stores what is not stored yet, drops the in-flight record
+with `end_tasks`. No further tool call of a batch starts once a stop is asked, and
+no cancel is sent while an injected message is being handed into the turn or a call's
+usage recorded; a hand-over cancelled anyway puts the message back in the inbox, so
+it runs as a turn of its own. The task holding the turn then stores what is not stored yet, drops the in-flight record
 (so no restart brings the turn back), answers every open tool call with
 `INTERRUPTED_RESULT`, keeps the text streamed so far and adds the
 notice `Stopped by the owner.`, which is also the turn's reply. Once the turn has

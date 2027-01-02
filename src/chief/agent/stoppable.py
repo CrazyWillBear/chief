@@ -130,7 +130,11 @@ class Stoppable:
             self._guarded -= 1
 
     async def _cut(self, work: asyncio.Task[Any]) -> None:
-        """Cancel the running step, once nothing would be lost by it."""
-        while (self._guarded or self._handing_over()) and not work.done():
-            await asyncio.sleep(STOP_DB_POLL)
-        await end_tasks([work])
+        """Cancel the running step, never while something would be lost by it."""
+        while self._held() and not work.done():
+            await asyncio.sleep(STOP_DB_POLL)  # this wait has no time limit
+        await end_tasks([work], self._held)
+
+    def _held(self) -> bool:
+        """Whether a cancel would lose something right now."""
+        return bool(self._guarded) or self._handing_over()

@@ -369,6 +369,41 @@ async def test_a_message_the_turn_was_taking_is_not_lost(store: MessageStore) ->
     assert kept == ["go", "also"] and not handed_back
 
 
+async def test_a_repeated_cancel_waits_for_a_hand_over(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step that swallows the first cancel reaches the hand-over before the next."""
+    monkeypatch.setattr("chief.persistence.stopping.STOP_STEP", 0.05)
+    started = asyncio.Event()
+
+    async def stubborn() -> str:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        return "done anyway"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec("stubborn", "", {"type": "object"}), stubborn))
+    provider = FakeProvider([tool_turn("stubborn", {})])
+    manager = make_manager(provider, store, registry=registry)
+    session = await manager.get_or_create("cli:t", "cli")
+    turn = run(session)
+    await asyncio.wait_for(started.wait(), BOUND)
+    handed_back: list[str] = []
+
+    async def consumed() -> None:
+        await asyncio.sleep(0.2)
+
+    assert session.inject(
+        Injected("also", consumed, lambda: handed_back.append("also"), sender="owner")
+    )
+
+    await stopped(session, turn)
+
+    kept = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert kept == ["go", "also"] and not handed_back
+
+
 async def test_a_cancel_of_the_caller_is_not_swallowed(store: MessageStore) -> None:
     started = asyncio.Event()
     provider = FakeProvider([tool_turn("hang", {})])

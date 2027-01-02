@@ -22,6 +22,7 @@ storing the message marks its row read, so mail a turn never reaches is simply
 still unread.
 """
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -230,17 +231,27 @@ class Inbox:
 
         Offered messages come back in arrival order, each firing its consume
         hook, then the unread mail. Items leave one at a time, so a raising hook
-        leaves the rest for ``close``.
+        leaves the rest for ``close``. A cancelled take leaves them all for it.
 
         Returns:
             The user messages taken.
         """
         self.handing_over = True
+        try:
+            return await self._drain()
+        except asyncio.CancelledError:
+            # Nothing of this take is stored, so each message goes back.
+            self._items[:0], self._taken = self._taken, []
+            raise
+
+    async def _drain(self) -> list[dict[str, Any]]:
+        """Take the offered messages, then the unread mail."""
         taken = []
         while self._items:
             item = self._items.pop(0)
-            await item.on_consumed()
+            # Listed before its hook runs, so a cancel in the hook puts it back too.
             self._taken.append(item)
+            await item.on_consumed()
             taken.append(
                 user_message(item.text, item.at, sender=item.sender, injected=True)
             )
