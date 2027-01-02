@@ -176,7 +176,9 @@ async def test_model_and_effort_change_at_the_box_and_in_the_panel_alike(
         await expect(menu.get_by_role("combobox", name="Profile")).to_be_focused()
         await expect(menu).to_contain_text("Default (test-model)")
         await _effort(menu, "High")
-        await expect(button).to_contain_text("Default (Everyday), changed here, high effort")
+        await expect(button).to_contain_text(
+            "Default (Everyday), changed here, high effort"
+        )
         # Drawn again with the change: still open, the choice still under the hand.
         await expect(menu.get_by_role("radio", name="High", exact=True)).to_be_focused()
         await page.keyboard.press("Escape")
@@ -257,7 +259,9 @@ async def test_a_change_during_a_reply_counts_from_the_next_one(
         await page.keyboard.press("Escape")
         await page.fill("#input", "half a thought")
         hold.set()
-        await expect(button).to_contain_text("Default (Everyday), changed here, low effort")
+        await expect(button).to_contain_text(
+            "Default (Everyday), changed here, low effort"
+        )
         await expect(page.locator("#input")).to_have_value("half a thought")
 
 

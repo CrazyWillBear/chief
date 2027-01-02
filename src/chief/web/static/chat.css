@@ -278,7 +278,7 @@ details[open]::details-content{height:auto; opacity:1;}
   .pr-only-phone{display:inline;}
   .pr-toggle{min-height:44px;}
 }
-#pol-runs{margin-bottom:.4rem; color:var(--muted); font-size:.85rem; white-space:pre-line;
+#pol-runs{margin:.5rem 0 .4rem; color:var(--muted); font-size:.85rem; white-space:pre-line;
   overflow-wrap:anywhere;}
 
 /* ---- the settings page ----

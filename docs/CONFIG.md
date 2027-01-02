@@ -189,6 +189,11 @@ Settings, Profiles, on the web page. A save there counts at once and is written 
 them to the default and drops the values set in them. The default one can't be
 deleted.
 
+A chat's profile is picked in its settings panel or from the model button under the
+message box: a profile, "Default (name)" to follow the default, or "Other model…".
+The panel marks what was changed in the chat, with Undo, and links to the profile's
+row in Settings.
+
 - **Which chat is on which.** `/model <profile>` picks one and clears the model,
   effort and limit set in that chat; `Settings.yaml` keeps it under `profile`.
   A chat that picked none follows `default_profile`, also when that changes.

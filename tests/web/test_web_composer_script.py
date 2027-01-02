@@ -85,7 +85,8 @@ def test_the_model_button_says_both_and_whose_they_are() -> None:
     ]
     assert button(profile="Deep") == ["large", "Deep, medium effort"]
     assert button(effort_now="off") == ["large", "Default (Everyday), effort off"]
-    assert button(effort_sent=False) == ["large", "Default (Everyday), no effort levels"]
+    none = "Default (Everyday), no effort levels"
+    assert button(effort_sent=False) == ["large", none]
     assert button(later=True) == ["large", "From the next reply"]
 
 

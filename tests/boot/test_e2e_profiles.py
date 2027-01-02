@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -52,6 +52,7 @@ async def _profiles(
     browser: Browser,
     size: ViewportSize = DESKTOP,
     theme: Literal["light", "dark"] = "light",
+    **overrides: Any,
 ) -> AsyncIterator[_Rig]:
     """A daemon with two profiles and two chats, one on Deep, at the section.
 
@@ -72,6 +73,7 @@ async def _profiles(
             "Deep": ProfileSpec("big", "high", 500_000),
         },
         default_profile="Everyday",
+        **overrides,
     )
     provider = FakeProvider([text_turn("ok")])
     async with serving(config, provider) as (app, base):
@@ -282,7 +284,7 @@ async def test_a_chats_settings_say_when_it_follows_the_defaults(
         runs = page.locator("#pol-runs")
         for chat, said in (
             ("Research", ["test-model (follows the default)", "high (follows the"]),
-            ("Errands", ["big (follows the default)", "low (set for this chat)"]),
+            ("Errands", ["big (from its profile)", "low (set for this chat)"]),
         ):
             await page.locator(f'#buflist li[data-thread="web:{chat}"] .open').click()
             await page.click("#policy-btn")

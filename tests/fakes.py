@@ -65,6 +65,10 @@ class FakeProvider:
         self.entered = asyncio.Event()
         self._routes: list[_Route] = []
 
+    def then(self, *turns: Turn) -> None:
+        """Play these next on the shared script, before what is left of it."""
+        self._script[:0] = turns
+
     def route(
         self,
         marker: str,
