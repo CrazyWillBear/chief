@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from chief.boot.app import App
-from chief.config import AliasSpec
+from chief.config import AliasSpec, ProfileSpec
 from chief.provider.base import Completion, ProviderEvent, Usage
 from tests.boot.test_app import DAILY_CHECKIN
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -260,6 +260,31 @@ def _room(frame: dict[str, Any]) -> dict[str, int]:
     return frame["room"] or {"used": 0, "limit": 0}
 
 
+async def test_a_subagents_row_shows_the_effort_its_profile_asks_for(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [reply("found")], hold=hold)
+    provider.route("from subagent", [text_turn("noted")])
+    provider.route("SPAWN-IT", [spawn(model="Deep"), text_turn("spawned it")])
+    profiles = {
+        "Everyday": ProfileSpec("test-model", "low"),
+        "Deep": ProfileSpec("deep/model", "high"),
+    }
+    async with cockpit(
+        tmp_path,
+        sock_path,
+        provider,
+        model_profiles=profiles,
+        default_profile="Everyday",
+    ) as page:
+        await page.send("SPAWN-IT")
+        [row] = await page.rows("working")
+        assert (row["model"], row["effort"]) == ("deep/model", "high")
+        hold.set()
+
+
 TINY: dict[str, Any] = {
     "provider_aliases": {"tiny": AliasSpec("default", "vendor/tiny", effort="off")},
     "compaction_windows": {"tiny": 100},
@@ -274,6 +299,12 @@ async def test_opening_a_new_chat_says_its_models_and_no_room(
         assert new == {
             "type": "composer",
             "thread": "web:new",
+            "profile": None,
+            "profiles": ["Everyday"],
+            "default_profile": "Everyday",
+            "profile_effort": None,
+            "profile_limit": None,
+            "autocompact": None,
             "model": None,
             "default_model": "test-model",
             "running": "test-model",
@@ -299,8 +330,8 @@ async def test_a_reply_and_each_change_send_the_composer_again(
     async with cockpit(tmp_path, sock_path, provider, **TINY) as page:
         await page.send("hi")
         after = await page.latest("composer", lambda f: _room(f)["used"])
-        # The default window's 80%, as the shipped 300k is more than that.
-        assert after["room"]["limit"] == 48_000
+        # The default window's 95%, as the shipped 300k is more than that.
+        assert after["room"]["limit"] == 57_000
         assert [m["fits"] for m in after["models"]] == [True, False]
 
         await page.post("/settings/effort", effort="high")
@@ -311,10 +342,10 @@ async def test_a_reply_and_each_change_send_the_composer_again(
         await page.post("/settings/model", model="")
         await page.post("/settings/autocompact", limit="20k")
         await page.latest("composer", lambda f: _room(f)["limit"] == 20_000)
-        await page.post("/general/model", model="vendor/new")
+        page.app.manager.change_default_profile(model="vendor/new")
         await page.latest("composer", lambda f: f["default_model"] == "vendor/new")
         await page.post("/settings/effort", effort="")
-        await page.post("/general/effort", effort="low")
+        page.app.manager.change_default_profile(effort="low")
         await page.latest("composer", lambda f: f["effort_now"] == "low")
         await page.send("/clear")
         await page.latest("composer", lambda f: f["room"] is None)
@@ -357,3 +388,80 @@ async def test_shorten_now_answers_the_page_that_asked(
         assert (busy.status_code, "mid-turn" in busy.text) == (409, True)
         provider.gate.set()
         await page.latest("composer", lambda f: _room(f)["used"])
+
+
+async def test_a_profile_is_picked_and_what_a_chat_changed_is_undone(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    profiles = {
+        "Everyday": ProfileSpec("test-model"),
+        "Deep": ProfileSpec("big", "high", 30_000),
+    }
+    async with cockpit(
+        tmp_path,
+        sock_path,
+        FakeProvider([]),
+        model_profiles=profiles,
+        default_profile="Everyday",
+        provider_aliases={"big": AliasSpec("proxy", "b")},
+        compaction_windows={"big": 1_000_000},
+    ) as page:
+        shared = {"profiles": ["Everyday", "Deep"], "default_profile": "Everyday"}
+        [first] = [f for f in await page.opened() if f["type"] == "composer"]
+        assert first.items() >= {**shared, "profile": None, "autocompact": None}.items()
+
+        assert (await page.post("/settings/profile", profile="Deep")).is_success
+        await page.post("/settings/effort", effort="low")
+        frame = await page.latest("composer", lambda f: f["effort"] == "low")
+        assert (
+            frame.items()
+            >= {
+                **shared,
+                "profile": "Deep",
+                "profile_effort": "high",
+                "profile_limit": "30k",
+            }.items()
+        )
+        shown = (await page.client.get("/settings", params={"thread": CHAT})).json()
+        assert shown.items() >= {**shared, "profile": "Deep", "effort": "low"}.items()
+        assert (shown["default_model"], shown["window"]) == ("big", 1_000_000)
+
+        assert (await page.post("/settings/undo")).is_success
+        await page.latest("composer", lambda f: f["effort"] is None)
+        assert page.app.manager.files.profile(CHAT) == "Deep"
+
+        await page.post("/settings/profile", profile="", model="big")
+        await page.latest("composer", lambda f: f["model"] == "big")
+        assert page.app.manager.files.profile(CHAT) is None
+
+        refused = await page.post("/settings/profile", profile="Nope")
+        assert (refused.status_code, "Nope" in refused.text) == (409, True)
+        refused = await page.post("/settings/profile", profile="", model="no such")
+        assert refused.status_code == 409
+        assert page.app.manager.files.model(CHAT) == "big"
+
+
+async def test_a_chat_whose_own_model_is_gone_reads_alike_in_panel_and_box(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with cockpit(
+        tmp_path,
+        sock_path,
+        FakeProvider([]),
+        model_profiles={"Everyday": ProfileSpec("test-model")},
+        default_profile="Everyday",
+        provider_aliases={"big": AliasSpec("proxy", "b")},
+    ) as page:
+        await page.opened()
+        assert (await page.post("/settings/model", model="big")).is_success
+        await page.latest("composer", lambda f: f["model"] == "big")
+
+        manager = page.app.manager
+        manager.defaults.names.update({})
+        manager.retuned()
+        frame = await page.latest("composer", lambda f: f["model"] is None)
+        shown = (await page.client.get("/settings", params={"thread": CHAT})).json()
+        for key in ("model", "default_model", "profile", "effort", "autocompact"):
+            assert shown[key] == frame[key], key
+        # Kept for when the alias is back.
+        assert manager.files.model(CHAT) == "big"

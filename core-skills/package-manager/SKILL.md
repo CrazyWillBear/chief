@@ -126,9 +126,9 @@ only up to a limit, and none starts meanwhile. So do one only for what loads at 
 2. `read_file` its `UNINSTALL.md` and do its steps with your file tools — remove
    the installed skill dir, unset the config keys, delete its environment (if
    it has one) with
-   `uv run --project "$CHIEF_CODE" python -m chief.pkg.env remove <name>`,
-   and deregister with
-   `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`. Its **final step
-   deletes the `UNINSTALL.md` itself**; the vanished file is the completion
-   signal.
+   `uv run --project "$CHIEF_CODE" python -m chief.pkg.env remove <name>`.
+   **Last, deregister** with
+   `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`:
+   a package no longer in `data/installed.yaml` is uninstalled. Never delete a
+   file of the package's own folder, even if an older `UNINSTALL.md` says to.
 3. `restart` if the package needed one (above).

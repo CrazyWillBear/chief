@@ -75,13 +75,14 @@ def cockpit(tmp_path: Path, sock_path: Path, browser: Browser) -> Open:
         settings: str = "",
         thread: str = "web:Research",
         service: bool = False,
+        **overrides: Any,
     ) -> AsyncIterator[tuple[App, Page]]:
         servers = {}
         if service:
             (tmp_path / "server.py").write_text(SERVICE)
             command = [sys.executable, str(tmp_path / "server.py")]
             servers = {"testsrv": {"command": command}}
-        config = live_config(tmp_path, sock_path, mcp_servers=servers)
+        config = live_config(tmp_path, sock_path, mcp_servers=servers, **overrides)
         (config.db_path.parent / CONTACTS_NAME).write_text(f"{ANA}: Ana Silva\n")
         async with serving(config, provider or FakeProvider([])) as (app, base):
             for web in ("web:main", "web:Trip", "web:Research"):
@@ -692,6 +693,9 @@ async def test_the_count_allows_a_long_file_an_edit_no_longer(
         await expect(text).to_have_value("o" * 9000)
         await text.fill("n" * 9000)
         await expect(count).to_have_text("9000 of 8000. Not saved")
+        # The server strips what is saved, so trailing blank space never counts.
+        await text.fill("n" * 9000 + "  \n\n")
+        await expect(count).to_have_text("9000 of 8000. Not saved")
         await text.fill("n" * 9001)
         await expect(count).to_contain_text("can\u2019t be saved")
 
@@ -718,7 +722,9 @@ async def test_instructions_that_changed_meanwhile_are_not_overwritten(
 
 async def test_every_other_setting_saves_at_once(cockpit: Open) -> None:
     settings = "allow: [web_search]\nask: ['shell: git push']\n"
-    async with cockpit(settings=settings) as (_, page):
+    # A window that is only assumed would lower nothing.
+    known = {"test-model": 60_000}
+    async with cockpit(settings=settings, compaction_windows=known) as (_, page):
         files = SessionFiles()
         await _panel(page)
         await page.click("#cp-rename")
@@ -738,10 +744,10 @@ async def test_every_other_setting_saves_at_once(cockpit: Open) -> None:
         await limit.fill("a lot")
         await limit.press("Enter")
         await _refused(page, "Not saved")
-        await limit.fill("100k")
+        await limit.fill("100k")  # more than this model's 60k takes
         await limit.press("Enter")
-        await expect(limit).to_have_value("100k")
-        await _saved(page, "100")
+        await expect(limit).to_have_value("57k")
+        await _saved(page, "test-model holds 60k, so this was lowered to 57k.")
         assert files.autocompact("web:Research") is not None
 
         await page.locator("#set-auto").select_option("true")

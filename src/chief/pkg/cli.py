@@ -28,6 +28,7 @@ from chief.pkg import (
     PackageLibrary,
     config_value,
     dep_importable,
+    hook_problems,
 )
 from chief.pkg.env import PACKAGE_ENVS_DIR, env_missing
 from chief.pkg.sync import PULL_TIMEOUT_SECONDS, CloneError
@@ -125,6 +126,8 @@ def verify_install(
     # must be reported: the hooks loader skips such a package and discovery
     # lists it uninstalled, with nothing saying why.
     problems = []
+    if package.hooks:
+        problems.extend(hook_problems(package.path, package.hooks))
     if package.name not in installed:
         problems.append(
             "not registered in data/installed.yaml — run: uv run --project "

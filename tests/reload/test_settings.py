@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from chief.config import AliasSpec, BackendSpec, ClassifierSettings, Config
+from chief.config import AliasSpec, BackendSpec, ClassifierSettings, Config, ProfileSpec
 from chief.policy import RICH, StreamPolicy
 from chief.reload.settings import SETTINGS, setting_lines
 
@@ -136,6 +136,14 @@ WALK: dict[str, tuple[Any, Any, str, str]] = {
     "models": ({"default": "a/b"}, {"default": "c/d"}, CHECK, CHECK),
     "temperature": (0.1, 0.2, CHECK, CHECK),
     "default_effort": ("low", "high", CHECK, CHECK),
+    "model_profiles": (
+        {"a": ProfileSpec("a/b")},
+        {"a": ProfileSpec("c/d")},
+        CHECK,
+        CHECK,
+    ),
+    "default_profile": ("a", "b", CHECK, CHECK),
+    "profile_notices": (("one",), ("two",), "", ""),
     "classifiers": (
         {"wake": ClassifierSettings("a/b")},
         {"wake": ClassifierSettings("c/d")},
@@ -395,3 +403,22 @@ def test_a_new_or_moved_backend_names_where_its_key_comes_from() -> None:
     assert line.endswith("chats are sent there, with the key from env var ONE_KEY")
     [line] = setting_lines(Config(), backend("https://one", "", ""))
     assert line.endswith("chats are sent there, with no key")
+
+
+def test_with_profiles_the_keys_that_repeat_the_default_one_are_left_out() -> None:
+    profiles = {"a": ProfileSpec("m/one", "low", 100)}
+    new = Config(
+        model_profiles=profiles,
+        default_profile="a",
+        models={"default": "m/one"},
+        default_effort="low",
+        compaction_limit=100,
+        profile_notices=("a notice",),
+    )
+    said = setting_lines(Config(), new)
+    assert said == [
+        'model_profiles."a": unset -> '
+        '{"model": "m/one", "effort": "low", "autocompact": 100}: check this one',
+        'default_profile: "" -> "a": check this one',
+        "a notice",
+    ]

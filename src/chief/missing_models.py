@@ -1,6 +1,7 @@
-"""The chats set to a model that is missing, and telling the owner of each once.
+"""Telling the owner, once each, of what chats or config name that can't be used.
 
-Such a chat runs on the default model (``ModelDefaults.own``) and keeps its choice.
+A chat on a missing model or a gone profile runs on the default and keeps its
+choice (``ModelDefaults``); a broken entry of ``model_profiles`` is left out.
 """
 
 import json
@@ -59,25 +60,67 @@ class MissingModels:
 
     async def _tell(self) -> None:
         defaults = self._manager.defaults
-        news: list[tuple[str, str, str]] = []
+        files = self._manager.files
+        models: list[tuple[str, str]] = []
         for thread, model in await self.stored():
             key = json.dumps([thread, model])
             if defaults.own(model, thread) is not None:
                 self._told.discard(key)  # it is back: gone again is news again
             elif key not in self._told:
-                news.append((key, thread, model))
+                line = f"- {json.dumps(thread)}: {json.dumps(model)}"
+                models.append((key, line))
+        gone: list[tuple[str, str]] = []
+        for row in await self._manager.list_sessions():
+            thread = row["thread"]
+            profile = files.profile(thread)
+            # A chat with a model of its own does not use its profile's.
+            if defaults.own(files.model(thread), thread) is None:
+                name = defaults.profile_of(profile)
+                model = defaults.profiles[name].model
+                key = json.dumps(["profile model", thread, model])
+                if defaults.lost_model(profile) is None:
+                    self._told.discard(key)
+                elif key not in self._told:
+                    line = f"- {json.dumps(thread)}: {json.dumps(model)}"
+                    models.append((key, f"{line}, from the profile {name}"))
+            if profile is None:
+                continue
+            key = json.dumps(["profile", thread, profile])
+            if profile in defaults.profiles:
+                self._told.discard(key)
+            elif key not in self._told:
+                line = f"- {json.dumps(thread)}: {json.dumps(profile)}"
+                gone.append((key, line))
+        notices = {json.dumps({"notice": n}): f"- {n}" for n in defaults.notices}
+        for key in self._told:
+            if key.startswith('{"notice"') and key not in notices:
+                self._told.discard(key)  # mended: broken again is news again
+        wrong = [(k, line) for k, line in notices.items() if k not in self._told]
+        sections = [
+            (
+                "These chats are set to a model that is no longer set up. They "
+                f"run on the default, {defaults.model}, until it is back:",
+                models,
+            ),
+            (
+                "These chats are on a model profile that is gone. They run on the "
+                f"default one, {defaults.default}, until it is back:",
+                gone,
+            ),
+            ("config.yaml's model profiles need a look:", wrong),
+        ]
+        news = [
+            "\n".join([head, *(line for _, line in found)])
+            for head, found in sections
+            if found
+        ]
         if not news:
             return
-        lines = "\n".join(
-            f"- {json.dumps(thread)}: {json.dumps(model)}" for _, thread, model in news
-        )
-        text = (
-            "[chief] These chats are set to a model that is no longer set up. They "
-            f"run on the default, {defaults.model}, until it is back:\n{lines}"
-        )
+        text = "[chief] " + "\n\n".join(news)
         # Not ``keep_notice``, which can't say that a notice got nowhere.
         kept = await self._dispatcher.post_notice(*self._owner, text)
         if not (kept or await self._dispatcher.send_notice(*self._owner, text)):
             return
-        for key, _, _ in news:
-            self._told.add(key)
+        for _, found in sections:
+            for key, _ in found:
+                self._told.add(key)

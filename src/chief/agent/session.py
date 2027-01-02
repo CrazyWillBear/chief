@@ -153,6 +153,7 @@ class Session:
         tools: ToolDispatcher,
         store: MessageStore,
         model: str | None,
+        profile: str | None = None,
         system_prompt: str,
         history: list[dict[str, Any]],
         turn_semaphore: asyncio.Semaphore,
@@ -195,6 +196,7 @@ class Session:
             store: Persisted transcripts.
             model: The thread's model override, None to follow the default;
                 settable later via ``model_override``.
+            profile: The model profile the chat picked, None for the default one.
             effort: The thread's ``/effort`` level, None for the default;
                 settable later via ``effort``.
             system_prompt: Base system prompt, injected at call time.
@@ -262,6 +264,7 @@ class Session:
         """
         self.thread_key = thread_key
         self.model_override = model
+        self.profile = profile
         self._defaults = defaults
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
@@ -345,7 +348,9 @@ class Session:
         self._messages = history
         self._outcome_owed = False  # whether a stored outcome waits for a turn
         self._typed = typed_by_owner(history)
+        # Set by the first turn that works; until then each turn starts again.
         self._session_started = False
+        self._start_saved = False  # a saved session_start block is in history
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
         self._last_system: str | None = None
@@ -358,13 +363,14 @@ class Session:
 
     @property
     def model(self) -> str:
-        """The model calls use: the thread's override, else the live default."""
+        """The model calls use: the thread's override, else its profile's."""
         if self._defaults is None:
             if self.model_override is None:
                 raise RuntimeError("session has neither a model override nor a default")
             return self.model_override
-        own = self._defaults.own(self.model_override, self.thread_key)
-        return own or self._defaults.model
+        return self._defaults.model_of(
+            self.thread_key, self.profile, self.model_override
+        )
 
     async def turn_model(self) -> tuple[str | None, BudgetStatus | None]:
         """Say what a turn would run on now, with the budget that says so.
@@ -776,12 +782,11 @@ class Session:
         system = await self._assemble_system(turn)
         self._last_system = system
         tasks = await self._read_tasks() if self._read_tasks else ""
-        first_turn = not self._session_started
-        self._session_started = True
         hooks = await assemble_hook_messages(
             hooks=self._hooks,
             turn=turn,
-            first_turn=first_turn,
+            first_turn=not self._session_started,
+            start_saved=self._start_saved,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )
@@ -797,6 +802,7 @@ class Session:
         # depends on this).
         if persisted:
             await self._store.append(self.thread_key, persisted)
+        self._start_saved = self._start_saved or hooks.saved_start
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
         # The unsaved blocks sit just before the user turn: the baseline is
@@ -815,6 +821,8 @@ class Session:
         ]
         baseline = len(transcript)
         self._messages.extend(persisted)
+        # The messages this turn adds as it goes; a shortening moves them.
+        appended: list[dict[str, Any]] = []
         # Where this turn starts, for the pre_tool hooks: its first opening
         # message, or the outcome or resumed message before it and its hook blocks.
         start = baseline - len(opening)
@@ -826,6 +834,33 @@ class Session:
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None
 
+        async def commit(message: dict[str, Any]) -> None:
+            appended.append(message)
+            await self._live_append(message)
+
+        # How many of the thread's messages, counted from its end, the unsaved
+        # blocks go before and the turn starts at. Both grow as the turn does,
+        # and a shortening, which keeps the end, doesn't change them.
+        after_unsaved = len(opening)
+        before_end = baseline - start
+        if start < baseline - len(opening) - len(unsaved):
+            before_end -= len(unsaved)
+
+        async def shorten(sent: list[dict[str, Any]], start: int) -> int | None:
+            in_turn = before_end + len(appended)
+            if not await self._shorten_refused(
+                model, system, in_turn, on_usage, on_compact
+            ):
+                return None
+            rebuilt = [sent[0], *self._messages]
+            end = len(rebuilt)
+            # The whole turn was kept, so this is past a note that leads the thread.
+            at = end - after_unsaved - len(appended)
+            start = max(1, end - before_end - len(appended))
+            rebuilt[at:at] = unsaved
+            sent[:] = rebuilt
+            return start + len(unsaved) if start >= at else start
+
         result = await run_turn(
             provider=self._provider,
             model=model,
@@ -834,7 +869,8 @@ class Session:
             tools=self._tools,
             on_delta=self._streamed(on_delta),
             post_tool=tool_screener(self._hooks, self._hooks_timeout_seconds, logger),
-            on_commit=self._live_append,
+            on_commit=commit,
+            shorten=shorten,
             on_tool=self._tool_started(on_tool),
             on_tool_result=self._tool_ended(on_tool_result),
             injections=self._inbox,
@@ -848,11 +884,12 @@ class Session:
             undelivered=unstreamed(self._origin_channel),
             reply=self._reply,
         )
+        self._session_started = True
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
         elif not result.text and (held := await self._stop_text()):
             result = replace(result, text=held, from_host=True)
-        new_messages = [*persisted, *transcript[baseline:]]
+        new_messages = [*persisted, *appended]
         if result.last_prompt_tokens:
             # That prompt carried everything but the reply it produced.
             sent = estimate_tokens(self._messages[:-1])
@@ -947,21 +984,21 @@ class Session:
         )
 
     def _effort_on(self, model: str) -> str | None:
-        """What a turn on ``model`` asks for: the thread's level, else the default."""
+        """What a turn on ``model`` asks for: its own level, else the profile's."""
         if self.effort is not None or self._defaults is None:
             return self.effort
-        return self._defaults.effort_for(model)
+        # A downgraded turn is not on the chat's profile.
+        if model != self.model:
+            return self._defaults.effort_for(model)
+        return self._defaults.inherited_effort(model, self.profile)
 
     async def _settle_sampling(self, result: TurnResult, model: str) -> TurnResult:
         """Drop a level ``model``'s provider refused; tell the owner what changed."""
         notes = list(result.notes)
         rejected = result.rejected_effort
         if self.effort is None:
-            if rejected and self._defaults and self._defaults.refused(model, rejected):
-                notes.append(
-                    f"config.yaml still has models.default_effort: {rejected}, so it "
-                    "is tried again after a restart; /effort-global changes it"
-                )
+            if rejected and (note := self._refused_effort(model, rejected)):
+                notes.append(note)
         elif rejected == self.effort:
             # Medium answered instead; keeping the level would cost every
             # later turn a refused call.
@@ -974,6 +1011,33 @@ class Session:
             return result
         notice = "\n".join(filter(None, (result.notice, *notes)))
         return replace(result, notice=notice)
+
+    def _refused_effort(self, model: str, level: str) -> str | None:
+        """Note a profile's level the model refused; say so the first time."""
+        defaults = self._defaults
+        if defaults is None:
+            return None
+        profile = self.profile if model == self.model else None
+        if not defaults.refused(model, level, profile):
+            return None
+        own = defaults.profiles.get(profile or "")
+        name = profile if own and own.effort else defaults.default
+        change = (
+            "/effort-global changes it"
+            if name == defaults.default
+            else "change it in config.yaml"
+        )
+        return (
+            f"the profile {name} still has effort {level}, so it is tried again "
+            f"after a restart; {change}"
+        )
+
+    def _own_limit(self) -> int | float | None:
+        """The chat's compaction limit where it is not the default profile's."""
+        own = self._limit_reader()
+        if self._defaults is None:
+            return own
+        return self._defaults.limit_of(self.profile, own)
 
     def _turn_context(
         self, user_text: str, sender: str, is_group: bool | None
@@ -1048,7 +1112,7 @@ class Session:
                 thread=thread,
                 tools=self._tools.specs(),
                 on_usage=on_usage,
-                own_limit=self._limit_reader(),
+                own_limit=self._own_limit(),
             )
         except CompactionError as error:
             # The history is untouched, so the turn runs on all of it. Retrying
@@ -1060,6 +1124,38 @@ class Session:
             return
         if compacted is not None:
             await self._adopt(compacted)
+
+    async def _shorten_refused(
+        self,
+        model: str,
+        system: str,
+        in_turn: int,
+        on_usage: OnUsage,
+        on_compact: Callable[[], Awaitable[None]] | None,
+    ) -> bool:
+        """Shorten a chat its model refused as too long; False if it can't be."""
+        if self._compactor is None:
+            return False
+        logger.warning("%s is too long for %s; shortening it", self.thread_key, model)
+        try:
+            compacted = await self._compactor.compact(
+                self._messages,
+                system=system,
+                model=model,
+                force=True,
+                on_start=on_compact,
+                tools=self._tools.specs(),
+                on_usage=on_usage,
+                keep_last=in_turn,
+            )
+        except CompactionError as error:
+            # The turn then fails with the model's own refusal.
+            logger.warning("compaction of %s failed: %s", self.thread_key, error)
+            return False
+        if compacted is None:
+            return False
+        await self._adopt(compacted)
+        return True
 
     async def _adopt(self, shortened: Shortened) -> None:
         """Make a shortened transcript the thread's, in the store first, then in memory.
@@ -1096,7 +1192,7 @@ class Session:
         """
         if self._compactor is None:
             return None
-        own_limit = self._limit_reader() if own else None
+        own_limit = self._own_limit() if own else None
         return await self._compactor.usage(
             self._messages, self.model, self._overhead, own_limit=own_limit
         )
@@ -1114,7 +1210,7 @@ class Session:
             self._messages,
             self.model,
             self._overhead,
-            self._limit_reader(),
+            self._own_limit(),
             (self.thread_key, self._origin_channel or ""),
         )
 
@@ -1127,7 +1223,7 @@ class Session:
         if self._compactor is None or not self._messages:
             return models
         return await self._compactor.fitting(
-            models, self._messages, self._overhead, self._limit_reader()
+            models, self._messages, self._overhead, self._own_limit()
         )
 
     async def context(self) -> str:

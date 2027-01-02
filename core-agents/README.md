@@ -4,7 +4,8 @@ missing. An unedited older copy is replaced; an edited one is never overwritten.
 One <name>.md per agent (frontmatter: name, description, `permission_groups` (a YAML
 list of groups the run may use, added up; the older `tool_profile: x` means `[x]`
 and can't stand beside `tools`),
-optional `tools` and `deny_tools` globs, optional `model`; body: its system prompt).
+optional `tools` and `deny_tools` globs, optional `model` (a model or a model
+profile); body: its system prompt).
 A file with neither groups nor `tools` means "Same as the chat": its runs get the
 permissions of the chat that started them, as they are at each call (a spawn may
 still narrow them). `general` ships this way. One with `tools` alone gets those.

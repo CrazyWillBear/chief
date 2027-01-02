@@ -61,6 +61,7 @@ from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import (
     FakeProvider,
     disk_settings,
+    set_default_autocompact,
     step_tools,
     step_turns,
     text_turn,
@@ -2250,7 +2251,7 @@ async def test_set_default_autocompact_moves_only_chats_without_their_own(
     owned = await manager.get_or_create("cli:b", "cli")
     await manager.set_autocompact("cli:b", "cli", 50_000)
 
-    manager.set_default_autocompact(20_000)
+    set_default_autocompact(manager, 20_000)
 
     assert "20k tokens before compaction" in await plain.context()
     assert "50k tokens before compaction" in await owned.context()

@@ -140,6 +140,9 @@ async def test_room_skips_a_budget_the_thread_will_not_be_shortened_for() -> Non
 
 
 class Windows:
+    async def known(self, model: str) -> bool:
+        return True
+
     async def resolve(self, model: str) -> int:
         return {"big": 1_000_000, "small": 200_000}[model]
 

@@ -52,7 +52,8 @@ async function postJSON(url, body, onText){
     const r = await fetch(url, {method: "POST",
       headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
     const text = await r.text();
-    if (r.ok && text && onText) onText(text);
+    /* a 202 is a question to put first, with nothing done */
+    if (r.ok && text && onText) r.status === 202 ? onText(text, true) : onText(text);
     return r.ok ? null : text || "server error";
   } catch (err) { return "can't reach chief"; }
 }

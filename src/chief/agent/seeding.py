@@ -8,7 +8,6 @@ from chief.config.schema import FULL, TEXTING
 from chief.hooks.pretool import SessionMadeHook
 from chief.permissions import narrower
 from chief.policy import INTERNAL_PREFIXES
-from chief.provider.model_names import validate_model_name
 from chief.provider.sampling import DEFAULT
 
 
@@ -30,7 +29,8 @@ async def create_seeded(
         aliases: Configured model aliases ``model`` may name.
         thread_key: Thread to register.
         channel: Channel the thread belongs to.
-        model: The model it runs on; None follows the default.
+        model: The profile it is on, or the model it runs on; None follows the
+            default profile.
         effort: Its reasoning effort; None or ``default`` follows the model's.
         stream_policy: See :meth:`SessionManager.create`.
         limits: See :meth:`SessionManager.create`.
@@ -43,14 +43,14 @@ async def create_seeded(
     """
     name = None
     if model is not None:
-        name = validate_model_name(
-            model, aliases=aliases, default_model=manager.default_model
-        )
+        name = manager.defaults.check_name(model, aliases)
     if not await manager.create(
         thread_key, channel, stream_policy=stream_policy, limits=limits
     ):
         return False
-    if name:
+    if name in manager.defaults.profiles:
+        await manager.pick_profile(thread_key, channel, name)
+    elif name:
         await manager.set_model(thread_key, channel, name)
     if effort and effort != DEFAULT:
         await manager.set_effort(thread_key, channel, effort)

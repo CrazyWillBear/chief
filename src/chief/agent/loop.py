@@ -9,6 +9,7 @@ reads it.
 
 import json
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from chief.agent.inbox import Injections, OnInterim
@@ -23,7 +24,14 @@ from chief.agent.timestamps import tool_message
 from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import CURRENT_TURN, Turn
-from chief.provider.base import Completion, Provider, ProviderError, ToolCall, Usage
+from chief.provider.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    ToolCall,
+    Usage,
+    is_context_overflow,
+)
 from chief.tools import SentText, ToolDispatcher
 
 # Fires as each requested tool call fires, so an observer can emit a name-only
@@ -45,6 +53,11 @@ OnCommit = Callable[[dict[str, Any]], Awaitable[None]]
 # Fires with each model call's usage as it lands, so a caller whose turn may be
 # cancelled midway (a detached subagent) still records what it spent.
 OnUsage = Callable[[Usage], Awaitable[None]]
+
+# Shortens the transcript in place after a model refused it as too long. Given
+# where the turn starts, it returns where it starts now, or None when there is
+# nothing to shorten.
+Shorten = Callable[[list[dict[str, Any]], int], Awaitable[int | None]]
 
 # Perseveration breaker: the same tool call with identical arguments ran this
 # many times in one turn — a fourth run cannot yield new information, only
@@ -74,6 +87,7 @@ async def run_turn(
     on_progress: Callable[[], None] | None = None,
     start: int | None = None,
     reply: Reply | None = None,
+    shorten: Shorten | None = None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -119,6 +133,8 @@ async def run_turn(
             end with an answer still owed (:class:`Owed`) gets a reminder. Neither
             the reminder nor a plain text answer to it is stored or streamed, nor
             is an empty first answer stored.
+        shorten: Called when a request is refused as too long; the request is
+            then sent once more. Without one the refusal is raised.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -153,18 +169,31 @@ async def run_turn(
     while True:
         if stop is not None and await stop():
             return finish(last_text)
-        completion = await stream_once(
+        call = partial(
+            stream_once,
             provider,
             model,
-            [*messages, *reminder],
-            tools,
+            tools=tools,
             # Held back until it is clear whether the answer is kept.
-            _drop if reminder else on_delta,
-            None if reminder else on_reasoning,
-            effort,
-            undelivered,
-            on_progress,
+            on_delta=_drop if reminder else on_delta,
+            on_reasoning=None if reminder else on_reasoning,
+            effort=effort,
+            undelivered=undelivered,
+            on_progress=on_progress,
         )
+        try:
+            completion = await call(messages=[*messages, *reminder])
+        except ProviderError as error:
+            if shorten is None or not is_context_overflow(error):
+                raise
+            start = await shorten(messages, turn.start)
+            if start is None:
+                raise
+            turn = Turn(messages, start)
+            # The shortening took time and may have spent the budget itself.
+            if stop is not None and await stop():
+                return finish(last_text)
+            completion = await call(messages=[*messages, *reminder])
         notes.extend(completion.notes)
         if completion.rejected_effort is not None:
             # Refused once: the rest of the turn asks for the model's default.

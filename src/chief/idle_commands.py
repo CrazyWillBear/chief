@@ -17,6 +17,7 @@ from chief.config import ConfigError, merge_config
 from chief.persistence.settings import IdleState
 from chief.persistence.store import MessageStore
 
+NOT_SAVED = "could not save to config.yaml, nothing changed"
 _DURATION = re.compile(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
 _HINT = " — a duration is like 30m, 2h or 1h30m, at least 1m"
 THREAD_USAGE = "usage: /idle-compact [on|<duration>|off|clear]" + _HINT
@@ -85,7 +86,7 @@ def save_compaction(key: str, value: int | float) -> str | None:
     try:
         merge_config({"compaction": {key: value}})
     except (ConfigError, OSError) as error:
-        return f"could not save to config.yaml, nothing changed: {error}"
+        return f"{NOT_SAVED}: {error}"
     return None
 
 

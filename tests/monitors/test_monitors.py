@@ -489,6 +489,8 @@ INSTRUCTION = {"instruction": "is this the landlord?"}
         ({}, ["exactly one of"]),
         ({"pattern": "x", **INSTRUCTION}, ["exactly one of"]),
         ({"pattern": "("}, ["not a valid regex"]),
+        ({"pattern": "x", "fire_label": "YES"}, ["fire_label", "classifier form"]),
+        ({**INSTRUCTION, "fire_label": "YES"}, ["fire_label", "classifier form"]),
         ({"pattern": "x", "target_session": "web:ghost"}, ["no such session"]),
         # A typo'd field would match "" forever: name the ones that work.
         ({"pattern": "x", "field": "from"}, ["from", "sender"]),

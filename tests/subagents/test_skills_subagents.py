@@ -5,6 +5,7 @@ import os
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -12,9 +13,10 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.agent.mcp_globs import McpGlobs
+from chief.agent.model_defaults import ModelDefaults
 from chief.agent.tool_sets import ToolSets
 from chief.audit import AuditLog
-from chief.config import ToolProfile
+from chief.config import ProfileSpec, ToolProfile
 from chief.home import code_dir
 from chief.hooks.posttool import PostTool
 from chief.persistence.session_files import SessionFiles
@@ -385,9 +387,11 @@ def spawn_registry(
         60.0,
         lambda: "",
     )
-    checks = SpawnChecks(
-        make_agents(tmp_path), groups, model_aliases, lambda: DEFAULT_MODEL
+    check_model = partial(
+        ModelDefaults({"Everyday": ProfileSpec(DEFAULT_MODEL)}, "Everyday").check_name,
+        aliases=model_aliases,
     )
+    checks = SpawnChecks(make_agents(tmp_path), groups, check_model)
     register_spawn_tool(registry, checks, pool)
     return registry
 

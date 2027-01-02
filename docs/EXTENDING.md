@@ -357,8 +357,10 @@ Steps 3 and 4 need a shell that can write `config.yaml` and
 `write_file` / `edit_file` (the owner approves each floor write) and hands the
 owner any step needing the network or an environment build.
 
-Uninstall mirrors it, and the **final step deletes `UNINSTALL.md` itself — the
-vanished file is the completion signal**.
+Uninstall mirrors it, and its **last step before any `restart` is
+`registry_apply <name> --remove`**: a package no longer in `data/installed.yaml`
+is uninstalled. It deletes nothing from the package's own folder, which is part
+of a git checkout.
 
 Bundled beats cloned on a name collision (`packages/` is scanned before
 `data/packages/`). A bundled package changes with core's release; a cloned one with
@@ -436,6 +438,13 @@ Rules that matter:
 - Every hook runs under `asyncio.wait_for`. A raise or timeout is logged and the
   contribution is **dropped**; siblings are unaffected. Don't rely on a hook
   always landing.
+- `pre_turn` and `session_start` hooks run side by side, and so do `post_turn`
+  hooks: the turn waits for the slowest, not the sum. Don't rely on one having
+  run before another.
+- **A hook's timeout can't stop code that blocks the event loop.** It only bounds
+  a hook that is slow to `await`. Synchronous IO or CPU work inside `async def`
+  holds up the whole daemon for as long as it runs, so send it to a thread
+  (`asyncio.to_thread`).
 - Blocks are **sorted by package name** before rendering, so placement is
   deterministic regardless of load order.
 - **Context hook text arrives in a user-role message**, placed just before the
@@ -443,7 +452,8 @@ Rules that matter:
   saying it is automated context from an installed package, not the user.
   Hook output is never in the system message. `pre_turn` runs every turn;
   `session_start` runs on a thread's first turn of each process (so once per
-  restart per used thread).
+  restart per used thread). If that turn fails, the next one runs it again, but
+  for a saved block already in the transcript.
 - **Context hooks run only in the owner's own chats.** In a chat other people
   read (`owner_only` is False, the default) no `pre_turn` or `session_start`
   hook is called, even when the owner wrote the message. The exception is one

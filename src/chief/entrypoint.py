@@ -314,6 +314,10 @@ async def amain() -> None:
     record_config(instance_dir / "config.yaml", config.db_path.parent)
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)
+    # Only now: a release reverted at boot must still find the old keys.
+    from chief.model_settings import upgrade_profiles
+
+    upgrade_profiles(app.manager)
     # Held on to until shutdown: it waits for its thread's resume, started below.
     state = state_dir(config.db_path)
     reporting = asyncio.create_task(report_restart(app, state))

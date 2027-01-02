@@ -8,7 +8,7 @@ import asyncio
 import inspect
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Adapter
+from chief.agent.manager import SessionManager
 from chief.persistence.session_dirs import session_dir
 from chief.persistence.session_files import SETTINGS_FILE
 from chief.provider.base import (
@@ -65,6 +66,10 @@ class FakeProvider:
         # until a turn is provably at the model instead of sleeping.
         self.entered = asyncio.Event()
         self._routes: list[_Route] = []
+
+    def then(self, *turns: Turn) -> None:
+        """Play these next on the shared script, before what is left of it."""
+        self._script[:0] = turns
 
     def route(
         self,
@@ -244,3 +249,11 @@ def typesafe_stub(
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return TypeSafeClient("ts-test", client=client), bodies
+
+
+def set_default_autocompact(manager: SessionManager, limit: int) -> None:
+    """Give the default profile a compaction limit, live."""
+    defaults = manager.defaults
+    spec = replace(defaults.spec, autocompact=limit)
+    profiles = {**defaults.profiles, defaults.default: spec}
+    manager.set_profiles(profiles, defaults.default)

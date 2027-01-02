@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from sse_starlette.sse import AppStatus
 
 from chief import entrypoint, stale_copies
@@ -115,6 +116,11 @@ async def test_the_daemon_boots_from_chief_home(
         os.kill(os.getpid(), signal.SIGTERM)
         await asyncio.wait_for(daemon, 10)
 
+    # The instance is in the old format: the boot makes its first profile.
+    saved = yaml.safe_load((home / "config.yaml").read_text())
+    assert saved["model_profiles"]["Everyday"]["model"] == "test-model"
+    assert saved["default_profile"] == "Everyday"
+    assert "models" not in saved  # it held nothing else, so it is gone
     config = booted[0].config
     assert config.web_password == "from-the-instance"
     assert config.max_concurrent_sessions == 3

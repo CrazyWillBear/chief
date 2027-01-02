@@ -101,11 +101,11 @@ def build_peers(
         budget=core.budget,
         post_tool=core.post_tool,
         downgrade_model=core.manager.defaults.over_budget_model,
-        own_model=core.manager.defaults.configured,
+        own_model=core.manager.defaults.subagent_model,
         member_slots=member_slots,
         stopped=core.manager.stopped,
         charged_to=core.manager.charged_to,
-        default_effort=core.manager.defaults.effort_for,
+        default_effort=core.manager.defaults.inherited_effort,
     )
     pool = SubagentPool(
         deps,

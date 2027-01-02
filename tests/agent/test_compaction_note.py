@@ -272,6 +272,8 @@ async def test_a_reduced_request_that_gets_a_long_note_still_climbs_the_ladder(
         "OpenRouter HTTP 400: input token count exceeds the maximum number of tokens",
         "Input is too long for requested model",
         "Too many tokens in the request",
+        "HTTP 400: This model's maximum prompt length is 131072 but it has 140000",
+        "HTTP 400: the request exceeds the available context size, try increasing it",
     ],
 )
 def test_providers_context_overflow_refusals_are_recognized(text: str) -> None:
@@ -284,6 +286,12 @@ def test_providers_context_overflow_refusals_are_recognized(text: str) -> None:
         "OpenRouter HTTP 429: rate limited",
         "OpenRouter HTTP 401: invalid api key",
         "model stream error: overloaded",
+        "model stream error: too many tokens per minute",
+        "Anthropic stream error rate_limit_error: too many tokens",
+        "HTTP 400: max_tokens is above the maximum reply length of 8192",
+        "HTTP 400: max_tokens is above this model's maximum completion length",
+        "HTTP 429: maximum prompt length per minute reached",
+        "model stream error: rate limit: exceeds the available context size",
     ],
 )
 def test_other_provider_errors_are_not_overflow(text: str) -> None:

@@ -1,7 +1,10 @@
 """Resilient hook execution and the <hook> render format.
 
-Every hook runs under a timeout; a slow or raising hook is logged at ERROR and
-dropped, never propagated into the turn. Context hooks (pre_turn,
+Hooks of one kind run side by side, each under its own timeout; a slow or raising
+hook is logged at ERROR and dropped, never propagated into the turn. The timeout
+bounds a hook that is slow to await. It can't interrupt one that blocks the event
+loop (synchronous IO or CPU work inside ``async def``): that holds up the whole
+daemon for as long as it runs. Context hooks (pre_turn,
 session_start) return text collected as ``(package, text)``; observers
 (post_turn) return nothing. :mod:`chief.hooks.messages` builds the turn's hook
 blocks, so the session stays thin.
@@ -19,8 +22,10 @@ from chief.provider.base import BLOCK_TAGS, neutralize_tags
 if TYPE_CHECKING:
     from chief.hooks.registry import ContextHook
 
-ContextEntry = tuple[str, Callable[[TurnContext], Awaitable[str | None]]]
-PostEntry = tuple[str, Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]]
+ContextReader = Callable[[TurnContext], Awaitable[str | None]]
+PostHook = Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]
+ContextEntry = tuple[str, ContextReader]
+PostEntry = tuple[str, PostHook]
 
 
 async def run_context_hooks(
@@ -55,7 +60,7 @@ async def collect_context(
     timeout: float,
     logger: logging.Logger,
 ) -> list[tuple[str, str]]:
-    """Run each entry under the timeout, dropping one that fails.
+    """Run the entries side by side, each under the timeout, dropping what fails.
 
     Args:
         entries: The ``(name, reader)`` pairs to run.
@@ -64,18 +69,20 @@ async def collect_context(
         logger: Where failed readers are logged.
 
     Returns:
-        ``(name, text)`` for each reader that returned text.
+        ``(name, text)`` for each reader that returned text, in ``entries`` order.
     """
-    contributions: list[tuple[str, str]] = []
-    for name, fn in entries:
+
+    async def read(name: str, fn: ContextReader) -> str | None:
         try:
-            text = await asyncio.wait_for(fn(turn), timeout)
+            return await asyncio.wait_for(fn(turn), timeout)
         except Exception:
             logger.error("hook %r failed; dropping contribution", name, exc_info=True)
-            continue
-        if text:
-            contributions.append((name, text))
-    return contributions
+            return None
+
+    texts = await asyncio.gather(*(read(name, fn) for name, fn in entries))
+    return [
+        (name, text) for (name, _), text in zip(entries, texts, strict=True) if text
+    ]
 
 
 async def run_post_turn(
@@ -85,7 +92,7 @@ async def run_post_turn(
     timeout: float,
     logger: logging.Logger,
 ) -> None:
-    """Run each post_turn observer under a timeout, logging and dropping failures.
+    """Run the post_turn observers side by side, logging and dropping failures.
 
     Args:
         entries: The ``(package, hook)`` pairs to run.
@@ -94,11 +101,14 @@ async def run_post_turn(
         timeout: Seconds each observer may take.
         logger: Where failed observers are logged.
     """
-    for name, fn in entries:
+
+    async def observe(name: str, fn: PostHook) -> None:
         try:
             await asyncio.wait_for(fn(result, messages), timeout)
         except Exception:
             logger.error("post_turn hook %r failed", name, exc_info=True)
+
+    await asyncio.gather(*(observe(name, fn) for name, fn in entries))
 
 
 # The block delimiters and the name-attribution attribute are trusted structure;
