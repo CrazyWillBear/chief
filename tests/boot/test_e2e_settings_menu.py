@@ -8,7 +8,13 @@ import pytest
 from playwright.async_api import Browser, FloatRect, Locator, Page, ViewportSize, expect
 
 from tests.boot.browser import live_config, login, open_settings, serving
-from tests.boot.test_e2e_permission_groups import DESKTOP, SPILLING
+from tests.boot.test_e2e_permission_groups import (
+    DESKTOP,
+    SPILLING,
+    _make,
+    _row,
+)
+from tests.boot.test_e2e_permission_groups import _settings as _groups
 from tests.boot.test_e2e_squads import browser
 from tests.boot.test_settings_panel import PHONE
 from tests.fakes import FakeProvider
@@ -28,6 +34,21 @@ SECTIONS = [
     ("Classifiers", "#st-classifiers", "#cl-key:not(:empty)"),
 ]
 SIDEWAYS = "() => document.documentElement.scrollWidth - innerWidth"
+# who cuts off the focused element's outline: ancestors that clip their overflow
+RING_CUT = """() => {
+  const it = document.activeElement, style = getComputedStyle(it);
+  const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+  const r = it.getBoundingClientRect(), cut = [];
+  for (let up = it.parentElement; up; up = up.parentElement){
+    if (getComputedStyle(up).overflow === "visible") continue;
+    const edge = up.getBoundingClientRect(), left = edge.left + up.clientLeft,
+      top = edge.top + up.clientTop;
+    if (r.left - ring < left || r.top - ring < top
+        || r.right + ring > left + up.clientWidth
+        || r.bottom + ring > top + up.clientHeight) cut.push(up.id || up.tagName);
+  }
+  return cut;
+}"""
 
 
 @asynccontextmanager
@@ -80,10 +101,11 @@ async def test_each_entry_of_the_side_menu_opens_its_section(
             await _expect_open(page, name)
 
 
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
 async def test_the_menu_works_by_keyboard(
-    tmp_path: Path, sock_path: Path, browser: Browser
+    tmp_path: Path, sock_path: Path, browser: Browser, size: ViewportSize
 ) -> None:
-    async with _settings(tmp_path, sock_path, browser) as page:
+    async with _settings(tmp_path, sock_path, browser, size) as page:
         await expect(page.get_by_role("tablist")).to_have_attribute(
             "aria-orientation", "vertical"
         )
@@ -100,6 +122,7 @@ async def test_the_menu_works_by_keyboard(
             await page.keyboard.press(key)
             await expect(_entry(page, name)).to_be_focused()
             await expect(_entry(page, name)).to_have_css("outline-style", "solid")
+            assert await page.evaluate(RING_CUT) == [], name
             await _expect_open(page, name)
         await page.keyboard.press("Tab")  # out of the menu, into the section
         assert await page.evaluate("!!document.activeElement.closest('#st-groups')")
@@ -135,3 +158,20 @@ async def test_on_a_phone_the_menu_is_a_block_above_the_section(
             await _expect_open(page, name)
             assert await page.evaluate(SPILLING) == [], name
             assert await page.evaluate(SIDEWAYS) <= 0, name
+
+
+async def test_a_group_row_keeps_room_for_its_words_at_every_width(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _groups(tmp_path, sock_path, browser) as (_, page):
+        await _make(page, "diary", "Reply")  # a user-made group has the most buttons
+        words = page.locator(f"{_row(page, 'diary')} .pg-words")
+        for width in (390, 761, 901, 950, 1000, 1100, 1280):
+            await page.set_viewport_size({"width": width, "height": 900})
+            await page.wait_for_function(  # the chat list turns into a drawer
+                "w => document.documentElement.matches('.narrow') === w <= 760",
+                arg=width,
+            )
+            box = await words.bounding_box()
+            assert box and box["width"] >= min(240, width - 160), (width, box)
+            assert await page.evaluate(SPILLING) == [], width

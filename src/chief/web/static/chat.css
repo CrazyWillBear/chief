@@ -237,6 +237,7 @@ details[open]::details-content{height:auto; opacity:1;}
 @media (max-width:900px){
   #settingspage{flex-direction:column;}
   #st-tabs{flex:none; flex-direction:row; flex-wrap:wrap; margin:0 .75rem; padding:2px;
+    overflow:visible;  /* else it cuts the focus ring off */
     border:2px solid var(--soft); border-radius:12px;}
   #st-tabs [role=tab]{flex:1 1 40%; min-height:44px; text-align:center;}
 }
@@ -336,7 +337,9 @@ details[open]::details-content{height:auto; opacity:1;}
 #pg-hand{list-style:none; overflow-wrap:anywhere;}
 :is(#pg-delete-body,#pg-problem,#pg-delete-problem,#ask-body){white-space:pre-line; overflow-wrap:anywhere;}
 #pg-instead-row{display:grid; gap:.25rem; margin-top:.8rem;}
-@media (max-width:760px){
+/* by the list's own width: the chat list and the menu leave a wide window little */
+#pg-list{container-type:inline-size;}
+@container (max-width:36rem){
   .pg-group{grid-template-columns:auto minmax(0,1fr);}
   .pg-acts{grid-column:2; margin-left:-.4rem;}
 }
