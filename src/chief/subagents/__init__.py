@@ -28,6 +28,7 @@ from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
 from chief.config import OFF
 from chief.gate import OwnerCard
+from chief.peers.envelope import is_reply_id
 from chief.private_file import write_private
 from chief.provider.base import ToolCall, ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
@@ -451,8 +452,13 @@ class SpawnChecks:
         if context.subagent is not None:
             return None
         recipients = recipients_of(call.arguments)
-        # The router refuses a message to a run that is copied to anyone else.
+        # The router refuses a message to a run that is copied to anyone else, that
+        # asks to be told on stop, or whose reply_to is no message id.
         if recipients is None or len(recipients.threads) != 1:
+            return None
+        reply_to = call.arguments.get("reply_to")
+        bad_reply = reply_to and not is_reply_id(str(reply_to))
+        if call.arguments.get("tell_on_stop") or bad_reply:
             return None
         run = self.runs(recipients.threads[0])
         if run is None or run.parent_key != context.thread_key or not run.granted:

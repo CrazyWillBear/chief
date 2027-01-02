@@ -356,6 +356,40 @@ async def test_a_follow_up_to_an_elevated_run_needs_the_owners_yes(
         assert MORE_WORK in json.dumps(sub_calls(provider)[2])
 
 
+@pytest.mark.parametrize(
+    ("extra", "error"),
+    [({"tell_on_stop": True}, "told on stop"), ({"reply_to": "nope"}, "reply_to")],
+)
+async def test_a_follow_up_that_would_be_refused_shows_no_card(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: dict[str, Any],
+    error: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    send = tool_turn("send_msg", {"to": RUN, "text": MORE_WORK, **extra})
+    # Before the routes below, which the chat's history also matches by then.
+    provider.route("REFUSED", [send, text_turn("refused")])
+    follow_up(provider, monkeypatch)
+    async with lean_chat(
+        tmp_path, sock_path, provider, gate_approved=("send_msg",)
+    ) as app:
+        await ask(app, provider)
+        await answer(app, "yes 1")
+        await until(lambda: len(sub_calls(provider)) == 2)
+
+        await app.dispatcher.handle(owner("web", CHAT, "REFUSED"))
+
+        def refused() -> bool:
+            said = [r for call in provider.calls for r in tool_results(call)]
+            return any(r.startswith("error: ") and error in r for r in said)
+
+        await until(lambda: refused() or bool(cards(app)))
+        assert refused() and not cards(app)
+
+
 @pytest.mark.parametrize("card", ["follow-up", "own call"])
 async def test_a_run_outlasts_its_idle_limit_while_a_card_of_its_waits(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, card: str
