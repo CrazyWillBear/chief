@@ -309,7 +309,7 @@ function forgetChat(tk){
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; forgetStatus(tk);
   dropDraft(tk);
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
-  if (state.current === tk && !clUnsaved() && !pfUnsaved()) switchTo("web:main");
+  if (state.current === tk && !clUnsaved() && !pfUnsaved() && !agUnsaved()) switchTo("web:main");
 }
 
 /* one refresh at a time, so an older answer can't land after a newer one */

@@ -287,3 +287,24 @@ async def test_the_list_is_read_again_when_its_tab_is_picked(
     await page.click("#st-tab-agents")
 
     await expect(_row(page, "later")).to_be_visible()
+
+
+async def test_deleting_the_chat_behind_settings_leaves_the_open_editor_alone(
+    live: tuple[App, str, Path], browser: Browser
+) -> None:
+    _, base, _ = live
+    page = await signed_in(browser, base)
+    await page.evaluate("postJSON('/send', {thread: 'web:other', text: 'hi'})")
+    await expect(page.locator("#buflist")).to_contain_text("other")
+    await page.evaluate("loadSessions().then(() => switchTo('web:other'))")
+    await open_settings(page)
+    await page.click("#st-tab-agents")
+    await _row(page, "general").get_by_role("button", name="Edit general").click()
+    await page.fill("#ag-instructions", "half written")
+
+    await page.evaluate("eraseChat('web:other', [], false)")
+
+    await expect(page.locator("#buflist")).not_to_contain_text("other")
+    await expect(page.locator("#ag-instructions")).to_have_value("half written")
+    await expect(page.locator("#ag-instructions")).to_be_visible()
+    await page.close()
