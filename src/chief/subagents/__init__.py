@@ -137,7 +137,7 @@ class AgentRegistry:
         Args:
             group: The group's name.
         """
-        files = self._by_file()
+        files = self.by_file()
         return {p: d for p, d in files.items() if group in d.permission_groups}
 
     def naming_model(self, name: str) -> list[Path]:
@@ -146,10 +146,10 @@ class AgentRegistry:
         Args:
             name: A profile's name or a model's.
         """
-        return [p for p, d in self._by_file().items() if d.model == name]
+        return [p for p, d in self.by_file().items() if d.model == name]
 
-    def _by_file(self) -> dict[Path, AgentDef]:
-        """Each file that parses, with its definition."""
+    def by_file(self) -> dict[Path, AgentDef]:
+        """Return each file that parses, with its definition."""
         files = frontmatter.definition_files(self._root)
         return {p: d for p in files if (d := _parse(p, self._root))}
 

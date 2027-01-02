@@ -21,7 +21,7 @@ from chief.config import ToolProfile
 from chief.config.coerce import READONLY
 from chief.persistence.instructions_edit import InstructionsError, check_instructions
 from chief.private_file import write_private
-from chief.subagents import DEFAULT_AGENT
+from chief.subagents import DEFAULT_AGENT, AgentRegistry
 from chief.subagents.definition import (
     AgentDef,
     DefinitionError,
@@ -199,7 +199,8 @@ class _Page:
             changes["name"] = name
         if description != (old.description if old else ""):
             changes["description"] = description or None
-        if groups != list(old.permission_groups if old else ()):
+        # The page sends them in its own order, which is no change.
+        if set(groups) != set(old.permission_groups if old else ()):
             known = {READONLY, *self._lists()}
             if unknown := [g for g in groups if g not in known]:
                 raise Refusal(f"There is no permission group {unknown[0]}.")
@@ -228,14 +229,8 @@ class _Page:
 
     def _declared(self, but: Path | None) -> set[str]:
         """The names the other files declare."""
-        names = set()
-        for path in frontmatter.definition_files(self._root):
-            if path != but:
-                try:
-                    names.add(read_definition(path, self._root).name)
-                except DefinitionError:
-                    pass
-        return names
+        files = AgentRegistry(self._root).by_file()
+        return {d.name for path, d in files.items() if path != but}
 
     def _check_name(self, name: str, path: Path | None) -> None:
         if not name:

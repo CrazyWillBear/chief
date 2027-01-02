@@ -236,3 +236,34 @@ async def test_the_editor_fits_a_phone(
     await _row(page, "hand").get_by_role("button", name="Edit").click()
 
     assert await page.evaluate(SPILLING) == []
+
+
+async def test_an_unrelated_save_keeps_a_description_of_several_lines(
+    live: tuple[App, str, Path], browser: Browser
+) -> None:
+    _, base, agents = live
+    path = agents / "hand.md"
+    block = "description: |\n  First line\n  Second line\n"
+    path.write_text(HAND.replace("description: Written by hand\n", block))
+    page = await _agents_page(browser, base)
+
+    await _row(page, "hand").get_by_role("button", name="Edit").click()
+    await page.fill("#ag-instructions", "Do it again.")
+    await page.click("#ag-save")
+
+    await expect(page.locator("#ag-dialog")).to_be_hidden()
+    assert block in path.read_text()
+    assert "Do it again." in path.read_text()
+
+
+async def test_the_list_is_read_again_when_its_tab_is_picked(
+    live: tuple[App, str, Path], browser: Browser
+) -> None:
+    _, base, agents = live
+    page = await _agents_page(browser, base)
+    await page.click("#st-tab-groups")
+    (agents / "later.md").write_text("---\nname: later\n---\nLater.\n")
+
+    await page.click("#st-tab-agents")
+
+    await expect(_row(page, "later")).to_be_visible()

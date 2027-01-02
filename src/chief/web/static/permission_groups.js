@@ -13,6 +13,8 @@ const SERVICE_CHOICES = [["none", "None"], ["some", "Some"], ["all", "All"]];
 /* a section is a tab of the menu, st-tab-<name>, and the panel it controls */
 function showSection(tab){
   openTab(tab); el("st-body").scrollTop = 0;
+  /* the other sections rename groups and profiles, which rewrites agent files */
+  if (tab.id === "st-tab-agents") loadAgents();
 }
 wireTabs(el("st-tabs"), showSection);
 

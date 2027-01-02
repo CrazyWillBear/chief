@@ -240,3 +240,16 @@ async def test_a_link_is_listed_but_never_written_through(
     _refused(reply, "link")
     assert gone.status_code == 200
     assert secret.read_text() == HELPER
+
+
+async def test_the_order_of_the_groups_is_not_a_change(page: _Page) -> None:
+    text = (
+        "---\nname: two\npermission_groups:\n  # notes first\n  - diary\n"
+        "  - full\n---\nDo it.\n"
+    )
+    (page.root / "two.md").write_text(text)
+
+    reply = await page.save("two.md", groups=["full", "diary"])
+
+    assert reply.status_code == 200, reply.text
+    assert (page.root / "two.md").read_text() == text
