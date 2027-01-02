@@ -344,10 +344,10 @@ class _Page:
         found = self._read()
         found.get(name)
         taken = {*found.specs, *found.entries, *self._models.names}
-        copy, count = f"{name} copy", 1
+        copy, count = _copy_name(name, " copy"), 1
         while copy in taken:
             count += 1
-            copy = f"{name} copy {count}"
+            copy = _copy_name(name, f" copy {count}")
         self._write(found, {copy: {}}, copied=name)
         return copy
 
@@ -414,6 +414,10 @@ class _Page:
         except (ConfigError, OSError) as error:
             raise Refusal(str(error)) from error
         apply_profiles(self._manager, self._path, keep_refused=keep_refused)
+
+
+def _copy_name(name: str, ending: str) -> str:
+    return name[: _NAME_LIMIT - len(ending)].rstrip() + ending
 
 
 def _names(files: list[Path]) -> str:

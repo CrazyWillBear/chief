@@ -371,6 +371,20 @@ async def test_duplicate_skips_the_name_of_a_broken_entry(
     assert entry in (home / "config.yaml").read_text()
 
 
+async def test_a_copys_name_still_fits(page: Page, home: Path) -> None:
+    client, _ = page
+    long = "x" * 60
+    assert (await _save(page, "Deep", name=long)).status_code == 200
+
+    copies = [
+        (await client.post("/profiles/duplicate", json={"name": long})).text
+        for _ in range(2)
+    ]
+
+    assert copies == ["x" * 55 + " copy", "x" * 53 + " copy 2"]
+    assert (await _save(page, copies[0], effort="low")).status_code == 200
+
+
 async def test_make_default_and_duplicate_act_at_once(page: Page, home: Path) -> None:
     client, manager = page
 
