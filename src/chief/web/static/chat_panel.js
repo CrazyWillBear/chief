@@ -490,16 +490,22 @@ function dropDraft(tk){
 
 const INSTRUCTIONS_MAX = 8000;
 const asTyped = (text) => text.replace(/\r\n?/g, "\n");  /* a text box never holds a \r */
+/* the count under an instructions box, and whether the server would refuse the text */
+function instructionsCount(shown, before){
+  /* counted as the server saves it, without blank space at either end */
+  const size = [...shown.trim()].length;
+  /* A file already over the cap takes an edit no longer than it. */
+  const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(before).trim()].length);
+  return {words: `${size} of ${INSTRUCTIONS_MAX}`, over: size > most};
+}
 function drawInstructions(){
   const {thread, settings: {instructions: {text, problem}, finished}} = panelView;
   const draft = draftOf(thread), shown = asTyped(draft?.text ?? text);
   if (instructionsBox.value !== shown) instructionsBox.value = shown;
-  /* counted as the server saves it, without blank space at either end */
-  const size = [...shown.trim()].length, changed = draft && draft.before !== text;
-  /* A file already over the cap takes an edit no longer than it. */
-  const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(draft?.before ?? text).trim()].length);
-  el("cp-count").textContent = `${size} of ${INSTRUCTIONS_MAX}`
-    + (size > most ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
+  const {words, over} = instructionsCount(shown, draft?.before ?? text);
+  const changed = draft && draft.before !== text;
+  el("cp-count").textContent = words
+    + (over ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
   el("cp-discard").hidden = !draft; el("cp-save").disabled = finished || !draft;
   showProblem("cp-instructions-problem", changed
     ? "The file changed after you started typing. Copy your text, then discard it to see the file."
