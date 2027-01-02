@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from playwright.async_api import Browser, Dialog, Locator, Page, expect
+from playwright.async_api import (
+    Browser,
+    Dialog,
+    Locator,
+    Page,
+    expect,
+)
 
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH
 from tests.boot.browser import live_config, open_settings, serving
@@ -136,3 +142,26 @@ async def test_leaving_with_unsaved_text_warns_first(live: Live) -> None:
     await _open(page)
     await expect(page.locator("#pf-soul")).to_have_value("")
     assert not SOUL_PATH.exists()
+
+
+async def test_deleting_the_chat_behind_settings_leaves_unsaved_text_alone(
+    live: Live,
+) -> None:
+    page, _ = live
+    await page.evaluate("postJSON('/send', {thread: 'web:other', text: 'hi'})")
+    await expect(page.locator("#buflist")).to_contain_text("other")
+    await page.evaluate("loadSessions().then(() => switchTo('web:other'))")
+    await _open(page)
+    await page.fill("#pf-soul", "half written")
+    asked: list[str] = []
+
+    async def answer(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        await dialog.accept()
+
+    page.on("dialog", answer)
+    await page.evaluate("eraseChat('web:other', [], false)")
+
+    await expect(page.locator("#buflist")).not_to_contain_text("other")
+    await expect(page.locator("#pf-soul")).to_have_value("half written")
+    assert not asked
