@@ -245,6 +245,10 @@ core services call classifiers by name.
 
 ## Add a subagent
 
+Chief can't write these files on its own: it suggests one with `suggest_agent`, and
+you approve it on a card (its file tools and shell can't change `agents/` without
+your yes either).
+
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `permission_groups` (a list such as `[readonly]`; the older `tool_profile: x` means
 `[x]`, and is invalid beside `permission_groups` or `tools`), `tools` (allow globs),

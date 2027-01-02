@@ -134,6 +134,7 @@ from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import AgentRegistry, SpawnChecks, SubagentScope
 from chief.subagents.passable import PassableGroups
+from chief.subagents.suggest import AgentSuggestions
 from chief.told import ToldNames
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.files import Reach
@@ -258,6 +259,11 @@ async def _build_agent_core(
         withheld,
     )
 
+    agent_suggestions = AgentSuggestions(
+        AgentRegistry(config.agents_dir), tool_sets, lambda: manager.defaults
+    )
+    agent_suggestions.register(registry)
+
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         # A card for a lead's message the judge stopped saves no rule: "always" is once.
         squads = manager.squads
@@ -271,6 +277,9 @@ async def _build_agent_core(
         return (
             argument_refusal(call)
             or suggestion_refusal(call)
+            or agent_suggestions.refusal(
+                call, tell_known=audience(context.channel, context.thread_key)
+            )
             or await beyond(call, context)
             or await send_refusal(store, manager.squads, call, context)
         )
@@ -403,6 +412,7 @@ async def _build_agent_core(
                     lambda: [spec.name for spec in registry.specs()],
                 ),
                 suggestion_rule(manager, files, gate.policy),
+                agent_suggestions.card,
             ),
             stored=stored,
             lead_rule=judged_lead,

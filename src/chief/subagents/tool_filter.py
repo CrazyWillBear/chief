@@ -43,6 +43,7 @@ SUBAGENT_NEVER = frozenset(
         "chat_setup",
         # A subagent has no Soul, and its parent suggests changes.
         "suggest_change",
+        "suggest_agent",
     }
 )
 

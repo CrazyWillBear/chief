@@ -1052,8 +1052,8 @@ layers read (`SubagentRun.groups`): the Settings page lists it under those group
 rename there changes them (`SubagentPool.using`, `rename_group`).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the
-filters**, so a subagent can never spawn further subagents, restart the daemon, act for
+`group_chat`, `squad_task`, `finish`, `text_owner`, `reply`, `chat_setup`, `suggest_change`, `suggest_agent`) before
+consulting the filters**, so a subagent can never spawn further subagents, restart the daemon, act for
 its parent in a squad, post, change its task board, finish its job, text the owner or
 reply in its parent's chat, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
@@ -1062,6 +1062,10 @@ For a subagent `send_msg` is always allowed, or a filtered agent could never
 reach its parent. The filter applies in both directions — `specs()` hides
 disallowed tools from the model, and `dispatch()` re-checks at call time and
 returns an error string.
+
+`suggest_agent` (`subagents/suggest.py`) writes a new or changed definition file,
+only on the owner's card (SECURITY.md). Fields it has no argument for stay; comments
+in the frontmatter do not.
 
 **Subagents never fire hooks.** Only `Session._one_turn` does.
 

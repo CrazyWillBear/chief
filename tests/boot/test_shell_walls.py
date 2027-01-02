@@ -182,6 +182,7 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
 
     directories = (
         tmp_path / config.classifiers_dir,
+        tmp_path / config.agents_dir,
         tmp_path / "data" / "packages",
         tmp_path / "packages",
         # The config snapshots the owner restores from.
@@ -420,6 +421,7 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
     assert {
         tmp_path / "config.yaml",  # floor even before it exists
         tmp_path / "classifiers",
+        tmp_path / "agents",
         tmp_path / "data" / "gate_approved.json",
         tmp_path / "data" / "audit.jsonl",
         tmp_path / "data" / "installed.yaml",
@@ -431,7 +433,6 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
     assert set(rules.private) == {tmp_path / "secrets", *blocked, tmp_path / ".git"}
     assert set(rules.housekeeping) == {
         tmp_path / "skills",
-        tmp_path / "agents",
         tmp_path / "data" / "memory",
         tmp_path / "data" / "contacts.yaml",
     }

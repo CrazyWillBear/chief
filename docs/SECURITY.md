@@ -220,7 +220,7 @@ path the shell can write and then opens it must do the same, resolving with
      config history, the audit log, `data/installed.yaml`, auto mode's state,
      the instance's whole `.git` (#372), each session's `Settings.yaml` and
      `Instructions.md` under `data/sessions/`, each squad's `Instructions.md` under `squads/`, `data/memory/Soul.md` and
-     `data/memory/Instructions.md`, `data/state/` (the database and
+     `data/memory/Instructions.md`, the agent files in `agents/`, `data/state/` (the database and
      the in-flight record), and the code the daemon runs
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
@@ -241,6 +241,12 @@ path the shell can write and then opens it must do the same, resolving with
      Subagents don't have the tool. Both files are on the floor (above).
      A chat's `ask` rule, unusable settings or `gate.always_ask` raise this same card,
      with no "always".
+   - **A suggested agent** (`suggest_agent+card:<answer>`, `subagents/suggest.py`):
+     the card shows the whole agent, and the old value of each field a change
+     replaces. The approved call writes only over the file the card was made from. No
+     hook, saved rule or squad leader answers it, it has no "always", and subagents
+     don't have the tool. `agents/` is on the floor and read-only to the shell, so a
+     file tool's write there is the owner's card too.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
@@ -284,8 +290,8 @@ path the shell can write and then opens it must do the same, resolving with
    while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and
    `write_file` / `edit_file` on housekeeping: `data/memory/` (but for `Soul.md` and
-   `Instructions.md`, which are on the floor), `skills/`,
-   `agents/` and `data/contacts.yaml`, never `secrets/`,
+   `Instructions.md`, which are on the floor), `skills/`
+   and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A session in a squad may also
    write in its own squad's shared folder, `data/squads/<squad key>/`
    (`squads/shared.py`; a symlink in place of the folder widens nothing), but not a
