@@ -237,3 +237,26 @@ async def test_status_text_can_be_read_on_a_filled_button(
     await page.mouse.move(0, 600)
     await page.locator(".cbtn").evaluate("b => b.setAttribute('aria-expanded', true)")
     await check(".cbtn")
+
+
+# a part of the bar and its dot in the list, as composer.js builds them
+PARTS_DRAWN = """
+<div class="parts"><div class="parts-bar"><span class="part" data-part="prompt"></span>
+</div><ul class="parts-list"><li><span class="dot"></span></li></ul></div>
+"""
+
+
+async def test_with_no_colour_a_dark_part_is_drawn_with_its_rim(
+    browser: Browser,
+) -> None:
+    page = await (await browser.new_context()).new_page()
+    await page.set_content(
+        '<html data-colours="none" data-theme="dark">'
+        f"<style>{STYLES}</style>{PARTS_DRAWN}"
+    )
+
+    for selector in (".part", ".dot"):
+        shadow = await page.locator(selector).evaluate(
+            "e => getComputedStyle(e).boxShadow"
+        )
+        assert shadow == "rgb(118, 118, 118) 0px 0px 0px 1px inset", selector
