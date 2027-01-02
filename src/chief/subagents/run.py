@@ -76,7 +76,7 @@ class SubagentRun:
     ending: bool = False
     # Model calls to skip the threshold check for, after a compaction failed.
     compact_backoff: int = 0
-    # The last text said, once a compaction folded it away.
+    # The last text said before a compaction, in case it folded that away.
     folded_said: str | None = None
 
     def set_state(self, state: str) -> None:
@@ -98,10 +98,8 @@ class SubagentRun:
         Args:
             history: The note, then what was kept.
         """
-        said = self._said()
+        self.folded_said = self._said()
         self.messages[1:] = history
-        if self._said() is None:
-            self.folded_said = said
 
     def shed(self) -> None:
         """Drop the transcript of a run that is over, keeping what its row shows."""

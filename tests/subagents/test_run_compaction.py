@@ -347,3 +347,8 @@ async def test_folding_the_last_thing_said_keeps_it_as_progress() -> None:
 
     assert run.progress() == "looked at 3 of 5"
     assert [m["role"] for m in run.messages] == ["system", "system"]
+
+    run.messages.append({"role": "assistant", "content": "looked at 5 of 5"})
+    run.adopt_history([{"role": "system", "content": NOTE_PREFIX + "n2"}])
+
+    assert run.progress() == "looked at 5 of 5"
