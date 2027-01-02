@@ -21,6 +21,9 @@ class FixedWindow:
     def __init__(self, window: int) -> None:
         self.window = window
 
+    async def known(self, model: str) -> bool:
+        return True
+
     async def resolve(self, model: str) -> int:
         return self.window
 

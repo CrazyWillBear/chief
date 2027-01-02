@@ -8,6 +8,7 @@ from chief.config import (
     Config,
     ConfigError,
     ProfileSpec,
+    edit_model_profiles,
     load_config,
     load_raw,
     save_default_profile,
@@ -169,3 +170,61 @@ def test_a_save_into_a_broken_entry_is_refused(tmp_path: Path, entry: str) -> No
         save_default_profile("Everyday", spec, ("effort",), path)
 
     assert path.read_text() == text
+
+
+NOTED = """\
+model_profiles:
+  # the careful one
+  Deep: {model: big/model, effort: high, autocompact: 0.5}
+  Cheap: {model: small/model}  # for errands
+default_profile: Deep
+"""
+
+
+def test_a_renamed_profile_keeps_its_place_and_comments(tmp_path: Path) -> None:
+    config, path = load(tmp_path, NOTED)
+
+    edit_model_profiles(
+        {"Deep": {"effort": "low"}},
+        renamed=("Deep", "Deeper"),
+        default="Deeper",
+        path=path,
+    )
+
+    config = load_config(path)
+    assert list(config.model_profiles) == ["Deeper", "Cheap"]
+    assert config.model_profiles["Deeper"] == ProfileSpec("big/model", "low", 0.5)
+    assert config.default_profile == "Deeper"
+    text = path.read_text()
+    assert "# the careful one" in text and "# for errands" in text
+
+
+def test_a_profile_is_copied_and_removed(tmp_path: Path) -> None:
+    _, path = load(tmp_path, NOTED)
+
+    edit_model_profiles({"Deep 2": {}}, copied="Deep", path=path)
+    edit_model_profiles({"Cheap": None}, path=path)
+
+    profiles = load_config(path).model_profiles
+    assert list(profiles) == ["Deep", "Deep 2"]
+    assert profiles["Deep 2"] == profiles["Deep"]
+
+
+@pytest.mark.parametrize(
+    ("entries", "renamed"),
+    [
+        ({"Cheap": {"model": None}}, None),  # the entry would no longer work
+        ({}, ("Cheap", "big/model")),  # nor would one with a model's name
+    ],
+)
+def test_an_edit_that_would_lose_a_profile_is_refused(
+    tmp_path: Path,
+    entries: dict[str, dict[str, object]],
+    renamed: tuple[str, str] | None,
+) -> None:
+    _, path = load(tmp_path, NOTED)
+
+    with pytest.raises(ConfigError):
+        edit_model_profiles(entries, renamed=renamed, path=path)
+
+    assert path.read_text() == NOTED

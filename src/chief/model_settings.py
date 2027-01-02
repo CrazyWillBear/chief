@@ -195,6 +195,25 @@ class ModelSettings:
         return Followers(chats=len(rows), model=model, effort=effort)
 
 
+def apply_profiles(
+    manager: SessionManager,
+    path: Path = Path("config.yaml"),
+    *,
+    keep_refused: bool = False,
+) -> None:
+    """Make the profiles config.yaml has the live ones.
+
+    Args:
+        manager: Holds the live profiles.
+        path: The config file, which loads.
+        keep_refused: Whether efforts a provider refused stay refused.
+    """
+    config = load_config(path)
+    manager.set_profiles(
+        *config.profiles(), config.profile_notices, keep_refused=keep_refused
+    )
+
+
 def upgrade_profiles(manager: SessionManager, path: Path = Path("config.yaml")) -> None:
     """On the first start with profiles, make one of what the old keys set.
 
@@ -220,7 +239,6 @@ def upgrade_profiles(manager: SessionManager, path: Path = Path("config.yaml")) 
         while name == spec.model or name in config.provider_aliases:
             name += " profile"
         save_default_profile(name, spec, (), path)
-        config = load_config(path)
-        manager.set_profiles(*config.profiles(), config.profile_notices)
+        apply_profiles(manager, path)
     except (ConfigError, yaml.YAMLError, OSError):
         logger.exception("could not write the model profile; the old keys stay in use")
