@@ -319,7 +319,7 @@ def test_spawn_spec_documents_the_permission_groups(tmp_path: Path) -> None:
     assert {"permission_groups", "tools", "deny_tools"} <= set(properties)
     assert properties["permission_groups"]["type"] == "array"
     assert properties["tools"]["type"] == "array"
-    assert "never gets more than this chat or its agent file allows" in spec.description
+    assert "never gets more than this chat has, unless its agent" in spec.description
     assert "`tools` needs `permission_groups` named with it" in spec.description
 
 

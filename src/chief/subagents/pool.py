@@ -27,8 +27,9 @@ from chief.tools import ToolDispatcher
 # Ended runs a chat's list keeps, the newest by when they ended.
 ENDED_LISTED = 50
 
-# (parent thread, parent channel, run id) -> the run's gated tool dispatcher.
-SubagentToolsFactory = Callable[[str, str, str], ToolDispatcher]
+# (parent thread, parent channel, run id, tools the owner granted beyond the chat's)
+# -> the run's gated tool dispatcher.
+SubagentToolsFactory = Callable[[str, str, str, tuple[str, ...]], ToolDispatcher]
 # (message, channel, rendered text): save it for the parent, then wake it.
 DeliverToSession = Callable[[PeerMessage, str, str], Awaitable[None]]
 
@@ -190,6 +191,7 @@ class SubagentPool:
         wait: bool = False,
         admits: Sequence[ToolFilter] = (),
         groups: Sequence[list[str]] = (),
+        granted: tuple[str, ...] = (),
     ) -> str:
         """Start a subagent run.
 
@@ -203,6 +205,8 @@ class SubagentPool:
                 spawn's); none admits every tool.
             groups: The permission groups those layers read, which
                 :meth:`rename_group` changes in place.
+            granted: Tools beyond the parent chat's that the owner approved for
+                this run.
 
         Returns:
             A spawn notice at once or, with ``wait``, the run's result, or
@@ -230,9 +234,10 @@ class SubagentPool:
                 user_message(task, sender="agent"),
             ],
             groups=groups,
+            granted=granted,
             changed=lambda: self._on_update(parent_key),
         )
-        gated = self._tools_factory(parent_key, parent_channel, run.id)
+        gated = self._tools_factory(parent_key, parent_channel, run.id, granted)
         tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
         waiter: asyncio.Future[str] | None = None
         if wait:

@@ -5,6 +5,9 @@ description, optional permission_groups, tools and deny_tools globs, model and
 effort; body: its system prompt). What the file grants caps the run, and a
 spawn's own groups and tools only narrow it (``chief.subagents.tool_filter``).
 A file with neither groups nor ``tools`` caps nothing: same as the chat.
+Only the file can ask for more than the spawning chat has, and such a spawn needs
+the owner's card (``SpawnChecks.card``): its run gets just what the card listed,
+and each later message from its parent needs that card too.
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
@@ -24,10 +27,12 @@ import yaml
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
 from chief.config import OFF
+from chief.gate import OwnerCard
 from chief.private_file import write_private
-from chief.provider.base import ToolSpec
+from chief.provider.base import ToolCall, ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.recipients import recipients_of
 from chief.subagents.tool_filter import (
     SUBAGENT_NEVER,
     FilteredTools,
@@ -45,6 +50,7 @@ __all__ = [
     "AgentDef",
     "AgentRegistry",
     "FilteredTools",
+    "SpawnChecks",
     "SubagentScope",
     "register_spawn_tool",
 ]
@@ -52,6 +58,7 @@ __all__ = [
 if TYPE_CHECKING:  # the pool imports this module's AgentDef
     from chief.subagents.passable import PassableGroups
     from chief.subagents.pool import SubagentPool
+    from chief.subagents.run import SubagentRun
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +83,15 @@ PREAMBLE = (
 
 #: The definition a spawn with no ``name`` runs; seeded from ``core-agents/``.
 DEFAULT_AGENT = "general"
+
+# The rule the card of a spawn with more permissions than its chat is recorded under.
+_ELEVATED_RULE = "elevated_agent"
+_ELEVATED_REASON = "this agent has permissions this chat doesn't have"
+_FOLLOW_UP_REASON = (
+    "this message gives more work to an agent with permissions this chat doesn't have"
+)
+# The spawn arguments that decide what a run may do and whether it can start.
+_CHECKED_ARGUMENTS = ("name", "model", "permission_groups", "tools", "deny_tools")
 
 
 @dataclass(frozen=True)
@@ -277,9 +293,11 @@ _SPAWN_SPEC = ToolSpec(
         "takes them away (both take globs). `tools` needs `permission_groups` named "
         "with it, as it never limits them. With neither groups nor tools named "
         "here or in the agent file, it has the same permissions as this chat. "
-        "It never gets more than this chat or "
-        "its agent file allows, and a change to this chat while it runs only takes "
-        "tools away."
+        "A run never gets more than this chat has, unless its agent file asks for "
+        "more: then the owner is asked on a card for that one run, and it starts "
+        "only on a yes. A spawn's own groups and tools only narrow it, and naming "
+        "what neither this chat nor the agent has is refused. A change to this chat "
+        "while it runs only takes tools away."
     ),
     parameters={
         "type": "object",
@@ -302,25 +320,162 @@ _SPAWN_SPEC = ToolSpec(
 )
 
 
+@dataclass(frozen=True)
+class _Plan:
+    """A spawn that can start: its agent, tool filters and what they read."""
+
+    definition: AgentDef
+    admits: list[ToolFilter]
+    # The file's permission groups, then the spawn's.
+    groups: tuple[list[str], list[str]]
+
+
+def _nothing_withheld(thread_key: str) -> Set[str]:
+    return frozenset()
+
+
+def _no_run(run_id: str) -> "SubagentRun | None":
+    return None
+
+
+def _elevated(reason: str, chat: str, agent: str, extra: tuple[str, ...]) -> OwnerCard:
+    shown = {"chat": chat, "agent": agent, "permissions_beyond_this_chat": list(extra)}
+    return OwnerCard(_ELEVATED_RULE, reason=reason, shown=shown, granted=extra)
+
+
+@dataclass
+class SpawnChecks:
+    """What a spawn may be given, asked by the tool and by the gate's card.
+
+    Attributes:
+        agents: Source of the named subagent definitions.
+        groups: The permission groups a chat can pass on, and the checks on a
+            spawn's groups and lists.
+        model_aliases: Configured aliases a spawn's ``model`` may name.
+        default_model: The live default model, read at each spawn to validate
+            a ``model`` against.
+        withheld: Tools a thread's subagents never get, whoever approves.
+        runs: Looks up a live run; set once the pool, which is built later, is.
+    """
+
+    agents: AgentRegistry
+    groups: "PassableGroups"
+    model_aliases: Set[str]
+    default_model: Callable[[], str]
+    withheld: Callable[[str], Set[str]] = _nothing_withheld
+    runs: "Callable[[str], SubagentRun | None]" = _no_run
+
+    def plan(
+        self,
+        context: ToolContext,
+        name: str = "",
+        model: str = "",
+        permission_groups: list[str] | None = None,
+        tools: list[str] | None = None,
+        deny_tools: list[str] | None = None,
+    ) -> _Plan | str:
+        """Check a spawn's arguments against its agent file and its chat.
+
+        Args:
+            context: The chat the spawn is made in.
+            name: The agent; empty for ``DEFAULT_AGENT``.
+            model: A model for this run; empty for the agent's.
+            permission_groups: The groups the spawn narrows to.
+            tools: Single tools it adds to those groups.
+            deny_tools: Tools it takes away.
+
+        Returns:
+            The plan, or the error the spawn gets.
+        """
+        name = name or DEFAULT_AGENT
+        definition = self.agents.get(name)
+        if definition is None:
+            known = ", ".join(d.name for d in self.agents.scan()) or "none"
+            return f"error: no agent named '{name}' (known: {known})"
+        # Copies: the filters read these at each call, and a group's rename on the
+        # Settings page changes them.
+        own, asked = [*definition.permission_groups], copy(permission_groups or [])
+        spawn = (asked, tools or [], deny_tools or [])
+        admits = _layers(definition, own, spawn, self.groups, context)
+        if isinstance(admits, str):
+            return admits
+        if model:
+            try:
+                model = validate_model_name(
+                    str(model),
+                    aliases=self.model_aliases,
+                    default_model=self.default_model(),
+                )
+            except UnknownModelError as exc:
+                return f"error: {exc}"
+            definition = replace(definition, model=model)
+        return _Plan(definition, admits, (own, asked))
+
+    async def card(self, call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        """Name the owner's card for giving work to more than its chat may do.
+
+        That is a spawn asking for more than its chat, and a parent's message to a
+        run that got more.
+
+        Args:
+            call: Any tool call.
+            context: The chat it is made in.
+
+        Returns:
+            None for any other call, a spawn or message that will fail anyway, and
+            one whose run gets nothing its chat lacks.
+        """
+        arguments = call.arguments
+        if call.name == "send_msg":
+            return self._message_card(call, context)
+        if call.name != _SPAWN_SPEC.name or arguments.get("action", "spawn") != "spawn":
+            return None
+        plan = self.plan(
+            context, **{k: arguments[k] for k in _CHECKED_ARGUMENTS if k in arguments}
+        )
+        if isinstance(plan, str) or not _caps(plan.definition):
+            return None
+        withheld = self.withheld(context.thread_key)
+        own, definition = plan.groups[0], plan.definition
+        beyond = self.groups.beyond(context, plan.admits, own, definition.tools)
+        extra = tuple(tool for tool in beyond if tool not in withheld)
+        if not extra:
+            return None
+        return _elevated(
+            _ELEVATED_REASON, context.thread_key, plan.definition.name, extra
+        )
+
+    def _message_card(self, call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        """The card of a parent's message to its run that got more than the chat."""
+        # A run's own message goes up to its parent, and carries the parent's thread.
+        if context.subagent is not None:
+            return None
+        recipients = recipients_of(call.arguments)
+        # The router refuses a message to a run that is copied to anyone else.
+        if recipients is None or len(recipients.threads) != 1:
+            return None
+        run = self.runs(recipients.threads[0])
+        if run is None or run.parent_key != context.thread_key or not run.granted:
+            return None
+        return _elevated(
+            _FOLLOW_UP_REASON, context.thread_key, run.agent.name, run.granted
+        )
+
+
+def _caps(definition: AgentDef) -> bool:
+    """Whether the file names what its run may use, rather than "same as the chat"."""
+    return bool(definition.permission_groups or definition.tools)
+
+
 def register_spawn_tool(
-    registry: ToolRegistry,
-    agents: AgentRegistry,
-    pool: "SubagentPool",
-    model_aliases: Set[str],
-    default_model: Callable[[], str],
-    groups: "PassableGroups",
+    registry: ToolRegistry, checks: SpawnChecks, pool: "SubagentPool"
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
 
     Args:
         registry: Registry the tool is added to.
-        agents: Source of the named subagent definitions.
+        checks: Decides what each spawn may be given.
         pool: Runs, lists and cancels the detached subagents.
-        model_aliases: Configured aliases a spawn's ``model`` may name.
-        default_model: The live default model, read at each spawn to validate
-            a ``model`` against.
-        groups: The permission groups a chat can pass on, and the checks on a
-            spawn's groups and lists.
     """
 
     async def spawn_agent(
@@ -349,32 +504,19 @@ def register_spawn_tool(
             return f"cancelled {id}"
         if action != "spawn":
             return f"error: unknown action '{action}' (spawn, list, cancel)"
-        name = name or DEFAULT_AGENT
-        definition = agents.get(name)
-        if definition is None:
-            known = ", ".join(d.name for d in agents.scan()) or "none"
-            return f"error: no agent named '{name}' (known: {known})"
-        # Copies: the filters read these at each call, and a group's rename on the
-        # Settings page changes them.
-        own, asked = [*definition.permission_groups], copy(permission_groups or [])
-        spawn = (asked, tools or [], deny_tools or [])
-        admits = _layers(definition, own, spawn, groups, context)
-        if isinstance(admits, str):
-            return admits
-        if model:
-            try:
-                model = validate_model_name(
-                    model, aliases=model_aliases, default_model=default_model()
-                )
-            except UnknownModelError as exc:
-                return f"error: {exc}"
-        definition = replace(
-            definition,
-            model=model or definition.model,
-            effort=effort or definition.effort,
-        )
+        plan = checks.plan(context, name, model, permission_groups, tools, deny_tools)
+        if isinstance(plan, str):
+            return plan
+        definition = replace(plan.definition, effort=effort or plan.definition.effort)
         return await pool.spawn(
-            parent, context.channel, definition, task, wait, admits, (own, asked)
+            parent,
+            context.channel,
+            definition,
+            task,
+            wait,
+            plan.admits,
+            plan.groups,
+            context.granted,
         )
 
     registry.register(Tool(_SPAWN_SPEC, spawn_agent, wants_context=True))
@@ -400,9 +542,16 @@ def _layers(
             "error: permission_groups, tools and deny_tools must be lists of names "
             "or globs"
         )
-    if problem := groups.problem(context, asked, allow):
+    if problem := groups.problem(context, asked, allow, own):
         return f"error: {problem}"
     try:
-        return [first, groups.layer(context, asked, allow, deny)]
+        second = groups.layer(context, asked, allow, deny)
     except ToolFilterError as exc:
         return f"error: {exc}"
+    agent = first if _caps(definition) else None
+    if beyond := groups.outside(context, allow, agent):
+        return (
+            f"error: tools '{beyond}' is beyond what this chat and agent "
+            f"'{definition.name}' have"
+        )
+    return [first, second]

@@ -6,7 +6,7 @@ rules first, and a hook-scoped call whose value moved carded again instead.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -88,6 +88,10 @@ class Carded:
             the chat that called is not told.
         schedules: The identities of the schedules the reason names, in id order; a
             delete the card approves takes no other.
+        shown: What the card shows beside the call's arguments; the chat that called
+            is not told.
+        granted: The tools beyond its chat's that the card listed; a spawn it
+            approves hands on no other.
     """
 
     call: ToolCall
@@ -100,12 +104,15 @@ class Carded:
     reason: str = ""
     stored: Mapping[str, object] | None = None
     schedules: tuple[str, ...] = ()
+    shown: Mapping[str, object] = field(default_factory=dict)
+    granted: tuple[str, ...] = ()
 
-    def with_stored(self) -> ToolCall:
+    def as_shown(self) -> ToolCall:
         """The call as the owner sees it."""
-        if self.stored is None:
-            return self.call
-        arguments = {**self.call.arguments, "stored": dict(self.stored)}
+        stored = {} if self.stored is None else {"stored": dict(self.stored)}
+        # First, so a long argument can't bury them nor one of theirs pose as them.
+        given = {k: v for k, v in self.call.arguments.items() if k not in self.shown}
+        arguments = {**self.shown, **given, **stored}
         return replace(self.call, arguments=arguments)
 
 
@@ -205,7 +212,7 @@ class CardFlow:
 
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
-        call = carded.with_stored()
+        call = carded.as_shown()
         subagent = self.context.subagent is not None
         to = self.context.thread_key if call.name == REPLY else ""
         if carded.network is not None:

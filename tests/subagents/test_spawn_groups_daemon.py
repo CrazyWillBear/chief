@@ -182,7 +182,7 @@ async def test_an_agent_that_names_nothing_gets_exactly_its_chats_tools(
     assert ("shell" in sub) == (group == "full")
 
 
-@pytest.mark.parametrize("file", ["full", "same as chat"])
+@pytest.mark.parametrize("file", ["helpers", "same as chat"])
 async def test_a_subagent_has_no_tool_its_chat_with_other_people_lost(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, file: str
 ) -> None:
@@ -200,6 +200,9 @@ async def test_a_subagent_has_no_tool_its_chat_with_other_people_lost(
     ) as (app, _, _):
         if file == "same as chat":
             same_as_chat(tmp_path)
+        else:  # no more than its chat has at the spawn, so no card
+            agent = tmp_path / "agents/researcher.md"
+            agent.write_text(agent.read_text().replace("[full]", "[helpers]"))
         files = SessionFiles()
         await app.store.ensure_session(STRANGER, "imessage")
         files.set_tools_list(STRANGER, ["helpers"])
@@ -332,6 +335,7 @@ async def test_a_tool_its_chat_lacked_at_spawn_stays_out_of_the_subagent(
         go,
     )
     async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (app, cli, _):
+        same_as_chat(tmp_path)  # `full` would be more than this chat, and card
         files = SessionFiles()
         await app.store.ensure_session(PARENT, "cli")
         files.set_tools_off(PARENT, {"shell": "owner"})

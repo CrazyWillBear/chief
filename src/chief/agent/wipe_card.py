@@ -18,7 +18,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import copied_limits
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.tool_sets import ToolSets
-from chief.gate import WipeCard, WipeRule
+from chief.gate import OwnerCard, OwnerRule
 from chief.owner import deletable
 from chief.persistence.models import ScheduleRow, WakeRow
 from chief.persistence.session_files import OWNER_HOLDER
@@ -90,7 +90,7 @@ async def _wipe_card(
     target: str,
     loses_limits: _LosesLimits | None,
     keep_commands: bool = False,
-) -> WipeCard | None:
+) -> OwnerCard | None:
     """The card ``caller`` wiping ``target`` needs, or None for none.
 
     No card where the tools refuse the wipe or allow it outright: no such session,
@@ -113,15 +113,15 @@ async def _wipe_card(
         if lacks or ending.text:
             reasons = (LIMITS_REASON if lacks else "", ending.text)
             named = tuple(ending.ids.get(target, ()))
-            return WipeCard(WIPE_RULE, "\n".join(filter(None, reasons)), named)
+            return OwnerCard(WIPE_RULE, "\n".join(filter(None, reasons)), named)
     if await manager.made_unasked(target, caller):
         return None
-    return WipeCard(WIPE_RULE)
+    return OwnerCard(WIPE_RULE)
 
 
 async def _schedule_card(
     manager: SessionManager, row: WakeRow | None, call: ToolCall, caller: str
-) -> WipeCard | None:
+) -> OwnerCard | None:
     """The card a ``schedule`` call that clears its target needs, if any."""
     target = call.arguments.get("target_session") or caller
     if not isinstance(target, str) or target == caller:
@@ -136,7 +136,7 @@ async def _schedule_card(
     else:
         clears = False
     if clears and await _wipe_card(manager, caller, target, None):
-        return WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
+        return OwnerCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
     return None
 
 
@@ -145,7 +145,7 @@ def session_wipe_rule(
     find_row: FindRow,
     tool_sets: ToolSets,
     tool_names: Callable[[], list[str]],
-) -> WipeRule:
+) -> OwnerRule:
     """Build the gate's rule for calls that wipe a session the agent did not make.
 
     It names the calls that aim a schedule or monitor at another chat too.
@@ -160,7 +160,7 @@ def session_wipe_rule(
 
     async def wipes(
         call: ToolCall, context: ToolContext, row: WakeRow | None
-    ) -> WipeCard | None:
+    ) -> OwnerCard | None:
         if call.name == SCHEDULE_TOOL:
             return await _schedule_card(manager, row, call, context.thread_key)
         if call.name != SESSION_SPEC.name:
@@ -179,7 +179,7 @@ def session_wipe_rule(
             keep_commands=call.arguments.get("keep_commands") is True,
         )
 
-    async def rule(call: ToolCall, context: ToolContext) -> WipeCard | None:
+    async def rule(call: ToolCall, context: ToolContext) -> OwnerCard | None:
         row = await moved_row(find_row, call)
         wipe = await wipes(call, context, row)
         crossing = await cross_chat_card(manager, call, context, row)

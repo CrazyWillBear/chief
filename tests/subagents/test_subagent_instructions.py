@@ -53,7 +53,7 @@ def make_pool(
 ) -> SubagentPool:
     return SubagentPool(
         RunDeps(provider, lambda: "m", asyncio.Semaphore(slots)),
-        lambda parent, channel, run_id: ToolRegistry(),
+        lambda parent, channel, run_id, granted: ToolRegistry(),
         AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,

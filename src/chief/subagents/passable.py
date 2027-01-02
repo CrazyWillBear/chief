@@ -12,6 +12,7 @@ nothing on: a subagent may read what its chat may. This is asked at the spawn al
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 
+from chief.agent.group_compare import names_tool
 from chief.agent.mcp_globs import McpGlobs, mcp_offered
 from chief.agent.tool_sets import ToolSets
 from chief.config.coerce import READONLY
@@ -112,7 +113,11 @@ class PassableGroups:
         return "Permission groups you can pass on:\n" + "\n".join(lines)
 
     def problem(
-        self, context: ToolContext, asked: Sequence[str], tools: Sequence[str]
+        self,
+        context: ToolContext,
+        asked: Sequence[str],
+        tools: Sequence[str],
+        own: Sequence[str] = (),
     ) -> str | None:
         """Why a spawn's permission groups can't be given, or None when they can.
 
@@ -120,6 +125,7 @@ class PassableGroups:
             context: The chat the spawn is made in.
             asked: The groups the spawn names.
             tools: The single tools it adds to them.
+            own: The agent file's groups, which a spawn may name too.
         """
         names = self.names(context)
         pick = f"(pick from: {', '.join(names)})"
@@ -128,12 +134,72 @@ class PassableGroups:
                 return f"tools adds to permission_groups, so name those too {pick}"
             return None
         for group in asked:
-            if group in names:
+            if group in names or group in own:
                 continue
             # With other people, a group that exists reads like one that doesn't.
             if group in self._tool_sets.lists or self._other_people(context):
                 return f"this chat can't pass on permission group '{group}' {pick}"
             return f"unknown permission group '{group}' {pick}"
+        return None
+
+    def beyond(
+        self,
+        context: ToolContext,
+        admits: Sequence[ToolFilter],
+        groups: Sequence[str],
+        tools: Sequence[str],
+    ) -> list[str]:
+        """The tools an agent's run would have that the chat isn't offered, sorted.
+
+        As for a chat, a tool of an ``opt_in`` MCP server is had only when a group
+        or a single tool names it or its server, never through ``*``.
+
+        Args:
+            context: The chat the spawn is made in.
+            admits: The spawn's filter layers.
+            groups: The agent file's permission groups.
+            tools: The agent file's single tools.
+        """
+        offered = self._offered(context)
+        opt_in, servers = self._mcp().opt_in, self._servers or {}
+        lists = [self._tool_sets.lists[g] for g in groups if g in self._tool_sets.lists]
+        lists.append(ToolProfile(allow=tuple(tools)))
+        return sorted(
+            spec.name
+            for spec in self._specs()
+            if spec.name not in SUBAGENT_NEVER
+            and spec.name not in offered
+            and all(layer(spec) for layer in admits)
+            and (
+                spec.name not in opt_in
+                or any(names_tool(entry, spec.name, servers) for entry in lists)
+            )
+        )
+
+    def outside(
+        self, context: ToolContext, globs: Sequence[str], agent: ToolFilter | None
+    ) -> str | None:
+        """The first glob whose tools neither the chat nor the agent has, if any.
+
+        A glob that matches no tool at all is let be.
+
+        Args:
+            context: The chat the spawn is made in.
+            globs: The single tools a spawn names.
+            agent: What the agent file admits; None when it names nothing.
+        """
+        offered = self._offered(context)
+        for glob in globs:
+            named = [
+                spec
+                for spec in self._specs()
+                if spec.name not in SUBAGENT_NEVER
+                and matches(spec.name, (glob,), self._servers)
+            ]
+            if named and not any(
+                s.name in offered or (agent is not None and agent(s)) for s in named
+            ):
+                return glob
         return None
 
     def _other_people(self, context: ToolContext) -> bool:

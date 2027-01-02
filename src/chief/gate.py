@@ -25,8 +25,8 @@ Everything behavioral lives in prompts — this file only enforces.
 
 import logging
 import os
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -89,22 +89,27 @@ Refusal = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
 
 
 @dataclass(frozen=True)
-class WipeCard:
-    """The owner's card a wipe-like call needs: its rule and what it tells the owner.
+class OwnerCard:
+    """The owner's card core names for a call: its rule and what it tells the owner.
 
     Attributes:
         rule: The rule the card is recorded under.
         reason: Why the owner is asked, shown on the card; empty for none.
         schedules: The identities of the schedules the reason names, in id order.
+        shown: What the card shows beside the call's arguments; the chat that
+            called is not told.
+        granted: The tools beyond its chat's that the approved call may hand on.
     """
 
     rule: str
     reason: str = ""
     schedules: tuple[str, ...] = ()
+    shown: Mapping[str, object] = field(default_factory=dict)
+    granted: tuple[str, ...] = ()
 
 
 # The card a call needs, or None; the card is never skipped.
-WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
+OwnerRule = Callable[[ToolCall, ToolContext], Awaitable[OwnerCard | None]]
 # Whether this chat's commands get the internet, asked at each one that needs it.
 InternetNow = Callable[[], Internet]
 # Names why a call's card, if a pre_tool hook asks for one, is once-only; None for none.
@@ -122,8 +127,8 @@ __all__ = [
     "AskApproval",
     "GatedTools",
     "ParkApproval",
+    "OwnerCard",
     "Settle",
-    "WipeCard",
 ]
 
 
@@ -146,7 +151,7 @@ class GatedTools:
         scope: ScopeReader | None = None,
         outright: Outright | None = None,
         refusal: Refusal | None = None,
-        wipe_rule: WipeRule | None = None,
+        owner_rule: OwnerRule | None = None,
         stored: ReadStored | None = None,
         lead_rule: LeadRule | None = None,
         reveal: Reveal | None = None,
@@ -177,7 +182,7 @@ class GatedTools:
                 only the call; None allows no more.
             refusal: Says why a call is refused before any card or hook; None
                 refuses none.
-            wipe_rule: Names a call that always needs the owner's card, as an
+            owner_rule: Names a call that always needs the owner's card, as an
                 owner-only call does; None names none.
             stored: Reads what the stored row a call moves holds, for any card it gets.
             lead_rule: Names a call whose hook-asked card counts "always" as
@@ -203,7 +208,7 @@ class GatedTools:
         self._scope = scope
         self._outright = outright
         self._refusal = refusal
-        self._wipe_rule = wipe_rule
+        self._owner_rule = owner_rule
         self._lead_rule = lead_rule
         self._reveal = reveal
         self._here = here
@@ -347,14 +352,19 @@ class GatedTools:
         return await self._run(call)
 
     async def _named(self, call: ToolCall) -> Carded | None:
-        """The card the wipe rule names for a call, as things are now."""
-        if self._wipe_rule is None:
+        """The card the owner rule names for a call, as things are now."""
+        if self._owner_rule is None:
             return None
-        card = await self._wipe_rule(call, self._context)
+        card = await self._owner_rule(call, self._context)
         if card is None:
             return None
         return Carded(
-            call, rule=card.rule, reason=card.reason, schedules=card.schedules
+            call,
+            rule=card.rule,
+            reason=card.reason,
+            schedules=card.schedules,
+            shown=card.shown,
+            granted=card.granted,
         )
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:
@@ -438,12 +448,16 @@ class GatedTools:
         """Run the very call the owner approved on its card.
 
         That covers the network too, and other apps if the command shows it
-        (``says_apps``), but no schedule the card did not name, and no row that
-        no longer holds what the card showed.
+        (``says_apps``), but no schedule the card did not name, no row that
+        no longer holds what the card showed, and no tool beyond the chat's that
+        it did not list.
         """
         call = carded.call
         context = replace(
-            self._context, schedules=carded.schedules, stored=carded.stored
+            self._context,
+            schedules=carded.schedules,
+            stored=carded.stored,
+            granted=carded.granted,
         )
         result = await self._registry.dispatch(call, context)
         if not isinstance(result, NeedsNetwork):

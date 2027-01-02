@@ -80,7 +80,7 @@ from chief.daemon import App
 from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.ended_schedules import schedules_ended
-from chief.gate import GatedTools
+from chief.gate import GatedTools, OwnerCard, OwnerRule
 from chief.gate_surface import (
     approval_asker,
     approval_parker,
@@ -130,7 +130,7 @@ from chief.skills import SkillLibrary, SkillsPoller
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
-from chief.subagents import SubagentScope
+from chief.subagents import AgentRegistry, SpawnChecks, SubagentScope
 from chief.subagents.passable import PassableGroups
 from chief.told import ToldNames
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
@@ -144,6 +144,21 @@ from chief.tools.shell.walls import Walls
 logger = logging.getLogger(__name__)
 
 __all__ = ["App", "build_app"]
+
+# Tools that act without saying who asks: a cut-off member's subagent gets none.
+_UNNAMED_CALLERS = frozenset({"session", "schedule", "monitor"})
+
+
+def _first_card(*rules: OwnerRule) -> OwnerRule:
+    """Ask each rule in turn, for the first card one names."""
+
+    async def card(call: ToolCall, context: ToolContext) -> OwnerCard | None:
+        for rule in rules:
+            if named := await rule(call, context):
+                return named
+        return None
+
+    return card
 
 
 async def _build_agent_core(
@@ -229,6 +244,19 @@ async def _build_agent_core(
     )
     primary = primary_target(config)
 
+    def withheld(thread_key: str) -> frozenset[str]:
+        # A subagent runs these without saying who asks, so what a cut-off
+        # member may not see can't be held from its subagent.
+        return _UNNAMED_CALLERS if manager.squads.cut_off(thread_key) else frozenset()
+
+    spawn_checks = SpawnChecks(
+        AgentRegistry(config.agents_dir),
+        spawn_groups,
+        model_names.aliases,
+        lambda: manager.default_model,
+        withheld,
+    )
+
     async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         # A card for a lead's message the judge stopped saves no rule: "always" is once.
         squads = manager.squads
@@ -295,7 +323,10 @@ async def _build_agent_core(
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
 
     def tools_factory(
-        thread_key: str, channel: str, subagent: str | None = None
+        thread_key: str,
+        channel: str,
+        subagent: str | None = None,
+        granted: tuple[str, ...] = (),
     ) -> ToolDispatcher:
         # A subagent's calls are gated on its parent's thread, unannounced.
         context = ToolContext(thread_key, channel, subagent)
@@ -304,12 +335,18 @@ async def _build_agent_core(
         other_people = not audience(channel, thread_key)
 
         def says_who() -> bool:
-            # A subagent runs these without saying who asks, so what a cut-off
-            # member may not see can't be held from its subagent.
-            return not (subagent and manager.squads.cut_off(thread_key))
+            return not (subagent and withheld(thread_key))
+
+        # What the owner approved on a spawn's card comes on top of the chat's.
+        extra = frozenset(granted)
+
+        def admitted(name: str) -> bool:
+            return name in extra or tool_sets.admits(
+                thread_key, name, other_people=other_people
+            )
 
         offers = {
-            **dict.fromkeys(("session", "schedule", "monitor"), says_who),
+            **dict.fromkeys(_UNNAMED_CALLERS, says_who),
             FINISH: lambda: manager.squads.temporary(thread_key),
             SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
             GROUP_CHAT: lambda: not manager.squads.isolated(thread_key),
@@ -320,7 +357,7 @@ async def _build_agent_core(
         offered = OfferScope(
             registry,
             offers,
-            admits=partial(tool_sets.admits, thread_key, other_people=other_people),
+            admits=admitted,
             notes=(
                 {}
                 if subagent
@@ -345,11 +382,14 @@ async def _build_agent_core(
             outright=outright,
             refusal=refusal,
             owner_send=owner_send,
-            wipe_rule=session_wipe_rule(
-                manager,
-                stored_timer,
-                tool_sets,
-                lambda: [spec.name for spec in registry.specs()],
+            owner_rule=_first_card(
+                spawn_checks.card,
+                session_wipe_rule(
+                    manager,
+                    stored_timer,
+                    tool_sets,
+                    lambda: [spec.name for spec in registry.specs()],
+                ),
             ),
             stored=stored,
             lead_rule=judged_lead,
@@ -366,6 +406,7 @@ async def _build_agent_core(
             registered=globs.registered,
             hidden=partial(globs.hidden, thread_key),
             named=partial(tool_sets.names_tool, thread_key, other_people=other_people),
+            granted=extra,
         )
 
     restart = RestartController(notice_dir=state_dir(config.db_path))
@@ -495,7 +536,7 @@ async def _build_agent_core(
         cards,
         screen,
         tool_sets,
-        spawn_groups,
+        spawn_checks,
         classifier,
         reach,
         post_tool,
@@ -610,10 +651,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         audit=gate.audit,
         skills=skills,
         shell_service=shell_service,
-        agents_dir=config.agents_dir,
         root=root,
         tool_sets=core.tool_sets,
-        spawn_groups=core.spawn_groups,
+        spawn_checks=core.spawn_checks,
         confine=core.reach,
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
