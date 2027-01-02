@@ -16,7 +16,13 @@ from chief.subagents import AgentDef
 from chief.subagents.drive import Report, RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun
 from chief.tools import Tool, ToolRegistry
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import (
+    FakeProvider,
+    step_tools,
+    step_turns,
+    text_turn,
+    tool_turn,
+)
 
 AGENT = AgentDef(
     name="researcher", description=".", system_prompt="Go.", tools=(), model=None
@@ -313,6 +319,17 @@ async def test_a_run_whose_model_is_missing_runs_on_the_default(
     await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
     assert provider.models == ["m"] and reports == ["done"]
     assert run.agent.model == "gone"
+
+
+async def test_a_run_of_many_tool_calls_finishes_with_its_own_answer() -> None:
+    reports: list[str] = []
+    provider = FakeProvider([*step_turns(150), text_turn("all done")])
+    run = make_run()
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1))
+    await drive(run, RunTools(step_tools(), run), deps, into(reports), lambda: 60)
+
+    assert (run.outcome, reports) == ("finished", ["all done"])
+    assert len(provider.calls) == 151
 
 
 @pytest.mark.parametrize(

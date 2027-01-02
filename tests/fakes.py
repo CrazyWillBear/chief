@@ -28,7 +28,9 @@ from chief.provider.base import (
     TextDelta,
     ToolCall,
     ToolSpec,
+    Usage,
 )
+from chief.tools import Tool, ToolRegistry
 from chief.typesafe import TypeSafeClient
 
 #: One scripted model call: the events it streams, or the error it raises.
@@ -153,6 +155,33 @@ def tool_turn(
             text="", tool_calls=(ToolCall(id=call_id, name=name, arguments=arguments),)
         )
     ]
+
+
+def step_turns(count: int, cost: float = 0.0) -> list[list[ProviderEvent]]:
+    """Script ``count`` calls of the ``step`` tool, no two alike, at ``cost`` each."""
+    return [
+        [
+            Completion(
+                text="",
+                tool_calls=(ToolCall(id=f"c{n}", name="step", arguments={"n": n}),),
+                usage=Usage(cost=cost),
+            )
+        ]
+        for n in range(1, count + 1)
+    ]
+
+
+def step_tools(on_step: Callable[[int], Awaitable[None]] | None = None) -> ToolRegistry:
+    """The ``step`` tool of :func:`step_turns`; ``on_step`` sees each call's ``n``."""
+
+    async def step(n: int) -> str:
+        if on_step is not None:
+            await on_step(n)
+        return f"step {n} done"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec("step", "", {"type": "object"}), step))
+    return registry
 
 
 def _split(text: str) -> list[str]:

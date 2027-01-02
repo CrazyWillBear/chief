@@ -3,7 +3,7 @@
 A session's inbox is open only while a turn holds its lock. The tool loop
 drains it after each tool batch (and before finishing on a text-only answer),
 so the agent sees the message on its very next model call. Whatever the turn
-never reached — an error, the iteration limit, the turn's post-model tail — is
+never reached — an error, a stop, the turn's post-model tail — is
 handed back on close through each item's ``on_leftover``, so the caller can run
 it as an ordinary queued turn. Only a crash or restart in that handoff loses
 one, exactly as it would a normally queued message.
