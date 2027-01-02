@@ -27,7 +27,7 @@ function openSettings(section){
     el("settings-open").setAttribute("aria-current", "page");
     renderHeader(); renderBuffers();
   }
-  loadGeneral(); loadGroups(); loadClassifiers();
+  loadProfiles(); loadGroups(); loadClassifiers();
 }
 function closeSettings(){
   if (!state.settings) return true;

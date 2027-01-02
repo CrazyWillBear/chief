@@ -183,6 +183,12 @@ window as a decimal). Only the owner creates, changes or deletes a profile: a ha
 edit, or an agent's edit of `config.yaml`, which asks as any edit of it does.
 Changes count after `reload`, with no restart.
 
+The owner can also add, change, duplicate, delete and make default profiles under
+Settings, Profiles, on the web page. A save there counts at once and is written to
+`config.yaml`; renaming a profile moves its chats with it, and deleting one moves
+them to the default and drops the values set in them. The default one can't be
+deleted.
+
 - **Which chat is on which.** `/model <profile>` picks one and clears the model,
   effort and limit set in that chat; `Settings.yaml` keeps it under `profile`.
   A chat that picked none follows `default_profile`, also when that changes.
@@ -193,8 +199,8 @@ Changes count after `reload`, with no restart.
 - **Commands.** `/model <profile or model>`, `/effort` and `/autocompact` change
   this chat only. `/model default` leaves the chat's profile, clearing what was
   set there; the web's "Default" model choice only clears the chat's own model.
-  `/model-global <model>` (owner only), `/effort-global`,
-  `/autocompact default` and the General page change the default profile;
+  `/model-global <model>` (owner only), `/effort-global` and
+  `/autocompact default` change the default profile;
   `/model-global <profile>` makes that one the default.
 - **Subagents and squad members.** Wherever chief can name a model for one
   (`spawn_agent`, an agent file's `model`, `squad` and `session` making a

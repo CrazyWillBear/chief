@@ -594,6 +594,37 @@ class SessionManager:
         session.model_override = session.effort = None
         self.retuned()
 
+    async def move_chats(self, old: str, new: str | None) -> None:
+        """Move every chat on a profile to another one, without loading sessions.
+
+        Args:
+            old: The profile they are on.
+            new: Its new name; None lets them follow the default one and drops
+                the values set in them.
+
+        Raises:
+            OSError: A chat's file couldn't be saved; those before it have moved.
+        """
+        # The lock a session is built under, so none is built on the old name.
+        async with self._create_lock:
+            for row in await self._store.list_sessions():
+                thread = row["thread"]
+                session = self._sessions.get(thread)
+                if old not in (
+                    self._files.profile(thread),
+                    session and session.profile,
+                ):
+                    continue
+                if new is None:
+                    self._files.pick_profile(thread, None)
+                else:
+                    self._files.set(thread, "profile", new)
+                if session is not None:
+                    session.profile = new
+                    if new is None:
+                        session.model_override = session.effort = None
+        self.retuned()
+
     async def set_model(self, thread_key: str, channel: str, model: str) -> None:
         """Override a thread's model on the live session and in its Settings.yaml.
 

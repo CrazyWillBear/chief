@@ -164,6 +164,14 @@ class WindowSource(Protocol):
         """
         ...
 
+    async def known(self, model: str) -> bool:
+        """Tell whether :meth:`resolve` answers with ``model``'s real window.
+
+        Args:
+            model: Model name to look up.
+        """
+        ...
+
 
 def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     """Estimate tokens as serialized length over four plus a flat cost per photo.
@@ -287,6 +295,14 @@ class Compactor:
     def unset_limit(self) -> int | float:
         """The limit that applies while no default is set, as tokens or a share."""
         return DEFAULT_LIMIT_TOKENS if self._ratio == DEFAULT_RATIO else self._ratio
+
+    async def knows_window(self, model: str) -> bool:
+        """Tell whether the window of ``model`` is known, not assumed.
+
+        Args:
+            model: Model name to look up.
+        """
+        return await self._resolver.known(model)
 
     async def compact(
         self,

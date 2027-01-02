@@ -94,11 +94,7 @@ def save_default_profile(
         loaded = load_raw(path)
         block = loaded.get(_MODEL_PROFILES)
         exists = isinstance(block, Mapping) and name in block
-        values = {
-            "model": spec.model,
-            "effort": spec.effort,
-            "autocompact": spec.autocompact or None,
-        }
+        values = profile_values(spec)
         if exists:
             values = {key: value for key, value in values.items() if key in changed}
         if values:
@@ -117,6 +113,87 @@ def save_default_profile(
         _edit(path, change, works)
     except (yaml.YAMLError, RoundTripError) as exc:
         raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def profile_values(spec: ProfileSpec) -> dict[str, Any]:
+    """The keys of a ``model_profiles`` entry, None for one it leaves out.
+
+    Args:
+        spec: What the entry holds.
+    """
+    return {
+        "model": spec.model,
+        "effort": spec.effort,
+        "autocompact": spec.autocompact or None,
+    }
+
+
+def edit_model_profiles(
+    entries: Mapping[str, Mapping[str, Any] | None],
+    *,
+    default: str | None = None,
+    renamed: tuple[str, str] | None = None,
+    copied: str | None = None,
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Set, copy, rename or remove ``model_profiles`` entries, in one write.
+
+    Args:
+        entries: Each entry's keys by its name (before any rename), or None to
+            remove it. A key left out is kept, and one that is None is removed.
+        default: The new ``default_profile``; None leaves it alone.
+        renamed: An entry's old and new name; it keeps its place and comments.
+        copied: The entry a new one starts as a copy of.
+        path: The config file, which has a ``model_profiles`` block.
+
+    Raises:
+        ConfigError: When the result would not load, a profile that works would
+            be lost, or an entry can't be found or shares its settings through a
+            YAML anchor; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def change(document: CommentedMap) -> None:
+        if entries:
+            _edit_block(document, path, _MODEL_PROFILES, entries, copied)
+        if renamed is not None:
+            _rename(document, _MODEL_PROFILES, *renamed)
+        if default is not None:
+            _add(document, "default_profile", pinned(default), last=True)
+
+    def keeps_all(written: Path) -> None:
+        wanted = set(before.model_profiles)
+        wanted |= {n for n, v in entries.items() if v is not None}
+        wanted -= {n for n, v in entries.items() if v is None}
+        if renamed is not None:
+            wanted = wanted - {renamed[0]} | {renamed[1]}
+        config = load_config(written)
+        if wanted - set(config.model_profiles) or (
+            default is not None and config.default_profile != default
+        ):
+            raise ConfigError("; ".join(config.profile_notices))
+
+    try:
+        before = load_config(path)
+        _edit(path, change, keeps_all)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _rename(document: CommentedMap, block: str, old: str, new: str) -> None:
+    """Give an entry of ``block`` another name where it stands."""
+    entries = document.get(block)
+    names = {str(key): key for key in entries or {}}
+    if old not in names:
+        raise ConfigError(f"{block}.{old} can't be found in the file")
+    if new in names:
+        raise ConfigError(f"{block}.{new} is already there")
+    key = names[old]
+    at = list(entries).index(key)
+    comments = entries.ca.items.pop(key, None)
+    entries.insert(at, pinned(new), entries.pop(key))
+    if comments is not None:
+        entries.ca.items[pinned(new)] = comments
 
 
 def edit_tool_profiles(

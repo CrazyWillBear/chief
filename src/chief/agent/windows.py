@@ -79,6 +79,16 @@ class WindowResolver:
         table = await self._table_once()
         return table.get(model, self._default)
 
+    async def known(self, model: str) -> bool:
+        """Tell whether :meth:`resolve` answers with a model's real window.
+
+        Args:
+            model: Model name to look up.
+        """
+        if model in self._windows:
+            return True
+        return model not in self._aliases and model in await self._table_once()
+
     async def _table_once(self) -> dict[str, int]:
         if self._table is not None:
             return self._table

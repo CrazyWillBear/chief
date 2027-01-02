@@ -24,6 +24,18 @@ _REPLACED = (
 )
 
 
+def name_problem(name: str, models: Set[str]) -> str | None:
+    """Say why a profile can't have this name, or None when it can.
+
+    Args:
+        name: The name wanted.
+        models: Every model name a chat could be set to.
+    """
+    if name in models or name in _RESERVED or _MODEL_ID.fullmatch(name):
+        return "a profile can't have a model's name, since /model takes both"
+    return None
+
+
 def _spec(name: str, raw: Any) -> ProfileSpec:
     """Read one entry, or raise :class:`ConfigError` saying what is wrong."""
     entry = coerce.mapping(raw, f"model_profiles.{name}")
@@ -70,13 +82,11 @@ def read_profiles(
             notices.append(f"model_profiles.{name} is left out: {exc}")
     # A profile may not share its name with any model a chat could be set to.
     old_default = coerce.mapping(raw.get("models"), "models").get("default")
-    models = {*aliases, *_RESERVED, old_default, *(s.model for s in specs.values())}
-    for name in [n for n in specs if n in models or _MODEL_ID.fullmatch(n)]:
-        del specs[name]
-        notices.append(
-            f"model_profiles.{name} is left out: a profile can't have a model's "
-            "name, since /model takes both"
-        )
+    models = {*aliases, str(old_default), *(s.model for s in specs.values())}
+    for name, why in [(n, name_problem(n, models)) for n in specs]:
+        if why:
+            del specs[name]
+            notices.append(f"model_profiles.{name} is left out: {why}")
     if not specs:
         return {}, "", notices
     default = raw.get("default_profile")

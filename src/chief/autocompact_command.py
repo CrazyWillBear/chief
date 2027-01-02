@@ -98,18 +98,25 @@ class LimitRefused(ValueError):
     """A limit that was not saved; the text says why."""
 
 
-def _lowered(
-    setting: int | float | None, model: str, limit: Limit
+def lowered(
+    setting: int | float | None, model: str, limit: Limit, *, known: bool = True
 ) -> tuple[int | float | None, str]:
     """Hold a setting to what ``model``, whose window ``limit`` has, can take.
+
+    Args:
+        setting: Tokens, or a share of the window.
+        model: The model it is for.
+        limit: A limit on that model.
+        known: False when the window is only assumed, which the warning says.
 
     Returns:
         The setting to save, and the warning when it was lowered ("" when not).
     """
     if setting is None or limit_tokens(setting, limit.window) <= limit.safe:
         return setting, ""
+    holds = f"{model} holds" if known else f"Chief assumes {model} holds"
     warning = (
-        f" {model} holds {_format(limit.window)}, so this was lowered to "
+        f" {holds} {_format(limit.window)}, so this was lowered to "
         f"{_format(limit.safe)}."
     )
     return (SAFE_RATIO if isinstance(setting, float) else limit.safe), warning
@@ -140,9 +147,9 @@ async def set_chat_limit(
     measured = await session.usage()
     if measured is None:
         raise LimitRefused(NOT_CONFIGURED)
-    if (refusal := _refusal(setting, measured[1])) is not None:
+    if (refusal := smallest_refusal(setting, measured[1])) is not None:
         raise LimitRefused(refusal)
-    setting, warning = _lowered(setting, session.model, measured[1])
+    setting, warning = lowered(setting, session.model, measured[1])
     try:
         await manager.set_autocompact(thread_key, channel, setting, taken=taken)
     except OSError as error:
@@ -180,11 +187,11 @@ async def lower_default_limit(manager: SessionManager) -> str:
         return ""
     model = manager.default_model
     _, limit = await compactor.usage([], model)
-    lowered, warning = _lowered(setting, model, limit)
+    held, warning = lowered(setting, model, limit)
     if not warning:
         return ""
     try:
-        manager.change_default_profile(autocompact=lowered)
+        manager.change_default_profile(autocompact=held)
     except (ConfigError, OSError) as error:
         return f" {model} can't take the compaction limit, and it stays: {error}"
     return warning
@@ -283,11 +290,7 @@ class AutocompactCommand:
         return counted + warning + _explain(limit)
 
     async def save_default(
-        self,
-        setting: int | float | None,
-        thread: str,
-        channel: str,
-        name: str = "this chat",
+        self, setting: int | float | None, thread: str, channel: str
     ) -> str:
         """Save the default profile's limit, or with None clear it.
 
@@ -295,7 +298,6 @@ class AutocompactCommand:
             setting: Tokens as an int, or a share of the window as a float.
             thread: The chat whose smallest workable limit it is checked against.
             channel: That chat's channel.
-            name: What a refusal calls that chat.
 
         Returns:
             The warning when it was saved lowered to what the default model can
@@ -309,11 +311,11 @@ class AutocompactCommand:
         compactor = self._manager.compactor
         if measured is None or compactor is None:
             raise LimitRefused(NOT_CONFIGURED)
-        if (refusal := _refusal(setting, measured[1], name)) is not None:
+        if (refusal := smallest_refusal(setting, measured[1])) is not None:
             raise LimitRefused(refusal)
         model = self._manager.default_model
         _, of_default = await compactor.usage([], model)
-        setting, warning = _lowered(setting, model, of_default)
+        setting, warning = lowered(setting, model, of_default)
         try:
             # 0 means the profile sets none.
             self._manager.change_default_profile(autocompact=setting or 0)
@@ -342,10 +344,19 @@ class AutocompactCommand:
         return await session.usage(own=own)
 
 
-def _refusal(
+def smallest_refusal(
     setting: int | float | None, limit: Limit, name: str = "this chat"
 ) -> str | None:
-    """Refuse a setting below the smallest that works; None when it is fine."""
+    """Refuse a setting below the smallest that works.
+
+    Args:
+        setting: Tokens, a share of the window, or None for no setting.
+        limit: The limit of the chat it is checked against.
+        name: What the refusal calls that chat.
+
+    Returns:
+        The refusal, or None when the setting is fine.
+    """
     if setting is None or limit_tokens(setting, limit.window) >= limit.floor:
         return None
     return (
