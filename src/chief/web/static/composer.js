@@ -205,11 +205,12 @@ function drawMenu(){
     ...f.models.map((m) => modelRow(m.name, m.name, ...modelNotes(m))));
   const name = modelLine(f).name, levels = make("div", "set-states");
   const efforts = ["", ...EFFORTS];
+  const unset = f.profile && f.profile_effort ? `From ${f.profile}` : "Default";
   if (f.effort && !efforts.includes(f.effort)) efforts.push(f.effort);
   levels.append(...efforts.map((level) => {
     const item = make("label", "set-state");
     item.append(radio("effort", level, f.effort ?? ""),
-      span(null, level ? capital(level) : "Default"));
+      span(null, level ? capital(level) : unset));
     return item;
   }));
   modelMenu.replaceChildren(fieldsetOf("Profile", pick), models,

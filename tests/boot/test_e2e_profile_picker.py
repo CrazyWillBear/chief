@@ -288,7 +288,7 @@ async def test_tabbing_off_other_model_lands_on_the_models(
         await expect(box).to_have_value("other")
         await page.keyboard.press("Tab")
 
-        await expect(menu.get_by_text("From Deep")).to_have_count(0)
+        await expect(menu.locator(".mm-row").get_by_text("From Deep")).to_have_count(0)
         first = menu.locator('input[name="mm-model"]').first
         await expect(first).to_be_focused()
         await expect(first).not_to_be_checked()
@@ -355,3 +355,19 @@ async def test_by_keyboard_the_link_lands_on_the_profiles_open_row(
         await expect(row).to_be_focused()
         await expect(row).to_be_in_viewport()
         await expect(page.locator("#pr-name")).to_have_value("Deep")
+
+
+async def test_the_blank_effort_names_the_profile_that_sets_it(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        blank = page.locator("#mm .set-state").first
+        for thread, said in (
+            ("web:Errands", "From Deep"),
+            ("web:Research", "Default"),
+        ):
+            await _go(page, thread)
+            await page.click("#mbtn")
+            await expect(blank).to_have_text(said)
+            await page.keyboard.press("Escape")
