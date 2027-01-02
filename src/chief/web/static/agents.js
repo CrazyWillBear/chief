@@ -95,8 +95,8 @@ function agValues(){
 
 function agPaint(){
   el("ag-groups").hidden = !el("ag-own").checked;
-  const {words, over} = instructionsCount(agInstructions.value, agWas?.instructions ?? "");
-  el("ag-count").textContent = words + (over ? ", so it can\u2019t be saved" : "");
+  el("ag-count").textContent = instructionsCount(agInstructions.value,
+    {before: agWas?.instructions ?? ""}, "");  /* the dialog has its own unsaved check */
 }
 el("ag-cap").onchange = agPaint;
 agInstructions.oninput = agPaint;

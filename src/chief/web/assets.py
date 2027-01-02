@@ -47,6 +47,7 @@ SCRIPT_PARTS = (
     "profiles_pure.js",  # what the settings page's Profiles section says
     "profiles.js",  # that section: its table and the open profile
     "agents.js",  # the settings page's agents: the list and the editor
+    "prompt_files.js",  # the settings page's Soul and global Instructions
     "composer.js",  # the chat's model, effort and room, at the message box
     "subagents.js",  # the line of subagents above it, and its list
     "markdown.js",  # the markdown renderer

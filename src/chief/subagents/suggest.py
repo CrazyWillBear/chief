@@ -188,7 +188,9 @@ class AgentSuggestions:
                 meta, body = frontmatter.parse(before)
             except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
                 return f"{path.name} can't be read: {exc}"
-        changed = self._changed(meta, body.strip(), given, tell_known=tell_known)
+        changed = self._changed(
+            path.name, meta, body.strip(), given, tell_known=tell_known
+        )
         if isinstance(changed, str):
             return changed
         new_meta, new_body = changed
@@ -221,6 +223,7 @@ class AgentSuggestions:
 
     def _changed(
         self,
+        file: str,
         meta: dict[str, Any],
         body: str,
         given: Mapping[str, Any],
@@ -234,7 +237,7 @@ class AgentSuggestions:
         if "instructions" in given:
             new_body = given["instructions"].strip()
             try:
-                check_instructions(new_body, body)
+                check_instructions(file, new_body, body)
             except InstructionsError as exc:
                 return str(exc)
             body = new_body

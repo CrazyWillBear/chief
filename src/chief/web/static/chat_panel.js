@@ -488,34 +488,20 @@ function dropDraft(tk){
   try { localStorage.removeItem(draftKey(tk)); } catch { /* storage blocked */ }
 }
 
-const INSTRUCTIONS_MAX = 8000;
-const asTyped = (text) => text.replace(/\r\n?/g, "\n");  /* a text box never holds a \r */
-/* the count under an instructions box, and whether the server would refuse the text */
-function instructionsCount(shown, before){
-  /* counted as the server saves it, without blank space at either end */
-  const size = [...shown.trim()].length;
-  /* A file already over the cap takes an edit no longer than it. */
-  const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(before).trim()].length);
-  return {words: `${size} of ${INSTRUCTIONS_MAX}`, over: size > most};
-}
 function drawInstructions(){
   const {thread, settings: {instructions: {text, problem}, finished}} = panelView;
   const draft = draftOf(thread), shown = asTyped(draft?.text ?? text);
   if (instructionsBox.value !== shown) instructionsBox.value = shown;
-  const {words, over} = instructionsCount(shown, draft?.before ?? text);
   const changed = draft && draft.before !== text;
-  el("cp-count").textContent = words
-    + (over ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
+  el("cp-count").textContent = instructionsCount(shown, draft);
   el("cp-discard").hidden = !draft; el("cp-save").disabled = finished || !draft;
-  showProblem("cp-instructions-problem", changed
-    ? "The file changed after you started typing. Copy your text, then discard it to see the file."
-    : problem);
+  showProblem("cp-instructions-problem", changed ? INSTRUCTIONS_CHANGED : problem);
 }
 instructionsBox.oninput = () => {
   const {thread, settings: {instructions: {text}}} = panelView, typed = instructionsBox.value;
-  const before = draftOf(thread)?.before ?? text;
-  if (typed === asTyped(before) && before === text) dropDraft(thread);
-  else keepDraft(thread, {text: typed, before});
+  const draft = draftOnType(draftOf(thread), typed, text);
+  if (draft) keepDraft(thread, draft);
+  else dropDraft(thread);
   renderPanelIcon(); drawInstructions();
 };
 el("cp-discard").onclick = () => {
@@ -528,9 +514,9 @@ el("cp-instructions-form").onsubmit = async (e) => {
   const reason = await postJSON("/settings/instructions", {thread, ...sent});
   if (reason) notice(`Not saved: ${reason}`, "bad");
   else {
-    const now = draftOf(thread);  /* typed on while it was being saved */
-    if (now?.text === sent.text) dropDraft(thread);
-    else if (now) keepDraft(thread, {...now, before: sent.text.trim()});
+    const left = draftAfterSave(draftOf(thread), sent);
+    if (left) keepDraft(thread, left);
+    else dropDraft(thread);
     say("Saved");
   }
   await loadPanel(true);

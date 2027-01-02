@@ -9,6 +9,8 @@ started that turn is pinned in front of it: the latest request survives
 verbatim even after a long tool run. A compaction in the middle of a turn asks
 for more: ``keep_last`` messages, and back to the request before them, are all
 kept whatever the caps say, so no tool call of the turn is folded and run again.
+A subagent's run is one long turn, so it asks for ``keep_steps`` instead: every
+user message (its task and its parent's) is pinned, and the newest step is kept.
 
 Trimming is for what is kept: a tool result or tool-call argument over the
 budget keeps its first and last half around a marker. Everything else, user
@@ -29,14 +31,16 @@ TRIM_MARK = "\n[trimmed for compaction]\n"
 class Split:
     """A transcript divided into what a compaction folds and what it keeps."""
 
-    old: list[dict[str, Any]]  # everything before the tail, bar the pin
-    pinned: dict[str, Any] | None  # the request the tail is the middle of
+    old: list[dict[str, Any]]  # everything before the tail, bar the pinned
+    # Requests before the tail that stay: the one the tail is the middle of, or
+    # with ``keep_steps`` every one.
+    pinned: list[dict[str, Any]]
     tail: list[dict[str, Any]]
 
     @property
     def kept(self) -> list[dict[str, Any]]:
-        """The messages that stay verbatim: the pin, then the tail."""
-        return [*([self.pinned] if self.pinned else []), *self.tail]
+        """The messages that stay verbatim: the pinned, then the tail."""
+        return [*self.pinned, *self.tail]
 
 
 def split_tail(
@@ -45,6 +49,7 @@ def split_tail(
     keep_chat: int,
     keep_recent: int,
     keep_last: int = 0,
+    keep_steps: bool = False,
 ) -> Split | None:
     """Divide ``messages`` into the part to fold and the tail to keep.
 
@@ -55,6 +60,8 @@ def split_tail(
         keep_recent: Hard cap on kept messages of any kind.
         keep_last: Messages at the end that are kept despite both caps, along
             with whatever is between them and the user message before them.
+        keep_steps: Keep every user message, and the last assistant message
+            with what follows it despite both caps.
 
     Returns:
         The split, or None when nothing but the note would be folded.
@@ -72,20 +79,43 @@ def split_tail(
         while must > floor and messages[must]["role"] != "user":
             must -= 1
         start = min(start, must)
-    pin = None
-    if start < end and messages[start]["role"] != "user":
-        pin = next(
-            (
-                i
-                for i in range(start - 1, floor - 1, -1)
-                if messages[i]["role"] == "user"
-            ),
-            None,
-        )
-    old = [m for i, m in enumerate(messages[:start]) if i != pin]
+    if keep_steps:
+        start = min(start, last_step(messages))
+    pins = _pins(messages, floor, start, every=keep_steps)
+    old = [m for i, m in enumerate(messages[:start]) if i not in pins]
     if len(old) <= floor:
         return None
-    return Split(old, None if pin is None else messages[pin], messages[start:])
+    return Split(old, [messages[i] for i in pins], messages[start:])
+
+
+def last_step(messages: list[dict[str, Any]]) -> int:
+    """Find where the newest step starts.
+
+    Args:
+        messages: A transcript.
+
+    Returns:
+        The index of the last assistant message, or the length if there is none.
+    """
+    return next(
+        (
+            i
+            for i in range(len(messages) - 1, -1, -1)
+            if messages[i]["role"] == "assistant"
+        ),
+        len(messages),
+    )
+
+
+def _pins(
+    messages: list[dict[str, Any]], floor: int, start: int, *, every: bool
+) -> list[int]:
+    """Pick the user messages before ``start`` that stay, oldest first."""
+    asks = [i for i in range(floor, start) if messages[i]["role"] == "user"]
+    if every:
+        return asks
+    inside = start < len(messages) and messages[start]["role"] != "user"
+    return asks[-1:] if inside else []
 
 
 def trim_messages(messages: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:

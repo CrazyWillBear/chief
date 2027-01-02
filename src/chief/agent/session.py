@@ -9,7 +9,6 @@ before each turn; each model call's cost is recorded as it lands.
 """
 
 import asyncio
-import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -21,6 +20,7 @@ from typing import Any
 
 from chief.agent.activity import Activity, read_activity, typed_by_owner
 from chief.agent.compaction import (
+    BACKOFF,
     Compactor,
     CompactResult,
     Limit,
@@ -28,6 +28,7 @@ from chief.agent.compaction import (
     Shortened,
     announce,
     estimate_tokens,
+    static_overhead,
 )
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
@@ -76,9 +77,6 @@ from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
-# Turns that run uncompacted after a threshold compaction fails, before the
-# next try; the history is whole meanwhile, and 0.4 of the window leaves room.
-COMPACT_BACKOFF_TURNS = 5
 
 # The answer a tool call gets when its turn is cut off before the result is kept.
 INTERRUPTED_RESULT = (
@@ -186,6 +184,7 @@ class Session:
         reply: Reply | None = None,
         mail_messages: AsMessages = one_each,
         on_mail_drained: Callable[[], None] | None = None,
+        setup_note: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -261,6 +260,8 @@ class Session:
             mail_messages: Builds the user messages the thread's unread mail is
                 read as; one per message by default.
             on_mail_drained: Called each time a turn has read all of its unread mail.
+            setup_note: Told of each message the owner writes here; returns the
+                first-chat setup text its turn's prompt gets, if any.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -304,6 +305,7 @@ class Session:
         self._read_session_instructions = session_instructions_reader or (lambda: "")
         self._session_instructions_path = session_instructions_path
         self._read_squad_instructions = squad_instructions_reader
+        self._setup_note = setup_note
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -411,6 +413,14 @@ class Session:
         Returns:
             False when no turn is running, else True.
         """
+        if self._setup_note is not None and item.sender == "owner":
+            note, consumed = self._setup_note, item.on_consumed
+
+            async def counted() -> None:
+                await consumed()
+                await note()  # one of the messages setup lasts for
+
+            item = replace(item, on_consumed=counted)
         return self._inbox.offer(item)
 
     def offer_mail(self, mail_id: str, on_leftover: Callable[[], None]) -> bool:
@@ -779,7 +789,11 @@ class Session:
         on_usage = self._on_usage(spend, woken_by)
         await self._maybe_compact(on_usage, on_compact)
         turn = self._turn_context(user_text, sender, is_group)
-        system = await self._assemble_system(turn)
+        # adapters.base.OWNER is not imported here (cycle).
+        note = ""
+        if self._setup_note is not None and sender == "owner":
+            note = await self._setup_note()
+        system = await self._assemble_system(turn, note)
         self._last_system = system
         tasks = await self._read_tasks() if self._read_tasks else ""
         hooks = await assemble_hook_messages(
@@ -1056,9 +1070,9 @@ class Session:
             owner_only=self._owner_only,
         )
 
-    async def _assemble_system(self, turn: TurnContext) -> str:
+    async def _assemble_system(self, turn: TurnContext, note: str = "") -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
-        base = self._base_system()
+        base = self._base_system() + note
         if self._read_standing and (standing := await self._read_standing()):
             base = f"{base}\n\n{standing}"
         return await assemble_system(
@@ -1119,7 +1133,7 @@ class Session:
             # on the very next turn would cost every owner message a slow
             # notice and a few large note calls, so wait a few turns first.
             # ponytail: fixed turn count, grow it if failures persist in practice
-            self._compact_backoff = COMPACT_BACKOFF_TURNS
+            self._compact_backoff = BACKOFF
             logger.warning("compaction of %s failed: %s", self.thread_key, error)
             return
         if compacted is not None:
@@ -1168,17 +1182,10 @@ class Session:
 
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
-        # Chars/4 of the system prompt and tool specs. The soul, instructions,
-        # session instructions, skills and hook context are learned from the
-        # first turn's reported size (reading them here would consume a
-        # stateful reader).
-        specs = json.dumps(
-            [
-                {"n": t.name, "d": t.description, "p": t.parameters}
-                for t in self._tools.specs()
-            ]
-        )
-        return (len(self._system_prompt) + len(specs)) // 4
+        # The soul, instructions, session instructions, skills and hook context
+        # are learned from the first turn's reported size (reading them here
+        # would consume a stateful reader).
+        return static_overhead(self._system_prompt, self._tools.specs())
 
     async def usage(self, *, own: bool = True) -> tuple[int, Limit] | None:
         """Measure the transcript against the chat's compaction limit.

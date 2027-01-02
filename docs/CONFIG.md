@@ -554,6 +554,9 @@ Notes on specific keys:
   tool results already in the turn (no tool runs again). With nothing older to
   fold, the turn's long tool output is trimmed instead, without a note. With nothing to
   shorten either way, a failed compaction or a second refusal, the model's error is shown.
+- **Subagents compact too**, between the model calls of a run, at the
+  `autocompact` of the profile they run on, else the default profile's
+  (docs/SUBSYSTEMS.md, "Subagents").
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last

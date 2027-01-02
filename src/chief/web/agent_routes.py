@@ -198,7 +198,9 @@ class _Page:
         before = old.system_prompt if old else ""
         if instructions != before:
             try:
-                check_instructions(instructions, before)
+                check_instructions(
+                    string(body, "file") or f"{name}.md", instructions, before
+                )
             except InstructionsError as error:
                 raise Refusal(f"Nothing was saved: {error}.") from error
         if frontmatter.holds_fence(changes.values()):

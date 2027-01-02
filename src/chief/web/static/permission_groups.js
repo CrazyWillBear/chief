@@ -32,6 +32,7 @@ function openSettings(section){
     renderHeader(); renderBuffers();
   }
   const profiles = loadProfiles(); loadAgents(); loadGroups(); loadClassifiers();
+  loadPromptFiles();
   return profiles;  /* showProfile waits for the table */
 }
 function closeSettings(){

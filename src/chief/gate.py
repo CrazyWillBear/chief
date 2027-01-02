@@ -104,6 +104,7 @@ class OwnerCard:
         always: The rule an "always" answer saves; None counts it as once. The
             rule that names the card is what reads it.
         covers: What that rule covers, in words.
+        answered: Called once the owner answers the card, yes or no.
     """
 
     rule: str
@@ -114,6 +115,7 @@ class OwnerCard:
     replaces: str | None = None
     always: str | None = None
     covers: str = ""
+    answered: Callable[[], None] | None = None
 
 
 # The card a call needs, or None; a card it names is never skipped.
@@ -376,6 +378,7 @@ class GatedTools:
             replaces=card.replaces,
             always=card.always,
             covers=card.covers,
+            answered=card.answered,
         )
 
     async def _gate_outside(self, call: ToolCall, target: Path) -> str:

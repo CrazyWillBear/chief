@@ -95,6 +95,7 @@ class Carded:
         replaces: The text the card showed as what the call replaces.
         always: The rule "always" saves on a card that is otherwise owner-only.
         covers: What that rule covers, in words.
+        answered: Called once the owner answers the card.
     """
 
     call: ToolCall
@@ -112,6 +113,7 @@ class Carded:
     replaces: str | None = None
     always: str | None = None
     covers: str = ""
+    answered: Callable[[], None] | None = None
 
     def as_shown(self) -> ToolCall:
         """The call as the owner sees it."""
@@ -183,7 +185,7 @@ class CardFlow:
         carded = replace(carded, stored=await self._stored(carded.call))
         if self.park is None:
             answer = await self.ask(
-                self._card_context(carded.call),
+                self._card_context(carded),
                 self._question(carded),
                 leader_call_text(carded.call),
             )
@@ -207,7 +209,7 @@ class CardFlow:
         self._record(carded, "pending")
         settle = partial(self._settle, park, carded)
         card = await park(
-            self._card_context(carded.call),
+            self._card_context(carded),
             self._question(carded),
             settle,
             notice,
@@ -218,10 +220,12 @@ class CardFlow:
             return held_text(card.id, carded.reason)
         return pending_text(card.id, carded.reason)
 
-    def _card_context(self, call: ToolCall) -> ToolContext:
+    def _card_context(self, carded: Carded) -> ToolContext:
         """The context a call's card is raised in, naming whom a message is for."""
+        call = carded.call
         to = recipients_of(call.arguments) if call.name == "send_msg" else None
-        return replace(self.context, addressee=to.threads[0]) if to else self.context
+        addressee = to.threads[0] if to else ""
+        return replace(self.context, addressee=addressee, answered=carded.answered)
 
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
