@@ -277,8 +277,8 @@ def turn_off(
         today: The date the comment carries.
 
     Returns:
-        Whether config.yaml now says so. On False the file is untouched and the
-        reason is logged.
+        Whether config.yaml now says so. On False the reason is logged, and the file
+        is as it was unless that says it may be damaged.
     """
     note = f"auto: provider rejected {setting} ({today.isoformat()})"
 

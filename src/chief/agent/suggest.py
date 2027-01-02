@@ -19,6 +19,7 @@ from chief.persistence.instructions_edit import (
     replace_instructions,
 )
 from chief.persistence.session_files import SessionFiles, read_instructions
+from chief.private_file import DamagedFile
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -162,6 +163,8 @@ def register_suggest_tool(registry: ToolRegistry) -> None:
                 f"error: {path.name} changed since the card was shown, so nothing "
                 "was written. Read it again before you suggest another change."
             )
+        except DamagedFile as exc:
+            return f"error: {exc}; tell the owner"
         except (InstructionsError, OSError) as exc:
             return f"error: nothing was written: {exc}"
         return f"changed {path.name}; it counts from the next message"

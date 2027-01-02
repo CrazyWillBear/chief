@@ -1,6 +1,7 @@
 """The Permission groups page's routes: who may call them, and what they answer."""
 
 import asyncio
+import errno
 from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
@@ -16,6 +17,7 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
+from chief.private_file import DamagedFile
 from chief.squads.changes import ChangeLock
 from tests.web.test_web import WebParts, build_app, login, no_squads_moved
 
@@ -203,6 +205,20 @@ async def test_nothing_changes_when_the_squads_cannot_be_written(
     assert await _starting(squads) == before
     assert web[4].files.naming("mine") == {"web:a": ["mine"]}
     assert "mine" in await _groups(web)
+
+
+async def test_a_damaged_config_is_not_said_to_be_unchanged(
+    web: WebParts, squads: SquadStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def damage(*args: object, **kwargs: object) -> None:
+        raise DamagedFile(errno.EIO, "the file may be damaged", "config.yaml")
+
+    monkeypatch.setattr("chief.web.permission_groups.edit_tool_profiles", damage)
+
+    refused = await _post(web, "delete", DELETE)
+
+    assert refused.status_code == 409 and "may be damaged" in refused.text
+    assert "Nothing was changed" not in refused.text
 
 
 async def test_a_question_moves_no_squad(web: WebParts, squads: SquadStore) -> None:

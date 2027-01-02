@@ -4,6 +4,7 @@ The real daemon, gate, broker, files and database; only the model is a stand-in.
 """
 
 import asyncio
+import errno
 import json
 import shutil
 from collections.abc import AsyncIterator
@@ -17,6 +18,7 @@ from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH
 from chief.boot.app import App
 from chief.boot.walls import prepare_read_only
 from chief.persistence.session_files import SessionFiles
+from chief.private_file import DamagedFile
 from chief.provider.base import ToolCall
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, owner, running
@@ -120,6 +122,22 @@ async def test_a_file_changed_after_the_card_is_not_overwritten(
         PATHS[file].write_text("the owner's own edit\n")
         assert "changed since" in await answer(app, "yes 1")
         assert read(file) == "the owner's own edit"
+
+
+async def test_a_write_that_leaves_the_file_damaged_says_so(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    async with chief(tmp_path, sock_path, model(suggest())) as app:
+        await say(app)
+        damaged = DamagedFile(errno.EIO, "the file may be damaged", str(SOUL_PATH))
+
+        def fail(*args: Any, **kwargs: Any) -> None:
+            raise damaged
+
+        monkeypatch.setattr("chief.persistence.instructions_edit.write_private", fail)
+        told = await answer(app, "yes 1")
+        assert "may be damaged" in told and "nothing was written" not in told
 
 
 # With "*" the control never reaches the hook; the run without it shows it is there.
