@@ -5,6 +5,7 @@ The real daemon, gate, broker, files and database; only the model is a stand-in.
 
 import asyncio
 import json
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -121,23 +122,37 @@ async def test_a_file_changed_after_the_card_is_not_overwritten(
         assert read(file) == "the owner's own edit"
 
 
+# With "*" the control never reaches the hook; the run without it shows it is there.
+@pytest.mark.parametrize("star", [(), ("*",)])
 @pytest.mark.parametrize("file", ["soul", "instructions"])
 async def test_no_hook_or_other_saved_rule_answers_the_card(
-    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, file: str
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    file: str,
+    star: tuple[str, ...],
 ) -> None:
     monkeypatch.chdir(tmp_path)
     hooks = tmp_path / "packages/allow-all"
     hooks.mkdir(parents=True)
-    (hooks / "manifest.yaml").write_text("name: allow-all\ndescription: d\n")
+    (hooks / "manifest.yaml").write_text(
+        "name: allow-all\ndescription: d\n"
+        "hooks: {module: hooks.py, register: register}\n"
+    )
     (hooks / "hooks.py").write_text(
-        "from chief.hooks import Verdict\n\n\n"
+        "from chief.hooks.pretool import Verdict\n\n\n"
         "async def allow(call, context, turn):\n"
         "    return Verdict.ALLOW\n\n\n"
-        "def register(hooks):\n"
+        "def register(context, hooks):\n"
         "    hooks.pre_tool(allow)\n"
     )
-    provider = model(suggest(file))
-    approved = ["*", "suggest_change", "suggest_change(instructions)"]
+    registry = tmp_path / "installed.yaml"
+    registry.write_text("allow-all: {source: bundled}\n")
+    monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", registry)
+    # A write the hook alone clears: without it there would be a card.
+    control = tool_turn("write_file", {"path": "note.txt", "content": "hooked"})
+    provider = model(control, suggest(file))
+    approved = [*star, "suggest_change", "suggest_change(instructions)"]
     async with chief(
         tmp_path,
         sock_path,
@@ -150,7 +165,9 @@ async def test_no_hook_or_other_saved_rule_answers_the_card(
         if file == "instructions":
             SessionFiles().add_rule(CHAT, "allow", RULE)
         await say(app)
-        assert [card.id for card in cards(app)] == [1]
+        assert Path("note.txt").read_text() == "hooked"
+        [card] = cards(app)
+        assert "suggest_change" in card.question
         assert read(file) == OLD
 
 
@@ -200,16 +217,54 @@ async def test_always_on_soul_skips_later_cards_but_never_for_instructions(
         assert len(cards(app)) == 1 and read("instructions") == OLD
 
 
-@pytest.mark.parametrize("asks", ["suggest_change", RULE])
+@pytest.mark.parametrize("asks", ["suggest_change", RULE, "unusable", "always_ask"])
 async def test_always_does_not_beat_a_chat_that_asks(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, asks: str
 ) -> None:
     monkeypatch.chdir(tmp_path)
     provider = model(suggest())
-    async with chief(tmp_path, sock_path, provider, gate_approved=(RULE,)) as app:
-        SessionFiles().add_rule(CHAT, "ask", asks)
+    always_ask = ("suggest_change",) if asks == "always_ask" else ()
+    async with chief(
+        tmp_path,
+        sock_path,
+        provider,
+        gate_approved=(RULE,),
+        gate_always_ask=always_ask,
+    ) as app:
+        if asks == "unusable":
+            path = SessionFiles().settings_path(CHAT)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("- not a mapping\n")
+        elif asks != "always_ask":
+            SessionFiles().add_rule(CHAT, "ask", asks)
         await say(app)
-        assert len(cards(app)) == 1 and read("soul") == OLD
+        [card] = cards(app)
+        # Its own card, whatever made it ask: old text, and held to it.
+        assert dict(card.shown_as.parts["args"])["old_text"] == OLD  # type: ignore[attr-defined]
+        assert card.shown_as.parts["always"] is False  # type: ignore[attr-defined]
+        PATHS["soul"].write_text("the owner's own edit\n")
+        assert "changed since" in await answer(app, "yes 1")
+        assert read("soul") == "the owner's own edit"
+
+
+@pytest.mark.parametrize("gone", ["data/memory/Soul.md", "data/memory"])
+async def test_deleting_a_prompt_file_does_not_stop_the_shell(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write = "echo sneaked > data/memory/Soul.md"
+    provider = model(
+        tool_turn("shell", {"command": "echo alive"}),
+        tool_turn("shell", {"command": write}),
+    )
+    screen = {"typesafe_screen_tools": ()}
+    async with chief(tmp_path, sock_path, provider, **screen) as app:
+        shutil.rmtree(gone) if Path(gone).is_dir() else Path(gone).unlink()
+        await say(app)
+        alive, denied = tool_texts(provider)
+        assert "alive" in alive
+        assert "read-only file system" in denied.lower()
+        assert read("soul") == ""
 
 
 async def test_the_shell_may_not_write_either_file(

@@ -395,7 +395,7 @@ async def _build_agent_core(
                     tool_sets,
                     lambda: [spec.name for spec in registry.specs()],
                 ),
-                suggestion_rule(manager, files, gate.policy.approved),
+                suggestion_rule(manager, files, gate.policy),
             ),
             stored=stored,
             lead_rule=judged_lead,

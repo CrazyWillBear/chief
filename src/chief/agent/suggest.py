@@ -11,6 +11,7 @@ from pathlib import Path
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH
 from chief.gate import OwnerCard, OwnerRule
+from chief.gate_policy import GatePolicy
 from chief.persistence.instructions_edit import (
     InstructionsChanged,
     InstructionsError,
@@ -90,14 +91,14 @@ def suggestion_refusal(call: ToolCall) -> str | None:
 
 
 def suggestion_rule(
-    manager: SessionManager, files: SessionFiles, approved: set[str]
+    manager: SessionManager, files: SessionFiles, policy: GatePolicy
 ) -> OwnerRule:
     """Build the gate's rule for :data:`SUGGEST`: the card it needs, or none.
 
     Args:
         manager: Knows who is in each chat.
         files: Each chat's own "allow" rules.
-        approved: The rules saved for every chat (live).
+        policy: Holds the rules saved for every chat and ``gate.always_ask`` (live).
     """
 
     def counts_always(context: ToolContext) -> bool:
@@ -111,15 +112,17 @@ def suggestion_rule(
             return None
         file = str(call.arguments.get("file"))
         thread = context.thread_key
-        offers = file == "soul" and counts_always(context)
-        saved = approved | set(files.rules(thread, "allow"))
-        # A chat told to ask for it still does.
-        if (
-            offers
-            and SOUL_ALWAYS in saved
-            and SOUL_ALWAYS not in files.rules(thread, "ask")
-        ):
-            return None
+        # Whatever makes the gate ask must raise this card: the gate's own has no
+        # old text to show or to hold the write to.
+        asks = (
+            SUGGEST in policy.rules.always_ask
+            or files.blocked(thread) is not None
+            or not {SUGGEST, SOUL_ALWAYS}.isdisjoint(files.rules(thread, "ask"))
+        )
+        offers = file == "soul" and not asks and counts_always(context)
+        if offers:
+            if SOUL_ALWAYS in policy.approved | set(files.rules(thread, "allow")):
+                return None
         path = PROMPT_FILES[file]
         # The refusal has read it: a problem since then makes the write refuse.
         before, _ = read_instructions(path)

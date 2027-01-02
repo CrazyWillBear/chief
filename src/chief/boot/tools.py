@@ -19,7 +19,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
 from chief.agent.squad_link import SquadLink
-from chief.agent.suggest import register_suggest_tool
+from chief.agent.suggest import PROMPT_FILES, register_suggest_tool
 from chief.agent.tool_sets import ToolSets
 from chief.approval_tools import (
     CardOutcomes,
@@ -109,6 +109,7 @@ async def build_shell(
         instance=root,
         private=private,
         repo_walls=Walls(closed=root, shown=(worktrees,)),
+        keep=tuple(root / path for path in PROMPT_FILES.values()),
     )
     service = ShellService(
         workspace_dir=str(root),
