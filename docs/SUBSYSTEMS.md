@@ -1064,8 +1064,9 @@ disallowed tools from the model, and `dispatch()` re-checks at call time and
 returns an error string.
 
 `suggest_agent` (`subagents/suggest.py`) writes a new or changed definition file,
-only on the owner's card (SECURITY.md). Fields it has no argument for stay; comments
-in the frontmatter do not.
+only on the owner's card (SECURITY.md). A change edits only the differing keys and
+the body, so other fields and frontmatter comments stay; a file that can't be edited
+that way is refused.
 
 **Subagents never fire hooks.** Only `Session._one_turn` does.
 

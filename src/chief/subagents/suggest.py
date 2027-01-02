@@ -20,6 +20,7 @@ from chief.gate import OwnerCard
 from chief.persistence.instructions_edit import InstructionsError, check_instructions
 from chief.provider.base import ToolCall, ToolSpec
 from chief.subagents import AgentDef, AgentRegistry, is_name_list
+from chief.subagents.definitions import edited
 from chief.subagents.tool_filter import ToolFilterError, resolve_tool_filter
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -185,17 +186,21 @@ class AgentSuggestions:
         new_meta, new_body = changed
         if old is not None and (new_meta, new_body) == (meta, body.strip()):
             return f"agent '{name}' already reads like that"
-        head = yaml.safe_dump(
-            new_meta, sort_keys=False, allow_unicode=True, width=2**31
-        )
-        text = f"---\n{head}---\n{new_body}\n"
+        if old is None:
+            head = yaml.safe_dump(
+                new_meta, sort_keys=False, allow_unicode=True, width=2**31
+            )
+            text: str | None = f"---\n{head}---\n{new_body}\n"
+        else:
+            text = edited(before, new_meta, new_body)
         # A `---` inside a value would end the frontmatter early.
-        try:
-            read_back = frontmatter.parse(text)
-        except frontmatter.FrontmatterError:
-            read_back = None
-        if read_back is None or read_back[0] != new_meta:
+        if any("---" in str(value) for value in new_meta.values()):
             return "a name or description can't hold `---`"
+        if text is None:
+            return (
+                f"chief can't change {path.name} without rewriting the rest of it; "
+                "the owner can edit the file"
+            )
         new = self.agents.define(path, new_meta, new_body)
         if new.invalid:
             return f"the agent would be invalid: {new.invalid}"

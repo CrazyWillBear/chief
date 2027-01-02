@@ -128,6 +128,102 @@ async def test_a_change_shows_old_and_new_and_keeps_the_other_fields(
         }
 
 
+COMMENTED = """---
+# who this is
+name: helper
+description: Old words  # short
+permission_groups:
+  # reads only
+  - readonly  # safe
+model: ""  # none yet
+tools: [grep]  # and search
+---
+
+OLD-PROMPT
+"""
+
+
+@pytest.mark.parametrize(
+    ("arguments", "edits"),
+    [
+        (
+            {"description": "New words"},
+            [("Old words", '"New words"')],
+        ),
+        (
+            {"permission_groups": ["full"]},
+            [
+                (
+                    "permission_groups:\n  # reads only\n  - readonly",
+                    '# reads only\npermission_groups: ["full"]',
+                )
+            ],
+        ),
+        (
+            {"permission_groups": [], "model": ""},
+            [
+                (
+                    "permission_groups:\n  # reads only\n  - readonly",
+                    "# reads only\n",
+                ),
+                ('model: ""  # none yet', "  # none yet"),
+            ],
+        ),
+        ({"instructions": "NEW-PROMPT"}, [("\nOLD-PROMPT", "NEW-PROMPT")]),
+    ],
+)
+async def test_a_change_keeps_the_owners_comments(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: dict[str, Any],
+    edits: list[tuple[str, str]],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = model(suggest(name="helper", **arguments))
+    async with chief(tmp_path, sock_path, provider) as app:
+        HELPER.parent.mkdir(exist_ok=True)
+        HELPER.write_text(COMMENTED)
+        await say(app)
+        assert "approved" in await answer(app, "yes 1")
+
+        expected = COMMENTED
+        for old, new in edits:
+            expected = expected.replace(old, new)
+        assert HELPER.read_text() == expected
+
+
+async def test_a_field_the_file_lacks_is_added_below_the_rest(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = model(suggest(name="helper", permission_groups=["readonly"]))
+    written = "---\nname: helper  # me\ndescription: d\n# end\n---\nhi\n"
+    async with chief(tmp_path, sock_path, provider) as app:
+        HELPER.parent.mkdir(exist_ok=True)
+        HELPER.write_text(written)
+        await say(app)
+        await answer(app, "yes 1")
+        assert HELPER.read_text() == written.replace(
+            "# end\n", '# end\npermission_groups: ["readonly"]\n'
+        )
+
+
+async def test_a_file_that_cannot_be_edited_in_place_is_refused_before_any_card(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = model(suggest(name="helper", description="New"), text_turn("told"))
+    written = "---\n{name: helper, description: &d Old, extra: *d}\n---\nhi\n"
+    async with chief(tmp_path, sock_path, provider) as app:
+        HELPER.parent.mkdir(exist_ok=True)
+        HELPER.write_text(written)
+        await say(app)
+        await until(lambda: "without rewriting" in results_of(provider))
+        assert not cards(app)
+        assert HELPER.read_text() == written
+
+
 async def test_a_file_changed_after_the_card_is_not_overwritten(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

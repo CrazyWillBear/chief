@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -192,10 +193,64 @@ def _with_groups(text: str, groups: list[str]) -> str | None:
     return _with_value(text, "tool_profile", groups[0])
 
 
+def edited(text: str, meta: Mapping[str, object], body: str) -> str | None:
+    """Change a definition's text to another frontmatter and body, in place.
+
+    Only the keys that differ are touched, and the frontmatter's comments stay.
+
+    Args:
+        text: The file's text.
+        meta: The frontmatter it is to have.
+        body: The body it is to have, stripped.
+
+    Returns:
+        The new text, or None if it can't be made without rewriting the rest.
+
+    Raises:
+        frontmatter.FrontmatterError: ``text`` has no readable frontmatter.
+    """
+    old, old_body = frontmatter.parse(text)
+    _, head, rest = text.split("---", 2)
+    for key in {**old, **meta}:
+        if key not in old:
+            end = "" if head.endswith("\n") else "\n"
+            head += f"{end}{key}: {_json(meta[key])}\n"
+        elif key not in meta or old[key] != meta[key]:
+            changed = _with_entry(head, key, meta.get(key), keep_comments=True)
+            if changed is None:
+                return None
+            head = changed
+    if body != old_body.strip():
+        rest = f"\n{body}\n"
+    return _checked(f"---{head}---{rest}", meta, body)
+
+
 def _with_value(text: str, key: str, value: object) -> str | None:
     """The definition with one key changed, or None if anything else would."""
     meta, body = frontmatter.parse(text)
     _, head, rest = text.split("---", 2)
+    changed = _with_entry(head, key, value)
+    if changed is None:
+        return None
+    return _checked(f"---{changed}---{rest}", {**meta, key: value}, body.strip())
+
+
+def _checked(text: str, meta: Mapping[str, object], body: str) -> str | None:
+    """The text, if it reads back as this frontmatter and body."""
+    try:
+        read, read_body = frontmatter.parse(text)
+    except frontmatter.FrontmatterError:
+        return None
+    return text if (read, read_body.strip()) == (meta, body) else None
+
+
+def _with_entry(
+    head: str, key: str, value: object, *, keep_comments: bool = False
+) -> str | None:
+    """The frontmatter with one entry's value replaced, or dropped for None.
+
+    ``keep_comments`` moves the comments inside the old value above the entry.
+    """
     entries = yaml.compose(head, Loader=yaml.SafeLoader).value
     found = next(((name, old) for name, old in entries if name.value == key), None)
     if found is None:
@@ -205,14 +260,45 @@ def _with_value(text: str, key: str, value: object) -> str | None:
     by_line = isinstance(old, yaml.SequenceNode) and not old.flow_style
     last = old.value[-1] if by_line else old
     end = len(head[: last.end_mark.index].rstrip())
+    start = name.start_mark.index
+    above = ""
+    if keep_comments:
+        start = head.rfind("\n", 0, start) + 1
+        above = "".join(f"{c}\n" for c in _comments(head, name.end_mark.index, old))
+    if value is None:
+        after = head[end:]
+        # Nothing else on its last line, so the line goes too.
+        if after.split("\n", 1)[0].strip() == "":
+            after = after.split("\n", 1)[-1]
+        return f"{head[:start]}{above}{after}"
+    kept = head[start : name.end_mark.index]
+    return f"{head[:start]}{above}{kept}: {_json(value)}{head[end:]}"
+
+
+def _comments(head: str, start: int, node: yaml.Node) -> list[str]:
+    """The comments from ``start`` up to the end of a value."""
+    # Between nodes there is only punctuation, so a `#` there opens a comment.
+    found = re.findall(r"#[^\r\n]*", head[start : node.start_mark.index])
+    if isinstance(node, yaml.ScalarNode):
+        if node.style in ("|", ">"):  # its first line can end in one
+            first = head[node.start_mark.index :].split("\n", 1)[0]
+            found += re.findall(r"#[^\r]*", first)
+        return found
+    children = node.value
+    if isinstance(node, yaml.MappingNode):
+        children = [child for pair in node.value for child in pair]
+    position = node.start_mark.index
+    for child in children:
+        found += _comments(head, position, child)
+        position = child.end_mark.index
+    if node.flow_style:
+        found += re.findall(r"#[^\r\n]*", head[position : node.end_mark.index])
+    return found
+
+
+def _json(value: object) -> str:
     # JSON is YAML too, and keeps a name like `yes` a string.
-    line = f"{head[: name.end_mark.index]}: {json.dumps(value, ensure_ascii=False)}"
-    new = f"---{line}{head[end:]}---{rest}"
-    try:
-        same = frontmatter.parse(new) == ({**meta, key: value}, body)
-    except frontmatter.FrontmatterError:
-        return None
-    return new if same else None
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _parse(path: Path, root: Path) -> AgentDef | None:
