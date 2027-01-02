@@ -951,9 +951,9 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   file's `model`/`effort`, then the live default model (a run with neither
   effort takes the default effort on the default model, else the alias's level,
   else medium: CONFIG.md, "Which effort a call sends"). A spawn
-  `model` is checked with the `/model` rules (`validate_model_name`: a configured
-  alias, the default, or a `vendor/model` name) and an unknown one returns
-  `error: …` before any run starts; there is no approval card. A file's `model`
+  `model` is a model profile, or a model checked with the `/model` rules
+  (`validate_model_name`: a configured alias, the default, or a `vendor/model` name),
+  and an unknown one returns `error: …` before any run starts; there is no approval card. A file's `model`
   is not re-checked. `effort` is passed through unvalidated, like `/effort`; a
   model that refuses it is handled by the provider's refusal path (see
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
