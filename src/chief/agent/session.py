@@ -386,6 +386,8 @@ class Session:
         # The last turn's unsaved hook blocks, kept to be measured: running the
         # hooks again would use up what they say only once.
         self._sent_hooks: dict[str, Any] | None = None
+        # Likewise its first-chat setup text: asking again counts as a message.
+        self._sent_note = ""
         # Threshold compactions to skip after one failed (see _maybe_compact).
         self._compact_backoff = 0
         # Tokens sent besides the transcript (system prompt, tool specs, hook
@@ -1026,6 +1028,7 @@ class Session:
         note = ""
         if self._setup_note is not None and turn.sender == "owner":
             note = await self._setup_note()
+        self._sent_note = note
         system = await self._assemble_system(turn, note)
         self._last_system = system
         tasks = await self._read_tasks() if self._read_tasks else ""
@@ -1383,8 +1386,8 @@ class Session:
     async def context_split(self) -> dict[str, int] | None:
         """Estimate what fills the chat's context, by part, for the room's bar.
 
-        It calls no model and runs no hook: the unsaved hook blocks are the
-        ones the last turn was sent.
+        It calls no model and runs no hook: the unsaved hook blocks and the
+        setup text are the ones the last turn was sent.
 
         Returns:
             The tokens of each part that counts toward the nearer limit, or None
@@ -1397,7 +1400,7 @@ class Session:
             skip = 1 if is_note(self._messages[0]) else 0
             return context_parts(self._messages[skip:])
         turn = self._turn_context("", "owner", None)
-        prompt, sections = await self._system_parts(turn)
+        prompt, sections = await self._system_parts(turn, self._sent_note)
         tasks = await self._read_tasks() if self._read_tasks else ""
         return context_parts(
             [*self._messages, *_unsaved_blocks(tasks, self._sent_hooks)],

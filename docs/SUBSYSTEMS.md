@@ -431,8 +431,8 @@ open one asks again once the total drops or the limit changes:
 `tools`, `people`, `replies`, `results`, `summary`), or null for a chat with no room to
 show (`Session.context_split`, `agent/context_parts.py`). The page scales them to the
 total it shows (`roomParts`); their colours are the `--part-*` variables in `app.css`.
-Measuring calls no model and runs no hook, so hook blocks that are not saved count only
-once a turn since boot has sent them. Where the message budget is the nearer limit, only
+Measuring calls no model and runs no hook, so hook blocks that are not saved, and the
+first-chat setup text, count only once a turn since boot has sent them. Where the message budget is the nearer limit, only
 the messages it counts are parts.
 
 `static/subagents.js` draws the line above the box and the list it opens from the

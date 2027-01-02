@@ -156,3 +156,22 @@ def test_only_the_photos_the_model_is_sent_are_counted() -> None:
     reply = {"role": "assistant", "content": "ok"}
     people = context_parts([old, reply, asked, {**added, INJECTED_KEY: True}])["people"]
     assert 2 * IMAGE_TOKENS <= people < 2 * IMAGE_TOKENS + 100
+
+
+async def test_the_first_chat_setup_text_counts_as_the_prompt_it_is_sent_in(
+    store: MessageStore,
+) -> None:
+    counted: list[int] = []
+
+    async def setup_note() -> str:
+        counted.append(1)
+        return "Ask how chief should be. " * 40
+
+    session = await build(store, FakeProvider([text_turn("hi")]), setup_note=setup_note)
+    unsent = await session.context_split()
+    await session.run_turn("go", lambda _: asyncio.sleep(0), sender="owner")
+    sent = await session.context_split()
+
+    assert len(counted) == 1, "measuring is not one of the messages setup lasts for"
+    assert unsent is not None and sent is not None
+    assert sent["prompt"] >= unsent["prompt"] + 240
