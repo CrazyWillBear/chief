@@ -12,7 +12,7 @@ from chief.agent.manager import SessionManager
 from chief.config import AliasSpec, ProfileSpec, load_config
 from chief.model_settings import ModelSettings, apply_profiles
 from chief.persistence.store import MessageStore
-from chief.profile_renames import finish_renames
+from chief.profile_renames import finish_renames, note_rename
 from chief.subagents import AgentRegistry
 from chief.web.profile_routes import build_profile_routes
 from tests.test_autocompact_command import home, manager_for
@@ -249,6 +249,52 @@ async def test_a_save_does_not_undo_a_default_chosen_meanwhile(
     config = load_config(home / "config.yaml")
     assert config.default_profile == "Deep"
     assert config.model_profiles[name].autocompact == 100_000
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("Old", "Deep"), ("Deep", "Newest")),  # the second never reached the file
+        (("Old", "Middle"), ("Middle", "Deep")),  # both did
+    ],
+)
+async def test_a_second_rename_does_not_lose_the_first(
+    page: Page,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first: tuple[str, str],
+    second: tuple[str, str],
+) -> None:
+    _, manager = page
+    await manager.get_or_create("web:thinks", "web")
+    manager.files.set("web:thinks", "profile", "Old")
+    record, agents = home / "renames.json", AgentRegistry(home / "agents")
+    note_rename(record, *first)
+    note_rename(record, *second)
+
+    def refuses(*args: object) -> None:
+        raise OSError("read only")
+
+    monkeypatch.setattr(manager.files, "set", refuses)
+    failed, _ = await finish_renames(manager, record, agents)
+    assert "read only" in failed
+    monkeypatch.undo()
+    await finish_renames(manager, record, agents)  # as the next start does
+
+    assert manager.files.profile("web:thinks") == "Deep"
+    assert not record.exists()
+
+
+async def test_a_rename_and_back_of_a_profile_now_gone_is_forgotten(
+    page: Page, home: Path
+) -> None:
+    record = home / "renames.json"
+    note_rename(record, "Old", "Other")
+    note_rename(record, "Other", "Old")
+
+    await finish_renames(page[1], record, AgentRegistry(home / "agents"))
+
+    assert not record.exists()
 
 
 def _agent(home: Path) -> Path:

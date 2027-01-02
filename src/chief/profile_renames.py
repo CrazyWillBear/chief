@@ -58,9 +58,8 @@ def note_rename(record: Path, old: str, new: str) -> None:
     Raises:
         OSError: It could not be written.
     """
-    # Chats an unfinished rename left behind go on to the newest name.
-    earlier = {k: new if v == old else v for k, v in _pending(record).items()}
-    _save(record, earlier | {old: new})
+    # Earlier steps stay as they are: this one may yet be refused.
+    _save(record, _pending(record) | {old: new})
 
 
 async def finish_renames(
@@ -81,7 +80,13 @@ async def finish_renames(
     unchanged: list[str] = []
     if not pending:
         return "", unchanged
-    for old, new in list(pending.items()):
+    steps = dict(pending)
+    for old, new in steps.items():
+        # A later rename may have taken the profile further.
+        seen = {old}
+        while new not in manager.defaults.profiles and new in steps and new not in seen:
+            seen.add(new)
+            new = steps[new]
         # Else the rename never reached config.yaml, or was undone since.
         if new in manager.defaults.profiles and old not in manager.defaults.profiles:
             for file in agents.naming_model(old):
@@ -94,6 +99,7 @@ async def finish_renames(
                 await manager.move_chats(old, new)
             except OSError as error:
                 failed.append(str(error))
+                pending[old] = new  # the steps in between are not kept
                 continue
         del pending[old]
     try:
