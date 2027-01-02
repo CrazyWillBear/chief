@@ -107,7 +107,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `PREAMBLE` carries `STAMP_NOTE` too; its system message is that preamble,
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
-  `Session._assemble_system` and `assemble_system` (`agent/prompt.py`): the
+  `Session._assemble_system` and `system_sections` (`agent/prompt.py`): the
   base, how the session reaches the owner (`agent/reach.py`), and, for a session in a
   squad, its `<squad>` section, and for one with or acting as a proxy, its `<proxy>`
   section, then `<soul>` (`data/memory/Soul.md`), `<instructions>`

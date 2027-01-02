@@ -1,0 +1,64 @@
+"""What fills a chat's context, part by part, in estimated tokens.
+
+Each part is sized as :func:`~chief.agent.compaction.estimate_tokens` sizes a
+transcript. The page scales the parts to the total it shows.
+"""
+
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from chief.agent.compaction import estimate_tokens
+from chief.provider.base import ToolSpec, is_note
+from chief.provider.images import HOOK_KEY
+
+_ROLE_PARTS = {"user": "people", "assistant": "replies", "tool": "results"}
+
+
+def tools_text(specs: Sequence[ToolSpec]) -> str:
+    """Write the tool specs out as their size is estimated.
+
+    Args:
+        specs: The tools a call offers.
+    """
+    return json.dumps(
+        [{"n": t.name, "d": t.description, "p": t.parameters} for t in specs]
+    )
+
+
+def _part_of(message: dict[str, Any]) -> str:
+    if is_note(message):
+        return "summary"
+    if HOOK_KEY in message:
+        return "notes"
+    return _ROLE_PARTS.get(message["role"], "prompt")
+
+
+def context_parts(
+    messages: list[dict[str, Any]],
+    *,
+    prompt: str = "",
+    sections: Mapping[str, str] | None = None,
+    tools: Sequence[ToolSpec] = (),
+) -> dict[str, int]:
+    """Estimate each part of what a call sends.
+
+    Args:
+        messages: The transcript, with the blocks sent beside it.
+        prompt: The system message's text before its sections.
+        sections: The system message's sections by tag; ``skills`` is a package
+            note and every other one an owner's file.
+        tools: The tools the call offers.
+
+    Returns:
+        The tokens of each part that has any.
+    """
+    texts = {"prompt": prompt, "tools": tools_text(tools) if tools else ""}
+    parts = {part: len(text) // 4 for part, text in texts.items()}
+    for tag, text in (sections or {}).items():
+        part = "notes" if tag == "skills" else "files"
+        parts[part] = parts.get(part, 0) + len(text) // 4
+    for message in messages:
+        part = _part_of(message)
+        parts[part] = parts.get(part, 0) + estimate_tokens([message])
+    return {part: tokens for part, tokens in parts.items() if tokens}

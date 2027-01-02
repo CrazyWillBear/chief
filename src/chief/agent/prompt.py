@@ -11,7 +11,7 @@ Two pieces with different lifecycles:
   ``read_owner_file`` is called by the session per turn, and each file gets its
   own tagged section of the system message. Edits take effect on the next turn.
 - The **skills index** is not part of the boot prompt. It is a section of its
-  own, rendered per turn after the owner files (:func:`assemble_system`).
+  own, rendered per turn after the owner files (:func:`system_sections`).
 """
 
 import logging
@@ -145,9 +145,8 @@ def render_section(tag: str, intro: str, text: str) -> str:
     return f"{intro}\n<{tag}>\n{neutralize_tags(text, SECTION_TAGS)}\n</{tag}>"
 
 
-async def assemble_system(
+async def system_sections(
     *,
-    base: str,
     soul_reader: Callable[[], str],
     instructions_reader: Callable[[], str],
     session_instructions_reader: Callable[[], str],
@@ -156,10 +155,10 @@ async def assemble_system(
     turn: TurnContext,
     timeout: float,
     logger: logging.Logger,
-) -> str:
-    """Compose the per-turn system message.
+) -> list[tuple[str, str]]:
+    """Render the sections of the per-turn system message.
 
-    The base prompt comes first, then the soul, the global instructions, the
+    In order: the soul, the global instructions, the
     squad's Instructions.md, the session's own instructions and the skills
     index, each as a tagged section (see :func:`render_section`; an empty one is
     omitted). A later section wins on a conflict, so the session's instructions
@@ -168,7 +167,6 @@ async def assemble_system(
     user turn.
 
     Args:
-        base: The base system prompt, with the origin note.
         soul_reader: Returns the soul text.
         instructions_reader: Returns the global instructions text.
         session_instructions_reader: Returns this session's instructions text.
@@ -180,9 +178,9 @@ async def assemble_system(
         logger: Where failed readers are logged.
 
     Returns:
-        The assembled system message.
+        ``(tag, section)`` for each section that has text.
     """
-    system = base
+    rendered: list[tuple[str, str]] = []
     sections = (
         ("soul", SOUL_INTRO, _sync(soul_reader)),
         ("instructions", INSTRUCTIONS_INTRO, _sync(instructions_reader)),
@@ -204,8 +202,18 @@ async def assemble_system(
         found = await collect_context([(tag, read)], turn, timeout, logger)
         body = found[0][1].strip() if found else ""
         if body:
-            system += f"\n\n{render_section(tag, intro, body)}"
-    return system
+            rendered.append((tag, render_section(tag, intro, body)))
+    return rendered
+
+
+def join_system(base: str, sections: list[tuple[str, str]]) -> str:
+    """Compose the system message: the base prompt, then each section.
+
+    Args:
+        base: The base system prompt.
+        sections: What :func:`system_sections` rendered.
+    """
+    return "\n\n".join([base, *(text for _, text in sections)])
 
 
 def _sync(
