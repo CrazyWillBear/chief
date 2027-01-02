@@ -36,8 +36,10 @@ def manager_for(
     window: int | None = 10_000_000,
     ratio: float = DEFAULT_RATIO,
     windows: dict[str, int] | None = None,
+    provider: FakeProvider | None = None,
+    tools: ToolRegistry | None = None,
 ) -> SessionManager:
-    provider = FakeProvider([])
+    provider = provider or FakeProvider([])
     compactor = None
     if window is not None:
         resolver = WindowResolver(
@@ -50,7 +52,7 @@ def manager_for(
         compactor = Compactor(provider, "m", resolver, ratio=ratio, keep_recent=4)
     return SessionManager(
         provider=provider,
-        tools_factory=lambda thread, channel: ToolRegistry(),
+        tools_factory=lambda thread, channel: tools or ToolRegistry(),
         store=store,
         default_model="m",
         system_prompt="s",

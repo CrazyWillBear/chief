@@ -74,7 +74,10 @@ def is_context_overflow(error: ProviderError) -> bool:
     Returns:
         True when the refusal reads as "too long for this model".
     """
-    return _OVERFLOW.search(str(error)) is not None
+    text = str(error)
+    # A rate limit counts tokens too ("too many tokens per minute"), and
+    # shortening a chat would not lift it.
+    return "HTTP 429" not in text and _OVERFLOW.search(text) is not None
 
 
 #: Stands in for an empty assistant turn, stored or sent: providers reject an

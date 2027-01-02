@@ -815,6 +815,8 @@ class Session:
         ]
         baseline = len(transcript)
         self._messages.extend(persisted)
+        # The messages this turn adds as it goes; a shortening moves them.
+        appended: list[dict[str, Any]] = []
         # Where this turn starts, for the pre_tool hooks: its first opening
         # message, or the outcome or resumed message before it and its hook blocks.
         start = baseline - len(opening)
@@ -826,6 +828,30 @@ class Session:
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None
 
+        async def commit(message: dict[str, Any]) -> None:
+            appended.append(message)
+            await self._live_append(message)
+
+        # How many of the thread's messages, counted from its end, the unsaved
+        # blocks go before and the turn starts at. Both grow as the turn does,
+        # and a shortening, which keeps the end, doesn't change them.
+        after_unsaved = len(opening)
+        before_end = baseline - start
+        if start < baseline - len(opening) - len(unsaved):
+            before_end -= len(unsaved)
+
+        async def shorten(sent: list[dict[str, Any]], start: int) -> int | None:
+            if not await self._shorten_refused(model, system, on_usage, on_compact):
+                return None
+            rebuilt = [sent[0], *self._messages]
+            end = len(rebuilt)
+            # Never ahead of the note, which now leads the thread.
+            at = max(2, end - after_unsaved - len(appended))
+            start = max(1, end - before_end - len(appended))
+            rebuilt[at:at] = unsaved
+            sent[:] = rebuilt
+            return start + len(unsaved) if start >= at else start
+
         result = await run_turn(
             provider=self._provider,
             model=model,
@@ -834,7 +860,8 @@ class Session:
             tools=self._tools,
             on_delta=self._streamed(on_delta),
             post_tool=tool_screener(self._hooks, self._hooks_timeout_seconds, logger),
-            on_commit=self._live_append,
+            on_commit=commit,
+            shorten=shorten,
             on_tool=self._tool_started(on_tool),
             on_tool_result=self._tool_ended(on_tool_result),
             injections=self._inbox,
@@ -852,7 +879,7 @@ class Session:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
         elif not result.text and (held := await self._stop_text()):
             result = replace(result, text=held, from_host=True)
-        new_messages = [*persisted, *transcript[baseline:]]
+        new_messages = [*persisted, *appended]
         if result.last_prompt_tokens:
             # That prompt carried everything but the reply it produced.
             sent = estimate_tokens(self._messages[:-1])
@@ -1060,6 +1087,36 @@ class Session:
             return
         if compacted is not None:
             await self._adopt(compacted)
+
+    async def _shorten_refused(
+        self,
+        model: str,
+        system: str,
+        on_usage: OnUsage,
+        on_compact: Callable[[], Awaitable[None]] | None,
+    ) -> bool:
+        """Shorten a chat its model refused as too long; False if it can't be."""
+        if self._compactor is None:
+            return False
+        logger.warning("%s is too long for %s; shortening it", self.thread_key, model)
+        try:
+            compacted = await self._compactor.compact(
+                self._messages,
+                system=system,
+                model=model,
+                force=True,
+                on_start=on_compact,
+                tools=self._tools.specs(),
+                on_usage=on_usage,
+            )
+        except CompactionError as error:
+            # The turn then fails with the model's own refusal.
+            logger.warning("compaction of %s failed: %s", self.thread_key, error)
+            return False
+        if compacted is None:
+            return False
+        await self._adopt(compacted)
+        return True
 
     async def _adopt(self, shortened: Shortened) -> None:
         """Make a shortened transcript the thread's, in the store first, then in memory.
