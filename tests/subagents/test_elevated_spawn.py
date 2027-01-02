@@ -38,8 +38,6 @@ PROFILES = {
     "lean": ToolProfile(allow=("load_skill", "spawn_agent")),
     "more": ToolProfile(allow=("load_skill", "read_file")),
 }
-# The daemon's own groups, which a test may change under it.
-PROFILES_LIVE: dict[str, ToolProfile] = {}
 TASK = "dig into it, and " + "go on " * 60 + "to the very end"
 
 
@@ -52,9 +50,7 @@ async def lean_chat(
     **overrides: Any,
 ) -> AsyncIterator[App]:
     """A daemon whose chat ``web:a`` is limited to less than its researcher."""
-    PROFILES_LIVE.clear()
-    PROFILES_LIVE.update(PROFILES)
-    conf = {"tool_profiles": PROFILES_LIVE, **SPAWN_PASSES, **overrides}
+    conf = {"tool_profiles": PROFILES, **SPAWN_PASSES, **overrides}
     async with daemon(tmp_path, sock_path, provider, **conf) as (app, _, _):
         write_agent(tmp_path, agent)
         await app.store.ensure_session(CHAT, "web")
@@ -244,7 +240,8 @@ async def test_a_change_after_the_card_never_adds_to_what_it_listed(
         if changed == "file":
             write_agent(tmp_path, "permission_groups: [full]")
         else:
-            PROFILES_LIVE["more"] = ToolProfile(allow=("*",))
+            more = {"more": ToolProfile(allow=("*",))}
+            app.dispatcher._manager.tool_sets.set_profiles({**PROFILES, **more})
         await answer(app, "yes 1")
         await until(lambda: len(sub_calls(provider)) == 1)
         [offered] = offered_to_sub(provider)
