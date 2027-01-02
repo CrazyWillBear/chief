@@ -20,6 +20,7 @@ from chief.config import ToolProfile, load_config
 from chief.gate_text import NO_INTERNET
 from chief.permissions import ChatScope, Internet, Permissions
 from chief.persistence.session_files import SessionFiles
+from chief.subagents import SUBAGENT_NEVER
 from chief.tools.shell.sandbox import Sandbox
 from tests.boot.test_internet_permission_boot import serve
 from tests.boot.test_owner_audience import wake
@@ -151,14 +152,45 @@ async def test_a_group_changed_on_the_page_only_takes_tools_from_a_running_subag
     assert result.startswith("error: tool 'read_file' ") == ("read_file" not in left)
 
 
+def same_as_chat(tmp_path: Path) -> None:
+    file = tmp_path / "agents/researcher.md"
+    file.write_text(file.read_text().replace("permission_groups: [full]\n", ""))
+
+
+@pytest.mark.parametrize("group", ["full", "helpers"])
+async def test_an_agent_that_names_nothing_gets_exactly_its_chats_tools(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, group: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    routes(provider, [text_turn("done")], None)
+    helpers = ToolProfile(allow=("read_file", "load_skill", "spawn_agent"))
+    async with daemon(
+        tmp_path,
+        sock_path,
+        provider,
+        tool_profiles={"helpers": helpers},
+        **SPAWN_PASSES,
+    ) as (app, _, _):
+        same_as_chat(tmp_path)
+        SessionFiles().set_tools_list(PARENT, [group])
+        await app.dispatcher.handle(owner("cli", PARENT, SPAWN))
+        await until(lambda: len(sub_calls(provider)) == 1)
+    chat = {spec.name for spec in provider.tool_specs[0]}
+    [sub] = offered_to_sub(provider)
+    assert sub == chat - SUBAGENT_NEVER | {"finish"}
+    assert ("shell" in sub) == (group == "full")
+
+
+@pytest.mark.parametrize("file", ["full", "same as chat"])
 async def test_a_subagent_has_no_tool_its_chat_with_other_people_lost(
-    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, file: str
 ) -> None:
     monkeypatch.chdir(tmp_path)
     go = asyncio.Event()
     provider = FakeProvider([])
     script = [tool_turn("read_file", {"path": "x.txt"}), text_turn("done")]
-    routes(provider, script, go)  # its file names full: all its chat has
+    routes(provider, script, go)  # either way: all its chat has
     lists = {
         "helpers": ToolProfile(allow=("read_file", "load_skill", "spawn_agent")),
         "fewer": ToolProfile(allow=("load_skill", "shell", "spawn_agent")),
@@ -166,6 +198,8 @@ async def test_a_subagent_has_no_tool_its_chat_with_other_people_lost(
     async with daemon(
         tmp_path, sock_path, provider, tool_profiles=lists, **SPAWN_PASSES
     ) as (app, _, _):
+        if file == "same as chat":
+            same_as_chat(tmp_path)
         files = SessionFiles()
         await app.store.ensure_session(STRANGER, "imessage")
         files.set_tools_list(STRANGER, ["helpers"])

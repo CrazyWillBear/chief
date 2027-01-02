@@ -66,18 +66,12 @@ async def offered(tmp_path: Path, name: str = "open", **arguments: object) -> se
     return {spec.name for spec in provider.tool_specs[0]}
 
 
-async def test_a_spawn_naming_no_group_from_a_file_without_them_is_refused(
+async def test_no_group_named_by_file_or_spawn_is_the_same_as_the_chat(
     tmp_path: Path,
 ) -> None:
-    provider = FakeProvider([])
-    registry = registry_with_peek(tmp_path, provider)
-    write_agent(tmp_path, "open", "")
-    result = await registry.dispatch(spawn_call(name="open"), CONTEXT)
-    assert result.startswith(
-        "error: name permission_groups for this subagent (pick from: "
-    )
-    assert "readonly" in result and "full" in result
-    assert provider.calls == []
+    everything = {"echo", "hidden", "peek", "mcp_srv_find", "finish"}
+    assert await offered(tmp_path) == everything
+    assert await offered(tmp_path, deny_tools=["hidden"]) == everything - {"hidden"}
 
 
 async def test_no_groups_from_the_file_still_run_a_spawn_that_names_full(

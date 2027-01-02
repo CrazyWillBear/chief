@@ -1262,9 +1262,9 @@ approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
 may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
 is. A spawn's groups, `tools` and `deny_tools` are a second filter on the definition's,
-so a parent can narrow a subagent's tools but never widen them past its agent file, and
-a file that names neither groups nor `tools` leaves the choice to the parent, capped at what the parent's
-own chat is offered. An agent whose file names only `readonly`, and no `tools`, never gets
+so a parent can narrow a subagent's tools but never widen them past its agent file.
+A file that names neither groups nor `tools` (the shipped `general`) adds no cap of its own:
+the run has the same permissions as the chat that started it, and no more. An agent whose file names only `readonly`, and no `tools`, never gets
 a shell. An older file with `tool_profile` and `tools` runs nothing: its `tools` narrowed
 the profile and would now add to it. A spawn's `tools` with no groups named is refused
 too, since the caller meant to limit the run. In a chat with other people, the
