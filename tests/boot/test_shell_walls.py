@@ -1,6 +1,7 @@
 """Which paths boot hands the shell sandbox as read-only, and the socket wall."""
 
 import errno
+import json
 import logging
 import os
 import shlex
@@ -37,6 +38,7 @@ from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import FakeProvider
+from tests.peers.test_peers import running
 from tests.tools.test_shell_sandbox import require_sandbox
 
 
@@ -254,6 +256,41 @@ def test_the_approved_file_is_chiefs_own(target_exists: bool, tmp_path: Path) ->
     assert (data / "gate_approved.json").read_text() == "[]"
     assert other.exists() == target_exists
     assert not target_exists or other.read_text() == '["shell"]'
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_linked_memory_folder_is_made_real(tmp_path: Path, exists: bool) -> None:
+    vault = tmp_path / "vault"
+    if exists:
+        vault.mkdir()
+        (vault / "Soul.md").write_text("mine\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "memory").symlink_to(vault)
+    notices: list[str] = []
+
+    prepare_read_only(Config(), tmp_path, notices)
+
+    memory = tmp_path / "data" / "memory"
+    assert memory.is_dir() and not memory.is_symlink()
+    [notice] = notices
+    assert os.path.realpath(vault) in notice
+    assert vault.exists() == exists
+    if exists:
+        assert os.listdir(vault) == ["Soul.md"]
+        assert (vault / "Soul.md").read_text() == "mine\n"
+
+
+async def test_boot_tells_the_owner_where_linked_memory_led(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "memory").symlink_to(tmp_path / "vault")
+
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _, _):
+        told = json.dumps(await app.store.load("web:main"))
+
+    assert os.path.realpath(tmp_path / "vault") in told
 
 
 def test_session_files_are_not_housekeeping(tmp_path: Path) -> None:

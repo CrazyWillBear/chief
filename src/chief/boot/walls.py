@@ -10,6 +10,7 @@ read the others (:func:`private_paths`).
 """
 
 import contextlib
+import json
 import logging
 import os
 import re
@@ -57,13 +58,16 @@ _AUTO_MODE_STATE = Path("data/hooks/auto-tool-approval")
 _WATCHER_STATE = Path("data/watcher-state")
 
 
-def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
+def prepare_read_only(
+    config: Config, root: Path, notices: list[str] | None = None
+) -> tuple[Path, ...]:
     """List what the sandboxed shell may not change, creating what is missing.
 
     Args:
         config: Supplies the classifiers, packages, data and skills dirs and
             the MCP servers.
         root: The instance dir.
+        notices: Gets what the owner should be told of.
 
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
@@ -71,9 +75,9 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         history's dir, the audit log, the install registry, auto mode's state,
         the sessions dir, the state dir (database and in-flight record), the
         instance's git repo (only the daemon writes it), and the code the daemon
-        runs unsandboxed, each one existing. A symlink at ``squads/``, the
-        "always allow" file, Soul.md or the global Instructions.md is removed,
-        its target left as it is.
+        runs unsandboxed, each one existing. A symlink at ``squads/``,
+        ``data/memory``, the "always allow" file, Soul.md or the global
+        Instructions.md is removed, its target left as it is.
     """
     squads = root / SQUADS_DIR
     if squads.is_symlink():
@@ -81,6 +85,19 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         # planted. Unlinked, not refused: the shell must not be able to stop boot.
         logger.warning("%s was a symlink; removed the link", squads)
         squads.unlink()
+    # Soul and the global Instructions are in it, and a link would let the shell swap
+    # the folder under them.
+    memory = root / INSTRUCTIONS_PATH.parent
+    if memory.is_symlink():
+        target = json.dumps(str(real_path(memory)), ensure_ascii=False)
+        logger.warning("%s was a symlink to %s; removed the link", memory, target)
+        memory.unlink()
+        if notices is not None:
+            notices.append(
+                f"{INSTRUCTIONS_PATH.parent} was a link to {target}. I removed the "
+                "link, left that folder as it was and made a real folder in its place. "
+                "Copy your notes back from there."
+            )
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
     directories = (

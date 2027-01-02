@@ -572,7 +572,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     skills = SkillLibrary(config.skills_dir)
     # Built before the core: cron runs command schedules on these shells.
     root = Path.cwd()
-    read_only = prepare_read_only(config, root)
+    notices: list[str] = []
+    read_only = prepare_read_only(config, root, notices)
     sealed = prepare_hidden(config, root)
     private = private_paths(config, root)
     blocked, sandbox, shell_service = await build_shell(
@@ -838,6 +839,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         restart=core.restart,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
+            *(partial(core.dispatcher.keep_notice, *primary, text) for text in notices),
             lambda: history.notify(tell_owner),
             lambda: start_notices.warn(mcp_configs),
             missing.tell_owner,
