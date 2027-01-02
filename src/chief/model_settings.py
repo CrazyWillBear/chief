@@ -4,16 +4,32 @@ A change is written to config.yaml first, then made live, so one that can't be
 saved changes nothing. Which value counts when: ``chief.agent.model_defaults``.
 """
 
+import logging
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, NamedTuple
 
+import yaml
+
+from chief.agent.compaction import DEFAULT_LIMIT_TOKENS, DEFAULT_RATIO
 from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.autocompact_command import lower_default_limit
-from chief.config import OFF, AliasSpec, ConfigError
+from chief.config import (
+    FIRST_PROFILE,
+    OFF,
+    AliasSpec,
+    ConfigError,
+    ProfileSpec,
+    load_config,
+    load_raw,
+    save_default_profile,
+)
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.provider.sampling import DEFAULT, MEDIUM
+
+logger = logging.getLogger(__name__)
 
 _ONE_WORD = (
     "an effort is one word, such as low, medium, high, xhigh or max; off sends "
@@ -178,3 +194,37 @@ class ModelSettings:
                 and files.effort(thread) is None
             )
         return Followers(chats=len(rows), model=model, effort=effort)
+
+
+def upgrade_profiles(manager: SessionManager, path: Path = Path("config.yaml")) -> None:
+    """On the first start with profiles, make one of what the old keys set.
+
+    It becomes the default one, so each chat goes on as before. A file that has
+    ``model_profiles`` is left alone; one that can't be written is logged, and its
+    old keys stay in use.
+
+    Args:
+        manager: Holds the live profiles.
+        path: The config file.
+    """
+    try:
+        if not path.exists() or "model_profiles" in load_raw(path):
+            return
+        config = load_config(path)
+        # What a chat with no limit of its own was compacted at.
+        ratio = config.compaction_ratio
+        unset = DEFAULT_LIMIT_TOKENS if ratio == DEFAULT_RATIO else ratio
+        spec = ProfileSpec(
+            config.default_model,
+            config.default_effort,
+            config.compaction_limit or unset,
+        )
+        # A profile can't have a model's name.
+        name = FIRST_PROFILE
+        while name == spec.model or name in config.provider_aliases:
+            name += " profile"
+        save_default_profile(name, spec, (), path)
+        config = load_config(path)
+        manager.set_profiles(*config.profiles(), config.profile_notices)
+    except (ConfigError, yaml.YAMLError, OSError):
+        logger.exception("could not write the model profile; the old keys stay in use")

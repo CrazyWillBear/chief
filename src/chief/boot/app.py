@@ -753,6 +753,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         config=config,
         engine=engine,
         store=store,
+        manager=core.manager,
         dispatcher=core.dispatcher,
         sessions=sessions,
         socket_adapter=adapters.socket,

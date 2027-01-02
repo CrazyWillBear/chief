@@ -981,3 +981,16 @@ async def test_prune_skips_guarded_buffers_and_says_how_many(
     assert await commands.run(msg("/prune")) == "pruned 1 web buffer(s), kept 2 guarded"
     left = {s["thread"] for s in await store.list_sessions()}
     assert left == {"web:keep", "web:keep-too"}
+
+
+async def test_only_the_owner_changes_the_default_profile(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+    stranger = replace(msg("/model-global big/model"), sender="+15550000000")
+    assert (
+        await commands.run(stranger) == "error: only the owner can use /model-global."
+    )
+    assert manager.default_model == "default-model"
