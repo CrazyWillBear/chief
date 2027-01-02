@@ -17,7 +17,7 @@ const roomWords = (left) => left === null ? "Room not known yet"
 const ROOM_PARTS = [["prompt", "Chief\u2019s own prompt"], ["files", "Soul and Instructions"],
   ["notes", "Skills and package notes"], ["tools", "Tool descriptions"],
   ["people", "Messages from people"], ["replies", "Chief\u2019s messages"],
-  ["results", "Tool results"], ["summary", "Summary of earlier messages"]];
+  ["results", "Tool results"], ["summary", "Earlier summary"]];
 
 /* the server's estimate of each part, scaled so they add up to `used`; none for a part
    with nothing in it */
