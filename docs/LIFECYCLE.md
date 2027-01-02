@@ -280,7 +280,8 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
    nothing. A request the model then refuses as too long (`loop.run_turn`'s
    `shorten`) is compacted by force and sent once more, mid-turn too, unless
    a stop came meanwhile; everything since the turn began stays word for word
-   (tool output trimmed), and the unsaved blocks and the turn's start are put
+   (tool output trimmed, which is all that happens when nothing is older than
+   the turn), and the unsaved blocks and the turn's start are put
    back where they were.
 3. `_assemble_system(turn)`, then commits the user message to the
    store immediately (never lost to a mid-turn crash) and builds the transcript

@@ -485,8 +485,9 @@ Notes on specific keys:
   other surfaces are not told.
 - **A chat too long for its model recovers.** When a turn's request is refused
   as too long, the chat is compacted and the request sent once more, keeping the
-  tool results already in the turn (no tool runs again). With nothing to
-  shorten, a failed compaction or a second refusal, the model's error is shown.
+  tool results already in the turn (no tool runs again). With nothing older to
+  fold, the turn's long tool output is trimmed instead, without a note. With nothing to
+  shorten either way, a failed compaction or a second refusal, the model's error is shown.
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last

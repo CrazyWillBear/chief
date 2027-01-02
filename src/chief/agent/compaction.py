@@ -328,6 +328,8 @@ class Compactor:
                 of the window; it beats the default and the ratio. Ignored when
                 ``force`` is set.
             keep_last: The running turn's messages, all of which stay verbatim.
+                With nothing older to fold, their long tool output is still
+                trimmed, without a note.
 
         Returns:
             The compacted transcript and its kept tail's length, or None when
@@ -339,7 +341,7 @@ class Compactor:
         """
         split = self._split(messages, keep_last)
         if split is None:
-            return None
+            return self._trimmed(messages) if keep_last else None
         if not force and not await self._due(
             messages, split, model, thread, overhead, own_limit
         ):
@@ -407,6 +409,13 @@ class Compactor:
         tokens = min(max(asked, floor), _safe_tokens(window))
         share = setting if isinstance(setting, float) else None
         return Limit(tokens, source, asked, window, floor, share)
+
+    def _trimmed(self, messages: list[dict[str, Any]]) -> Shortened | None:
+        """Trim the tool output of a transcript kept whole; None if none is long."""
+        trimmed = trim_messages(messages, self._trim_tool_tokens)
+        if estimate_tokens(trimmed) >= estimate_tokens(messages):
+            return None
+        return Shortened(messages=trimmed, tail=len(trimmed))
 
     def _split(
         self, messages: list[dict[str, Any]], keep_last: int = 0

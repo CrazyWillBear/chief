@@ -848,8 +848,8 @@ class Session:
                 return None
             rebuilt = [sent[0], *self._messages]
             end = len(rebuilt)
-            # Never ahead of the note, which now leads the thread.
-            at = max(2, end - after_unsaved - len(appended))
+            # The whole turn was kept, so this is past a note that leads the thread.
+            at = end - after_unsaved - len(appended)
             start = max(1, end - before_end - len(appended))
             rebuilt[at:at] = unsaved
             sent[:] = rebuilt
