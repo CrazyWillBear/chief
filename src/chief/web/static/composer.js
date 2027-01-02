@@ -2,7 +2,16 @@
    popover. The server's `composer` frame says what they show, and the settings panel's
    own lines about them come from the same one. */
 const cbar = el("cbar"), modelButton = el("mbtn"), roomButton = el("rbtn");
-const modelMenu = el("mm"), roomPop = el("rm");
+const modelMenu = el("mm"), roomPop = el("rm"), stopButton = el("stopbtn");
+let stopPressed = 0;
+stopButton.onclick = async () => {
+  /* the second press of a double click must not reach the turn queued behind */
+  if (Date.now() - stopPressed < 600) return;
+  stopPressed = Date.now();
+  if (!TOUCH) input.focus();  /* the button goes with the turn */
+  const refused = await postJSON("/stop", {thread: state.current, turn: runningTurn});
+  if (refused) notice(refused, "bad");
+};
 let boxState = null;      /* the open chat's last `composer` frame */
 let changedLater = false; /* a change the reply being written does not have */
 const shortening = new Set();  /* the chats being shortened from here */
@@ -43,6 +52,7 @@ function onComposer(f){
 }
 function turnChanged(){
   if (!isWorking()) changedLater = false;
+  stopButton.hidden = !isWorking();
   drawBox();
 }
 
@@ -271,7 +281,8 @@ async function shortenNow(){
   const reason = await postJSON("/settings/compact", {thread}, (said) => told(said));
   shortening.delete(thread); drawBox();
   if (reason) told(`Not shortened: ${reason}`, "bad");
-  else if (state.current === thread && !isWorking()) resync(thread, true);
+  /* "Working" may not have ended yet here: only a reply being written holds this off */
+  else if (state.current === thread && !live) resync(thread, true);
 }
 
 /* each popover opens by its button, which the browser ties it to: a press outside or

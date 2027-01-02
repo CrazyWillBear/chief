@@ -4,7 +4,10 @@ transcript at the next tool boundary instead of queuing behind the turn."""
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from functools import partial
 from typing import Any
+
+import pytest
 
 from chief.adapters.base import SYSTEM, Message, Requeue
 from chief.agent.activity import read_activity
@@ -26,7 +29,13 @@ from chief.provider.base import (
     ToolSpec,
 )
 from chief.tools import Tool, ToolRegistry
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import (
+    FakeProvider,
+    step_tools,
+    step_turns,
+    text_turn,
+    tool_turn,
+)
 from tests.test_dispatch import RecordingAdapter, _WebAdapter
 
 WAIT_SPEC = ToolSpec(
@@ -267,26 +276,29 @@ async def test_a_text_answer_overtaken_by_an_injection_goes_out_then_continues()
     assert log == ["consumed:one more thing"]
 
 
-async def test_the_last_iteration_leaves_injections_for_requeue() -> None:
-    """At the iteration cap the model can't see the text: don't take it (and
-    announce it as seen) — leave it for the inbox's close to hand back."""
-    gate = Gate()
-    gate.release.set()
-    provider = FakeProvider([tool_turn("wait", {})])
-    inbox, log = open_inbox("too late")
+async def test_a_message_sent_deep_into_a_turn_joins_its_next_call() -> None:
+    inbox, log = Inbox(), list[str]()
+    inbox.open()
+
+    async def on_step(n: int) -> None:
+        if n == 120:
+            inbox.offer(item("also this", log))
+
+    provider = FakeProvider([*step_turns(130), text_turn("did both")])
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
     result = await run_turn(
         provider=provider,
         model="m",
-        messages=[{"role": "user", "content": "go"}],
-        tools=gate.registry(),
+        messages=messages,
+        tools=step_tools(on_step),
         on_delta=noop_delta,
         injections=inbox,
-        max_iterations=1,
     )
-    assert "iteration limit" in result.text
-    assert inbox.pending()
+    assert result.text == "did both"
+    assert provider.calls[120][-1] == {"role": "user", "content": "also this"}
+    assert [m["content"] for m in messages].count("also this") == 1
     inbox.close()
-    assert log == ["leftover:too late"]
+    assert log == ["consumed:also this"]  # taken, so not requeued
 
 
 async def test_a_message_counts_as_stored_only_after_its_commit() -> None:
@@ -715,3 +727,26 @@ async def test_a_note_read_in_a_turn_is_not_among_who_woke_it() -> None:
     inbox.open()
     await inbox.take_mail()
     assert inbox.mail_from() == frozenset({("web:b", None)})
+
+
+async def test_a_cancelled_take_hands_every_message_back() -> None:
+    """Nothing a cancelled take drained is stored, so each is requeued once."""
+    handed_back: list[str] = []
+
+    async def fine() -> None:
+        pass
+
+    async def cancelled() -> None:
+        raise asyncio.CancelledError
+
+    inbox = Inbox()
+    inbox.open()
+    for text, consumed in (("one", fine), ("two", cancelled), ("three", fine)):
+        leftover = partial(handed_back.append, text)
+        inbox.offer(Injected(text, consumed, leftover, sender="owner"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await inbox.take()
+    inbox.close()
+
+    assert handed_back == ["one", "two", "three"]

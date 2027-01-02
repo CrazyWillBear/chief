@@ -63,6 +63,7 @@ made.
 | `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
 | `GET /settings` | `?thread=`: all a chat's settings panel shows: `notices` (what is wrong in its file and how to fix it), `finished`, `other_people`, `name` (the owner's own, else null), `made_by`, `squad`, `groups` (its permission groups, each `{name, missing}`), `steer` (`{group, words}` for each group that lets other people steer something, `{tool, words}` for each tool set to On here by itself), `tools` (each `{name, group, state: on\|ask\|off, base, holder, editable, fixed, note, groups, packaged, sends, changed}`: `group` is `Built in` or the MCP server, `groups` give it here (`packaged`: none does, and a package does), `base` is its state where the chat says nothing of it, `sends` marks Message another chat where other people write, `changed` was set in this chat, `holder` is the session that took an off tool or `owner`, `fixed` a reporting tool, always on), `services_off` (MCP servers off as a whole, each with who took it), `permissions` (`{chats, internet, files}`, each `{set, now, from}`: the chat's own setting, what counts now, and the groups that widen it; `internet` also has `unset`, why, where `shell.sandbox` is false), `instructions` (`{text, problem}`), `model`, `default_model`, `effort`, `autocompact`, `profile` (the one it picked, null to follow the default), `profiles` (every name), `default_profile`, `profile_effort` and `profile_limit` (what the profile it is on sets), `window` (its model's, null when not known), `always_here`, `ask_rules`, `auto`, `locked` (its file can't be used); 404 for an unknown chat |
 | `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `profile {profile, model?}` (pick a profile, `""` for the default, which drops the values set in the chat; with `model`, then give it that one-off model), `undo` (drop those values and keep the profile), `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `compact` (shorten now, as `/compact`: 200 with what it answers, "nothing to compact" included; 409 while a reply runs or when it failed), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
+| `POST /stop` | `{thread, turn}`: stop that chat's running turn or forced compaction, as `/stop` there does, but only the one `turn` names (the Stop button in the message box, shown while the chat works; it ignores a second press within 600 ms); a `turn` frame, and each `status` frame of a running turn, carry the id; 409 when that turn is not running |
 | `POST /subagents/cancel` | `{thread, id}`: cancel one of that chat's running subagents; 404 for an id that is not running or is another chat's |
 | `GET /prompt-files` | the Settings page's Personality & instructions section: `{soul, instructions}`, each `{text, problem}` |
 | `POST /prompt-files` | `{file: soul\|instructions, text, before}`: save one, as the owner. 200; 400 malformed; 409 with the reason when refused, a file that no longer reads as `before` included |
@@ -501,7 +502,7 @@ step into its arguments and result. The transcript on screen is a copy of
 `/history`: the client subscribes to `/events` first and loads history once the
 stream is open, holding frames back until it is painted, and compares the two
 again after every turn's tick, repainting only when they differ. `/events` opens a
-thread's stream with a `status` frame (is a turn running?) and repeats it when
+thread's stream with a `status` frame (is a turn running, and its id?) and repeats it when
 quiet; a client that hears nothing for several beats reconnects. A slash command,
 its answer, and an error or notice are never stored, so the client keeps them as
 client-only rows, anchored by stored-row count and re-placed after each repaint
@@ -1465,7 +1466,7 @@ schedule sent to a stopped member stays in its transcript, and its turn replies
 transcript alone. The leader is never held and is told of the stop. Resume clears the
 flag, tells the leader, and wakes each member that has a channel, so held input is
 answered. Resume also reruns any member whose transcript ends unanswered, which
-includes a turn that ended on the budget cap, the iteration limit or a provider
+includes a turn that ended on the budget cap or a provider
 error, so it can run a turn nobody held. The flag is stored, so a restart makes no
 call for a stopped member until `/squad resume`. `/squad list` shows `(stopped)`, its
 `--json` has `stopped`, and the leader's `<squad>` section says so. A member removed
@@ -1526,8 +1527,8 @@ Each squad has one group chat, which every one of its sessions reads.
   twice; `group_chat` refuses the rest, counted from the turn's own transcript. Both
   start over at each message of the owner's that the turn reads as theirs (typed, or a
   post that woke the session), so each can be answered; another session's post starts
-  nothing over. The refusal does not end the turn: only the model, the budget, a stopped
-  squad or the loop's 100 model calls (`MAX_ITERATIONS`) do.
+  nothing over. The refusal does not end the turn: only the model, the budget or a stopped
+  squad does.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
   session in the middle of a turn reads it after its next tool batch, like mail; only a
   post that names it keeps a turn going that would have ended.

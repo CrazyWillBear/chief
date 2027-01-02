@@ -218,9 +218,7 @@ async def drive(
                 # spent the rest is still delivered): downgrade, or end as stopped.
                 continue
             if not run.inbox and not run.messaged_parent:
-                # Only chief's own text says the turn ran out of tool calls.
-                how = "failed" if result.from_host else "finished"
-                return await end(how, result.text)
+                return await end("finished", result.text)
             timeout = idle_timeout()
             while not await _await_message(run, timeout):
                 # The owner may take longer over a card than a run may sit idle.

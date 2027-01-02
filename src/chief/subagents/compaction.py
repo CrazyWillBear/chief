@@ -10,7 +10,7 @@ from typing import Any
 
 from chief.agent.compaction import BACKOFF, Compactor, static_overhead
 from chief.agent.compaction_note import CompactionError
-from chief.agent.loop import OnUsage
+from chief.agent.model_call import OnUsage
 from chief.subagents.run import SubagentRun
 from chief.tools import ToolDispatcher
 

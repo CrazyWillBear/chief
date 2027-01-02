@@ -26,6 +26,8 @@ from chief.verbs import UsageError, split_words
 
 logger = logging.getLogger(__name__)
 
+NOTHING_TO_STOP = "nothing is running here"
+
 _EFFORT_SOURCES = {
     "chat": "this thread",
     "profile": "from its profile",
@@ -92,6 +94,7 @@ class CommandSet:
             "prune": self._prune,
             "compact": self._compact,
             "context": self._context,
+            "stop": self._stop,
         }
         if pool is not None:
             self._commands["tasks"] = self._tasks
@@ -204,6 +207,18 @@ class CommandSet:
         if self._pool is None or not await self._pool.cancel(args, by="owner"):
             return f"no running subagent {args}"
         return f"cancelled {args}"
+
+    async def _stop(self, args: str, message: Message) -> str:
+        """Stop THIS thread's running turn; owner only.
+
+        Answers nothing on success: the stopped turn says it was stopped.
+        """
+        if message.sender != OWNER:
+            return "error: only the owner can /stop a turn."
+        session = self._manager.peek(message.thread_key)
+        if session is not None and await session.stop_turn():
+            return ""
+        return NOTHING_TO_STOP
 
     async def _clear(self, args: str, message: Message) -> str:
         """Wipe THIS thread's transcript and reset its live session; owner only."""

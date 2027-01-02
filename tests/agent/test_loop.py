@@ -1,4 +1,4 @@
-"""The tool loop: streaming, dispatch, transcript building, iteration cap."""
+"""The tool loop: streaming, dispatch, transcript building."""
 
 from typing import Any
 
@@ -25,7 +25,7 @@ from chief.provider.base import (
     Usage,
     for_model,
 )
-from chief.provider.images import SENT_AT_KEY
+from chief.provider.images import IMAGES_KEY, SENT_AT_KEY
 from chief.tools import SentText, Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
@@ -211,22 +211,17 @@ async def test_unknown_tool_result_feeds_back_to_the_model() -> None:
     assert messages[2]["content"].startswith("error: unknown tool 'missing'")
 
 
-async def test_iteration_cap_stops_a_tool_loop_runaway() -> None:
-    call = ToolCall(id="c1", name="echo", arguments={"text": "again"})
-    looping: list[list[Any]] = [
-        [Completion(text="", tool_calls=(call,))] for _ in range(3)
-    ]
-    provider = FakeProvider(looping)
+async def test_an_empty_answer_after_a_tool_call_ends_the_turn() -> None:
+    provider = FakeProvider([tool_turn("echo", {"text": "x"}), [Completion(text="")]])
     result = await run_turn(
         provider=provider,
         model="test-model",
         messages=[{"role": "user", "content": "go"}],
         tools=echo_registry(),
         on_delta=DeltaSink(),
-        max_iterations=3,
     )
-    assert "iteration limit" in result.text
-    assert len(provider.calls) == 3
+    assert result.text == ""
+    assert len(provider.calls) == 2
 
 
 async def test_empty_completion_never_persists_null_content() -> None:
@@ -571,24 +566,21 @@ async def test_an_empty_first_answer_is_reminded_and_not_stored() -> None:
 
 async def test_a_backend_that_only_ever_answers_empty_is_still_an_error() -> None:
     empty = [Completion(text="")]
-    for script, stops, options in (
-        ([empty, empty], False, {}),
-        ([empty], True, {}),  # no reminder to wait for
-        ([empty], False, {"max_iterations": 1}),
+    for script, stops in (
+        ([empty, empty], False),
+        ([empty], True),  # no reminder to wait for
     ):
         phone = _Phone(script)
         stop = phone.stop_after_a_call if stops else None
         with pytest.raises(ProviderError, match="empty reply"):
-            await phone.run(stop=stop, **options)
+            await phone.run(stop=stop)
         assert phone.messages == [{"role": "user", "content": "go"}]
 
 
 async def test_no_reminder_once_the_turn_must_stop() -> None:
-    for stops, options in ((True, {}), (False, {"max_iterations": 1})):
-        phone = _Phone([text_turn("bye")])
-        stop = phone.stop_after_a_call if stops else None
-        assert (await phone.run(stop=stop, **options)).text == "bye"
-        assert phone.reminders() == [False]
+    phone = _Phone([text_turn("bye")])
+    assert (await phone.run(stop=phone.stop_after_a_call)).text == "bye"
+    assert phone.reminders() == [False]
 
 
 async def test_a_thread_whose_reply_is_sent_gets_no_reminder_or_mark() -> None:
@@ -596,11 +588,6 @@ async def test_a_thread_whose_reply_is_sent_gets_no_reminder_or_mark() -> None:
     await phone.run(reply=None)
     assert phone.reminders() == [False]
     assert phone.messages[1] == {"role": "assistant", "content": "hi"}
-
-
-async def test_the_iteration_limit_error_is_the_hosts_own_text() -> None:
-    phone = _Phone([_text("a")])
-    assert (await phone.run(max_iterations=1)).from_host
 
 
 async def test_sampling_notes_from_every_call_reach_the_turn_result() -> None:
@@ -679,3 +666,34 @@ async def test_a_sent_texts_time_outlives_a_screen_unseen_by_the_model() -> None
     assert (sent["content"], sent[SENT_AT_KEY]) == ("screened sent", 12.5)
     assert SENT_AT_KEY not in other
     assert SENT_AT_KEY not in for_model([sent])[0]
+
+
+async def test_a_refusal_after_usage_alone_is_retried_and_each_call_counted() -> None:
+    refused, answered = Usage(prompt_tokens=10, cost=0.25), Usage(cost=0.5)
+
+    class RefusesOnce(FakeProvider):
+        async def stream(self, **request: Any) -> Any:
+            self.calls.append(request["messages"])
+            if len(self.calls) == 1:
+                yield Progress(refused)
+                raise ProviderError("no photos here")
+            yield Completion(text="a stub, then", usage=answered)
+
+    provider = RefusesOnce([])
+    counted: list[Usage] = []
+
+    async def on_usage(usage: Usage) -> None:
+        counted.append(usage)
+
+    result = await run_turn(
+        provider=provider,
+        model="test-model",
+        messages=[{"role": "user", "content": "look", IMAGES_KEY: ["gone.png"]}],
+        tools=ToolRegistry(),
+        on_delta=DeltaSink(),
+        on_usage=on_usage,
+    )
+
+    assert result.text == "a stub, then"
+    assert len(provider.calls) == 2
+    assert counted == [refused, answered]

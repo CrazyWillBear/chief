@@ -19,6 +19,7 @@ from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.approvals import ApprovalBroker
+from chief.commands import NOTHING_TO_STOP
 from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
@@ -191,6 +192,29 @@ def build_web_app(
         session = manager.peek(thread)
         return session is not None and session.busy
 
+    def turn_id(thread: str) -> str | None:
+        session = manager.peek(thread)
+        return session.turn_id if session else None
+
+    def announce_turn(thread: str) -> None:
+        if running := turn_id(thread):
+            frame = {"type": "turn", "thread": thread, "turn": running}
+            hub.to_watchers(thread, frame)
+        elif not busy(thread):
+            # A forced compaction ends with no tick to say so.
+            idle = {"type": "status", "thread": thread, "busy": False}
+            hub.to_watchers(thread, idle)
+
+    manager.set_on_busy(announce_turn)
+
+    async def stop(request: Request) -> Response:
+        """Stop the turn the page names; one that is over leaves the next alone."""
+        body = await request.json()
+        session = manager.peek(str(body.get("thread", "")))
+        if session is None or not await session.stop_turn(str(body.get("turn", ""))):
+            return PlainTextResponse(NOTHING_TO_STOP, status_code=409)
+        return PlainTextResponse("", status_code=200)
+
     async def history_tool(request: Request) -> Response:
         """Return one tool call's args and result, fetched on a row click."""
         thread = request.query_params.get("thread", "")
@@ -297,6 +321,7 @@ def build_web_app(
                         typing_refusal,
                     ),
                     Route("/sessions", sessions),
+                    Route("/stop", stop, methods=["POST"]),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/delete", ending, methods=["GET"]),
                     Route("/pin", pin, methods=["POST"]),
@@ -318,6 +343,7 @@ def build_web_app(
                         hub,
                         approvals,
                         busy,
+                        turn_id,
                         store,
                         composer.opened if composer else None,
                     ),

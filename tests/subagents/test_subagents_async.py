@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from chief.agent.stoppable import STOPPED_TEXT
 from chief.agent.tool_sets import ToolSets
 from chief.boot.app import App, build_app
 from chief.config import ProfileSpec, ToolProfile
@@ -950,6 +951,31 @@ async def test_a_handover_check_on_a_broken_config_tells_the_owner_once(
         web = app.dispatcher.adapter("web")
         assert isinstance(web, CapturingAdapter)
         assert sum("Not restarted" in t for _, t in web.sent) == 1
+
+
+async def test_stopping_a_turn_leaves_the_subagent_it_waits_for(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")], hold=hold)
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN-IT", [spawn(wait=True)])
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        ticks,
+    ):
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:home", "SPAWN-IT"))
+        )
+        await until(lambda: bool(sub_calls(provider)))
+        async with asyncio.timeout(5):
+            await app.dispatcher.handle(owner("cli", "cli:home", "/stop"))
+            await turn
+        assert chief_said(cli) == [STOPPED_TEXT]
+        hold.set()
+        await until(lambda: "the answer is 42" in chief_said(cli))
 
 
 async def test_a_spawn_profile_threshold_compacts_the_run_through_boot(

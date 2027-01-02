@@ -61,15 +61,16 @@ class SpendStop:
         self._left: float | None = None
         if status and status.cap > 0 and status.state is not BudgetState.EXHAUSTED:
             self._left = status.cap - status.spent
-        self._spent = 0.0
+        #: What the turn's model calls have used, a cut-off one's included.
+        self.usage = Usage()
 
     async def on_usage(self, usage: Usage) -> None:
-        """Count one model call's cost."""
-        self._spent += usage.cost
+        """Count one model call."""
+        self.usage = self.usage + usage
 
     def stop(self) -> bool:
         """Whether the turn has spent the rest of the budget."""
-        return self._left is not None and self._spent >= self._left
+        return self._left is not None and self.usage.cost >= self._left
 
 
 async def settle_budget(

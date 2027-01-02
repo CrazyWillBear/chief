@@ -84,9 +84,15 @@ def approval_asker(cards: CardSurface) -> AskApproval:
             opened.append(card)
             await send(card)
 
-        answer = await cards.approvals.ask(
-            ctx.thread_key, question, send_and_note, call=call
-        )
+        try:
+            answer = await cards.approvals.ask(
+                ctx.thread_key, question, send_and_note, call=call
+            )
+        except asyncio.CancelledError:
+            # The turn was stopped while it waited: take the card off the page.
+            if opened:
+                cards.closed(opened[0], Settled.WITHDRAWN.value)
+            raise
         cards.closed(opened[0], answer.value)
         return answer
 
