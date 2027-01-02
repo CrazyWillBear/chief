@@ -597,8 +597,9 @@ that was deleted or replaced under it, as with `config.yaml`, until it restarts.
 
 `agents/` is read-only to the shell as well, and `/rollback` never restores it: chief
 changes an agent only through `suggest_agent` or a file tool, each on your card.
-A symlink at `agents/` is removed as at `data/memory`, and an agent file with a second
-hard link gets a copy of its own.
+A symlink at `agents/` is removed as at `data/memory`, before seeding, so the shipped
+agents are there on that same boot. An agent file with a second hard link gets a copy
+of its own.
 For a classifier, a check that is new in the release is added to the copy, and
 the owner is told once per shipped version, with the difference; they settle it on the
 Settings page.

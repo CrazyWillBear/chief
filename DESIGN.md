@@ -232,8 +232,9 @@ a change to core is the owner's, and reaches a box as a release. The agent reads
 first with `read_file` and `grep` in the `shell` (package discovery is the
 `chief-pkg` CLI run there too), then writes with `write_file` / `edit_file`. A
 `restart` loads what needs a boot; it commits nothing, runs no checks, and is
-refused if `config.yaml` fails to load. No human review required; the audit log
-records everything.
+refused if `config.yaml` fails to load. The audit log records everything. An agent
+file needs the owner's review: the agent suggests it with `suggest_agent`, and
+nothing is written before a yes on its card.
 
 The default native tool set is deliberately small — `read_file`,
 `write_file`, `edit_file`, `shell`, `restart`, `load_skill`, `session`,

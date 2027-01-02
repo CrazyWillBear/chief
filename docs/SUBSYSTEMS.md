@@ -948,9 +948,10 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   or returns early with `subagent X asks: … — still running, reply with
   send_msg(to=X)` on the run's first question, after which it is async.
   **Model and effort** precedence: the spawn's `model`/`effort`, then the agent
-  file's `model`/`effort`, then the live default model (a run with neither
-  effort takes the default effort on the default model, else the alias's level,
-  else medium: CONFIG.md, "Which effort a call sends"). A spawn
+  file's `model`/`effort`, then the default profile. A `model` that names a model
+  profile brings that profile's model and effort (a run with neither effort takes
+  the profile's, else the default effort on the default model, else the alias's
+  level, else medium: CONFIG.md, "Which effort a call sends"). A spawn
   `model` is a model profile, or a model checked with the `/model` rules
   (`validate_model_name`: a configured alias, the default, or a `vendor/model` name),
   and an unknown one returns `error: …` before any run starts; there is no approval card. A file's `model`
@@ -988,8 +989,9 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).
 
 Lifecycle (`subagents/drive.py` `drive`): each turn is the standard
-`agent.loop.run_turn` on `definition.model or default_model` with its
-`definition.effort` or the default effort, with a no-op
+`agent.loop.run_turn` on the model `definition.model` names (a profile's, or the
+model itself), else the default profile's, with `definition.effort`, else the
+effort that profile or model gives, with a no-op
 `on_delta`, the core `post_tool` screen, the run's inbox as the loop's `drain`,
 and `stop` once `finish` was called. Cost is recorded under `subagent:<name>`
 per model call (`on_usage`), so a cancelled or failed turn's spend still counts.
