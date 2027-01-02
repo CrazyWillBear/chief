@@ -21,10 +21,11 @@ class InstructionsChanged(InstructionsError):
     """The file no longer reads as it did when it was opened."""
 
 
-def check_instructions(text: str, before: str) -> None:
+def check_instructions(name: str, text: str, before: str) -> None:
     """Refuse a text over the cap that is also longer than the one it replaces.
 
     Args:
+        name: The file's name, which the refusal gives.
         text: The new text.
         before: The text it replaces.
 
@@ -33,9 +34,7 @@ def check_instructions(text: str, before: str) -> None:
     """
     limit = max(SESSION_INSTRUCTIONS_MAX_CHARS, len(before.strip()))
     if len(text.strip()) > limit:
-        raise InstructionsError(
-            f"the instructions are over {limit} characters; shorten them"
-        )
+        raise InstructionsError(f"{name} is over {limit} characters; shorten it")
 
 
 def replace_instructions(
@@ -55,7 +54,7 @@ def replace_instructions(
         OSError: If its folder is a symlink, or the file cannot be written.
     """
     text = text.strip()
-    check_instructions(text, before)
+    check_instructions(path.name, text, before)
     if path.parent.is_symlink():
         raise OSError(f"{path.parent} is a symlink, which is never written through")
     now, problem = read_instructions(path)
@@ -65,8 +64,8 @@ def replace_instructions(
     # The new text already there is the same save sent twice.
     if now not in (before.strip(), text):
         raise InstructionsChanged(
-            "the instructions changed since you opened them, so nothing was saved; "
-            "copy your text before you open them again"
+            f"{path.name} changed since you opened it, so nothing was saved; "
+            "copy your text before you open it again"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     data = f"{text}\n" if text else ""

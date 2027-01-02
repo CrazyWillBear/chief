@@ -64,8 +64,20 @@ async def test_a_file_changed_since_it_was_read_is_not_overwritten(
     refused = await save(client, file="soul", text="mine", before="what I opened")
 
     assert refused.status_code == 409
-    assert "changed since you opened them" in refused.text
+    assert "Soul.md changed since you opened it" in refused.text
     assert SOUL_PATH.read_text() == "changed by somebody else\n"
+
+
+@pytest.mark.parametrize(
+    ("file", "name"), [("soul", "Soul.md"), ("instructions", "Instructions.md")]
+)
+async def test_a_text_too_long_is_refused_by_the_files_name(
+    client: httpx.AsyncClient, file: str, name: str
+) -> None:
+    refused = await save(client, file=file, text="x" * 8001, before="")
+
+    assert refused.status_code == 409
+    assert f"{name} is over 8000 characters" in refused.text
 
 
 async def test_a_linked_file_is_reported_and_never_written_through(
