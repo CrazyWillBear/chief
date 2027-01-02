@@ -36,6 +36,7 @@ SCRIPT_PARTS = (
     "squad_page_board.js",  # its group chat, and the "#N" links to tasks
     "permission_groups_pure.js",  # what a group offers, in ticks and in a sentence
     "permission_groups.js",  # the settings page and its permission groups
+    "accessibility.js",  # the settings page's motion and colour choices
     "chat_panel_pure.js",  # how a chat's groups rank, and what they add up to
     "chat_panel.js",  # the open chat's settings panel, and the rank in the header
     "chat_panel_groups.js",  # its permission groups: the chips and the search to add

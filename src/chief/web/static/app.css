@@ -611,5 +611,13 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   #buflist .squad .acts{position:absolute;}
   .squad :is(.add,.kill){display:none;}
 }
+/* no motion: as the device asks, or as chosen in Settings, which pointer.js follows too.
+   ::details-content needs rules of its own: "*" does not reach it, and a browser that
+   does not know it drops the whole list it is in */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;
-  transition:none !important;}}
+  transition:none !important;}
+  ::details-content{transition:none !important;}}
+:root[data-motion="reduced"],:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,:root[data-motion="reduced"] *::after{
+  animation:none !important; transition:none !important;}
+:root[data-motion="reduced"] ::details-content{transition:none !important;}

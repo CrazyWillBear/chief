@@ -84,6 +84,7 @@
         <button id="st-tab-profiles" type="button" role="tab" aria-controls="st-profiles" aria-selected="true">Profiles</button>
         <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="false" tabindex="-1">Permission groups</button>
         <button id="st-tab-classifiers" type="button" role="tab" aria-controls="st-classifiers" aria-selected="false" tabindex="-1">Classifiers</button>
+        <button id="st-tab-accessibility" type="button" role="tab" aria-controls="st-accessibility" aria-selected="false" tabindex="-1">Accessibility</button>
       </div>
       <div class="st-main">
       <div id="st-body">
@@ -127,6 +128,46 @@
         </section>
         </div>
         <div id="cl-page" hidden></div>
+      </section>
+      <section id="st-accessibility" class="sp-part" role="tabpanel" aria-labelledby="st-tab-accessibility" hidden>
+        <p class="meta">Chief keeps these, so they apply on every device you sign in from.
+          Light or dark stays with each device.</p>
+        <form id="ax-form">
+          <fieldset><legend>Motion</legend>
+            <label><input type="radio" name="motion" value="device"> Same as my device</label>
+            <label><input type="radio" name="motion" value="reduced"> Reduced</label>
+          </fieldset>
+          <fieldset><legend>Colours</legend>
+            <div class="ax-scheme">
+              <label><input type="radio" name="colours" value="standard" aria-labelledby="ax-standard" aria-describedby="ax-standard-seen"><span id="ax-standard">Standard</span></label>
+              <div id="ax-standard-seen" class="ax-preview parts" data-colours="standard" role="img" aria-label="Standard preview: error, warning and good marks, and the context bar">
+                <span class="ax-marks"><span class="ax-bad">⚠ Error</span><span class="ax-need">? Warning</span><span class="ax-ok">✓ Good</span></span>
+                <span class="parts-bar"><i class="part" data-part="prompt"></i><i class="part" data-part="files"></i><i class="part" data-part="notes"></i><i class="part" data-part="tools"></i><i class="part" data-part="people"></i><i class="part" data-part="replies"></i><i class="part" data-part="results"></i><i class="part" data-part="summary"></i></span>
+              </div>
+            </div>
+            <div class="ax-scheme">
+              <label><input type="radio" name="colours" value="red-green" aria-labelledby="ax-red-green" aria-describedby="ax-red-green-seen"><span id="ax-red-green">Red-green</span> <span class="meta">protanopia, deuteranopia</span></label>
+              <div id="ax-red-green-seen" class="ax-preview parts" data-colours="red-green" role="img" aria-label="Red-green preview: error, warning and good marks, and the context bar">
+                <span class="ax-marks"><span class="ax-bad">⚠ Error</span><span class="ax-need">? Warning</span><span class="ax-ok">✓ Good</span></span>
+                <span class="parts-bar"><i class="part" data-part="prompt"></i><i class="part" data-part="files"></i><i class="part" data-part="notes"></i><i class="part" data-part="tools"></i><i class="part" data-part="people"></i><i class="part" data-part="replies"></i><i class="part" data-part="results"></i><i class="part" data-part="summary"></i></span>
+              </div>
+            </div>
+            <div class="ax-scheme">
+              <label><input type="radio" name="colours" value="blue-yellow" aria-labelledby="ax-blue-yellow" aria-describedby="ax-blue-yellow-seen"><span id="ax-blue-yellow">Blue-yellow</span> <span class="meta">tritanopia</span></label>
+              <div id="ax-blue-yellow-seen" class="ax-preview parts" data-colours="blue-yellow" role="img" aria-label="Blue-yellow preview: error, warning and good marks, and the context bar">
+                <span class="ax-marks"><span class="ax-bad">⚠ Error</span><span class="ax-need">? Warning</span><span class="ax-ok">✓ Good</span></span>
+                <span class="parts-bar"><i class="part" data-part="prompt"></i><i class="part" data-part="files"></i><i class="part" data-part="notes"></i><i class="part" data-part="tools"></i><i class="part" data-part="people"></i><i class="part" data-part="replies"></i><i class="part" data-part="results"></i><i class="part" data-part="summary"></i></span>
+              </div>
+            </div>
+            <div class="ax-scheme">
+              <label><input type="radio" name="colours" value="none" aria-labelledby="ax-none" aria-describedby="ax-none-seen"><span id="ax-none">No colour</span> <span class="meta">achromatopsia: differs by lightness only</span></label>
+              <div id="ax-none-seen" class="ax-preview parts" data-colours="none" role="img" aria-label="No colour preview: error, warning and good marks, and the context bar">
+                <span class="ax-marks"><span class="ax-bad">⚠ Error</span><span class="ax-need">? Warning</span><span class="ax-ok">✓ Good</span></span>
+                <span class="parts-bar"><i class="part" data-part="prompt"></i><i class="part" data-part="files"></i><i class="part" data-part="notes"></i><i class="part" data-part="tools"></i><i class="part" data-part="people"></i><i class="part" data-part="replies"></i><i class="part" data-part="results"></i><i class="part" data-part="summary"></i></span>
+              </div>
+            </div>
+          </fieldset>
+        </form>
       </section>
       </div>
       <div id="cl-bar" class="cl-bar" role="region" aria-label="Changes not saved" hidden>

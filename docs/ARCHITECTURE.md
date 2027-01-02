@@ -220,7 +220,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `src/chief/web/profile_routes.py`. The groups go over
   `src/chief/web/permission_group_routes.py`; the rules are in
   `src/chief/web/permission_groups.py`. What a chat is offered is decided in
-  `src/chief/agent/tool_sets.py`, never there.
+  `src/chief/agent/tool_sets.py`, never there. Its Accessibility section is
+  `accessibility.js` over `src/chief/web/accessibility.py`
+  ([SUBSYSTEMS.md](./SUBSYSTEMS.md#accessibility-settings)).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never

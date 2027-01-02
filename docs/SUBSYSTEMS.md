@@ -65,6 +65,7 @@ made.
 | `POST /settings/<what>` | one change to a chat, saved at once: `name {name}`, `groups {add}` or `{remove}`, `tool {tools}` (each tool or `server:<name>` mapped to `on\|ask\|off\|default`, saved in one write with one question or not at all; `default` goes back to what the groups give), `permissions {chats: own\|all\|""}` `{internet: no\|ask\|yes\|""}` or `{files: own\|any\|""}`, `instructions {text, before}`, `model {model}`, `profile {profile, model?}` (pick a profile, `""` for the default, which drops the values set in the chat; with `model`, then give it that one-off model), `undo` (drop those values and keep the profile), `effort {effort}`, `autocompact {limit}` (read as `/autocompact` reads it; its 200 text is for the owner), `compact` (shorten now, as `/compact`: 200 with what it answers, "nothing to compact" included; 409 while a reply runs or when it failed), `forget {rule, list}`, `auto {auto}`, each with `thread`. 200; 400 malformed; 404 unknown chat or tool; 409 with the reason when refused, as every change to a finished chat is. `groups`, `tool` and `permissions` answer 200 with a question, having changed nothing, when other people in the chat could newly steer something, a step from Ask to On included, or, in any chat, when its commands would newly go online without asking. A change that only narrows never asks. The question names the chat, what is asked for and the tools a group newly gives, and sent again with that text as `agreed`, they save. Counts as the owner typing in the chat |
 | `GET /context?thread=` | what fills a chat's context, by part; asked as its room popover opens |
 | `POST /subagents/cancel` | `{thread, id}`: cancel one of that chat's running subagents; 404 for an id that is not running or is another chat's |
+| `GET /accessibility`, `POST /accessibility` | the owner's [motion and colour choices](#accessibility-settings): `{motion: device\|reduced, colours: standard\|red-green\|blue-yellow\|none}`. A `POST` takes either or both; 400 for anything else, 409 with the reason when it can't be written |
 | `GET /profiles` | the Settings page's Profiles section: `{default, notices, shortens, models, draft, profiles: [{name, model, effort, limit, view, chats: [{thread, own}]}]}`. `effort` and `limit` are `""` when the profile sets none; `view` is `{sent, window, assumed, tokens, most}`, with `window` null when it is not known and `assumed` what is used then; `draft` is what a chat not yet stored runs on |
 | `POST /profiles/check`, `/save`, `/default`, `/duplicate`, `/delete` | `check {was, model, limit}` says what a save would do and saves nothing. `save {was, name, model, effort, limit, before}` answers with a warning when the limit was lowered, and is 409 if `before` is not what the profile holds now; `was` is `""` for a new one, and a name any entry in the file has, working or not, is taken. A rename that would change agent files answers 202 with a question, having written nothing, and is sent again with it as `agreed`; a delete's question lists the files naming the profile too. `default {name}`, `duplicate {name}` (answers the new name) and `delete {name, agreed}` act at once; a delete first answers 200 with a question, and is sent again with it as `agreed` |
 | `GET /classifiers` | the Classifiers section's state: who judges, the week's runs, `notices`, `config_version`, and a row per classifier with its `version` |
@@ -463,6 +464,40 @@ signed-in page alone, never a chat or a subagent.
   `budget` or `squad`. An ended run stays until the owner's next message in the chat
   (not a slash command), a clear or delete, or a restart, and only the newest 50 ended
   ones per chat stay, one with an open card apart; none of this is stored.
+
+### Accessibility settings
+
+The Settings page's Accessibility section. chief keeps both choices
+(`web/accessibility.py`), so they are the same on every signed-in device; light or dark
+stays with each browser. The page is sent with them on its `<html>` (`data-motion`,
+`data-colours`), so it first draws as chosen; an already open page picks up a change made
+elsewhere at its next reload, or when Settings is opened. The login page gets
+`data-motion` only.
+
+- **Motion.** "Same as my device" leaves it to `prefers-reduced-motion`. "Reduced" stops
+  every animation and transition whatever the device says, and `pointer.js` neither pulls
+  a magnet nor grows a fill from an edge: a hover highlight just appears.
+- **Colours.** Standard, red-green (protanopia, deuteranopia), blue-yellow (tritanopia)
+  and no colour (achromatopsia). A scheme is the values of `--bad`, `--ok`, `--need` and
+  the eight `--part-*` colours in `app.css`, light and dark, and nothing else;
+  `tests/web/test_colour_schemes.py` holds each apart under a simulation and its text at
+  4.5 to 1. Link and permission group colours stay.
+
+Colour is never the only sign, in any scheme:
+
+| Shown by colour | Also says it |
+|---|---|
+| a chat's or subagent's status ring | its badge or ring shape, and the status in words (tip, screen readers, the subagent list) |
+| the connection dot | "Connected" or "Reconnecting…" |
+| the sidebar's boot check, the login error | the sentence itself |
+| a failure notice or a settings warning | a ⚠ mark and the sentence |
+| a low room meter, bar and button | "shortens soon" and the percent |
+| a context bar part | the list's names and sizes, and the part's own label when pointed at or focused |
+| a subagent's "Needs your OK", "Failed", "Ran out of time" | those words |
+| On, Ask and Off, and a tool's "ask" count | those words |
+| a box asking for a yes, or warning about other people | its text |
+| "Not saved" on the settings button | those words |
+| where a dragged row may not drop | the words carried with the row |
 
 ### Approvals surface
 
