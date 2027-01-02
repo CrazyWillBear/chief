@@ -37,7 +37,7 @@
    apart by tests/web/test_colour_schemes.py. A preview carries the attribute too */
 [data-colours="red-green"]{
   --bad:light-dark(#7f0a0a,#ff7a66); --ok:light-dark(#005fcc,#7ab8ff); --need:light-dark(#8f6a00,#ffe08a);
-  --part-prompt:light-dark(#486100,#754076); --part-files:light-dark(#c3c3d1,#8daa19);
+  --part-prompt:light-dark(#486100,#754076); --part-files:light-dark(#91733c,#8daa19);
   --part-notes:light-dark(#565ed2,#6467de); --part-tools:light-dark(#889b10,#cad6e6);
   --part-people:light-dark(#3b4870,#905100); --part-replies:light-dark(#8b94ff,#ab9eff);
   --part-results:light-dark(#c0d032,#bde34c); --part-summary:light-dark(#65828c,#6a8e90);}
