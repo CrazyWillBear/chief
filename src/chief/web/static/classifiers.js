@@ -419,8 +419,9 @@ const clUnsaved = () => clDraft !== null || clHalf();
 /* whether Settings may close: what is unsaved is asked about first, and dropped when the
    owner agrees to leave. The section opens on its list again. */
 function mayLeaveSettings(){
+  if (prUnsaved() && !confirm("Leave Settings without saving your profile changes?")) return false;
   if (clUnsaved() && !confirm("Leave Settings without saving your classifier changes?")) return false;
-  clDrop();
+  prDrop(); clDrop();
   clView = null;
   if (clPage) drawClassifiers();
   return true;

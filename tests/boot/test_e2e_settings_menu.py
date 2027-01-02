@@ -29,7 +29,7 @@ pytestmark = [
 
 # each entry's words, its section's id, and something the section loads
 SECTIONS = [
-    ("General", "#st-general", "#gen-model-note:not(:empty)"),
+    ("Profiles", "#st-profiles", "#pr-table tbody"),
     ("Permission groups", "#st-groups", "#pg-list > li"),
     ("Classifiers", "#st-classifiers", "#cl-key:not(:empty)"),
 ]
@@ -109,13 +109,13 @@ async def test_the_menu_works_by_keyboard(
         await expect(page.get_by_role("tablist")).to_have_attribute(
             "aria-orientation", "vertical"
         )
-        await page.focus("#st-tab-general")
+        await page.focus("#st-tab-profiles")
         for key, name in (
             ("ArrowDown", "Permission groups"),
             ("ArrowDown", "Classifiers"),
-            ("ArrowDown", "General"),
+            ("ArrowDown", "Profiles"),
             ("ArrowUp", "Classifiers"),
-            ("Home", "General"),
+            ("Home", "Profiles"),
             ("End", "Classifiers"),
             ("ArrowLeft", "Permission groups"),
         ):
@@ -137,7 +137,7 @@ async def test_a_link_lands_in_its_section_at_the_top(
         await page.evaluate("openSettings('groups')")
         await _expect_open(page, "Permission groups")
         await body.evaluate("e => e.scrollTop = 200")
-        await _entry(page, "General").click()
+        await _entry(page, "Profiles").click()
         assert await body.evaluate("e => e.scrollTop") == 0
 
         await page.locator("#buflist li .open").first.click()

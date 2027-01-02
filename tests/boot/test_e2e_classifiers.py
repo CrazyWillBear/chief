@@ -195,7 +195,7 @@ async def test_the_save_bar_sits_under_the_page_of_its_own_section(
         assert above["y"] + above["height"] <= box["y"] + 1
         assert box["y"] + box["height"] <= size["height"]
         assert await page.evaluate(SPILLING) == []
-        await page.click("#st-tab-general")
+        await page.click("#st-tab-profiles")
         await expect(bar).to_be_hidden()
         await page.click("#st-tab-classifiers")
         await expect(bar).to_be_visible()

@@ -81,39 +81,19 @@
     </section>
     <section id="settingspage" hidden aria-label="Settings">
       <div id="st-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-        <button id="st-tab-general" type="button" role="tab" aria-controls="st-general" aria-selected="true">General</button>
+        <button id="st-tab-profiles" type="button" role="tab" aria-controls="st-profiles" aria-selected="true">Profiles</button>
         <button id="st-tab-groups" type="button" role="tab" aria-controls="st-groups" aria-selected="false" tabindex="-1">Permission groups</button>
         <button id="st-tab-classifiers" type="button" role="tab" aria-controls="st-classifiers" aria-selected="false" tabindex="-1">Classifiers</button>
       </div>
       <div class="st-main">
       <div id="st-body">
-      <section id="st-general" class="sp-part" role="tabpanel" aria-labelledby="st-tab-general">
-        <p class="meta">These count for every chat that has none of its own. A change
-          applies from a chat's next reply.</p>
-        <form id="gen-model-form" class="sp-form">
-          <label>Default model <input id="gen-model" list="gen-models" autocomplete="off"
-            aria-describedby="gen-model-note"></label>
-          <datalist id="gen-models"></datalist>
-          <p id="gen-model-note" class="meta"></p>
-          <button class="box" type="submit">Save model</button>
-        </form>
-        <form id="gen-effort-form" class="sp-form">
-          <label>Default effort <select id="gen-effort" aria-describedby="gen-effort-note">
-            <option value="default">Not set</option>
-            <option>off</option><option>low</option><option>medium</option>
-            <option>high</option><option>xhigh</option><option>max</option></select></label>
-          <p id="gen-effort-note" class="meta"></p>
-          <button class="box" type="submit">Save effort</button>
-        </form>
-        <form id="gen-limit-form" class="sp-form">
-          <label>Shorten chats at <input id="gen-limit" autocomplete="off"
-            aria-describedby="gen-limit-help gen-limit-note"></label>
-          <p id="gen-limit-help" class="meta">Tokens, like 100k, or a share of what the model
-            can read, like 40%. Never more than 95% is used. Empty it to go back to what
-            comes with chief.</p>
-          <p id="gen-limit-note" class="meta"></p>
-          <button class="box" type="submit">Save length</button>
-        </form>
+      <section id="st-profiles" class="sp-part" role="tabpanel" aria-labelledby="st-tab-profiles">
+        <div class="sp-bar"><p class="meta">A profile is a model, an effort and when a chat is
+            shortened. New chats use the default.</p>
+          <button id="pr-new" class="box" type="button">New profile</button></div>
+        <div id="pr-notices"></div>
+        <table id="pr-table" aria-label="Model profiles"></table>
+        <datalist id="pr-models"></datalist>
       </section>
       <section id="st-groups" class="sp-part" role="tabpanel" aria-labelledby="st-tab-groups" hidden>
         <p class="meta">A permission group is a list of tools a chat may use. A chat's

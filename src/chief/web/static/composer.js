@@ -16,12 +16,12 @@ function resetBox(tk){
 }
 /* a chat not yet stored has no frame: it will run on the defaults */
 async function readDefaults(tk){
-  const page = await getJSON("/general");
+  const page = await getJSON("/profiles");
   if (!page || state.current !== tk || !sessionOf(tk)?.draft) return;
-  const {model, effort} = page;
-  boxState = {draft: true, model: null, effort: null, default_model: model.value,
-    running: model.value, spent: false, effort_now: effort.now, effort_sent: effort.sent,
-    effort_source: effort.source, models: [], room: null, finished: false};
+  const {model, effort_now, effort_source, effort_sent} = page.draft;
+  boxState = {draft: true, model: null, effort: null, default_model: model,
+    running: model, spent: false, effort_now, effort_sent,
+    effort_source, models: [], room: null, finished: false};
   drawBox();
 }
 
