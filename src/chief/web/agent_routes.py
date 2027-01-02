@@ -20,7 +20,6 @@ from chief import frontmatter
 from chief.config import ToolProfile
 from chief.config.coerce import READONLY
 from chief.persistence.instructions_edit import InstructionsError, check_instructions
-from chief.private_file import write_private
 from chief.subagents import DEFAULT_AGENT, AgentRegistry
 from chief.subagents.definition import (
     AgentDef,
@@ -29,7 +28,7 @@ from chief.subagents.definition import (
     read_definition,
     with_values,
 )
-from chief.subagents.tool_filter import ToolFilterError, resolve_tool_filter
+from chief.subagents.tool_filter import run_problem
 from chief.tools.nofollow import read_no_link
 from chief.web.json_routes import Body, Refusal, answering, string, strings
 
@@ -71,6 +70,7 @@ class _Page:
         lists: Callable[[], Mapping[str, ToolProfile]],
     ) -> None:
         self._root = root
+        self._agents = AgentRegistry(root)
         self._profiles = profiles
         self._lists = lists
 
@@ -102,7 +102,7 @@ class _Page:
         else:
             # The first file of a name is the one that runs.
             first = named.setdefault(found.name, path.name)
-            problem = self._problem(found)
+            problem = run_problem(found, self._lists())
             if first != path.name:
                 problem = f"{first} already has the name {found.name}"
             entry |= _fields(found)
@@ -110,21 +110,6 @@ class _Page:
         if problem and not entry["locked"]:
             entry["text"] = path.read_text()
         return entry
-
-    def _problem(self, definition: AgentDef) -> str:
-        """Why a spawn of this definition would be refused, or ""."""
-        if definition.invalid:
-            return definition.invalid
-        try:
-            resolve_tool_filter(
-                definition.permission_groups,
-                definition.tools,
-                definition.deny_tools,
-                self._lists(),
-            )
-        except ToolFilterError as error:
-            return str(error)
-        return ""
 
     def _opened(self, body: Body) -> Path:
         """The file a request names, if it still reads as the page was sent it."""
@@ -149,7 +134,7 @@ class _Page:
         path = self._opened(body) if string(body, "file") else None
         if path and (locked := _locked(path)):
             raise Refusal(locked)
-        old_text = path.read_text() if path else ""
+        old_text = self._agents.read(path) if path else ""
         old: AgentDef | None = None
         if path:
             try:
@@ -159,7 +144,7 @@ class _Page:
         if "text" in body:
             text, name = self._whole(body, path)
         else:
-            if path and (old is None or self._problem(old)):
+            if path and (old is None or run_problem(old, self._lists())):
                 raise Refusal(_CHANGED)
             text, name = self._fields_saved(body, old_text, old)
         was = old.name if old else path.stem if path else ""
@@ -180,9 +165,10 @@ class _Page:
             found = parse_definition(text, path.stem)
         except DefinitionError as error:
             raise Refusal(f"It still can't be read: {error}") from error
-        if problem := self._problem(found):
+        if problem := run_problem(found, self._lists()):
             raise Refusal(f"It still has an error: {problem}")
-        if found.name in self._declared(path):
+        others = self._agents.by_file().items()
+        if found.name in {d.name for file, d in others if file != path}:
             raise Refusal(f"There is already an agent called {found.name}.")
         return text, found.name
 
@@ -215,10 +201,13 @@ class _Page:
                 check_instructions(instructions, before)
             except InstructionsError as error:
                 raise Refusal(f"Nothing was saved: {error}.") from error
+        if frontmatter.holds_fence(changes.values()):
+            raise Refusal("A name or description can't hold ---.")
         new = with_values(
             old_text or "---\n---\n",
             changes,
             instructions if instructions != before else None,
+            keep_comments=True,
         )
         if new is None:
             raise Refusal(
@@ -226,11 +215,6 @@ class _Page:
                 "it. Edit it by hand."
             )
         return new, name
-
-    def _declared(self, but: Path | None) -> set[str]:
-        """The names the other files declare."""
-        files = AgentRegistry(self._root).by_file()
-        return {d.name for path, d in files.items() if path != but}
 
     def _check_name(self, name: str, path: Path | None) -> None:
         if not name:
@@ -246,10 +230,7 @@ class _Page:
                 f"That name can't be a file name. Use up to {_NAME_MAX} characters, "
                 "without / or \\, not starting with a dot, and not README."
             )
-        files = frontmatter.definition_files(self._root)
-        taken = self._declared(path) | {f.stem for f in files if f != path}
-        # A Mac's disk takes Helper.md and helper.md for one file.
-        if name.casefold() in {other.casefold() for other in taken}:
+        if self._agents.holder(name, path):
             raise Refusal(f"There is already an agent called {name}.")
 
     def _store(
@@ -257,14 +238,9 @@ class _Page:
     ) -> None:
         """Write the text, then move the file if its agent's name changed."""
         try:
-            if path is None:
-                self._root.mkdir(parents=True, exist_ok=True)
-                write_private(target, text.encode(), 0o644, follow_link=False)
-                return
-            mode = path.stat().st_mode & 0o777
-            write_private(path, text.encode(), mode, follow_link=False)
+            self._agents.write(path or target, text)
             # Written first: stopped in between, it runs under its new name.
-            if renamed:
+            if path and renamed:
                 path.rename(target)
         except OSError as error:
             raise Refusal(f"It could not be saved: {error}") from error

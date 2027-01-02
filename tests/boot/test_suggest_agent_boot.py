@@ -117,6 +117,8 @@ async def test_a_change_shows_old_and_new_and_keeps_the_other_fields(
         assert seen["permission_groups"] == "groups: full; without: shell"
         assert seen["description"] == "Old words"
         assert "old_description" not in seen
+        assert seen["effort"] == "high"
+        assert "old_effort" not in seen
         assert HELPER.read_text() == OLD_FILE
 
         await answer(app, "yes 1")
@@ -247,6 +249,38 @@ async def test_a_new_agent_made_meanwhile_is_not_overwritten(
         write_old()
         assert "changed since the card" in await answer(app, "yes 1")
         assert HELPER.read_text() == OLD_FILE
+
+
+@pytest.mark.parametrize("file", ["Helper.md", "other.md"])
+async def test_a_name_differing_only_in_case_is_refused_before_any_card(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, file: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = model(suggest(**NEW), text_turn("told"))
+    async with chief(tmp_path, sock_path, provider) as app:
+        HELPER.parent.mkdir(exist_ok=True)
+        (HELPER.parent / file).write_text(OLD_FILE.replace("helper", "Helper"))
+        await say(app)
+        await until(lambda: "differs only in case" in results_of(provider))
+        assert not cards(app)
+        assert not HELPER.exists()
+
+
+async def test_windows_line_endings_are_no_change(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = model(
+        suggest(name="helper", instructions="One.\nTwo."), text_turn("told")
+    )
+    async with chief(tmp_path, sock_path, provider) as app:
+        HELPER.parent.mkdir(exist_ok=True)
+        HELPER.write_bytes(
+            b"---\r\nname: helper\r\ndescription: d\r\n---\r\nOne.\r\nTwo.\r\n"
+        )
+        await say(app)
+        await until(lambda: "already reads like that" in results_of(provider))
+        assert not cards(app)
 
 
 @pytest.mark.parametrize(

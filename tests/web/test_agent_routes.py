@@ -253,3 +253,30 @@ async def test_the_order_of_the_groups_is_not_a_change(page: _Page) -> None:
 
     assert reply.status_code == 200, reply.text
     assert (page.root / "two.md").read_text() == text
+
+
+async def test_a_save_keeps_the_comments_beside_a_replaced_value(page: _Page) -> None:
+    path = page.root / "noted.md"
+    path.write_text(
+        "---\nname: noted\ndescription: |  # who\n  First\n  Second\n"
+        "permission_groups:\n  # notes first\n  - diary  # safe\n"
+        'model: ""  # none yet\n---\nDo it.\n'
+    )
+
+    reply = await page.save("noted.md", description="x", groups=["full"], model="Deep")
+
+    assert reply.status_code == 200, reply.text
+    saved = path.read_text()
+    for comment in ("# who", "# notes first", "# safe", "# none yet"):
+        assert comment in saved
+
+
+@pytest.mark.parametrize("field", ["name", "description"])
+async def test_a_value_that_would_end_the_frontmatter_is_refused(
+    page: _Page, field: str
+) -> None:
+    new = {"name": "owl", "instructions": "Hoot.", field: "a --- b"}
+
+    _refused(await page.save(**new), "can't hold ---")
+
+    assert [f.name for f in page.root.iterdir()] == ["helper.md"]

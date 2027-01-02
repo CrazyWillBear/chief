@@ -21,7 +21,7 @@ from chief.persistence.instructions_edit import InstructionsError, check_instruc
 from chief.provider.base import ToolCall, ToolSpec
 from chief.subagents import AgentDef, AgentRegistry
 from chief.subagents.definition import are_names, parse_definition, with_values
-from chief.subagents.tool_filter import ToolFilterError, resolve_tool_filter
+from chief.subagents.tool_filter import run_problem
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 SUGGEST_AGENT = "suggest_agent"
@@ -48,7 +48,10 @@ _SPEC = ToolSpec(
             "permission_groups": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "empty means the same permissions as the chat",
+                "description": (
+                    "empty means the same permissions as the chat, or only the "
+                    "file's `tools` if it names any"
+                ),
             },
             "model": {
                 "type": "string",
@@ -170,6 +173,11 @@ class AgentSuggestions:
                     f"bad name '{name}': use lowercase letters, digits, '-' and "
                     "'_', at most 64"
                 )
+            if (other := self.agents.holder(name)) not in (None, name):
+                return (
+                    f"there is already an agent or agent file called '{other}', and "
+                    "a name that differs only in case counts as the same"
+                )
             if path.is_symlink() or path.exists():
                 return f"{path.name} already exists and isn't an agent named '{name}'"
             before, meta, body, old = "", {"name": name}, "", None
@@ -199,8 +207,7 @@ class AgentSuggestions:
             }
             kept = None if new_body == body.strip() else new_body
             text = with_values(before, changes, kept, keep_comments=True)
-        # A `---` inside a value would end the frontmatter early.
-        if any("---" in str(value) for value in new_meta.values()):
+        if frontmatter.holds_fence(new_meta.values()):
             return "a name or description can't hold `---`"
         if text is None:
             return (
@@ -208,18 +215,8 @@ class AgentSuggestions:
                 "the owner can edit the file"
             )
         new = parse_definition(text, path.stem)
-        if new.invalid:
-            return f"the agent would be invalid: {new.invalid}"
-        try:
-            resolve_tool_filter(
-                new.permission_groups,
-                new.tools,
-                new.deny_tools,
-                self.tool_sets.lists,
-                tell_known=tell_known,
-            )
-        except ToolFilterError as exc:
-            return str(exc)
+        if problem := run_problem(new, self.tool_sets.lists, tell_known=tell_known):
+            return f"the agent would be invalid: {problem}"
         return _Draft(path, before, text, old, new)
 
     def _changed(
@@ -285,13 +282,16 @@ class AgentSuggestions:
         ]
         if not (agent.permission_groups or agent.tools):
             parts.insert(0, "Same as the chat")
-        return {
+        fields = {
             "name": agent.name,
             "description": agent.description,
             "instructions": agent.system_prompt,
             "permission_groups": "; ".join(parts),
             "model": agent.model or f"default profile ({self.defaults().default})",
         }
+        if agent.effort:
+            fields["effort"] = agent.effort
+        return fields
 
 
 def _wrong_type(given: Mapping[str, Any]) -> str | None:

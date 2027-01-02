@@ -80,6 +80,19 @@ class AgentRegistry:
         """
         return next(((p, d) for p, d in self.by_file().items() if d.name == name), None)
 
+    def holder(self, name: str, but: Path | None = None) -> str | None:
+        """Return the agent or file name that already takes ``name``, in any case.
+
+        Args:
+            name: The name wanted.
+            but: A file that doesn't count, as it is the one being changed.
+        """
+        files = frontmatter.definition_files(self._root)
+        taken = [d.name for p, d in self.by_file().items() if p != but]
+        taken += [f.stem for f in files if f != but]
+        # A Mac's disk takes Helper.md and helper.md for one file.
+        return next((t for t in taken if t.casefold() == name.casefold()), None)
+
     def new_path(self, name: str) -> Path:
         """Return the file a new agent of this name goes in.
 
@@ -89,7 +102,7 @@ class AgentRegistry:
         return self._root / f"{name}.md"
 
     def read(self, path: Path) -> str:
-        """Return a definition file's text.
+        """Return a definition file's text, with Windows line endings as plain ones.
 
         Args:
             path: The file.
@@ -98,7 +111,7 @@ class AgentRegistry:
             OSError: It is a symlink, or can't be read.
             UnicodeDecodeError: It is not text.
         """
-        return read_no_link(path).decode()
+        return read_no_link(path).decode().replace("\r\n", "\n")
 
     def write(self, path: Path, text: str) -> None:
         """Replace a definition file whole, or make it.
