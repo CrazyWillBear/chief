@@ -47,7 +47,9 @@ def make_commands_with_compactor(
         factory,
         EventBus(),
         _no_wake,
-        Classifier(FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"),
+        Classifier(
+            FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"
+        ),
     )
     commands = CommandSet(
         manager, monitors, CronService(factory, _no_wake), store=store
@@ -73,7 +75,9 @@ def make_commands(
         factory,
         EventBus(),
         _no_wake,
-        Classifier(FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"),
+        Classifier(
+            FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"
+        ),
     )
     cron = CronService(factory, _no_wake)
     commands = CommandSet(

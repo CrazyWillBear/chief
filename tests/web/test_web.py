@@ -143,7 +143,9 @@ def build_app(
         factory,
         EventBus(),
         _no_wake,
-        Classifier(FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"),
+        Classifier(
+            FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"
+        ),
     )
     store = MessageStore(factory)
     files, servers = files or SessionFiles(), _tool_servers()

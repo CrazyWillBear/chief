@@ -238,7 +238,9 @@ async def test_send_once_compacts_a_named_thread(
         store._factory,
         EventBus(),
         dispatcher.handle,
-        Classifier(FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"),
+        Classifier(
+            FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"
+        ),
     )
     commands = CommandSet(
         manager, monitors, CronService(store._factory, dispatcher.handle), store=store
