@@ -10,10 +10,12 @@ import logging
 from collections.abc import Coroutine
 from typing import Any
 
-from starlette.responses import PlainTextResponse, Response
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
+from chief.agent.session import Session
 from chief.approvals import ApprovalBroker
 from chief.autocompact_command import limit_text
 from chief.budget import BudgetState
@@ -101,7 +103,11 @@ class Composer:
         await finish_tasks(self._tasks)
 
     def routes(self) -> list[Route]:
-        """Build ``POST /subagents/cancel``, which takes ``thread`` and ``id``."""
+        """Build ``GET /context`` and ``POST /subagents/cancel``.
+
+        The first takes ``thread`` and answers what fills its context; the
+        second takes ``thread`` and ``id``.
+        """
 
         async def cancel(body: Body) -> Response:
             thread, run_id = string(body, "thread"), string(body, "id")
@@ -114,7 +120,24 @@ class Composer:
                 return PlainTextResponse(NO_SUCH_RUN, status_code=404)
             return PlainTextResponse("")
 
-        return [Route("/subagents/cancel", answering(cancel), methods=["POST"])]
+        return [
+            Route("/context", self._context),
+            Route("/subagents/cancel", answering(cancel), methods=["POST"]),
+        ]
+
+    async def _context(self, request: Request) -> Response:
+        """Measure a chat's parts, as its popup opens."""
+        thread = request.query_params.get("thread", "")
+        session = await self._session(thread)
+        parts = await session.context_split() if session else None
+        return JSONResponse({"parts": parts})
+
+    async def _session(self, thread: str) -> Session | None:
+        """The session to measure: none for a chat that is new or finished."""
+        # A finished chat shows what its file says, and measuring would build one.
+        if thread in await self._manager.squads.finished():
+            return None
+        return await self._manager.existing(thread)
 
     def _spawn(self, update: Coroutine[Any, Any, None]) -> None:
         if self._closed:
@@ -162,8 +185,7 @@ class Composer:
     async def _read_composer(self, thread: str) -> Frame:
         manager = self._manager
         finished = thread in await manager.squads.finished()
-        # A finished chat shows what its file says; a new one has no session yet.
-        session = None if finished else await manager.existing(thread)
+        session = await self._session(thread)
         own, chosen, effort, profile = self._models.chat(thread, session)
         inherited = manager.defaults.inherited_model(profile)
         running: str | None = chosen

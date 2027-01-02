@@ -57,7 +57,7 @@ function placeBox(readOnly){
 function paintMeter(meter, left){
   meter.classList.toggle("low", left !== null && left <= SOON);
   meter.classList.toggle("unknown", left === null);
-  meter.firstElementChild.style.width = `${left ?? 0}%`;
+  meter.firstElementChild.style.width = `${left === null ? 0 : 100 - left}%`;  /* used */
 }
 const roomSizes = ({used, limit}) =>
   `About ${shortTokens(used)} now. Shortens at ${shortTokens(limit)}.`;
@@ -227,17 +227,76 @@ function drawMenu(){
 }
 
 /* ---- the room's details ---- */
+let split = null;  /* {thread, parts}: what fills the chat, asked for as the popup opens */
+async function readSplit(){
+  const thread = state.current, asked = split = {thread, parts: null};
+  if (!boxState?.room) return;
+  const page = await getJSON("/context?thread=" + encodeURIComponent(thread));
+  /* late for a popup closed or opened again since; with no answer it shows the plain bar */
+  if (split !== asked || state.current !== thread || !roomPop.matches(":popover-open")) return;
+  asked.parts = page?.parts;
+  drawRoom(); placeAt(roomPop, roomButton);
+}
+
+const partSize = (part) => `about ${shortTokens(part.tokens)} tokens`;
+/* the bar of parts, the list under it, and the label of the one pointed at */
+function partsView(parts, limit, low){
+  const view = make("div", "parts"), bar = make("div", "parts-bar" + (low ? " low" : ""));
+  const list = make("ul", "parts-list"), slot = make("div", "tip-slot");
+  const tip = make("p", "part-tip");
+  bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "What fills this chat");
+  tip.hidden = true; tip.setAttribute("aria-hidden", "true");
+  const pick = (part) => {
+    view.classList.toggle("picked", !!part);
+    for (const node of view.querySelectorAll("[data-part]"))
+      node.classList.toggle("on", node.dataset.part === part?.key);
+    tip.hidden = !part;
+    tip.textContent = part ? `${part.name}: ${partSize(part)}` : "";
+  };
+  const focused = () => parts.find((p) => p.key === document.activeElement?.dataset.part);
+  const pointed = (node, part) => {
+    node.dataset.part = part.key;
+    node.onpointerenter = () => pick(part);
+    node.onpointerleave = () => pick(focused());
+    return node;
+  };
+  bar.append(...parts.map((part) => {
+    const piece = pointed(span("part"), part);
+    piece.style.flexBasis = `${100 * part.tokens / limit}%`;
+    piece.tabIndex = 0; piece.dataset.key = "part-" + part.key;
+    piece.setAttribute("role", "img");
+    piece.setAttribute("aria-label", `${part.name}: ${partSize(part)}`);
+    piece.onfocus = () => pick(part);
+    piece.onblur = () => pick(null);
+    return piece;
+  }));
+  list.append(...[...parts].sort((a, b) => b.tokens - a.tokens).map((part) => {
+    const line = pointed(make("li"), part), dot = span("dot");
+    dot.setAttribute("aria-hidden", "true");
+    line.append(dot, span("name", part.name), span("size", partSize(part)));
+    return line;
+  }));
+  slot.append(tip); view.append(bar, list, slot);
+  return view;
+}
 function drawRoom(){
   const f = boxState;
   if (!f) return;
   const left = roomLeft(f.room), busy = shortening.has(state.current), writing = isWorking();
-  const head = make("h2", null, busy ? "Shortening\u2026" : roomWords(left));
+  const low = left !== null && left <= SOON;
+  const head = make("h2", low ? "low" : null, busy ? "Shortening\u2026" : roomWords(left));
   head.id = "room-head";
   if (left === null) return roomPop.replaceChildren(head,
     make("p", null, "Chief knows how long this chat is after its first reply."));
   const at = roomPop.contains(document.activeElement) && document.activeElement.dataset.key;
-  const meter = span("meter"); meter.append(make("i")); meter.setAttribute("aria-hidden", "true");
-  paintMeter(meter, left);
+  const parts = roomParts(split?.thread === state.current && split.parts, f.room.used);
+  let filled;
+  if (parts.length) filled = [partsView(parts, f.room.limit, low)];
+  else {
+    const meter = span("meter"); meter.append(make("i"));
+    meter.setAttribute("aria-hidden", "true"); paintMeter(meter, left);
+    filled = [meter];
+  }
   const change = make("button", "link", "Change when it shortens");
   change.type = "button"; change.dataset.key = "change";
   change.onclick = () => { roomPop.hidePopover(); openPanel(limitBox); };
@@ -245,7 +304,7 @@ function drawRoom(){
   shorten.type = "button"; shorten.dataset.key = "shorten";
   shorten.disabled = busy || writing; shorten.onclick = shortenNow;
   const sizes = make("p", "small quiet", roomSizes(f.room) + " "); sizes.append(change);
-  roomPop.replaceChildren(head, meter,
+  roomPop.replaceChildren(head, ...filled,
     make("p", null, (left === 0 ? "Chief shortens this chat before its next reply."
       : "When the room runs out, chief shortens this chat by itself.")
       + " The older part becomes a short summary. The newest messages stay word for word."),
@@ -274,6 +333,14 @@ async function shortenNow(){
   else if (state.current === thread && !isWorking()) resync(thread, true);
 }
 
+/* under its button, or above it where there is no room; on a phone the sheet stays put */
+function placeAt(pop, button){
+  if (phone.matches) return pop.removeAttribute("style");
+  const r = button.getBoundingClientRect(), below = r.bottom + 6;
+  placePopover(pop, r.left,
+    below + pop.offsetHeight > innerHeight ? r.top - pop.offsetHeight - 6 : below);
+}
+
 /* each popover opens by its button, which the browser ties it to: a press outside or
    Escape closes it, and the focus goes back. On a phone it is a sheet at the bottom
    (composer.css) */
@@ -287,15 +354,11 @@ for (const [pop, button, draw, first] of [
       if (pop === modelMenu && otherFor){ otherFor = null; drawPanel(); }
       return;
     }
+    if (pop === roomPop) readSplit();
     delete pop.dataset.drawn; draw();
     /* once it is shown, and before it is painted, so it never shows out of place */
     requestAnimationFrame(() => {
-      if (phone.matches) pop.removeAttribute("style");
-      else {
-        const r = button.getBoundingClientRect(), below = r.bottom + 6;
-        placePopover(pop, r.left, below + pop.offsetHeight > innerHeight
-          ? r.top - pop.offsetHeight - 6 : below);
-      }
+      placeAt(pop, button);
       (pop.querySelector(first) || pop).focus();
     });
   });

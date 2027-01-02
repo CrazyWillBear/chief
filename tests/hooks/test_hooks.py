@@ -16,8 +16,9 @@ from chief.adapters.base import Adapter, Message
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import (
     SESSION_INSTRUCTIONS_INTRO,
-    assemble_system,
+    join_system,
     render_section,
+    system_sections,
 )
 from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry
@@ -159,8 +160,7 @@ def test_a_section_body_cannot_close_or_forge_any_section(tag: str) -> None:
 
 
 async def test_session_instructions_sit_between_global_and_skills() -> None:
-    system = await assemble_system(
-        base="BASE",
+    sections = await system_sections(
         soul_reader=lambda: "S",
         instructions_reader=lambda: "I",
         session_instructions_reader=lambda: "SI",
@@ -169,6 +169,7 @@ async def test_session_instructions_sit_between_global_and_skills() -> None:
         timeout=5.0,
         logger=logging.getLogger("test"),
     )
+    system = join_system("BASE", sections)
     anchors = [
         "</soul>",
         "</instructions>",
@@ -181,8 +182,7 @@ async def test_session_instructions_sit_between_global_and_skills() -> None:
 
 
 async def test_an_empty_session_instructions_reader_adds_no_section() -> None:
-    system = await assemble_system(
-        base="BASE",
+    sections = await system_sections(
         soul_reader=lambda: "",
         instructions_reader=lambda: "",
         session_instructions_reader=lambda: "",
@@ -191,7 +191,7 @@ async def test_an_empty_session_instructions_reader_adds_no_section() -> None:
         timeout=5.0,
         logger=logging.getLogger("test"),
     )
-    assert system == "BASE"
+    assert join_system("BASE", sections) == "BASE"
 
 
 # --- Step 3: session turn-path wiring -------------------------------------

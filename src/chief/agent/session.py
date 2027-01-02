@@ -9,7 +9,6 @@ before each turn; each model call's cost is recorded as it lands.
 """
 
 import asyncio
-import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -30,6 +29,7 @@ from chief.agent.compaction import (
     estimate_tokens,
 )
 from chief.agent.compaction_note import CompactionError
+from chief.agent.context_parts import context_parts, tools_text
 from chief.agent.inbox import (
     AsMessages,
     Inbox,
@@ -45,8 +45,9 @@ from chief.agent.model_defaults import ModelDefaults
 from chief.agent.prompt import (
     INSTRUCTIONS_PATH,
     SOUL_PATH,
-    assemble_system,
+    join_system,
     read_owner_file,
+    system_sections,
 )
 from chief.agent.reply_reminder import TALK, Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
@@ -68,7 +69,7 @@ from chief.hooks import (
 )
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
-from chief.provider.base import Provider, ToolCall, Usage, for_model
+from chief.provider.base import Provider, ToolCall, Usage, for_model, is_note
 from chief.provider.images import HOOK_KEY, INJECTED_KEY, NOTICE_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.skills import LOAD_SKILL
@@ -127,15 +128,22 @@ def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
     return [call for call in calls if call.get("id") not in seen]
 
 
-def _tasks_message(tasks: str) -> dict[str, Any]:
-    """The unsaved message naming a squad session's open tasks before its turn."""
-    return {
-        "role": "user",
-        "content": tasks,
-        INJECTED_KEY: True,
-        HOOK_KEY: True,
-        TASKS_KEY: True,
-    }
+def _unsaved_blocks(tasks: str, hooks: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The messages sent before a turn and never saved: open tasks, then hooks."""
+    unsaved = []
+    if tasks:
+        unsaved.append(
+            {
+                "role": "user",
+                "content": tasks,
+                INJECTED_KEY: True,
+                HOOK_KEY: True,
+                TASKS_KEY: True,
+            }
+        )
+    if hooks is not None:
+        unsaved.append(hooks)
+    return unsaved
 
 
 class ChatDeletedError(Exception):
@@ -354,6 +362,9 @@ class Session:
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
         self._last_system: str | None = None
+        # The last turn's unsaved hook blocks, kept to be measured: running the
+        # hooks again would use up what they say only once.
+        self._sent_hooks: dict[str, Any] | None = None
         # Threshold compactions to skip after one failed (see _maybe_compact).
         self._compact_backoff = 0
         # Tokens sent besides the transcript (system prompt, tool specs, hook
@@ -809,9 +820,8 @@ class Session:
         # taken after the opening, so neither path below that slices new
         # messages off it can capture one, and run_turn only appends, so each
         # keeps its index for every model call of the turn.
-        unsaved = [_tasks_message(tasks)] if tasks else []
-        if hooks.ephemeral is not None:
-            unsaved.append(hooks.ephemeral)
+        self._sent_hooks = hooks.ephemeral
+        unsaved = _unsaved_blocks(tasks, hooks.ephemeral)
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
@@ -1058,11 +1068,16 @@ class Session:
 
     async def _assemble_system(self, turn: TurnContext) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
+        return join_system(*await self._system_parts(turn))
+
+    async def _system_parts(
+        self, turn: TurnContext
+    ) -> tuple[str, list[tuple[str, str]]]:
+        """Read the system prompt: its base text, and its tagged sections."""
         base = self._base_system()
         if self._read_standing and (standing := await self._read_standing()):
             base = f"{base}\n\n{standing}"
-        return await assemble_system(
-            base=base,
+        return base, await system_sections(
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
@@ -1172,12 +1187,7 @@ class Session:
         # session instructions, skills and hook context are learned from the
         # first turn's reported size (reading them here would consume a
         # stateful reader).
-        specs = json.dumps(
-            [
-                {"n": t.name, "d": t.description, "p": t.parameters}
-                for t in self._tools.specs()
-            ]
-        )
+        specs = tools_text(self._tools.specs())
         return (len(self._system_prompt) + len(specs)) // 4
 
     async def usage(self, *, own: bool = True) -> tuple[int, Limit] | None:
@@ -1212,6 +1222,32 @@ class Session:
             self._overhead,
             self._own_limit(),
             (self.thread_key, self._origin_channel or ""),
+        )
+
+    async def context_split(self) -> dict[str, int] | None:
+        """Estimate what fills the chat's context, by part, for the room's bar.
+
+        It calls no model and runs no hook: the unsaved hook blocks are the
+        ones the last turn was sent.
+
+        Returns:
+            The tokens of each part that counts toward the nearer limit, or None
+            where :meth:`room` is.
+        """
+        room = await self.room()
+        if room is None:
+            return None
+        if room.used != room.total:  # the message budget, which counts less
+            skip = 1 if is_note(self._messages[0]) else 0
+            return context_parts(self._messages[skip:])
+        turn = self._turn_context("", "owner", None)
+        prompt, sections = await self._system_parts(turn)
+        tasks = await self._read_tasks() if self._read_tasks else ""
+        return context_parts(
+            [*self._messages, *_unsaved_blocks(tasks, self._sent_hooks)],
+            prompt=prompt,
+            sections=dict(sections),
+            tools=self._tools.specs(),
         )
 
     async def fitting(self, models: set[str]) -> set[str]:
