@@ -84,7 +84,7 @@ def suggestion_refusal(call: ToolCall) -> str | None:
     if problem:
         return f"the file can't be read, so nothing can be suggested: {problem}"
     try:
-        check_instructions(text)
+        check_instructions(text, now)
     except InstructionsError as exc:
         return str(exc)
     return "the file already reads like that" if text.strip() == now else None

@@ -86,7 +86,7 @@ made.
 | `POST /squads/permission-groups` | `{squad, groups}`: the squad's starting permission groups, a list of names; an empty list clears them. 409 when `groups` is not a list of non-empty names, or a name is not a usable permission group |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
-| `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a file that can't be read, a symlinked file or folder) |
+| `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars and longer than the file, a file that can't be read, a symlinked file or folder) |
 | `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |

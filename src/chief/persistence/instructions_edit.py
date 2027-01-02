@@ -21,19 +21,20 @@ class InstructionsChanged(InstructionsError):
     """The file no longer reads as it did when it was opened."""
 
 
-def check_instructions(text: str) -> None:
-    """Refuse a text over the cap.
+def check_instructions(text: str, before: str) -> None:
+    """Refuse a text over the cap that is also longer than the one it replaces.
 
     Args:
         text: The new text.
+        before: The text it replaces.
 
     Raises:
         InstructionsError: If it is too long.
     """
-    if len(text.strip()) > SESSION_INSTRUCTIONS_MAX_CHARS:
+    limit = max(SESSION_INSTRUCTIONS_MAX_CHARS, len(before.strip()))
+    if len(text.strip()) > limit:
         raise InstructionsError(
-            f"the instructions are over {SESSION_INSTRUCTIONS_MAX_CHARS} "
-            "characters; shorten them"
+            f"the instructions are over {limit} characters; shorten them"
         )
 
 
@@ -49,12 +50,12 @@ def replace_instructions(
         in_place: Keep the file's inode (see :func:`write_private`).
 
     Raises:
-        InstructionsError: If the text is over the cap, or the file can't be read or
-            no longer reads as ``before``.
+        InstructionsError: If the text is too long (:func:`check_instructions`), or
+            the file can't be read or no longer reads as ``before``.
         OSError: If its folder is a symlink, or the file cannot be written.
     """
     text = text.strip()
-    check_instructions(text)
+    check_instructions(text, before)
     if path.parent.is_symlink():
         raise OSError(f"{path.parent} is a symlink, which is never written through")
     now, problem = read_instructions(path)

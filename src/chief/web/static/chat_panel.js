@@ -464,8 +464,10 @@ function drawInstructions(){
   const draft = draftOf(thread), shown = asTyped(draft?.text ?? text);
   if (instructionsBox.value !== shown) instructionsBox.value = shown;
   const size = [...shown].length, changed = draft && draft.before !== text;
+  /* A file already over the cap takes an edit no longer than it. */
+  const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(draft?.before ?? text).trim()].length);
   el("cp-count").textContent = `${size} of ${INSTRUCTIONS_MAX}`
-    + (size > INSTRUCTIONS_MAX ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
+    + (size > most ? ", so it can\u2019t be saved" : draft ? ". Not saved" : "");
   el("cp-discard").hidden = !draft; el("cp-save").disabled = finished || !draft;
   showProblem("cp-instructions-problem", changed
     ? "The file changed after you started typing. Copy your text, then discard it to see the file."

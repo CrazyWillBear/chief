@@ -678,6 +678,24 @@ async def test_unsaved_instructions_stay_with_their_chat(cockpit: Open) -> None:
         assert path.read_text() == "Answer in French.\n"
 
 
+async def test_the_count_allows_a_long_file_an_edit_no_longer(
+    cockpit: Open,
+) -> None:
+    async with cockpit() as (_, page):
+        path = SessionFiles().instructions_path("web:Research")
+        path.parent.mkdir(parents=True)
+        path.write_text("o" * 9000)
+        text, count = page.locator("#cp-instructions"), page.locator("#cp-count")
+        await page.reload()  # the panel's read on load was before the file
+        await _go(page, "web:Research")
+        await _panel(page)
+        await expect(text).to_have_value("o" * 9000)
+        await text.fill("n" * 9000)
+        await expect(count).to_have_text("9000 of 8000. Not saved")
+        await text.fill("n" * 9001)
+        await expect(count).to_contain_text("can\u2019t be saved")
+
+
 async def test_instructions_that_changed_meanwhile_are_not_overwritten(
     cockpit: Open,
 ) -> None:

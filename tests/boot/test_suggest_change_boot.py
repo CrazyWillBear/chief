@@ -318,6 +318,19 @@ async def test_a_suggestion_that_cannot_be_made_shows_no_card(
         assert not cards(app) and read("soul") == OLD
 
 
+@pytest.mark.parametrize("file", ["soul", "instructions"])
+async def test_a_long_file_may_be_replaced_by_one_no_longer(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, file: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = model(suggest(file, "n" * 9000))
+    async with chief(tmp_path, sock_path, provider) as app:
+        PATHS[file].write_text("o" * 9000)
+        await say(app)
+        assert "approved" in await answer(app, "yes 1")
+        assert read(file) == "n" * 9000
+
+
 @pytest.mark.parametrize("name", ["Soul.md", "Instructions.md", "link.md"])
 async def test_the_file_tools_need_the_owners_yes_too(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
