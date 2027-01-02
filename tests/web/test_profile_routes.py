@@ -1,5 +1,6 @@
 """The Settings page's Profiles section: its routes over a real config.yaml."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -273,6 +274,30 @@ async def test_saving_over_a_change_made_elsewhere_is_refused(
     assert reply.status_code == 409
     assert "changed somewhere else" in reply.text
     assert _saved(home)["Deep"] == ProfileSpec("big", "low", 500_000)
+
+
+async def test_two_saves_at_once_cannot_both_pass_the_changed_check(
+    page: Page, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, manager = page
+    shown = await _profile(page, "Deep")
+    before = {key: shown[key] for key in ("model", "effort", "limit")}
+    compactor = manager.compactor
+    assert compactor
+    usage = compactor.usage
+
+    async def slow(*args: Any) -> Any:
+        await asyncio.sleep(0.01)  # so each save has read before either writes
+        return await usage(*args)
+
+    monkeypatch.setattr(compactor, "usage", slow)
+
+    async def save(effort: str) -> int:
+        body = {"was": "Deep", "name": "Deep", **before, "before": before}
+        reply = await client.post("/profiles/save", json={**body, "effort": effort})
+        return reply.status_code
+
+    assert sorted(await asyncio.gather(save("low"), save("max"))) == [200, 409]
 
 
 @pytest.mark.parametrize(

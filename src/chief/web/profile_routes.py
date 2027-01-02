@@ -6,8 +6,9 @@ reason; a save answers with a warning when what was saved is not what was typed.
 delete answers with a question first, and is sent again with it as ``agreed``.
 """
 
+import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -465,12 +466,25 @@ def build_profile_routes(
         answer = await page.delete(string(body, "name"), string(body, "agreed"))
         return PlainTextResponse(answer)
 
+    # Held from reading config.yaml to writing it: else two saves at once both
+    # pass as unchanged, and the later one undoes the earlier.
+    writing = asyncio.Lock()
+
+    def alone(
+        action: Callable[[Body], Awaitable[Response]],
+    ) -> Callable[[Body], Awaitable[Response]]:
+        async def run(body: Body) -> Response:
+            async with writing:
+                return await action(body)
+
+        return run
+
     actions = {
         "check": check,
-        "save": save,
-        "default": make_default,
-        "duplicate": duplicate,
-        "delete": delete,
+        "save": alone(save),
+        "default": alone(make_default),
+        "duplicate": alone(duplicate),
+        "delete": alone(delete),
     }
     return [
         Route("/profiles", show, methods=["GET"]),
