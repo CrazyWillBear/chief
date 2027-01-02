@@ -7,6 +7,7 @@ delete answers with a question first, and is sent again with it as ``agreed``.
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,8 @@ class _Profiles:
     notices: list[str]
     #: Whether the file has them, so an edit has something to change.
     written: bool
+    #: Every name the file holds, those of entries that don't work among them.
+    entries: frozenset[str] = frozenset()
 
     def get(self, name: str) -> ProfileSpec:
         if name not in self.specs:
@@ -88,9 +91,12 @@ class _Page:
             return _Profiles(
                 defaults.profiles, defaults.default, [problem], written=False
             )
-        if specs:
-            return _Profiles(specs, default, notices, written=True)
-        return _Profiles(defaults.profiles, defaults.default, notices, written=False)
+        block = raw.get("model_profiles")
+        entries = frozenset(map(str, block if isinstance(block, Mapping) else ()))
+        written = bool(specs)
+        if not written:
+            specs, default = defaults.profiles, defaults.default
+        return _Profiles(specs, default, notices, written, entries)
 
     async def show(self) -> dict[str, Any]:
         found = self._read()
@@ -181,7 +187,6 @@ class _Page:
                 setting, warning = await self._held(model, parsed)
         view = await self._view(model, setting or self._unset_limit(self._read()))
         return view | {
-            "limit": limit_text(setting) if setting else typed,
             "warning": warning,
             "problem": problem,
         }
@@ -233,7 +238,7 @@ class _Page:
             raise Refusal("Give the profile a name.")
         if len(name) > _NAME_LIMIT:
             raise Refusal(f"A name can be {_NAME_LIMIT} characters at most.")
-        if name != was and name in found.specs:
+        if name != was and name in {*found.specs, *found.entries}:
             raise Refusal(f"There is already a profile called {name}.")
         models = {*self._models.names, model}
         models |= {spec.model for spec in found.specs.values()}
@@ -283,7 +288,7 @@ class _Page:
     def duplicate(self, name: str) -> str:
         found = self._read()
         found.get(name)
-        taken = {*found.specs, *self._models.names}
+        taken = {*found.specs, *found.entries, *self._models.names}
         copy, count = f"{name} copy", 1
         while copy in taken:
             count += 1

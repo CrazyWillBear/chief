@@ -204,7 +204,6 @@ function prPaint(){
   const sent = prView.sent !== false;
   for (const radio of document.getElementsByName("pr-effort")) radio.disabled = !sent;
   el("pr-noeffort").textContent = sent ? "" : noEffort(prDraft.model);
-  if (el("pr-limit").value !== prDraft.limit) el("pr-limit").value = prDraft.limit;
   const words = make("p", "meta pr-ends");
   if (prView.tokens) words.append(span(null, `Shortened at ${shortTokens(prView.tokens)}`),
     span(null, prView.window ? `at most ${shortTokens(prView.most)}` : ""));
@@ -212,7 +211,8 @@ function prPaint(){
   el("pr-warning").textContent = prWarning; el("pr-warning").hidden = !prWarning;
 }
 
-/* asks what saving this model and limit would do: a limit too high comes back lowered */
+/* asks what saving this model and limit would do. A limit too high shows lowered in the
+   preview and warning only: the typed one stays, for a bigger model tried next */
 async function prCheck(){
   const seq = ++prSeq, sent = {model: prDraft.model, limit: prDraft.limit};
   let reply = null;
@@ -220,7 +220,6 @@ async function prCheck(){
   if (seq !== prSeq) return;
   if (reason) return notice(reason, "bad");
   prView = reply; prWarning = reply.warning || reply.problem;
-  if (prDraft.limit === sent.limit) prDraft.limit = reply.limit;
   prPaint();
 }
 

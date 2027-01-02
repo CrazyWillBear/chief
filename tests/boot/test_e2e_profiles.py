@@ -158,19 +158,28 @@ async def test_a_limit_too_high_for_the_model_is_lowered_and_said(
         await _open(page, "Deep")
         await expect(page.locator("#pr-holds")).to_have_text("Holds 1M.")
         warning, limit = page.locator("#pr-warning"), page.locator("#pr-limit")
+        ends = page.locator("#pr-window")
+
+        async def use(model: str) -> None:
+            await page.fill("#pr-model", model)
+            await page.locator("#pr-model").blur()
+
+        async def lowered_to(holds: str, tokens: str) -> None:
+            await expect(warning).to_contain_text(f"{holds}, so this was lowered to")
+            await expect(warning).to_contain_text(f"to {tokens}.")
+            await expect(ends).to_contain_text(f"Shortened at {tokens}")
+            await expect(limit).to_have_value("999k")  # what was typed stays
+
         await limit.fill("999k")
         await limit.blur()
-        await expect(limit).to_have_value("950k")
-        await expect(warning).to_have_text(
-            "big holds 1000k, so this was lowered to 950k."
-        )
-        await page.fill("#pr-model", "small")
-        await page.locator("#pr-model").blur()
-        await expect(limit).to_have_value("190k")
-        await expect(warning).to_have_text(
-            "small holds 200k, so this was lowered to 190k."
-        )
-        await expect(page.locator("#pr-window")).to_contain_text("at most 190k")
+        await lowered_to("big holds 1000k", "950k")
+        await use("small")
+        await lowered_to("small holds 200k", "190k")
+        await use("big")  # trying a smaller model costs nothing
+        await lowered_to("big holds 1000k", "950k")
+        await use("small")
+        await lowered_to("small holds 200k", "190k")
+        await expect(ends).to_contain_text("at most 190k")
         await expect(page.locator("#pr-noeffort")).to_have_text(
             "small has no effort levels, so none is sent."
         )
@@ -178,6 +187,7 @@ async def test_a_limit_too_high_for_the_model_is_lowered_and_said(
             await expect(radio).to_be_disabled()
         await page.click("#pr-save")
         await expect(page.locator("#pr-unsaved")).to_be_hidden()
+        await expect(limit).to_have_value("190k")
         assert _saved()["Deep"] == ProfileSpec("small", "high", 190_000)
 
         await page.fill("#pr-model", "vendor/new")

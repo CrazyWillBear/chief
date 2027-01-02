@@ -111,10 +111,10 @@ async def test_a_check_lowers_a_limit_and_says_when_a_window_is_a_guess(
         return answer
 
     said = await check("small", "500k")
-    assert (said["limit"], said["tokens"], said["sent"]) == ("190k", 190_000, False)
+    assert (said["tokens"], said["sent"]) == (190_000, False)
     assert said["warning"] == "small holds 200k, so this was lowered to 190k."
     said = await check("guess", "99%")
-    assert (said["window"], said["limit"]) == (None, "95%")
+    assert said["window"] is None
     assert said["warning"].startswith("Chief assumes guess holds ")
     said = await check("big", "lots")
     assert said["problem"].startswith("Use an amount")
@@ -202,6 +202,36 @@ async def test_a_refused_save_says_why_and_changes_nothing(
     assert reply.status_code == 409
     assert reason.removeprefix("error: ") in reply.text
     assert (home / "config.yaml").read_text() == CONFIG
+
+
+@pytest.mark.parametrize("was", ["", "Deep"])
+async def test_a_name_a_broken_entry_has_is_not_taken_over(
+    page: Page, home: Path, was: str
+) -> None:
+    broken = CONFIG.replace(
+        "default_profile:", "  Mine: {model: m, efort: low}\ndefault_profile:"
+    )
+    (home / "config.yaml").write_text(broken)
+
+    reply = await _save(page, was, name="Mine", model="m")
+
+    assert reply.status_code == 409
+    assert "already a profile called Mine" in reply.text
+    assert (home / "config.yaml").read_text() == broken
+
+
+async def test_duplicate_skips_the_name_of_a_broken_entry(
+    page: Page, home: Path
+) -> None:
+    entry = "  Deep copy: {model: m, efort: low}\n"
+    (home / "config.yaml").write_text(
+        CONFIG.replace("default_profile:", entry + "default_profile:")
+    )
+
+    copy = await page[0].post("/profiles/duplicate", json={"name": "Deep"})
+
+    assert copy.text == "Deep copy 2"
+    assert entry in (home / "config.yaml").read_text()
 
 
 async def test_make_default_and_duplicate_act_at_once(page: Page, home: Path) -> None:
