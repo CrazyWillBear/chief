@@ -1,5 +1,6 @@
 """The Accessibility settings, in real browsers against a live daemon."""
 
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -155,6 +156,14 @@ async def test_the_section_works_by_keyboard_and_names_its_previews(
                 "parts => parts.map((part) => part.dataset.part)"
             )
             assert held == await page.evaluate("ROOM_PARTS.map(([key]) => key)")
+
+        for name, kind in (
+            ("Red-green", "protanopia, deuteranopia"),
+            ("Blue-yellow", "tritanopia"),
+            ("No colour", "achromatopsia"),
+        ):
+            radio = page.get_by_role("radio", name=name)
+            await expect(radio).to_have_accessible_description(re.compile(kind))
 
         await page.get_by_role("radio", name="Standard").focus()
         await page.keyboard.press("ArrowDown")
