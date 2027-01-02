@@ -309,6 +309,10 @@ async def test_the_room_details_show_what_fills_the_chat(
         assert await details.evaluate("e => e.scrollWidth <= e.clientWidth")
 
 
+async def _asked(urls: list[str], times: int) -> None:
+    await wait_for(lambda: len(urls) >= times)
+
+
 async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> None:
     async with cockpit() as (app, page):
         asked: list[str] = []
@@ -334,12 +338,11 @@ async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> No
         assert len(asked) == 1
 
         # A smaller one, or another limit, drops it until the new one is here.
-        for room in ({"used": 100_000, "limit": 400_000}, {"used": 100_000, "limit": 2}):
-            before = len(asked)
-            _composer(app, room=room)
+        for asks, limit in enumerate((400_000, 2), start=2):
+            _composer(app, room={"used": 100_000, "limit": limit})
             await expect(page.locator("#rm .meter")).to_be_visible()
             await expect(lines).to_have_count(0)
-            await wait_for(lambda seen=before: len(asked) > seen)
+            await _asked(asked, asks)
         held.set()
         await expect(lines).to_contain_text(["Earlier summary"])
 
