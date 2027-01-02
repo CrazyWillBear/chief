@@ -68,6 +68,7 @@ from chief.subagents import AgentRegistry, SpawnChecks
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.tools.files import Confine
+from chief.web.accessibility import Accessibility
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
@@ -423,6 +424,9 @@ def build_adapters(
             ],
             chat_names=chat_names,
             composer=composer,
+            accessibility=Accessibility(
+                state_dir(config.db_path) / "accessibility.json"
+            ),
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
     return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server, composer)

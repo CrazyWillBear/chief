@@ -27,6 +27,7 @@ from chief.persistence.chat_schedules import SchedulesChangedError
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.session_status import SessionStatuses
+from chief.web.accessibility import Accessibility
 from chief.web.adapter import WebAdapter
 from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
@@ -73,6 +74,7 @@ def build_web_app(
     settings_routes: Sequence[Route] = (),
     chat_names: ChatNames | None = None,
     composer: Composer | None = None,
+    accessibility: Accessibility | None = None,
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -109,23 +111,29 @@ def build_web_app(
             where it has one); omitted, the rows keep their ids.
         composer: Sends a watched chat's message box frames, and cancels its
             subagents; omitted, there are neither.
+        accessibility: The owner's motion and colour settings, which the pages
+            are drawn with; omitted, the defaults and no route to change them.
 
     Returns:
         The ASGI app.
     """
 
+    def login_page(error: str) -> str:
+        page = LOGIN_PAGE.replace("{error}", error)
+        # Motion only: anyone who reaches the port sees this page, and the colour
+        # choice would tell them about the owner's sight.
+        return accessibility.mark(page, "motion") if accessibility else page
+
     async def index(request: Request) -> Response:
         if not auth.is_authed(request):
-            return HTMLResponse(LOGIN_PAGE.replace("{error}", ""))
-        return HTMLResponse(CHAT_PAGE)
+            return HTMLResponse(login_page(""))
+        page = accessibility.mark(CHAT_PAGE) if accessibility else CHAT_PAGE
+        return HTMLResponse(page)
 
     async def login(request: Request) -> Response:
         form = await request.form()
         if not auth.check_password(str(form.get("password", ""))):
-            return HTMLResponse(
-                LOGIN_PAGE.replace("{error}", _WRONG_PASSWORD),
-                status_code=401,
-            )
+            return HTMLResponse(login_page(_WRONG_PASSWORD), status_code=401)
         response = RedirectResponse("/", status_code=303)
         response.set_cookie(
             COOKIE_NAME, auth.cookie_value(), httponly=True, samesite="strict"
@@ -323,6 +331,7 @@ def build_web_app(
                     *(composer.routes() if composer else []),
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
+                    *(accessibility.routes() if accessibility else []),
                     *squad_routes,
                     *settings_routes,
                 ]
