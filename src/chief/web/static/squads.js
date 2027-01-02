@@ -56,8 +56,10 @@ function openRowMenu(tk, anchor){
   if (!done && s.last && !member)
     items.push([s.pinned ? "Unpin" : "Pin", () => togglePin(tk)]);
   /* else nothing is stored for the server to guard; a verified chat stays guarded,
-     so only its unverify is offered, and only a chat on the owner's surfaces verifies */
-  if (s?.last || done) {
+     so only its unverify is offered, and only a chat on the owner's surfaces verifies.
+     Main's flags are fixed, so it says them and offers neither */
+  const main = tk === "web:main";
+  if (!main && (s?.last || done)) {
     if (s.verified)
       items.push(["Unverify: its messages are no longer the lead's",
         () => toggleVerify(tk, true)]);
@@ -76,7 +78,8 @@ function openRowMenu(tk, anchor){
     items.splice(own || items.length, 0, ["Delete chat", () => delBuf(tk)]);
   /* a touch screen can't hover the row's icon for its words */
   const touch = matchMedia("(hover: none)").matches;
-  showMenu(anchor, items, touch && !done ? statusLine(statusOf[tk]) : "");
+  showMenu(anchor, items, [main && "Main is always guarded and verified.",
+    touch && !done && statusLine(statusOf[tk])].filter(Boolean).join(" "));
 }
 
 const MOVE_LABEL = "Move\u2026";

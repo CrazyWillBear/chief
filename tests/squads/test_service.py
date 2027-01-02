@@ -614,9 +614,8 @@ async def test_a_guarded_session_joins_leads_and_leaves_as_any_other(
 async def test_web_main_is_never_counted_as_made_for_a_squad(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
-    # With an iMessage primary, web:main is an ordinary chat that may not exist yet.
+    # With an iMessage primary, web:main is not where the owner is reached.
     squads = make_service(engine, manager, told, [], primary=HANDLE)
-    await manager._store.delete_session("web:main")  # as if never opened
     await squads.create("site", "lead")
     await squads.add("site", "main")
     assert (await squads.delete("site", sessions=True)).sessions == []

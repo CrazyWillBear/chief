@@ -14,10 +14,13 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import delete
 
 from chief.adapters.base import SYSTEM, Message
 from chief.agent.text_owner import REMINDER
 from chief.boot.app import App
+from chief.owner import WEB_MAIN
+from chief.persistence.models import SessionRow
 from chief.persistence.squads import SquadStore
 from chief.provider.base import SENDER_KEY
 from chief.recipients import Recipients
@@ -53,6 +56,13 @@ async def state(app: App) -> dict[str, tuple[str, list[str]]]:
     """The squad rows themselves, read past the service."""
     squads = await SquadStore(app.store._factory).all()
     return {s.name: (s.leader, list(s.members)) for s in squads}
+
+
+async def forget_main(app: App) -> None:
+    """Take Main's row away, which nothing in chief does."""
+    async with app.store._factory() as db:
+        await db.execute(delete(SessionRow).where(SessionRow.thread_key == WEB_MAIN))
+        await db.commit()
 
 
 async def threads(app: App) -> set[str]:

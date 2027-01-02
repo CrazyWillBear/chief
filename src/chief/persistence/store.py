@@ -1,4 +1,8 @@
-"""Message store: per-thread transcripts, over the mail that enters them."""
+"""Message store: per-thread transcripts, over the mail that enters them.
+
+styleguide: file-length — one store for a chat's row and transcript; the delete that
+ends both has to clear every table in one commit.
+"""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -17,6 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from chief.owner import MAIN_STAYS, deletable
 from chief.persistence.chat_schedules import SchedulesChangedError, schedules_query
 from chief.persistence.mail import forget_read, mark_read
 from chief.persistence.membership import leave
@@ -373,7 +378,10 @@ class MessageStore(SidebarStore):
         Raises:
             SchedulesChangedError: If the chat's schedules are not the ones shown;
                 nothing is deleted then.
+            ValueError: For Main, which is never deleted.
         """
+        if not deletable(thread_key):
+            raise ValueError(MAIN_STAYS)
         async with self._factory() as db:
             # A write first: it locks the database, so no schedule can be added
             # between this list of them and the commit.

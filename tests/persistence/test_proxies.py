@@ -55,10 +55,10 @@ async def test_a_session_that_becomes_a_member_loses_its_proxy(
 async def test_deleting_the_proxy_clears_it_and_wiping_it_does_not(
     squads: SquadStore, store: MessageStore
 ) -> None:
-    await squads.set_proxy("web:lead", "web:main")
-    await store.clear("web:main")
-    assert await squads.proxies() == {"web:lead": "web:main"}
-    await store.delete_session("web:main")
+    await squads.set_proxy("web:lead", "web:helper")
+    await store.clear("web:helper")
+    assert await squads.proxies() == {"web:lead": "web:helper"}
+    await store.delete_session("web:helper")
     assert await squads.proxies() == {}
 
 

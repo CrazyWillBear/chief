@@ -23,6 +23,7 @@ from playwright.async_api import (
 )
 
 from chief.adapters.base import Message
+from chief.approvals import Answer, Approval, Card
 from chief.boot.app import App
 from chief.config import AliasSpec
 from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
@@ -478,6 +479,52 @@ async def test_a_card_names_the_subagent_that_asked(cockpit: Open) -> None:
         await row.get_by_role("button", name="Show the question in the chat").click()
         await expect(page.locator("#sheet")).to_be_hidden()
         await expect(card).to_be_focused()
+
+
+async def test_approvals_in_main_answers_another_chats_card(cockpit: Open) -> None:
+    async with cockpit() as (app, page):
+        broker = app.dispatcher._approvals
+        assert broker is not None
+
+        async def send(card: Card) -> None:
+            return None
+
+        card = await broker.park("web:Trip", lambda n: "Book it?", send)
+        await _say(page, "/approvals")
+        shown = page.locator("#log .approval")
+        await expect(shown).to_contain_text("From Trip.")
+        await expect(shown).to_contain_text("Book it?")
+        await expect(shown.get_by_role("button", name="Always in Trip")).to_be_visible()
+        # Under the command and its count, where the eye is.
+        await expect(page.locator("#log > :last-child")).to_have_class("approval")
+
+        await page.reload()
+        await _go(page, CHAT)
+        await expect(page.locator("#conn-label")).to_have_text("Connected")
+        await expect(shown).to_have_count(0)
+        await _say(page, "/approvals")
+        await shown.get_by_role("button", name="Allow", exact=True).click()
+        assert await card.future == Answer(Approval.ONCE)
+        app.hub.to_watchers(CHAT, {"type": "delta", "thread": CHAT, "text": "So"})
+        app.cards.closed(card, "once")  # what the gate does once a card is answered
+        await expect(shown).to_have_count(0)
+        # Main's own turn never waited on Trip's card.
+        await expect(page.locator("#working-label")).to_have_text("Writing")
+
+        other = await broker.park("web:Trip", lambda n: "And the hotel?", send)
+        await _say(page, "/approvals")
+        await expect(shown).to_have_count(1)
+        # Answered elsewhere: the gate then takes the card off the pages.
+        assert broker.answer(other.id, "no")
+        app.cards.closed(other, "deny")
+        await expect(shown).to_have_count(0)
+
+        # A group's people choose its name, so the button leads with its key.
+        group = "a" * 32
+        await broker.park(group, lambda n: "Send it?", send)
+        await _say(page, "/approvals")
+        always = f"Always in {group} (Group aaaa)"
+        await expect(shown.get_by_role("button", name=always)).to_be_visible()
 
 
 async def test_the_room_never_reads_below_none_and_says_soon(cockpit: Open) -> None:

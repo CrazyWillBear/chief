@@ -28,6 +28,7 @@ from tests.peers.test_peers import Ticks, owner
 from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import (
     assert_owners_mail,
+    forget_main,
     on_web,
     pings,
     post_to,
@@ -249,7 +250,7 @@ async def test_the_page_can_choose_a_primary_that_has_no_session_yet(
 ) -> None:
     async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
         await app.store.ensure_session("web:lead", "web")
-        await app.store.delete_session("web:main")
+        await forget_main(app)
         [primary, *_] = (await client.get("/proxy?thread=web:lead")).json()["choices"]
         chosen = {"thread": "web:lead", "proxy": primary}
         resp = await client.post("/proxy", json=chosen)

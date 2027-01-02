@@ -21,6 +21,7 @@ from chief.approvals import ApprovalBroker, Card, SendCard
 from chief.card_frame import card_frame, noted, tagged
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate_held import leader_dropped, leader_expired, leader_notice
+from chief.owner import WEB_MAIN
 from chief.peers.envelope import CHIEF
 from chief.persistence.models import GATED_CALL
 from chief.policy import Audience
@@ -200,15 +201,15 @@ class CardSurface:
             card: The card.
             verdict: How it closed.
         """
-        self._dispatcher.tapped(
-            card.shown_in,
-            {
+        # Main can show any chat's card (/approvals), so it hears of every close.
+        for thread in dict.fromkeys((card.shown_in, WEB_MAIN)):
+            frame: dict[str, object] = {
                 "type": "approval_resolved",
-                "thread": card.shown_in,
+                "thread": thread,
                 "id": card.id,
                 "verdict": verdict,
-            },
-        )
+            }
+            self._dispatcher.tapped(thread, frame)
 
     async def escalate(self, card: Card, note: str) -> bool:
         """Ask the owner about a held call.
