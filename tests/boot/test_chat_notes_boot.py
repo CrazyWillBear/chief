@@ -220,6 +220,9 @@ async def test_a_chat_with_other_people_cannot_read_the_vault_in_its_shell(
         await app.stop()
 
 
+DESK = "web:desk"  # an owner chat that, unlike Main, can be deleted
+
+
 async def test_a_kept_command_keeps_the_walls_of_the_chat_that_made_it(
     tmp_path: Path, sock_path: Path, vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -228,14 +231,14 @@ async def test_a_kept_command_keeps_the_walls_of_the_chat_that_made_it(
     app = await build_app(make_config(tmp_path, sock_path), provider=FakeProvider([]))
     notes = _plant_notes(tmp_path, vault)
     try:
-        await app.store.ensure_session(MAIN, "web")
+        await app.store.ensure_session(DESK, "web")
         await app.store.ensure_session(MIA, "imessage")
         owners = await app.cron_service.create(
             description="owner",
             spec="@every 60",
             command="ls",
             wake_channel="web",
-            wake_thread=MAIN,
+            wake_thread=DESK,
         )
         guests = await app.cron_service.create(
             description="guest",
@@ -245,7 +248,7 @@ async def test_a_kept_command_keeps_the_walls_of_the_chat_that_made_it(
             wake_thread=MIA,
         )
         # Both chats are deleted; their commands are kept and run on with no chat.
-        await app.store.delete_session(MAIN, keep_commands=True)
+        await app.store.delete_session(DESK, keep_commands=True)
         await app.store.delete_session(MIA, keep_commands=True)
         owner_shell = ShellKey(None, schedule=owners)
         guest_shell = ShellKey(None, schedule=guests)

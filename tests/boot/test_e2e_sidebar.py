@@ -64,38 +64,20 @@ async def test_a_guarded_chat_has_no_delete_until_it_is_unguarded(
     assert await app.store.channel("web:alpha") is None
 
 
-async def test_main_has_no_delete_even_unguarded(
+async def test_mains_protection_shows_as_fixed(
     live: tuple[App, str], browser: Browser
 ) -> None:
     app, base_url = live
     await _seed(app, "web:main", "web:alpha")
-    await app.store.set_verified("web:main", False)
-    await app.store.set_shielded("web:main", False)
-    page = await signed_in(browser, base_url)
-    main = _row(page, "Main")
-    await expect(main).not_to_have_class(SHIELDED)
-    await expect(main.locator(".kill")).to_be_hidden()
-    menu = await _open_menu(page, "Main")
-    await expect(menu.get_by_role("button", name="Guard")).to_be_visible()
-    await expect(menu.get_by_role("button", name="Delete chat")).to_have_count(0)
-
-
-async def test_mains_menu_says_what_its_guard_stops(
-    live: tuple[App, str], browser: Browser
-) -> None:
-    app, base_url = live
-    await _seed(app, "web:main", "web:alpha")
-    await app.store.set_verified("web:main", False)
-    await app.store.set_shielded("web:main", False)
     page = await signed_in(browser, base_url)
     await _settled(page)
+    main = _row(page, "Main")
+    await expect(main).to_have_class(SHIELDED)
+    await expect(main.locator(".kill")).to_be_hidden()
     menu = await _open_menu(page, "Main")
-    await menu.get_by_role("button", name="Guard: only you can clear it").click()
-    await expect(_row(page, "Main")).to_have_class(SHIELDED)
-
-    menu = await _open_menu(page, "Main")
-    unguard = "Unguard: agents can clear it too, with your OK"
-    await expect(menu.get_by_role("button", name=unguard)).to_be_visible()
+    await expect(menu).to_contain_text("Main is always guarded and verified.")
+    for name in ("Guard", "Unguard", "Verify", "Unverify", "Delete chat"):
+        await expect(menu.get_by_role("button", name=name)).to_have_count(0)
     await page.keyboard.press("Escape")
     menu = await _open_menu(page, "alpha")
     guard = "Guard: it can't be deleted, and only you can clear it"

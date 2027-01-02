@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from chief.agent.manager import VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import WIPE_RULE, session_wipe_rule
@@ -48,6 +49,26 @@ async def test_the_manager_never_deletes_main(
     with pytest.raises(DeleteRefusedError, match=f"^{STAYS}$"):
         await manager.delete(MAIN)
     assert await store.load(MAIN) == SAID
+
+
+async def test_the_store_itself_refuses_to_delete_main(store: MessageStore) -> None:
+    await _main(store, guarded=False)
+    with pytest.raises(ValueError, match=f"^{STAYS}$"):
+        await store.delete_session(MAIN)
+    assert await store.load(MAIN) == SAID
+
+
+@pytest.mark.parametrize("flag", ["set_shielded", "set_verified"])
+async def test_nobody_switches_mains_protection_off(
+    store: MessageStore, flag: str
+) -> None:
+    await _main(store, guarded=True)
+    await store.set_verified(MAIN, True)
+    _, manager = make_registry(store)
+    with pytest.raises(VerifiedError, match="^Main is always guarded and verified$"):
+        await getattr(manager, flag)(MAIN, False)
+    assert await store.shielded(MAIN) and await store.verified(MAIN)
+    assert await getattr(manager, flag)(MAIN, True)
 
 
 @guarded_or_not

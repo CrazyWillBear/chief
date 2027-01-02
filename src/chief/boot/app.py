@@ -101,7 +101,7 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.mcpclient.start_notice import StartNotices
 from chief.missing_models import MissingModels
-from chief.owner import primary_target
+from chief.owner import WEB_MAIN, primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
     between_owner_threads,
@@ -590,10 +590,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = model_names.aliases
+    # Main is there from the first start, whatever the primary is.
     # A forward to the owner targets this row by its `(owner, primary)` tag,
     # and send_msg refuses an unknown thread — so it exists from boot. Created
     # through the manager so a new iMessage primary gets its style note seeded.
     primary = primary_target(config)
+    await core.manager.create(WEB_MAIN, WEB_CHANNEL)
     await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
@@ -645,7 +647,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         idle=idle_command,
     )
     commands.register("rollback", rollback_command(history, shell_service.reads_all))
-    commands.register("approvals", approvals_command(gate.approvals, gate.policy))
+    approvals = approvals_command(gate.approvals, gate.policy, core.dispatcher.tapped)
+    commands.register("approvals", approvals)
     commands.register("autocompact", AutocompactCommand(core.manager).handle)
     squads = build_squads(
         core,

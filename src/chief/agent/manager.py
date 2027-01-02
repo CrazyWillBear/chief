@@ -30,7 +30,6 @@ from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_REPLY, only_text_owner
 from chief.agent.timestamps import tool_message
 from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe import (
-    MAIN_STAYS,
     Actor,
     ShieldedError,
     StoreWipe,
@@ -39,7 +38,7 @@ from chief.agent.wipe import (
 from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry
-from chief.owner import deletable
+from chief.owner import MAIN_STAYS, WEB_MAIN, deletable
 from chief.persistence.models import ScheduleRow
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
@@ -50,6 +49,9 @@ from chief.schedule_text import ScheduleNotes, schedules_block
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
+
+
+_MAIN_PROTECTED = "Main is always guarded and verified"
 
 
 class VerifiedError(Exception):
@@ -502,8 +504,11 @@ class SessionManager:
             False for an unknown thread, which is left alone.
 
         Raises:
-            VerifiedError: To unguard a verified thread, which stays guarded.
+            VerifiedError: To unguard Main, or a verified thread, which stays
+                guarded.
         """
+        if not shielded and thread_key == WEB_MAIN:
+            raise VerifiedError(_MAIN_PROTECTED)
         # The lock a wipe holds, so nothing just said to be guarded is then deleted.
         async with self._create_lock:
             if await self._store.channel(thread_key) is None:
@@ -534,8 +539,11 @@ class SessionManager:
             False for an unknown thread, which is left alone.
 
         Raises:
-            VerifiedError: To verify a thread off the owner's own surfaces.
+            VerifiedError: To unverify Main, or to verify a thread off the owner's
+                own surfaces.
         """
+        if not verified and thread_key == WEB_MAIN:
+            raise VerifiedError(_MAIN_PROTECTED)
         async with self._create_lock:
             channel = await self._store.channel(thread_key)
             if channel is None:

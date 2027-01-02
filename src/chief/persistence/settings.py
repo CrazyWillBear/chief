@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
+from chief.owner import WEB_MAIN
 from chief.persistence.board import newest_post
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import SessionRow, SquadRow
@@ -157,13 +158,18 @@ class SessionSettings:
         await self._set_row_value(thread_key, SessionRow.verified, verified)
 
     async def start_owner_threads(self) -> None:
-        """Give the owner's own threads their first flags, once per thread.
+        """Give the owner's own threads their flags at boot.
 
-        Only a flag still NULL is set. A thread the owner unguarded before verified
-        existed stays unguarded and unverified; any other owner thread is guarded
-        and verified.
+        Main is always guarded and verified. On any other owner thread only a flag
+        still NULL is set: one the owner unguarded before verified existed stays
+        unguarded and unverified, and the rest are guarded and verified.
         """
         async with self._factory() as db:
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.thread_key == WEB_MAIN)
+                .values(shielded=True, verified=True)
+            )
             rows = await db.scalars(
                 select(SessionRow).where(SessionRow.verified.is_(None))
             )

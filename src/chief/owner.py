@@ -5,6 +5,9 @@ from chief.policy import owner_audience
 
 WEB_MAIN = "web:main"
 
+#: What anyone is told who tries to delete Main.
+MAIN_STAYS = "Main can never be deleted"
+
 
 def owner_thread(channel: str, thread: str, owner_handles: tuple[str, ...]) -> bool:
     """Tell whether a thread is Main or the owner's own iMessage thread.

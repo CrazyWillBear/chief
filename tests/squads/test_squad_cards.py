@@ -136,7 +136,7 @@ async def test_a_web_leader_sees_the_card_and_its_button_runs_the_members_call(
         # As the stream sends it: JSON, where the argument pairs are lists.
         assert await replayed(app, client, "web:lead") == [json.loads(json.dumps(card))]
         assert await replayed(app, client, "web:a") == []
-        listed = await on_web(app, "/approvals", "web:main")
+        listed = await on_web(app, "/approvals", "web:lead")
         assert "#1 web:a (answer in web:lead) · " in listed
 
         ticks = Ticks(app)

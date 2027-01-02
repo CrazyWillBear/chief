@@ -5,19 +5,29 @@ function approvalCard(frame){
   const id = frame.id, card = make("div", "approval"), parts = cardParts(frame);
   const detail = make("div", "detail"); detail.append(argList(parts.detail));
   card.dataset.id = id; card.tabIndex = -1;
+  /* a card /approvals shows in Main says whose chat it is, and its "always here"
+     is that chat's */
+  const other = frame.from && frame.from !== "web:main";
+  let from = "", hereIn = parts.hereIn;
+  if (frame.from){
+    const web = frame.from.startsWith("web:");  /* others chose their chat's name */
+    from = `From ${plainly(web ? threadTitle(frame.from) : chatNamed(frame.from))}. `;
+    card.dataset.from = frame.from;
+  }
+  if (other) hereIn ||= plainly(threadTitle(frame.from));
   /* which of this chat's subagents asked, which its line above the box links to */
   const asker = frame.subagent && `Asked by the ${plainly(frame.subagent.name)} subagent. `;
   if (frame.subagent) card.dataset.subagent = frame.subagent.id;
   const reason = make("input", "reason");
   reason.placeholder = "Add a note (optional)"; reason.setAttribute("aria-label", "Note");
   const btns = make("div", "row");
-  cardAnswers(parts.always, parts.hereIn, parts.hereOnly).forEach(([answer, label, cls]) => {
+  cardAnswers(parts.always, hereIn, parts.hereOnly).forEach(([answer, label, cls]) => {
     const b = make("button", cls, label); b.type = "button";
     b.onclick = () => answerCard(card, {id, answer, reason: reason.value});
     btns.appendChild(b);
   });
-  card.append(make("h2", null, parts.title), make("p", "ref", (asker || "") + parts.ref),
-    detail);
+  card.append(make("h2", null, parts.title),
+    make("p", "ref", from + (asker || "") + parts.ref), detail);
   if (parts.note) card.append(make("p", "note", parts.note));
   card.append(reason, btns);
   return card;
@@ -51,8 +61,11 @@ async function answerCard(card, body){
   notice(`Answer not sent: ${failed}.`, "bad");
 }
 
+/* whether the card was in this chat */
 function resolveApproval(id){
-  log.querySelector(`.approval[data-id="${CSS.escape(String(id))}"]`)?.remove();
+  const card = log.querySelector(`.approval[data-id="${CSS.escape(String(id))}"]`);
+  card?.remove();
+  return !!card;
 }
 
 /* ---- steps: a run of tool calls and thinking, folded to one line ---- */

@@ -282,11 +282,15 @@ chief, home and all.
 
 ## Waiting approvals: `/approvals`
 
-`/approvals` lists every approval card still open, on any thread, oldest first,
-with its age. It only lists: answer a card in its own thread (`yes N` / `no N`,
-or its buttons). The card of a squad member, or of a session with a
-proxy, says `(answer in <thread>)`, its leader's or proxy's: answer it there instead. A
-member's call still held for its leader is not listed: you are asked only if the leader
+In Main on the web page, `/approvals` shows every approval card still open, from
+every chat, as the same card with its chat's name: answer it there or in its own
+chat, and it closes in both. "Always" still saves for the card's own chat. The
+cards are gone after a reload; send `/approvals` again.
+
+Everywhere else it lists them, oldest first, with their age: answer a card in its
+own thread (`yes N` / `no N`, or its buttons), or in Main. The card of a squad
+member, or of a session with a proxy, says `(answer in <thread>)`, its leader's or
+proxy's. A member's call still held for its leader is not listed: you are asked only if the leader
 escalates it. A restart keeps each still-open card; the next boot tells the session
 what became of it (approved, denied, or did not run). See SECURITY.md.
 

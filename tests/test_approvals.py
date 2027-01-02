@@ -217,8 +217,8 @@ async def test_approvals_command_lists_every_open_card_with_its_age() -> None:
     from chief.approvals_command import approvals_command
 
     broker = ApprovalBroker()
-    command = approvals_command(broker, GatePolicy())
-    owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
+    command = approvals_command(broker, GatePolicy(), no_page)
+    owner = Message(channel="web", sender="owner", thread_key="web:a", text="")
     assert await command("", owner) == "no approvals waiting"
     card = await broker.park("web:my-portfolio", lambda n: f"Run trade #{n}?\nx", send)
     card.opened -= 2 * 3600 + 5 * 60
@@ -226,7 +226,8 @@ async def test_approvals_command_lists_every_open_card_with_its_age() -> None:
     out = await command("", owner)
     assert "#1 web:my-portfolio · 2h 5m · Run trade #1?" in out
     assert "#2 imessage:+1 · 0m · Send it?" in out
-    assert "yes N" in out, "it says how to answer"
+    how, main = out.splitlines()[-1].split(", or ")
+    assert "yes N" in how and "in Main" in main, "it says how to answer"
 
 
 async def test_a_card_shown_elsewhere_is_answered_there_and_only_there() -> None:
@@ -260,8 +261,8 @@ async def test_approvals_command_says_where_a_card_shown_elsewhere_is_answered()
     broker = ApprovalBroker()
     card = await broker.park("web:a", lambda n: "Run it?", send)
     card.shown_in = "web:lead"
-    owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
-    out = await approvals_command(broker, GatePolicy())("", owner)
+    owner = Message(channel="web", sender="owner", thread_key="web:a", text="")
+    out = await approvals_command(broker, GatePolicy(), no_page)("", owner)
     assert "#1 web:a (answer in web:lead) · 0m · Run it?" in out
 
 
@@ -273,7 +274,7 @@ async def test_saved_shell_rules_are_listed_only_by_approvals_rules() -> None:
         approved={"shell: curl", "shell: uv run", "shell: git push", "web_search"}
     )
     owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
-    command = approvals_command(ApprovalBroker(), policy)
+    command = approvals_command(ApprovalBroker(), policy, no_page)
     assert await command("", owner) == "no approvals waiting"
 
     out = await command("rules", owner)
@@ -290,8 +291,50 @@ async def test_approvals_rules_says_when_there_are_no_saved_shell_rules() -> Non
     from chief.approvals_command import approvals_command
 
     owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
-    command = approvals_command(ApprovalBroker(), GatePolicy())
+    command = approvals_command(ApprovalBroker(), GatePolicy(), no_page)
     assert await command("rules", owner) == "no saved shell rules"
+
+
+async def test_approvals_in_main_shows_every_card_the_owner_can_answer() -> None:
+    from chief.adapters.base import Message
+    from chief.approvals_command import approvals_command
+
+    broker = ApprovalBroker()
+    shown: list[tuple[str, dict[str, object]]] = []
+    command = approvals_command(
+        broker, GatePolicy(), lambda thread, frame: shown.append((thread, frame))
+    )
+    main = Message(channel="web", sender="owner", thread_key="web:main", text="")
+    assert await command("", main) == "no approvals waiting"
+    await broker.park("web:main", lambda n: "mine?", send)
+    moved = await broker.park("web:a", lambda n: "theirs?", send)
+    moved.shown_in, moved.shown_as = "web:lead", "member a: theirs?"
+    await broker.park("web:b", lambda n: "held?", holding)
+
+    assert await command("", main) == "approvals waiting: 2"
+    assert [thread for thread, _ in shown] == ["web:main", "web:main"]
+    assert [
+        (f["type"], f["thread"], f["from"], f["id"], f["question"]) for _, f in shown
+    ] == [
+        ("approval", "web:main", "web:main", 1, "mine?"),
+        ("approval", "web:main", "web:a", 2, "member a: theirs?"),
+    ]
+
+
+async def test_approvals_outside_mains_web_page_only_lists() -> None:
+    from chief.adapters.base import Message
+    from chief.approvals_command import approvals_command
+
+    broker = ApprovalBroker()
+    await broker.park("web:a", lambda n: "ok?", send)
+    command = approvals_command(broker, GatePolicy(), no_page)
+    for channel, thread in (("web", "web:a"), ("imessage", "+1"), ("cli", "web:main")):
+        message = Message(channel, "owner", thread, "")
+        assert "#1 web:a" in await command("", message)
+
+
+def no_page(thread: str, frame: dict[str, object]) -> None:
+    raise AssertionError(f"no card belongs on {thread}'s page")
 
 
 async def holding(card: Card) -> None:
