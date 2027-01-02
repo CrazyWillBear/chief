@@ -91,6 +91,7 @@
   border-radius:5px;}
 .parts-bar.low{border-color:var(--need);}
 .parts-bar .part{flex:0 1 0; min-width:6px; border-radius:1px; background:var(--part);}
+.parts-bar .part,.parts-list .dot{box-shadow:inset 0 0 0 1px var(--part-edge);}
 .parts-list{list-style:none; margin-top:.4rem; font-size:.85rem;}
 .parts-list li{display:flex; align-items:baseline; gap:.5rem; padding:.1rem .35rem;
   border-radius:7px;}

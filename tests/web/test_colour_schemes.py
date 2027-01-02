@@ -150,6 +150,14 @@ def test_a_scheme_s_colours_are_told_apart(name: str, theme: str) -> None:
         assert contrast(part, _page(theme)) >= PART_CONTRAST, part
 
 
+def test_with_no_colour_a_dark_part_has_a_rim_that_shows_on_the_page() -> None:
+    rule = re.search(r'\n\[data-colours="none"\]\{(.*?)\}', read("app.css"), re.S)
+    assert rule
+    edge = re.search(r"--part-edge:light-dark\(transparent,(#[0-9a-f]{6})\)", rule[1])
+
+    assert edge and contrast(edge[1], _page("dark")) >= 3
+
+
 def test_with_no_colour_the_schemes_are_greys_and_neighbours_differ_most() -> None:
     for theme in THEMES:
         held = _scheme("none", theme)
