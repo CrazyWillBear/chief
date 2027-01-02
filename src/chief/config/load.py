@@ -18,6 +18,7 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from chief.config import coerce
+from chief.config.profiles import read_profiles
 from chief.config.schema import Config, ConfigError
 
 logger = logging.getLogger(__name__)
@@ -124,6 +125,8 @@ _SECRET_ENV = {
 }
 #: Env vars that carry a core secret: the shell sandbox strips them.
 SECRET_ENV_NAMES = tuple(_SECRET_ENV.values())
+# Read by chief.config.profiles, which never refuses a config over them.
+_PROFILE_FIELDS = ("model_profiles", "default_profile", "profile_notices")
 # Keys whose acceptable shapes are a judgement call (see coerce.py), applied
 # whenever the key is written — even empty — before the type check.
 _JUDGED: dict[str, Callable[[Any], Any]] = {
@@ -175,7 +178,7 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         for name, env in _SECRET_ENV.items()
     }
     for field in dataclasses.fields(Config):
-        if field.name in _SECRET_ENV:
+        if field.name in _SECRET_ENV or field.name in _PROFILE_FIELDS:
             continue
         value = _lookup(raw, yaml_key(field.name))
         if field.name in _JUDGED and value is not _MISSING:
@@ -231,8 +234,29 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         config = dataclasses.replace(
             config, compaction_keep_recent=config.compaction_keep_chat
         )
+    config = _with_profiles(config, raw)
     _warn_missing_paths(config)
     return config
+
+
+def _with_profiles(config: Config, raw: dict[str, Any]) -> Config:
+    """Add the profiles, and put the default one's values where the old keys are."""
+    profiles, default, notices = read_profiles(raw, config.provider_aliases.keys())
+    for notice in notices:
+        logger.warning("%s", notice)
+    config = dataclasses.replace(config, profile_notices=tuple(notices))
+    if not profiles:
+        return config
+    spec = profiles[default]
+    return dataclasses.replace(
+        config,
+        model_profiles=profiles,
+        default_profile=default,
+        models={**config.models, "default": spec.model},
+        default_effort=spec.effort,
+        compaction_limit=spec.autocompact,
+        compaction_ratio=Config.compaction_ratio,
+    )
 
 
 def _warn_missing_paths(config: Config) -> None:

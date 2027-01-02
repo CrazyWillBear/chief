@@ -26,7 +26,7 @@ from ruamel.yaml.scalarstring import SingleQuotedScalarString
 from ruamel.yaml.tokens import CommentToken
 
 from chief.config.load import load_config, load_raw
-from chief.config.schema import OFF, ConfigError
+from chief.config.schema import OFF, ConfigError, ProfileSpec
 from chief.private_file import write_private
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,7 @@ _STR_TAG = "tag:yaml.org,2002:str"
 _ORDER = "tool_list_order"
 _PROFILES = "tool_profiles"
 _CLASSIFIERS = "classifiers"
+_MODEL_PROFILES = "model_profiles"
 _MODELS = "models"
 
 
@@ -55,6 +56,57 @@ def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> N
             load; the file is left as it was.
     """
     _edit(path, lambda document: _merge(document, updates, last=True))
+
+
+def save_default_profile(
+    name: str,
+    spec: ProfileSpec,
+    changed: Sequence[str],
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Write a profile's changed keys, or make it the default one, in one write.
+
+    A profile the file lacks is written whole and made the default. The first
+    profile of a file also takes away the keys that profiles replace.
+
+    Args:
+        name: The profile.
+        spec: What it holds.
+        changed: The keys of ``spec`` to write; none makes it the default.
+        path: The config file.
+
+    Raises:
+        ConfigError: When the result would not load; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def change(document: CommentedMap) -> None:
+        loaded = load_raw(path)
+        block = loaded.get(_MODEL_PROFILES)
+        exists = isinstance(block, Mapping) and name in block
+        values = {
+            "model": spec.model,
+            "effort": spec.effort,
+            "autocompact": spec.autocompact or None,
+        }
+        if exists:
+            values = {key: value for key, value in values.items() if key in changed}
+        if values:
+            _edit_block(document, path, _MODEL_PROFILES, {name: values}, None)
+        if not (exists and changed):
+            _add(document, "default_profile", pinned(name), last=True)
+        if _MODEL_PROFILES not in loaded:
+            for key, gone in (
+                (_MODELS, ("default", "default_effort")),
+                ("compaction", ("limit", "ratio")),
+            ):
+                if isinstance(node := document.get(key), CommentedMap):
+                    _set_keys(node, dict.fromkeys(gone))
+
+    try:
+        _edit(path, change)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
 
 
 def edit_tool_profiles(
