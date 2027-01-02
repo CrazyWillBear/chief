@@ -249,7 +249,7 @@ async def test_a_run_with_no_effort_takes_the_default_on_the_default_model(
         provider,
         lambda: defaults.model,
         asyncio.Semaphore(1),
-        default_effort=defaults.effort_for,
+        default_effort=defaults.inherited_effort,
     )
     await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert [s.effort for s in provider.samplings] == [asked]
@@ -312,7 +312,10 @@ async def test_a_run_whose_model_is_missing_runs_on_the_default(
         own_model=lambda model: None if model == "gone" else model,
     )
     await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
-    assert provider.models == ["m"] and reports == ["done"]
+    assert provider.models == ["m"]
+    assert reports == [
+        "done\n\nNote: 'gone' is no profile or model now, so it ran on the default."
+    ]
     assert run.agent.model == "gone"
 
 

@@ -55,6 +55,7 @@ class SubagentRun:
     # or "squad" (stopped with it); None while it lives.
     outcome: str | None = None
     model: str | None = None  # the one its latest turn runs on
+    lost_model: str | None = None  # what it names, once that was no longer there
     usage: Usage = field(default_factory=Usage)  # of every call, added up
     # Told after each change of the above, so a page showing the run can follow.
     changed: Callable[[], None] = lambda: None

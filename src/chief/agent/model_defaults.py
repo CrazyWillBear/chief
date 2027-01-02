@@ -9,10 +9,15 @@ the chat's own effort is its spawn's or its file's.
 alias and then medium, and an alias's ``effort: off`` beats all.
 """
 
+from collections.abc import Set
 from dataclasses import dataclass, field
 
 from chief.config import ProfileSpec
-from chief.provider.model_names import ModelNames
+from chief.provider.model_names import (
+    ModelNames,
+    UnknownModelError,
+    validate_model_name,
+)
 from chief.provider.sampling import MEDIUM
 
 
@@ -100,6 +105,51 @@ class ModelDefaults:
         if name is None or (name != self.model and self.names.lost(name)):
             return None
         return name
+
+    def check_name(self, name: str, aliases: Set[str]) -> str:
+        """Check a name given for a new chat or run: a profile's or a model's.
+
+        Args:
+            name: The name given.
+            aliases: The configured model aliases.
+
+        Returns:
+            The name, stripped of surrounding whitespace.
+
+        Raises:
+            UnknownModelError: If it is neither; it says which names there are.
+        """
+        if name.strip() in self.profiles:
+            return name.strip()
+        try:
+            return validate_model_name(name, aliases=aliases, default_model=self.model)
+        except UnknownModelError as exc:
+            profiles = ", ".join(self.profiles)
+            raise UnknownModelError(f"{exc} Profiles: {profiles}.") from exc
+
+    def describe_profiles(self) -> str:
+        """The line a tool's description gives for the profiles it can be given."""
+        names = ", ".join(self.profiles)
+        return f"Model profiles, which `model` may name: {names}."
+
+    def subagent_model(self, named: str | None) -> str | None:
+        """Return the model for a run whose spawn or agent file names one.
+
+        Args:
+            named: A profile or a model, if one is named.
+
+        Returns:
+            Its model; None when there is none, or it is no longer either.
+        """
+        if named is None:
+            return None
+        if named in self.profiles:
+            return self.inherited_model(named)
+        try:
+            name = self.check_name(named, self.names.aliases)
+        except UnknownModelError:
+            return None
+        return self.configured(name)
 
     def over_budget_model(self) -> str | None:
         """Return the model for a spent budget; None to refuse the turn."""

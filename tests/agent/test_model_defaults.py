@@ -10,7 +10,7 @@ from chief.agent.model_defaults import ModelDefaults
 from chief.config import AliasSpec, ProfileSpec
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider
-from chief.provider.model_names import ModelNames
+from chief.provider.model_names import ModelNames, UnknownModelError
 from chief.provider.sampling import SamplingPolicy
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, text_turn
@@ -212,3 +212,35 @@ def test_a_model_configured_now_runs_though_its_name_once_was_an_alias() -> None
     assert defaults.configured("local") is None
     defaults.set({"one": ProfileSpec("local")}, "one")
     assert defaults.own("local", "web:a") == "local" == defaults.configured("local")
+
+
+def _two_profiles() -> ModelDefaults:
+    profiles = {
+        "Everyday": ProfileSpec("day/model"),
+        "Deep": ProfileSpec("deep/model"),
+    }
+    return ModelDefaults(profiles, "Everyday")
+
+
+@pytest.mark.parametrize("name", ["Deep", " Deep ", "v/other", "day/model"])
+def test_a_profile_or_a_model_may_be_named(name: str) -> None:
+    assert _two_profiles().check_name(name, frozenset()) == name.strip()
+
+
+def test_an_unknown_name_is_refused_with_the_names_there_are() -> None:
+    with pytest.raises(UnknownModelError) as refused:
+        _two_profiles().check_name("Deeper", frozenset({"opus"}))
+
+    for name in ("opus", "day/model", "Everyday", "Deep"):
+        assert name in str(refused.value)
+
+
+def test_what_a_subagent_named_runs_on_follows_the_live_profiles() -> None:
+    defaults = _two_profiles()
+
+    assert defaults.subagent_model("Deep") == "deep/model"
+    assert defaults.subagent_model("v/other") == "v/other"
+    assert defaults.subagent_model(None) is None
+
+    defaults.set({"Everyday": ProfileSpec("day/model")}, "Everyday")
+    assert defaults.subagent_model("Deep") is None

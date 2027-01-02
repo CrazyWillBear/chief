@@ -98,7 +98,7 @@ SQUAD_SPEC = ToolSpec(
             },
             "model": {
                 "type": "string",
-                "description": "create/add: model for a session made here",
+                "description": "create/add: model or profile for a session made here",
             },
             "effort": {
                 "type": "string",

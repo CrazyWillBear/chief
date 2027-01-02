@@ -317,6 +317,13 @@ async def _build_agent_core(
             REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
             CHAT_SETUP: lambda: not subagent and not other_people,
         }
+
+        def profiles() -> str:
+            return manager.defaults.describe_profiles()
+
+        def spawn_note(context: ToolContext = context) -> str:
+            return f"{profiles()} {spawn_groups.describe(context)}"
+
         offered = OfferScope(
             registry,
             offers,
@@ -324,7 +331,7 @@ async def _build_agent_core(
             notes=(
                 {}
                 if subagent
-                else {"spawn_agent": partial(spawn_groups.describe, context)}
+                else {"spawn_agent": spawn_note, "squad": profiles, "session": profiles}
             ),
         )
         gated = GatedTools(
