@@ -279,6 +279,12 @@ async def test_opening_a_new_chat_says_its_models_and_no_room(
         assert new == {
             "type": "composer",
             "thread": "web:new",
+            "profile": None,
+            "profiles": ["Everyday"],
+            "default_profile": "Everyday",
+            "profile_effort": None,
+            "profile_limit": None,
+            "autocompact": None,
             "model": None,
             "default_model": "test-model",
             "running": "test-model",
@@ -362,3 +368,54 @@ async def test_shorten_now_answers_the_page_that_asked(
         assert (busy.status_code, "mid-turn" in busy.text) == (409, True)
         provider.gate.set()
         await page.latest("composer", lambda f: _room(f)["used"])
+
+
+async def test_a_profile_is_picked_and_what_a_chat_changed_is_undone(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    profiles = {
+        "Everyday": ProfileSpec("test-model"),
+        "Deep": ProfileSpec("big", "high", 30_000),
+    }
+    async with cockpit(
+        tmp_path,
+        sock_path,
+        FakeProvider([]),
+        model_profiles=profiles,
+        default_profile="Everyday",
+        provider_aliases={"big": AliasSpec("proxy", "b")},
+        compaction_windows={"big": 1_000_000},
+    ) as page:
+        shared = {"profiles": ["Everyday", "Deep"], "default_profile": "Everyday"}
+        [first] = [f for f in await page.opened() if f["type"] == "composer"]
+        assert first.items() >= {**shared, "profile": None, "autocompact": None}.items()
+
+        assert (await page.post("/settings/profile", profile="Deep")).is_success
+        await page.post("/settings/effort", effort="low")
+        frame = await page.latest("composer", lambda f: f["effort"] == "low")
+        assert (
+            frame.items()
+            >= {
+                **shared,
+                "profile": "Deep",
+                "profile_effort": "high",
+                "profile_limit": "30k",
+            }.items()
+        )
+        shown = (await page.client.get("/settings", params={"thread": CHAT})).json()
+        assert shown.items() >= {**shared, "profile": "Deep", "effort": "low"}.items()
+        assert (shown["default_model"], shown["window"]) == ("big", 1_000_000)
+
+        assert (await page.post("/settings/undo")).is_success
+        await page.latest("composer", lambda f: f["effort"] is None)
+        assert page.app.manager.files.profile(CHAT) == "Deep"
+
+        await page.post("/settings/profile", profile="", model="big")
+        await page.latest("composer", lambda f: f["model"] == "big")
+        assert page.app.manager.files.profile(CHAT) is None
+
+        refused = await page.post("/settings/profile", profile="Nope")
+        assert (refused.status_code, "Nope" in refused.text) == (409, True)
+        refused = await page.post("/settings/profile", profile="", model="no such")
+        assert refused.status_code == 409
+        assert page.app.manager.files.model(CHAT) == "big"
