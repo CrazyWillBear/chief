@@ -171,6 +171,29 @@ async def test_renaming_takes_its_chats_and_the_default_along(
     assert "# the careful one" in (home / "config.yaml").read_text()
 
 
+async def test_one_chat_that_cant_be_saved_does_not_stop_a_rename(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, manager = page
+    for thread in ("web:one", "web:two"):
+        await manager.pick_profile(thread, "web", "Deep")
+    save, asked = manager.files.set, []
+
+    def first_fails(thread: str, key: str, value: object) -> None:
+        asked.append(thread)
+        if len(asked) == 1:
+            raise OSError(f"{thread} is read only")
+        save(thread, key, value)
+
+    monkeypatch.setattr(manager.files, "set", first_fails)
+
+    reply = await _save(page, "Deep", name="Deeper")
+
+    failed, moved = asked
+    assert f"{failed} is read only" in reply.text
+    assert manager.files.profile(moved) == "Deeper"
+
+
 async def test_saving_over_a_change_made_elsewhere_is_refused(
     page: Page, home: Path
 ) -> None:
