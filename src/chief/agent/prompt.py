@@ -5,7 +5,7 @@ Two pieces with different lifecycles:
 - The **base prompt** is the built-in default, boot-static. The host's own notes
   (how to read a stamp, the shell line and the pending note) are appended after
   it at boot. To change how chief behaves, edit ``Instructions.md`` below.
-- The **soul** (``data/memory/Soul.md``, seeded by the soul package) and the
+- The **soul** (``data/memory/Soul.md``, seeded at boot when missing) and the
   **instructions** (``data/memory/Instructions.md``) are the owner's files. They
   are edited with the ordinary file/git tools and need no restart, so
   ``read_owner_file`` is called by the session per turn, and each file gets its
@@ -37,7 +37,7 @@ DEFAULT_SYSTEM_PROMPT = (
     "your own system works. " + TURN_END_NOTE
 )
 
-# The soul package seeds this; absent until it is installed.
+# Boot writes a starter where there is none (chief.instance_seed).
 SOUL_PATH = Path("data/memory/Soul.md")
 
 # Persistent operational instructions — how to work, not who I am.
@@ -120,8 +120,7 @@ def read_owner_file(path: Path) -> str:
         path: File to read.
 
     Returns:
-        The stripped text, or an empty string when there is none to read
-        (including when the soul package isn't installed).
+        The stripped text, or an empty string when there is none to read.
     """
     try:
         return read_no_link(path).decode("utf-8").strip()

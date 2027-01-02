@@ -384,3 +384,20 @@ async def test_a_message_sent_during_boot_waits_behind_the_one_owed(
     assert said == ["asked before the crash", "sent while booting"]
     record = json.loads((home / "data" / INFLIGHT_FILE).read_text())
     assert not record, "an answered message is still owed"
+
+
+async def test_a_fresh_instance_boots_with_the_starter_soul_in_its_prompt(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    provider = FakeProvider([text_turn("hi")])
+
+    async def say_hello(app: boot_app.App) -> None:
+        await app.dispatcher.handle(Message("web", OWNER, "web:main", "hello"))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, say_hello, provider)
+
+    starter = (code_dir() / "core-memory/Soul.md").read_text().strip()
+    assert (home / "data/memory/Soul.md").read_text().strip() == starter
+    assert f"<soul>\n{starter}\n</soul>" in provider.calls[0][0]["content"]
+    assert (home / "skills/soul/SKILL.md").is_file()
