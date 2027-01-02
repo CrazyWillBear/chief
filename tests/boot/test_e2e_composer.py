@@ -283,7 +283,10 @@ async def test_the_room_details_show_what_fills_the_chat(
         await expect(soul).to_have_class("on")
         shown = await _box(page, "#rm .part-tip")
         listed = await _box(page, "#rm .parts-list")
+        explained = await page.get_by_text("When the room runs out").bounding_box()
+        assert explained
         assert shown["y"] >= listed["y"] + listed["height"]
+        assert shown["y"] + shown["height"] <= explained["y"]
         await bar.get_by_role("img", name=re.compile("^Tool results")).focus()
         await page.mouse.move(0, 0)
         await expect(label).to_contain_text("Tool results: about ")

@@ -86,7 +86,7 @@
 .parts [data-part="replies"]{--part:var(--part-replies);}
 .parts [data-part="results"]{--part:var(--part-results);}
 .parts [data-part="summary"]{--part:var(--part-summary);}
-.parts{margin-bottom:.6rem;}
+.parts{margin-bottom:.2rem;}
 .parts-bar{display:flex; gap:2px; height:1.2rem; padding:2px; border:1.5px solid var(--line);
   border-radius:5px;}
 .parts-bar.low{border-color:var(--need);}
@@ -101,11 +101,10 @@
 .parts-list li.on{background:var(--soft);}
 .parts-list li.on .size{color:var(--ink);}
 .parts.picked .part:not(.on){opacity:.3;}
-/* the label lies over what follows the list, so it covers neither the bar nor the list */
-.tip-slot{position:relative;}
-.pop p.part-tip{position:absolute; top:.25rem; left:0; z-index:1; margin:0; padding:.25rem .6rem;
-  border-radius:8px; font-size:.8rem; background:var(--ink); color:var(--page);
-  pointer-events:none;}
+/* the label has a line of its own under the list, held empty, so it covers nothing */
+.tip-slot{min-height:2rem; padding-top:.25rem;}
+.pop p.part-tip{width:fit-content; margin:0; padding:.25rem .6rem; border-radius:8px;
+  font-size:.8rem; background:var(--ink); color:var(--page);}
 .pop h2.low{color:var(--need);}
 .pop p.small{font-size:.85rem;}
 .pop p .link{padding-left:0; text-align:left;}
