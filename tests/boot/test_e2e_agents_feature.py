@@ -16,7 +16,7 @@ from chief.config import ProfileSpec, ToolProfile
 from chief.persistence.session_files import SessionFiles
 from tests.boot.browser import live_config, open_settings, serving
 from tests.boot.test_e2e_squads import browser, provider, signed_in
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import FakeProvider, calls_prompted, text_turn, tool_turn
 
 __all__ = ["browser", "provider"]  # fixtures
 
@@ -68,11 +68,6 @@ async def live(
     async with serving(config, provider) as (_, base):
         SessionFiles().set_tools_list("web:main", ["lean"])
         yield base
-
-
-def _calls(provider: FakeProvider, prompt: str) -> list[int]:
-    """The index of each model call whose system prompt contains ``prompt``."""
-    return [i for i, c in enumerate(provider.calls) if prompt in str(c[0]["content"])]
 
 
 def _offered(provider: FakeProvider, call: int) -> set[str]:
@@ -129,10 +124,10 @@ async def test_an_agent_made_on_the_page_runs_with_the_owners_yes_each_time(
     for part in ("web:main", "Night owl", "read_file", "count owls"):
         await expect(card).to_contain_text(part)
     await expect(always).to_have_count(0)
-    assert not _calls(provider, OWL)
+    assert not calls_prompted(provider, OWL)
     await allow.click()
     await answered("the owl is back")
-    [run] = _calls(provider, OWL)
+    [run] = calls_prompted(provider, OWL)
     assert provider.models[run] == "deep-model"
     assert provider.samplings[run].effort == "high"
     assert "read_file" in _offered(provider, run)
@@ -141,7 +136,7 @@ async def test_an_agent_made_on_the_page_runs_with_the_owners_yes_each_time(
     await expect(card).to_contain_text("read_file")
     await card.get_by_role("button", name="Don\u2019t allow").click()
     await answered("the owl was refused")
-    assert _calls(provider, OWL) == [run]
+    assert calls_prompted(provider, OWL) == [run]
     assert "denied by the owner" in str(provider.calls[-1][-1]["content"])
 
     await say("now general")
@@ -152,6 +147,6 @@ async def test_an_agent_made_on_the_page_runs_with_the_owners_yes_each_time(
     await expect(always).not_to_have_count(0)
     await allow.click()
     await answered("general is back")
-    [run] = _calls(provider, GENERAL)
+    [run] = calls_prompted(provider, GENERAL)
     assert provider.models[run] == "test-model"
     assert "read_file" not in _offered(provider, run)
