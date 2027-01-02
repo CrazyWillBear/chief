@@ -115,7 +115,8 @@ function runRow(){
     full.textContent = r.task; full.classList.toggle("hp-clamp", long); whole.hidden = !long;
     noteName.textContent = over ? "Last note" : "Latest";
     note.textContent = r.last_message || "Nothing yet";
-    tags.replaceChildren(...r.groups.length ? listTags(view, r.groups) : ["None named"]);
+    tags.replaceChildren(...r.groups.length ? listTags(view, r.groups)
+      : [r.same_as_chat ? "Same as the chat" : "None named"]);
     model.textContent = r.model ?? "Not chosen yet";
     effort.textContent = r.effort ?? "None";
     used.textContent = !r.tokens ? "Nothing yet" : `${shortTokens(r.tokens)} tokens of its own, `

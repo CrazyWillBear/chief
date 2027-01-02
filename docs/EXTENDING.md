@@ -251,9 +251,13 @@ Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a
 bare `off` sends none); the body is its system prompt. A `spawn_agent` call's own
 `model` or `effort` overrides the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
-narrow the file's tools, and a file that names neither groups nor `tools`
-leaves the groups to the spawn, which must then name some. A spawn that gives `tools`
-must name `permission_groups` for them to add to.
+narrow the file's tools, and naming what neither the chat nor the file has is refused.
+A file may ask for more than the chat that starts it has: each such start then waits
+on the owner's approval card, which lists the extra tools and the task, and covers
+that one run. A file that names neither groups nor `tools` means "Same
+as the chat": its runs get the permissions of the chat that started them, and lose
+any the chat loses while they run. A spawn that names neither gets just that. A
+spawn that gives `tools` must name `permission_groups` for them to add to.
 
 A tool is the agent's when one of its groups admits it (`readonly`, or any
 permission group: built in, a package's or the owner's; see CONFIG.md), or `tools`
@@ -269,10 +273,11 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-A file with no groups and no lists caps nothing itself. No subagent gets more than its
-chat has, nor anything in **`SUBAGENT_NEVER`** — hardcoded
-ahead of the filters, so no definition can grant those. SUBSYSTEMS.md, "Subagents",
-lists them and says why.
+A file with no groups and no `tools` caps nothing itself but what its `deny_tools`
+takes away; `general` is one. No subagent gets more than its chat has, unless its
+agent file asks for more and the owner says yes for that run. None ever gets anything
+in **`SUBAGENT_NEVER`** — hardcoded ahead of the filters, so no definition or yes can
+grant those. SUBSYSTEMS.md, "Subagents", lists them and says why.
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is

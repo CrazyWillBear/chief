@@ -95,6 +95,8 @@ class Card:
     # The subagent whose call this is: its id and agent name, "" for the chat's own.
     subagent: str = ""
     subagent_name: str = ""
+    # Whom the message the card asks about is for, "" for any other call.
+    addressee: str = ""
     timer: asyncio.TimerHandle | None = None
 
     def __post_init__(self) -> None:

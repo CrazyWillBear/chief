@@ -134,6 +134,26 @@ async def test_a_subagents_row_is_live_and_stays_until_the_owners_next_message(
         await page.rows()
 
 
+@pytest.mark.parametrize(
+    ("agent", "same"),
+    [("", True), ("tools: [read_file]", False), ("permission_groups: [full]", False)],
+)
+async def test_a_row_says_whether_its_run_has_its_chats_permissions(
+    tmp_path: Path, sock_path: Path, agent: str, same: bool
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("done")], hold=hold)
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
+    async with cockpit(tmp_path, sock_path, provider) as page:
+        (tmp_path / "agents/researcher.md").write_text(
+            f"---\nname: researcher\ndescription: d\n{agent}\n---\n{SUB_PROMPT}\n"
+        )
+        await page.send("SPAWN-IT")
+        [row] = await page.rows("working")
+        assert row["same_as_chat"] is same
+
+
 async def test_rows_are_in_start_order_and_one_without_a_slot_waits_its_turn(
     tmp_path: Path, sock_path: Path
 ) -> None:

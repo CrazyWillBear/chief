@@ -14,7 +14,7 @@ from chief.agent.cross_chat_card import (
 )
 from chief.agent.manager import SessionManager
 from chief.agent.wipe_card import EVERY_RUN_REASON
-from chief.gate import WipeCard
+from chief.gate import OwnerCard
 from chief.persistence.models import MonitorRow, ScheduleRow, WakeRow
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
@@ -74,7 +74,7 @@ async def test_a_new_timer_for_another_chat_is_carded_when_either_has_others(
     card = await cross_chat_card(
         manager, aim(tool, "create", target.thread_key), caller, None
     )
-    assert card == (WipeCard(CROSS_CHAT_RULE, reason) if reason else None)
+    assert card == (OwnerCard(CROSS_CHAT_RULE, reason) if reason else None)
 
 
 @TIMERS
@@ -99,7 +99,7 @@ async def test_a_moved_timer_is_carded_when_a_chat_it_leaves_or_joins_has_others
 ) -> None:
     call = aim(tool, "retarget", target.thread_key)
     card = await cross_chat_card(manager, call, caller, waking(tool, now))
-    assert card == (WipeCard(CROSS_CHAT_RULE, reason) if reason else None)
+    assert card == (OwnerCard(CROSS_CHAT_RULE, reason) if reason else None)
 
 
 @pytest.mark.parametrize(
@@ -118,7 +118,7 @@ async def test_a_monitor_of_other_chats_is_carded_when_the_chat_it_wakes_has_oth
 ) -> None:
     call = aim("monitor", "create", **scope)
     card = await cross_chat_card(manager, call, caller, None)
-    assert card == (WipeCard(CROSS_CHAT_RULE, WATCH_REASON) if carded else None)
+    assert card == (OwnerCard(CROSS_CHAT_RULE, WATCH_REASON) if carded else None)
 
 
 async def test_a_schedule_for_its_own_chat_needs_no_card(

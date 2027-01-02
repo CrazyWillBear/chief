@@ -9,10 +9,11 @@ nothing on: a subagent may read what its chat may. This is asked at the spawn al
 ``FilteredTools`` then reads the chat and the groups at each call.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import partial
 
-from chief.agent.mcp_globs import McpGlobs, mcp_offered
+from chief.agent.group_compare import names_tool
+from chief.agent.mcp_globs import McpGlobs, mcp_hidden, mcp_offered
 from chief.agent.tool_sets import ToolSets
 from chief.config.coerce import READONLY
 from chief.config.schema import FULL, ToolProfile
@@ -116,7 +117,7 @@ class PassableGroups:
         context: ToolContext,
         asked: Sequence[str],
         tools: Sequence[str],
-        file_sets: bool,
+        own: Sequence[str] = (),
     ) -> str | None:
         """Why a spawn's permission groups can't be given, or None when they can.
 
@@ -124,24 +125,83 @@ class PassableGroups:
             context: The chat the spawn is made in.
             asked: The groups the spawn names.
             tools: The single tools it adds to them.
-            file_sets: Whether the agent file names groups or tools of its own.
+            own: The agent file's groups, which a spawn may name too.
         """
         names = self.names(context)
         pick = f"(pick from: {', '.join(names)})"
         if not asked:
             if tools:
                 return f"tools adds to permission_groups, so name those too {pick}"
-            if file_sets:
-                return None
-            return f"name permission_groups for this subagent {pick}"
+            return None
         for group in asked:
-            if group in names:
+            if group in names or group in own:
                 continue
             # With other people, a group that exists reads like one that doesn't.
             if group in self._tool_sets.lists or self._other_people(context):
                 return f"this chat can't pass on permission group '{group}' {pick}"
             return f"unknown permission group '{group}' {pick}"
         return None
+
+    def beyond(
+        self,
+        context: ToolContext,
+        admits: Sequence[ToolFilter],
+        groups: Sequence[str],
+        tools: Sequence[str],
+    ) -> list[str]:
+        """The tools an agent's run would have that the chat isn't offered, sorted.
+
+        As for a chat, a tool of an ``opt_in`` MCP server is had only when a group
+        or a single tool names it or its server, never through ``*``. A tool hidden
+        from the chat is left out, as the run can't use it.
+
+        Args:
+            context: The chat the spawn is made in.
+            admits: The spawn's filter layers.
+            groups: The agent file's permission groups.
+            tools: The agent file's single tools.
+        """
+        offered = self._offered(context)
+        globs, servers = self._mcp(), self._servers or {}
+        opt_in, hidden = globs.opt_in, globs.hidden(context.thread_key)
+        lists = [self._tool_sets.lists[g] for g in groups if g in self._tool_sets.lists]
+        lists.append(ToolProfile(allow=tuple(tools)))
+        return sorted(
+            spec.name
+            for spec in self._specs()
+            if spec.name not in SUBAGENT_NEVER
+            and spec.name not in offered
+            and not mcp_hidden(spec.name, globs.registered, hidden)
+            and all(layer(spec) for layer in admits)
+            and (
+                spec.name not in opt_in
+                or any(names_tool(entry, spec.name, servers) for entry in lists)
+            )
+        )
+
+    def outside(
+        self, context: ToolContext, globs: Sequence[str], beyond: Collection[str]
+    ) -> str | None:
+        """The first glob that names no tool the chat or the agent has, if any.
+
+        A hidden tool's name reads like one no tool has.
+
+        Args:
+            context: The chat the spawn is made in.
+            globs: The single tools a spawn names.
+            beyond: What the agent has that the chat isn't offered (see
+                :meth:`beyond`).
+        """
+        # Those no subagent gets are let be.
+        has = self._offered(context) | set(beyond) | SUBAGENT_NEVER
+        return next(
+            (
+                glob
+                for glob in globs
+                if not any(matches(name, (glob,), self._servers) for name in has)
+            ),
+            None,
+        )
 
     def _other_people(self, context: ToolContext) -> bool:
         """Whether the chat reaches anyone but the owner."""

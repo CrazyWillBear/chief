@@ -218,6 +218,8 @@ class Composer:
             "model": run.model,
             "effort": effort,
             "groups": run.tool_lists(),
+            # Neither its file nor its spawn names what it may use.
+            "same_as_chat": not (run.tool_lists() or run.agent.tools),
             "last_message": run.last_message(),
             "tokens": run.usage.prompt_tokens + run.usage.completion_tokens,
             "cost": run.usage.cost,

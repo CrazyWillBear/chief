@@ -14,6 +14,7 @@ from chief.config import ToolProfile
 from chief.permissions import Permissions
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolSpec
+from chief.subagents import AgentRegistry, SpawnChecks
 from chief.subagents.passable import PassableGroups
 from chief.subagents.tool_filter import ToolFilterError
 from chief.tools import ToolContext
@@ -118,7 +119,7 @@ def test_a_chat_with_other_people_hears_of_no_group_but_its_own(
     # Every other group it is offered in full is the owner's, not its own.
     assert groups.names(CONTEXT) == ["readonly", "full", "lean"]
     # Trying names out tells it nothing either.
-    ghost, real = (groups.problem(CONTEXT, [n], [], False) for n in ("ghost", "wide"))
+    ghost, real = (groups.problem(CONTEXT, [n], []) for n in ("ghost", "wide"))
     assert real is not None and ghost == real.replace("wide", "ghost")
     with pytest.raises(ToolFilterError) as refused:
         groups.layer(CONTEXT, ["ghost"], (), ())
@@ -182,16 +183,16 @@ def test_describe_follows_the_chat_live(tmp_path: Path) -> None:
 
 def test_problem_names_the_fix(tmp_path: Path) -> None:
     groups, _, files = passable(tmp_path)
-    assert (groups.problem(CONTEXT, [], [], False) or "").startswith(
-        "name permission_groups for this subagent (pick from: readonly, "
+    assert groups.problem(CONTEXT, [], []) is None
+    assert (groups.problem(CONTEXT, [], ["shell"]) or "").startswith(
+        "tools adds to permission_groups, so name those too (pick from: readonly, "
     )
-    assert groups.problem(CONTEXT, [], [], True) is None
-    assert (groups.problem(CONTEXT, ["nope"], [], False) or "").startswith(
+    assert (groups.problem(CONTEXT, ["nope"], []) or "").startswith(
         "unknown permission group 'nope' (pick from: "
     )
-    assert groups.problem(CONTEXT, ["lean"], [], False) is None
+    assert groups.problem(CONTEXT, ["lean"], []) is None
     files.set_tools_off(THREAD, {"shell": "owner"})
-    assert (groups.problem(CONTEXT, ["lean"], [], False) or "").startswith(
+    assert (groups.problem(CONTEXT, ["lean"], []) or "").startswith(
         "this chat can't pass on permission group 'lean' (pick from: "
     )
 
@@ -213,3 +214,60 @@ def test_a_changed_full_says_what_it_leaves_out(tmp_path: Path) -> None:
     admits = groups.layer(CONTEXT, ["full"], (), ())
     named = {s.name for s in SPECS if admits(s)}
     assert "mcp_docs_search" in named and "shell" not in named
+
+
+def test_a_tool_hidden_from_the_chat_is_nothing_beyond_it(tmp_path: Path) -> None:
+    # The run keeps the chat's hidden tools hidden, so no yes could give it one.
+    groups, mcp, files = passable(tmp_path)
+    files.set_tools_list(THREAD, ["lean"])
+    mcp.registered.add("mcp_docs_search")
+    mcp.load(THREAD)
+    admits = [groups.layer(CONTEXT, ["docs"], (), ())]
+    assert groups.beyond(CONTEXT, admits, ["docs"], ()) == ["mcp_docs_search"]
+
+    mcp.set_hidden(THREAD, ("mcp_*",))
+
+    assert groups.beyond(CONTEXT, admits, ["docs"], ()) == []
+
+
+def spawn_naming(
+    tmp_path: Path, groups: PassableGroups, agent: str, tool: str
+) -> str | None:
+    """The refusal of a spawn of ``agent`` that names ``tool``, None if it starts."""
+    root = tmp_path / "agents"
+    root.mkdir(exist_ok=True)
+    (root / "a.md").write_text(f"---\nname: a\ndescription: d\n{agent}\n---\nGo.\n")
+    checks = SpawnChecks(AgentRegistry(root), groups, set(), lambda: "m")
+    plan = checks.plan(CONTEXT, "a", permission_groups=["readonly"], tools=[tool])
+    return plan if isinstance(plan, str) else None
+
+
+@pytest.mark.parametrize("agent", ["permission_groups: [full]", "tools: ['*']"])
+def test_a_spawn_naming_an_opt_in_tool_nobody_has_is_refused(
+    tmp_path: Path, agent: str
+) -> None:
+    groups, mcp, _ = passable(tmp_path)
+    mcp.registered.add("mcp_docs_search")
+    mcp.opt_in.add("mcp_docs_search")
+
+    refused = spawn_naming(tmp_path, groups, agent, "mcp_docs_search")
+
+    assert refused is not None and "'mcp_docs_search' is beyond" in refused
+    named = "permission_groups: [full]\ntools: [server:docs]"
+    assert spawn_naming(tmp_path, groups, named, "mcp_docs_search") is None
+
+
+def test_a_hidden_tool_is_refused_in_the_words_of_an_unknown_one(
+    tmp_path: Path,
+) -> None:
+    groups, mcp, _ = passable(tmp_path)
+    mcp.registered.add("mcp_docs_search")
+    mcp.load(THREAD)
+    mcp.set_hidden(THREAD, ("mcp_*",))
+    agent = "permission_groups: [full]\ntools: [mcp_docs_search]"
+
+    hidden = spawn_naming(tmp_path, groups, agent, "mcp_docs_search")
+    unknown = spawn_naming(tmp_path, groups, agent, "mcp_docs_ghost")
+
+    assert hidden is not None and "is beyond" in hidden
+    assert unknown == hidden.replace("mcp_docs_search", "mcp_docs_ghost")

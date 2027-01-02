@@ -112,6 +112,7 @@ def _run(number: int, status: str, **fields: Any) -> dict[str, Any]:
         "model": "test-model",
         "effort": "medium",
         "groups": ["full"],
+        "same_as_chat": False,
         "last_message": f"note {number}",
         "tokens": 48_200,
         "cost": 0.14,
@@ -393,6 +394,17 @@ async def test_a_row_marks_its_permission_groups_as_the_header_does(
         await expect(row.locator("dt", has_text="Permission groups")).to_be_visible()
         await expect(row).to_contain_text("permission groups: full")
         await expect(row).not_to_contain_text("tool list")
+
+
+async def test_a_row_with_its_chats_permissions_says_so(cockpit: Open) -> None:
+    async with cockpit() as (app, page):
+        same = _run(1, "working", groups=[], same_as_chat=True)
+        _runs(app, same, _run(2, "working", groups=[]))
+        await page.click("#bar")
+        for task, words in (("task 1", "Same as the chat"), ("task 2", "None named")):
+            row = _row(page, task)
+            await row.locator(".hp-sum").click()
+            await expect(row).to_contain_text(words)
 
 
 async def test_shortening_a_chat_left_meanwhile_says_which_one(cockpit: Open) -> None:
