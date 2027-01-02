@@ -244,11 +244,18 @@ class SessionSettings:
         self, thread_key: str, column: InstrumentedAttribute[T], value: T
     ) -> None:
         """Set one column of a thread's session row; a thread with no row is ignored."""
+        await self._set_row(thread_key, {column.key: value})
+
+    async def _set_row(self, thread_key: str, values: dict[str, Any]) -> None:
+        """Set columns of a thread's session row; a thread with no row is ignored."""
+        # One statement: a delete between a read and a write would fail the write.
         async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            if row is not None:
-                setattr(row, column.key, value)
-                await db.commit()
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.thread_key == thread_key)
+                .values(values)
+            )
+            await db.commit()
 
     async def idle_state(self, thread_key: str) -> IdleState | None:
         """Read a thread's idle-compaction setting and timer.
@@ -300,12 +307,7 @@ class SessionSettings:
             thread_key: The thread's key; a thread with no row is ignored.
             at: When the turn ended.
         """
-        async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            if row is not None:
-                row.last_turn_at = at
-                row.idle_compacted = False
-                await db.commit()
+        await self._set_row(thread_key, {"last_turn_at": at, "idle_compacted": False})
 
     async def mark_idle_compacted(
         self, thread_key: str, last_turn_at: datetime

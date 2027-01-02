@@ -2,16 +2,17 @@
 
 A package is a directory holding a ``manifest.yaml`` (name, description,
 skills, config keys, secrets), an ``INSTALL.md`` the agent walks through to
-install with the file tools, and an ``UNINSTALL.md`` whose final step deletes
-itself as the completion signal. Discovery is done by the ``chief-pkg`` CLI
+install with the file tools, and an ``UNINSTALL.md`` that ends by taking the
+package out of the install registry. Discovery is done by the ``chief-pkg`` CLI
 (see ``chief.pkg.cli``); this module just parses manifests and scans the two
 roots — bundled ``packages/`` and the local clone of the chief-packages repo.
 """
 
+import ast
 import importlib.util
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -222,16 +223,53 @@ def _validate_manifest(manifest: Path) -> list[str]:
 
 
 def _validate_hooks(manifest: Path, hooks: object) -> list[str]:
-    """Report a declared ``hooks`` block that lacks ``module`` or ``register``."""
+    """Report a declared ``hooks`` block the boot loader could not use."""
     if hooks is None:
         return []
-    if (
-        not isinstance(hooks, dict)
-        or not str(hooks.get("module") or "").strip()
-        or not str(hooks.get("register") or "").strip()
-    ):
+    spec = _parse_hooks(hooks)
+    if spec is None or not spec.module.strip() or not spec.register.strip():
         return [f"{manifest}: 'hooks' must set non-empty 'module' and 'register'"]
+    return [
+        f"{manifest}: {problem}" for problem in hook_problems(manifest.parent, spec)
+    ]
+
+
+def hook_problems(package_dir: Path, hooks: HookSpec) -> list[str]:
+    """Check that a package's hook module and register function are there.
+
+    The module is parsed, never imported: a package being checked runs no code.
+
+    Args:
+        package_dir: The package's folder.
+        hooks: Its declared hooks.
+
+    Returns:
+        One message per problem; empty when the boot loader will find both.
+    """
+    module = package_dir / hooks.module
+    if module.suffix != ".py" or not module.is_file():
+        return [f"no Python file at hook module '{hooks.module}'"]
+    try:
+        names = set(_bound_names(ast.parse(module.read_bytes())))
+    except (OSError, SyntaxError, ValueError) as exc:
+        return [f"hook module '{hooks.module}' can't be read ({exc})"]
+    # A star import may bring in anything, so it is given the benefit of the doubt.
+    if hooks.register not in names and "*" not in names:
+        return [f"hook module '{hooks.module}' has no '{hooks.register}'"]
     return []
+
+
+def _bound_names(node: ast.AST) -> Iterator[str]:
+    """Yield the names a module binds, not those inside a function or class."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield child.name
+        elif isinstance(child, ast.alias):
+            yield child.asname or child.name.split(".")[0]
+        elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+            yield child.id
+        else:
+            yield from _bound_names(child)
 
 
 def parse_manifest(text: str, manifest: Path) -> Package | None:

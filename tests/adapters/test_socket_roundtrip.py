@@ -17,6 +17,7 @@ from chief.adapters.socket import SocketAdapter
 from chief.agent.manager import SessionManager
 from chief.cli import _repl
 from chief.dispatch import Dispatcher
+from chief.home import code_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import Completion, ToolCall, ToolSpec
 from chief.tools import Tool, ToolRegistry
@@ -237,7 +238,9 @@ async def test_send_once_compacts_a_named_thread(
         store._factory,
         EventBus(),
         dispatcher.handle,
-        Classifier(FakeProvider([]), ClassifierRegistry(Path("core-classifiers")), "m"),
+        Classifier(
+            FakeProvider([]), ClassifierRegistry(code_dir() / "core-classifiers"), "m"
+        ),
     )
     commands = CommandSet(
         manager, monitors, CronService(store._factory, dispatcher.handle), store=store

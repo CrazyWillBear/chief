@@ -538,14 +538,21 @@ class PermissionGroups:
                 undo.append(partial(self._agents.set_groups, path, had))
             self._write({old: None}, order, disk)
         except (GroupError, OSError) as error:
+            undone = True
             for step in reversed(undo):
                 try:
                     step()
                 except (GroupError, OSError):
+                    undone = False
                     logger.exception("could not undo a change of group %s", old)
             self._sets.set_profiles(lists)
-            damaged = isinstance(error.__cause__, DamagedFile)
-            said = "" if damaged else "Nothing was changed: "
+            # A damaged file's own message says what became of it.
+            if not undone:
+                said = "Not all of it could be undone: "
+            elif isinstance(error.__cause__, DamagedFile):
+                said = ""
+            else:
+                said = "Nothing was changed: "
             raise GroupError(f"{said}{error}") from error
         self._sets.set_profiles(read_groups(self._path).profiles)
         if new:

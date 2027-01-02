@@ -403,6 +403,27 @@ def test_a_move_that_fails_part_way_leaves_everything_as_it_was(
     assert text.startswith("# mine\n") and "\n# the port\nweb_port: 9000\n" in text
 
 
+@pytest.mark.parametrize("how", ["rename", "delete"])
+def test_a_move_that_can_not_be_undone_does_not_say_nothing_was_changed(
+    page: Page, how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stuck(page)
+    write, calls = page.files.set_tools_list, []
+
+    def once_each(thread: str, names: list[str]) -> None:
+        if thread in calls:  # the second write of a chat is the undo
+            raise OSError("disk full")
+        calls.append(thread)
+        write(thread, names)
+
+    monkeypatch.setattr(page.files, "set_tools_list", once_each)
+    with pytest.raises(GroupError, match=r"^Not all of it could be undone: .*z\.md"):
+        if how == "rename":
+            page.save("diary", was="notes")
+        else:
+            page.groups.delete("notes", "basic", others=[], agreed="")
+
+
 def test_deleting_asks_for_a_replacement_only_where_it_is_the_only_group(
     page: Page,
 ) -> None:

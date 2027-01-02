@@ -463,7 +463,8 @@ function drawInstructions(){
   const {thread, settings: {instructions: {text, problem}, finished}} = panelView;
   const draft = draftOf(thread), shown = asTyped(draft?.text ?? text);
   if (instructionsBox.value !== shown) instructionsBox.value = shown;
-  const size = [...shown].length, changed = draft && draft.before !== text;
+  /* counted as the server saves it, without blank space at either end */
+  const size = [...shown.trim()].length, changed = draft && draft.before !== text;
   /* A file already over the cap takes an edit no longer than it. */
   const most = Math.max(INSTRUCTIONS_MAX, [...asTyped(draft?.before ?? text).trim()].length);
   el("cp-count").textContent = `${size} of ${INSTRUCTIONS_MAX}`
