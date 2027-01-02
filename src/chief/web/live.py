@@ -119,6 +119,10 @@ def build_live_routes(
                     if frame.get("type") == "closed":
                         return
                     yield f"data: {json.dumps(frame)}\n\n"
+                    # The page reads a tick as "nothing runs", but a queued turn
+                    # may have started before the tick went out.
+                    if frame.get("type") == "tick" and frame.get("thread") == thread:
+                        yield f"data: {json.dumps(status())}\n\n"
             finally:
                 hub.drop(queue)
 

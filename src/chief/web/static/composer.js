@@ -281,7 +281,8 @@ async function shortenNow(){
   const reason = await postJSON("/settings/compact", {thread}, (said) => told(said));
   shortening.delete(thread); drawBox();
   if (reason) told(`Not shortened: ${reason}`, "bad");
-  else if (state.current === thread && !isWorking()) resync(thread, true);
+  /* "Working" may not have ended yet here: only a reply being written holds this off */
+  else if (state.current === thread && !live) resync(thread, true);
 }
 
 /* each popover opens by its button, which the browser ties it to: a press outside or

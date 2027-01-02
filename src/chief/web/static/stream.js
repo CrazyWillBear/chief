@@ -213,7 +213,6 @@ function onFrame(f){
   if (f.type === "session_status"){ setStatus(f.thread, f); return; }
   if (f.thread !== state.current) return;
   if (f.turn) runningTurn = f.turn;  /* the one Stop stops */
-  if (f.type === "turn") return;
   /* what the message box shows is no part of the transcript: it waits for nothing */
   if (f.type === "composer"){ onComposer(f); return; }
   if (f.type === "subagents"){ onRuns(f.subagents); return; }
@@ -236,8 +235,9 @@ function onFrame(f){
 /* the "chief is ..." line follows every frame, drawn or not */
 function track(f){
   if (f.type === "tick") working(null);
-  else if (f.type === "status"){
-    if (!f.busy) working(null); else if (!isWorking()) working("Working");
+  else if (f.type === "status" && !f.busy) working(null);
+  else if (f.type === "status" || f.type === "turn"){
+    if (!isWorking()) working("Working");  /* a finer label stays */
   }
   else if (f.type === "inbound" || f.type === "thinking") working("Thinking");
   else if (f.type === "tool") working(liveLabel(f.name));

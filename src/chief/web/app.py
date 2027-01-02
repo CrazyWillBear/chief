@@ -200,6 +200,10 @@ def build_web_app(
         if running := turn_id(thread):
             frame = {"type": "turn", "thread": thread, "turn": running}
             hub.to_watchers(thread, frame)
+        elif not busy(thread):
+            # A forced compaction ends with no tick to say so.
+            idle = {"type": "status", "thread": thread, "busy": False}
+            hub.to_watchers(thread, idle)
 
     manager.set_on_busy(announce_turn)
 
