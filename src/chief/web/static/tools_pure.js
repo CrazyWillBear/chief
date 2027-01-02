@@ -18,6 +18,7 @@ const TOOL_WORDS = {
 /* a built-in tool's title in the tools panel: what it does, for the owner */
 const TOOL_TITLES = {
   approval_result: "Check an approval",
+  suggest_change: "Suggest a change",
   chat_setup: "Set up a chat",
   edit_file: "Edit files",
   finish: "Finish and report back",

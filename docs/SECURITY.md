@@ -219,7 +219,8 @@ path the shell can write and then opens it must do the same, resolving with
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
      config history, the audit log, `data/installed.yaml`, auto mode's state,
      the instance's whole `.git` (#372), each session's `Settings.yaml` and
-     `Instructions.md` under `data/sessions/`, each squad's `Instructions.md` under `squads/`, `data/state/` (the database and
+     `Instructions.md` under `data/sessions/`, each squad's `Instructions.md` under `squads/`, `data/memory/Soul.md` and
+     `data/memory/Instructions.md`, `data/state/` (the database and
      the in-flight record), and the code the daemon runs
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
@@ -230,6 +231,14 @@ path the shell can write and then opens it must do the same, resolving with
      The run gets the chat's tools plus the ones the card listed, whatever the file or
      its groups say by then. A parent's later `send_msg` to such a run gives it new work,
      so it raises the same card, showing the message.
+   - **A suggested change to Soul.md or the global Instructions.md**
+     (`suggest_change+card:<answer>`, `agent/suggest.py`): the card shows the old and
+     new text, and the approved call writes only over the old one. No hook, saved rule
+     or squad leader answers it. The one exception is Soul's rule
+     `suggest_change(soul)`, which "always" saves: it clears a suggestion (`core:allow`)
+     only in a chat where the owner is the only person and no cut-off squad member
+     asks, and other chats' cards offer no "always". The Instructions card never does.
+     Subagents don't have the tool. Both files are on the floor (above).
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose
@@ -272,7 +281,8 @@ path the shell can write and then opens it must do the same, resolving with
    never to a `sub:` target, whose messages extend a judged brief, nor a `lead` message
    while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and
-   `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
+   `write_file` / `edit_file` on housekeeping: `data/memory/` (but for `Soul.md` and
+   `Instructions.md`, which are on the floor), `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A session in a squad may also
    write in its own squad's shared folder, `data/squads/<squad key>/`

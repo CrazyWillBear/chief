@@ -92,6 +92,9 @@ class Carded:
             is not told.
         granted: The tools beyond its chat's that the card listed; a spawn it
             approves hands on no other.
+        replaces: The text the card showed as what the call replaces.
+        always: The rule "always" saves on a card that is otherwise owner-only.
+        covers: What that rule covers, in words.
     """
 
     call: ToolCall
@@ -106,6 +109,9 @@ class Carded:
     schedules: tuple[str, ...] = ()
     shown: Mapping[str, object] = field(default_factory=dict)
     granted: tuple[str, ...] = ()
+    replaces: str | None = None
+    always: str | None = None
+    covers: str = ""
 
     def as_shown(self) -> ToolCall:
         """The call as the owner sees it."""
@@ -237,7 +243,7 @@ class CardFlow:
                 subagent=subagent,
                 here_only=self.here_only,
             )
-        if carded.rule is not None:
+        if carded.rule is not None and carded.always is None:
             return partial(
                 card_question,
                 call,
@@ -246,9 +252,12 @@ class CardFlow:
                 subagent=subagent,
                 to=to,
             )
-        if carded.folder is not None:
-            saved: str | None = folder_rule(carded.folder)
-            covers: str | None = folder_words(carded.folder)
+        if carded.always is not None:
+            saved: str | None = carded.always
+            covers: str | None = carded.covers
+        elif carded.folder is not None:
+            saved = folder_rule(carded.folder)
+            covers = folder_words(carded.folder)
         else:
             saved = self.policy.rule_for(call, carded.scope)
             covers = send_words(call) if saved is not None else None
@@ -342,7 +351,11 @@ class CardFlow:
 
     def _rules_to_save(self, carded: Carded, answer: Approval) -> list[str]:
         """The rules an answer saves: only an "always" on a repeatable card."""
-        if carded.rule is not None or answer not in _ALWAYS_ANSWERS:
+        if answer not in _ALWAYS_ANSWERS:
+            return []
+        if carded.always is not None:
+            return [carded.always]
+        if carded.rule is not None:
             return []
         call = carded.call
         if carded.network is not None:
