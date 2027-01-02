@@ -11,10 +11,11 @@ function approvalCard(frame){
   let from = "", hereIn = parts.hereIn;
   if (frame.from){
     const web = frame.from.startsWith("web:");  /* others chose their chat's name */
-    from = `From ${plainly(web ? threadTitle(frame.from) : chatNamed(frame.from))}. `;
+    const name = plainly(web ? threadTitle(frame.from) : chatNamed(frame.from));
+    from = `From ${name}. `;
     card.dataset.from = frame.from;
+    if (other) hereIn ||= name;
   }
-  if (other) hereIn ||= plainly(threadTitle(frame.from));
   /* which of this chat's subagents asked, which its line above the box links to */
   const asker = frame.subagent && `Asked by the ${plainly(frame.subagent.name)} subagent. `;
   if (frame.subagent) card.dataset.subagent = frame.subagent.id;
@@ -61,11 +62,11 @@ async function answerCard(card, body){
   notice(`Answer not sent: ${failed}.`, "bad");
 }
 
-/* whether the card was in this chat */
+/* whether the card was this chat's own: one Main only lists is not */
 function resolveApproval(id){
   const card = log.querySelector(`.approval[data-id="${CSS.escape(String(id))}"]`);
   card?.remove();
-  return !!card;
+  return !!card && (!card.dataset.from || card.dataset.from === "web:main");
 }
 
 /* ---- steps: a run of tool calls and thinking, folded to one line ---- */

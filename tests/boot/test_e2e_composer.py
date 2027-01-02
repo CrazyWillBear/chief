@@ -505,8 +505,11 @@ async def test_approvals_in_main_answers_another_chats_card(cockpit: Open) -> No
         await _say(page, "/approvals")
         await shown.get_by_role("button", name="Allow", exact=True).click()
         assert await card.future == Answer(Approval.ONCE)
+        app.hub.to_watchers(CHAT, {"type": "delta", "thread": CHAT, "text": "So"})
         app.cards.closed(card, "once")  # what the gate does once a card is answered
         await expect(shown).to_have_count(0)
+        # Main's own turn never waited on Trip's card.
+        await expect(page.locator("#working-label")).to_have_text("Writing")
 
         other = await broker.park("web:Trip", lambda n: "And the hotel?", send)
         await _say(page, "/approvals")
@@ -515,6 +518,13 @@ async def test_approvals_in_main_answers_another_chats_card(cockpit: Open) -> No
         assert broker.answer(other.id, "no")
         app.cards.closed(other, "deny")
         await expect(shown).to_have_count(0)
+
+        # A group's people choose its name, so the button leads with its key.
+        group = "a" * 32
+        await broker.park(group, lambda n: "Send it?", send)
+        await _say(page, "/approvals")
+        always = f"Always in {group} (Group aaaa)"
+        await expect(shown.get_by_role("button", name=always)).to_be_visible()
 
 
 async def test_the_room_never_reads_below_none_and_says_soon(cockpit: Open) -> None:
