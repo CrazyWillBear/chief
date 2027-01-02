@@ -254,7 +254,7 @@ class _Page:
                 return 202, question
         if renamed:
             self._note(*renamed)
-        failed = ""
+        failed, unchanged = "", list[str]()
         # Read again: /model-global may have run during the awaits above.
         takes_default = renamed and was == self._read().default
         try:
@@ -266,20 +266,18 @@ class _Page:
                 keep_refused=old is not None and effort == old.effort,
             )
         finally:
-            # Moves the chats; after a refused write, only forgets the note.
+            # Moves chats and agent files; after a refused write, only forgets.
             if renamed:
-                failed = await finish_renames(self._manager, self._renames)
+                failed, unchanged = await finish_renames(
+                    self._manager, self._renames, self._agents
+                )
         if failed:
             warning += (
                 f" The profile was renamed, but not every chat could be saved: "
                 f"{failed}. Chief tries again when it next starts."
             )
-        for file in files:
-            try:
-                self._agents.set_model(file, name)
-            except OSError as error:
-                logger.error("could not rename the profile in %s: %s", file, error)
-                warning += f" Change it by hand: {error}."
+        for why in unchanged:
+            warning += f" Change it by hand: {why}."
         return 200, warning.strip()
 
     def _note(self, old: str, new: str) -> None:

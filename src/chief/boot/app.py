@@ -649,8 +649,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
-    # And one during a profile's rename leaves chats on its old name.
-    await finish_renames(core.manager, renames_file(config.db_path))
+    # And one during a profile's rename leaves chats and agent files on its old name.
+    await finish_renames(
+        core.manager, renames_file(config.db_path), AgentRegistry(config.agents_dir)
+    )
     made = made_session(core.hooks, config.hooks_timeout_seconds, logger)
     register_native_tools(
         core.registry,

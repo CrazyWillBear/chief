@@ -259,7 +259,10 @@ async def test_a_rename_cut_short_by_a_crash_is_finished_at_the_next_start(
     await box.start(text_turn("ok"))
     await _say(box, "/model Deep")
     await box.stop()
-    # What a crash leaves: the name written down and in config.yaml, not in the chat.
+    agent = box.instance / "agents/helper.md"
+    agent.parent.mkdir(exist_ok=True)
+    agent.write_text("---\nname: helper\ndescription: d\nmodel: Deep\n---\nDo it.\n")
+    # What a crash leaves: the name written down and in config.yaml, and nowhere else.
     record = renames_file(box.instance / "data/chief.db")
     note_rename(record, "Deep", "Deeper")
     _write(box, Deeper=DEEP)
@@ -267,4 +270,5 @@ async def test_a_rename_cut_short_by_a_crash_is_finished_at_the_next_start(
     await box.start(text_turn("ok"))
 
     assert await _turn(box) == ("deep-model", "high")
+    assert 'model: "Deeper"' in agent.read_text()
     assert not record.exists()

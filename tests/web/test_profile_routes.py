@@ -220,7 +220,8 @@ async def test_one_chat_that_cant_be_saved_does_not_stop_a_rename(
     assert f"{failed} is read only" in reply.text
     assert manager.files.profile(moved) == "Deeper"
     monkeypatch.undo()
-    await finish_renames(manager, home / "renames.json")  # as a start does
+    agents = AgentRegistry(home / "agents")
+    await finish_renames(manager, home / "renames.json", agents)  # as a start does
     assert manager.files.profile(failed) == "Deeper"
 
 

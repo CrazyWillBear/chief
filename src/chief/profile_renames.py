@@ -1,9 +1,9 @@
-"""A profile's rename, kept until every chat on it has the new name.
+"""A profile's rename, kept until every chat and agent file on it has the new name.
 
-config.yaml gets the new name first and each chat's file after, so a crash, or a
-chat that can't be saved, would leave a chat naming a profile that is gone, which
-runs it on the default. What is still to do is written down in the state folder
-before the rename, and done again at the next start.
+config.yaml gets the new name first and each chat's and agent's file after, so a
+crash, or a chat that can't be saved, would leave one naming a profile that is
+gone, which runs it on the default. What is still to do is written down in the
+state folder before the rename, and done again at the next start.
 """
 
 import json
@@ -13,6 +13,7 @@ from pathlib import Path
 from chief.agent.manager import SessionManager
 from chief.persistence.state_dir import state_dir
 from chief.private_file import write_private
+from chief.subagents import AgentRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -62,22 +63,33 @@ def note_rename(record: Path, old: str, new: str) -> None:
     _save(record, earlier | {old: new})
 
 
-async def finish_renames(manager: SessionManager, record: Path) -> str:
-    """Give the chats still on a renamed profile's old name the new one.
+async def finish_renames(
+    manager: SessionManager, record: Path, agents: AgentRegistry
+) -> tuple[str, list[str]]:
+    """Give the chats and agent files still on a profile's old name the new one.
 
     Args:
         manager: Holds the live profiles and moves the chats.
         record: From :func:`renames_file`.
+        agents: The agent files, which may name a profile.
 
     Returns:
-        The chats that still couldn't be saved, with why; "" when none.
+        The chats that still couldn't be saved, with why ("" when none), and why
+        each agent file couldn't be changed. Those files are not tried again.
     """
     pending, failed = _pending(record), []
+    unchanged: list[str] = []
     if not pending:
-        return ""
+        return "", unchanged
     for old, new in list(pending.items()):
         # Else the rename never reached config.yaml, or was undone since.
         if new in manager.defaults.profiles and old not in manager.defaults.profiles:
+            for file in agents.naming_model(old):
+                try:
+                    agents.set_model(file, new)
+                except OSError as error:
+                    logger.error("could not rename the profile in %s: %s", file, error)
+                    unchanged.append(str(error))
             try:
                 await manager.move_chats(old, new)
             except OSError as error:
@@ -88,4 +100,4 @@ async def finish_renames(manager: SessionManager, record: Path) -> str:
         _save(record, pending)
     except OSError:
         logger.exception("could not update %s", record)
-    return ", ".join(failed)
+    return ", ".join(failed), unchanged
