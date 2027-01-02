@@ -109,6 +109,21 @@ async def test_the_limit_is_saved_as_typed_and_emptied_to_clear_it(
     assert (await _read(page))["limit"]["value"] == ""
 
 
+async def test_a_limit_above_95_percent_is_saved_as_95_and_says_so(
+    store: MessageStore, home: Path
+) -> None:
+    page = _page(store, home)
+
+    reply = await page[0].post("/general/limit", json={"limit": "99%"})
+
+    assert (reply.status_code, reply.text) == (
+        200,
+        "m holds 10000k, so this was lowered to 9500k.",
+    )
+    assert load_config(home / "config.yaml").compaction_limit == 0.95
+    assert (await _read(page))["limit"]["value"] == "95%"
+
+
 async def test_without_a_limit_a_chosen_ratio_is_what_applies(
     store: MessageStore, home: Path
 ) -> None:

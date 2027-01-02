@@ -720,10 +720,10 @@ async def test_every_other_setting_saves_at_once(cockpit: Open) -> None:
         await limit.fill("a lot")
         await limit.press("Enter")
         await _refused(page, "Not saved")
-        await limit.fill("100k")
+        await limit.fill("100k")  # more than this model's 60k takes
         await limit.press("Enter")
-        await expect(limit).to_have_value("100k")
-        await _saved(page, "100")
+        await expect(limit).to_have_value("57k")
+        await _saved(page, "test-model holds 60k, so this was lowered to 57k.")
         assert files.autocompact("web:Research") is not None
 
         await page.locator("#set-auto").select_option("true")

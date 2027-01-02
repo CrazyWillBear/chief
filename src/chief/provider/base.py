@@ -64,6 +64,10 @@ _OVERFLOW = re.compile(
     re.IGNORECASE,
 )
 
+# A rate limit counts tokens too ("too many tokens per minute"), and shortening
+# a chat would not lift it. Sent mid-stream it carries no status code.
+_RATE_LIMIT = re.compile(r"HTTP 429|rate[ _-]?limit|per minute", re.IGNORECASE)
+
 
 def is_context_overflow(error: ProviderError) -> bool:
     """Tell whether a provider refused a request for outgrowing the model's context.
@@ -74,7 +78,8 @@ def is_context_overflow(error: ProviderError) -> bool:
     Returns:
         True when the refusal reads as "too long for this model".
     """
-    return _OVERFLOW.search(str(error)) is not None
+    text = str(error)
+    return _OVERFLOW.search(text) is not None and not _RATE_LIMIT.search(text)
 
 
 #: Stands in for an empty assistant turn, stored or sent: providers reject an

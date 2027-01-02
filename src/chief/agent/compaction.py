@@ -10,7 +10,7 @@ nothing; callers decide whether that is fatal (it never is for a turn).
 
 The threshold is a token limit (:class:`Limit`): the chat's own ``/autocompact``
 setting, else the default one, else the shipped 300k. A setting is a token count (an
-int) or a share of the window (a float, 0.4 for 40%). It is capped at 80% of the
+int) or a share of the window (a float, 0.4 for 40%). It is capped at 95% of the
 window (which tracks the thread's *current* model, resolved per turn by
 :class:`~chief.agent.windows.WindowResolver`) and raised to the floor, the least
 the prompt, tools and kept messages allow. A ``compaction.ratio`` other than the
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_RATIO = 0.40
 DEFAULT_LIMIT_TOKENS = 300_000
 # Leaves room in the window for the reply, the note and the chars/4 estimate's error.
-SAFE_RATIO = 0.8
+SAFE_RATIO = 0.95
 KEEP_CHAT = 10
 KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000
@@ -71,7 +71,7 @@ class CompactResult:
 
 def _safe_tokens(window: int) -> int:
     """The most of a model's window a compaction limit may take."""
-    return int(window * SAFE_RATIO)
+    return limit_tokens(SAFE_RATIO, window)  # rounded as a setting of 95% is
 
 
 def _folds(split: Split | None, budget: int) -> bool:
@@ -302,6 +302,7 @@ class Compactor:
         tools: Sequence[ToolSpec] = (),
         on_usage: OnUsage | None = None,
         own_limit: int | float | None = None,
+        keep_last: int = 0,
     ) -> Shortened | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
@@ -326,6 +327,9 @@ class Compactor:
             own_limit: The chat's own limit, if it has one, as tokens or a share
                 of the window; it beats the default and the ratio. Ignored when
                 ``force`` is set.
+            keep_last: The running turn's messages, all of which stay verbatim.
+                With nothing older to fold, their long tool output is still
+                trimmed, without a note.
 
         Returns:
             The compacted transcript and its kept tail's length, or None when
@@ -335,9 +339,9 @@ class Compactor:
             CompactionError: If no note could be written; ``messages`` is
                 untouched.
         """
-        split = self._split(messages)
+        split = self._split(messages, keep_last)
         if split is None:
-            return None
+            return self._trimmed(messages) if keep_last else None
         if not force and not await self._due(
             messages, split, model, thread, overhead, own_limit
         ):
@@ -397,7 +401,8 @@ class Compactor:
             and not self.default_limit
             and self._ratio != DEFAULT_RATIO
         ):
-            return Limit(int(self._ratio * window), "ratio", None, window, floor)
+            tokens = min(int(self._ratio * window), _safe_tokens(window))
+            return Limit(tokens, "ratio", None, window, floor)
         source: Literal["chat", "default"] = "chat" if own_limit else "default"
         setting = own_limit or self.default_limit or DEFAULT_LIMIT_TOKENS
         asked = limit_tokens(setting, window)
@@ -405,9 +410,21 @@ class Compactor:
         share = setting if isinstance(setting, float) else None
         return Limit(tokens, source, asked, window, floor, share)
 
-    def _split(self, messages: list[dict[str, Any]]) -> Split | None:
+    def _trimmed(self, messages: list[dict[str, Any]]) -> Shortened | None:
+        """Trim the tool output of a transcript kept whole; None if none is long."""
+        trimmed = trim_messages(messages, self._trim_tool_tokens)
+        if estimate_tokens(trimmed) >= estimate_tokens(messages):
+            return None
+        return Shortened(messages=trimmed, tail=len(trimmed))
+
+    def _split(
+        self, messages: list[dict[str, Any]], keep_last: int = 0
+    ) -> Split | None:
         return split_tail(
-            messages, keep_chat=self._keep_chat, keep_recent=self._keep_recent
+            messages,
+            keep_chat=self._keep_chat,
+            keep_recent=self._keep_recent,
+            keep_last=keep_last,
         )
 
     def _floor(self, messages: list[dict[str, Any]], overhead: int) -> int:

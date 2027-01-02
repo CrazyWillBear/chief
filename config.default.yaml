@@ -217,9 +217,10 @@ stream:
 # Context compaction: when a thread's transcript nears the model's context
 # window, the old messages are folded into one summary note and the tail kept.
 # The threshold is a token limit: the chat's own `/autocompact` setting, else
-# `limit`, else 300k; capped at 80% of the window and raised to the floor
+# `limit`, else 300k; capped at 95% of the window and raised to the floor
 # the prompt, tools and kept messages need. `ratio` is an older setting: while
-# `limit` is 0, a `ratio` other than 0.40 still decides as ratio * window.
+# `limit` is 0, a `ratio` other than 0.40 still decides as ratio * window. A
+# turn the model refuses as too long is compacted and sent once more.
 # The window tracks the thread's CURRENT model, resolved per turn: a `windows`
 # override wins; else it is fetched once from OpenRouter's /models metadata (only
 # for OpenRouter-backed models); else `default_window`. Set a `windows` entry for

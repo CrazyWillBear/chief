@@ -239,7 +239,7 @@ class Config:
     # Context compaction: fold old history into a summary note when a thread's
     # transcript nears the model's context window. The threshold is a token
     # limit: the chat's own /autocompact setting, else limit, else ratio
-    # if it is set to anything but 0.40, else 300k; capped at 80% of the window
+    # if it is set to anything but 0.40, else 300k; capped at 95% of the window
     # and raised to the floor. The window is the thread's *current* model's,
     # resolved per turn (config override -> OpenRouter metadata -> default_window).
     compaction_ratio: Ratio = 0.40

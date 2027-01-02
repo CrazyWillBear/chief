@@ -161,7 +161,7 @@ function say(words, undo){
   if (back){ back.type = "button"; back.onclick = undo; }
   pill.replaceChildren(span(null, words), ...back ? [back] : []);
   pill.classList.add("shown"); clearTimeout(sayTimer);
-  sayTimer = setTimeout(() => pill.classList.remove("shown"), undo ? 8000 : 2500);
+  sayTimer = setTimeout(() => pill.classList.remove("shown"), undo || words.length > 60 ? 8000 : 2500);
 }
 function unsay(){
   const pill = el("cp-said");

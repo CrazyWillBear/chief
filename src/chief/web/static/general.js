@@ -26,9 +26,11 @@ for (const name of GENERAL)
   el(`gen-${name}-form`).onsubmit = async (e) => {
     e.preventDefault();
     const field = el("gen-" + name), sent = field.value;
-    const reason = await postJSON("/general/" + name, {[name]: sent});
+    let warning = "";
+    const reason = await postJSON("/general/" + name, {[name]: sent},
+      (text) => { warning = text; });
     if (reason) return notice(reason, "bad");
     field.dataset.saved = sent;
-    notice("Saved. It applies from each chat\u2019s next reply.");
+    notice(warning || "Saved. It applies from each chat\u2019s next reply.");
     await loadGeneral();
   };

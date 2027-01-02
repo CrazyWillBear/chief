@@ -460,10 +460,13 @@ Notes on specific keys:
   tokens. Both keys hold a whole number of tokens or a share as a decimal
   (`0.4`; `1.0` is all of it, `1` is one token). A share is stored as it is and
   worked out against the window each turn, so it follows a change of model.
-  Either is capped at 80% of the window. An amount below the chat's
+  The most is 95% of the model's window. A higher one set by a command or on the
+  page is saved as 95% (of the chat's model for its own limit, of the default
+  model for the default), with a warning that names both numbers; one written in
+  the file is held to 95% each time it is used. An amount below the chat's
   smallest workable limit is refused, and the reply names that limit. A
   `compaction.ratio` other than its `0.40` default, with no limit set, keeps
-  the older rule, `ratio * window`, which has no cap. A hand edit of
+  the older rule, `ratio * window`, capped at 95% too. A hand edit of
   `autocompact` applies at the next turn. The limit is measured on the messages
   plus everything else each call sends (system prompt, tool specs, hook
   context), calibrated after every turn against the provider's reported prompt
@@ -480,6 +483,11 @@ Notes on specific keys:
   compaction is about to run on their thread; on a thread that reaches someone
   else, only an open cockpit view of that thread shows it; the owner's phone and
   other surfaces are not told.
+- **A chat too long for its model recovers.** When a turn's request is refused
+  as too long, the chat is compacted and the request sent once more, keeping the
+  tool results already in the turn (no tool runs again). With nothing older to
+  fold, the turn's long tool output is trimmed instead, without a note. With nothing to
+  shorten either way, a failed compaction or a second refusal, the model's error is shown.
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last

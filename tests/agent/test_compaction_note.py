@@ -284,6 +284,8 @@ def test_providers_context_overflow_refusals_are_recognized(text: str) -> None:
         "OpenRouter HTTP 429: rate limited",
         "OpenRouter HTTP 401: invalid api key",
         "model stream error: overloaded",
+        "model stream error: too many tokens per minute",
+        "Anthropic stream error rate_limit_error: too many tokens",
     ],
 )
 def test_other_provider_errors_are_not_overflow(text: str) -> None:

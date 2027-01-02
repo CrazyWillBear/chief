@@ -1,7 +1,8 @@
 """Routes behind the Settings page's General section.
 
 The tab reads and saves the default model, the default effort and when chats are
-shortened. A refused save is a 409 with its reason, and has changed nothing.
+shortened. A refused save is a 409 with its reason, and has changed nothing; a save
+answers with a warning when what was saved is not what was typed.
 """
 
 from collections.abc import Awaitable, Callable
@@ -12,7 +13,12 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
-from chief.autocompact_command import AutocompactCommand, limit_text, parse_limit
+from chief.autocompact_command import (
+    AutocompactCommand,
+    LimitRefused,
+    limit_text,
+    parse_limit,
+)
 from chief.model_settings import ModelSettings
 from chief.owner import WEB_MAIN
 from chief.provider.sampling import DEFAULT
@@ -77,20 +83,24 @@ def build_general_routes(
     async def save_effort(body: dict[str, Any]) -> str | None:
         return models.save_effort(text_of(body, "effort"))
 
-    async def save_limit(body: dict[str, Any]) -> str | None:
-        text = text_of(body, "limit").strip()
+    async def save_limit(request: Request) -> Response:
+        text = text_of(await request.json(), "limit").strip()
         setting = parse_limit(text)
         if text and setting is None:
-            return _BAD_LIMIT
+            return PlainTextResponse(_BAD_LIMIT, status_code=409)
         # No chat is being typed in here, so it must at least work for Main.
-        reason = await limits.save_default(setting, WEB_MAIN, "web", "Main")
-        return reason and reason.removeprefix("error: ")
+        try:
+            warning = await limits.save_default(setting, WEB_MAIN, "web", "Main")
+        except LimitRefused as error:
+            reason = str(error).removeprefix("error: ")
+            return PlainTextResponse(reason, status_code=409)
+        return PlainTextResponse(warning.strip())
 
     return [
         Route("/general", show, methods=["GET"]),
         Route("/general/model", _saving(save_model), methods=["POST"]),
         Route("/general/effort", _saving(save_effort), methods=["POST"]),
-        Route("/general/limit", _saving(save_limit), methods=["POST"]),
+        Route("/general/limit", save_limit, methods=["POST"]),
     ]
 
 
