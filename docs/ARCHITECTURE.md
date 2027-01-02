@@ -95,7 +95,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   validates what `config.yaml` sets against it (see [CONFIG.md](./CONFIG.md)).
   `mcp_servers` in particular is a runtime value read straight from `config.yaml`.
 - **System prompt** — the boot-static base is `src/chief/agent/prompt.py`
-  (`DEFAULT_SYSTEM_PROMPT` + `ONBOARDING_SUFFIX`); `boot_prompt` there appends the
+  (`DEFAULT_SYSTEM_PROMPT`); `boot_prompt` there appends the
   host's own notes after it — the stamp explanation (`STAMP_NOTE`, defined
   beside `stamp()` in `timestamps.py`; it says what the sent and read times
   mean, that a message's relative times count from the sent time, that the
@@ -129,7 +129,14 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   (`neutralize_tags`), so a file cannot close or forge a section; `for_model`
   escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
-  edits apply to existing threads on the next turn.
+  edits apply to existing threads on the next turn. `ONBOARDING_SUFFIX`
+  (introduce yourself, offer packages, ask how to be and suggest a Soul from the
+  answer) is not part of that base. The boot that makes the database leaves a
+  marker in the state dir (`src/chief/agent/first_setup.py`). The first chat the
+  owner writes in alone claims it, squad members aside, and the text is added to
+  the owner's own turns there. Setup ends, and the marker goes, on an answer to a
+  Soul card, a Soul saved in Settings, a clear or delete of that chat, or the
+  owner's fifth message in it.
 - **Compaction** — the limit (`Limit`: the chat's own, else the default, set as tokens or a share of the window) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model
@@ -218,7 +225,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
   `permission_groups_pure.js`) is the page, its side menu and its Permission groups section, and
   `profiles.js` (with `profiles_pure.js`) its Profiles section, over
-  `src/chief/web/profile_routes.py`. The groups go over
+  `src/chief/web/profile_routes.py`. `prompt_files.js` is its Personality & instructions
+  section (Soul.md and the global Instructions.md), over
+  `src/chief/web/prompt_file_routes.py`. The groups go over
   `src/chief/web/permission_group_routes.py`; the rules are in
   `src/chief/web/permission_groups.py`. What a chat is offered is decided in
   `src/chief/agent/tool_sets.py`, never there.
