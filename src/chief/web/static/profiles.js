@@ -93,7 +93,7 @@ function prRow(profile){
   const toggle = make("button", "link pr-toggle"); toggle.type = "button";
   toggle.dataset.key = "pr-open " + name; toggle.setAttribute("aria-expanded", String(open));
   toggle.innerHTML = FOLD_ICON; toggle.append(span(null, profile ? name : "New profile"));
-  toggle.onclick = () => profile ? prToggle(name) : prDiscard();
+  toggle.onclick = () => profile ? prToggle(name) : prMayDiscard() && prDiscard();
   first.append(toggle);
   if (profile && name === prPage.default) first.append(" ", span("pr-tag", "default"));
   if (open) first.append(" ", Object.assign(span("pr-unsaved", "Not saved"), {id: "pr-unsaved"}));

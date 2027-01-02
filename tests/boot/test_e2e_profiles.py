@@ -9,7 +9,14 @@ from typing import Any, Literal
 
 import httpx
 import pytest
-from playwright.async_api import Browser, Locator, Page, ViewportSize, expect
+from playwright.async_api import (
+    Browser,
+    Dialog,
+    Locator,
+    Page,
+    ViewportSize,
+    expect,
+)
 
 from chief.agent.manager import SessionManager
 from chief.boot.app import App
@@ -371,3 +378,25 @@ async def test_clearing_the_default_profiles_limit_previews_the_built_in_one(
         await limit.blur()
         # The built-in 300k, which this model's window holds to 57k.
         await expect(ends).to_contain_text("Shortened at 57k")
+
+
+async def test_the_new_profile_row_asks_before_dropping_what_was_typed(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        await page.click("#pr-new")
+        await page.fill("#pr-name", "Quick")
+        toggle = page.locator("#pr-table .pr-toggle").first
+        asked: list[str] = []
+
+        async def answer(dialog: Dialog) -> None:
+            asked.append(dialog.message)
+            await (dialog.dismiss() if len(asked) == 1 else dialog.accept())
+
+        page.on("dialog", answer)
+        await toggle.click()
+        assert asked == ["Discard your changes to the new profile?"]
+        await expect(page.locator("#pr-name")).to_have_value("Quick")
+        await toggle.click()
+        await expect(page.locator("#pr-name")).to_have_count(0)
