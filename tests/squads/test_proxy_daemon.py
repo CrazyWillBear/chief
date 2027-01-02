@@ -35,6 +35,7 @@ from tests.squads.test_squad_cards import cards, wake
 from tests.squads.test_squad_cards import results as outcomes
 from tests.squads.test_squad_daemon import (
     TALKING,
+    forget_main,
     next_prompt,
     on_web,
     squad_of_two,
@@ -97,7 +98,7 @@ async def test_a_card_can_choose_a_primary_that_has_no_session_yet(
     provider.route("GO", asks("session", proxy=through))
     async with running(tmp_path, sock_path, provider) as (app, _, _web):
         await sessions(app, WORKER)
-        await app.store.delete_session(MAIN)
+        await forget_main(app)
         asking = turn(app, WORKER, "GO")
         answer(app, WORKER, f"yes {await next_card(app, WORKER)}")
         await asking

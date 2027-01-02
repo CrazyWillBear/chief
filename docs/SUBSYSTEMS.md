@@ -211,8 +211,8 @@ whose surface reaches a non-owner asks first (`send_guard`).
 
 Main exists from the first start, and can never be deleted. `SessionManager.delete`
 enforces it (`owner.deletable`), with `DeleteRefusedError`, for the page, the route,
-`/session delete` and the `session` tool (`store.delete_session` refuses it too), whose delete of Main raises no card. The route rejects an empty
-key (400); every refusal of `manager.delete()` (Main, a guarded thread's `ShieldedError`,
+`/session delete` and the `session` tool, whose delete of Main raises no card
+(`store.delete_session` refuses it too). The route rejects an empty key (400); every refusal of `manager.delete()` (Main, a guarded thread's `ShieldedError`,
 `False` for one mid-turn) surfaces as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
 empties the live one in place, so a message that lands mid-wipe starts on an empty
@@ -462,7 +462,10 @@ text. A button `POST`s `/approve` (`{id, answer, reason}`), which calls
 `ApprovalBroker.answer`: first answer wins and the loser gets a no-op (409).
 `approval_resolved` clears the card. A client that taps into a thread *after* a card was
 raised still sees it — `/events` replays `ApprovalBroker.pending(thread)` on connect —
-and an open card survives the transcript's re-renders. A web or iMessage thread's gate
+and an open card survives the transcript's re-renders. `/approvals` in Main sends
+Main's watchers an `approval` frame for every open, unheld card, with `from`, its chat
+(`approvals_command.py`); `card_surface` also tells Main of every card that closes.
+Those frames are not replayed, so a reload leaves Main with its own cards only. A web or iMessage thread's gate
 card blocks no turn; see [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 "Always here" rules live in the chat's `Settings.yaml`; see
 [SECURITY.md](./SECURITY.md#persisting-always).

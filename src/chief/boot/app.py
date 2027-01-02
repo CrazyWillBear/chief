@@ -647,7 +647,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         idle=idle_command,
     )
     commands.register("rollback", rollback_command(history, shell_service.reads_all))
-    commands.register("approvals", approvals_command(gate.approvals, gate.policy))
+    approvals = approvals_command(gate.approvals, gate.policy, core.dispatcher.tapped)
+    commands.register("approvals", approvals)
     commands.register("autocompact", AutocompactCommand(core.manager).handle)
     squads = build_squads(
         core,

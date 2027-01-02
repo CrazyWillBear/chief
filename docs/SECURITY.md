@@ -690,6 +690,11 @@ card** — not even a bare "yes"; it runs a turn. Every card lists its answers a
 - **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
   text denies, with that text as the reason.
 
+In Main on the web, `/approvals` shows every open, unheld card as that same card, so
+the owner's button press answers it through the same route. The command itself answers
+nothing, since it can arrive as a SYSTEM message the agent wrote. "Always" saves for
+the card's own chat, never Main.
+
 A tapback or reply names its card by guid; the adapter reads that row from
 `chat.db` and matches its text against the thread's open cards, so a card whose
 stored text differs from what was sent is answerable only by number. Text typed

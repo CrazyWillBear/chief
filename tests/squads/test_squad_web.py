@@ -8,14 +8,12 @@ from typing import Any, cast
 
 import httpx
 import pytest
-from sqlalchemy import delete
 from starlette.applications import Starlette
 
 from chief.adapters.base import SYSTEM, Message
 from chief.approvals import ApprovalBroker
 from chief.hooks.context import SquadSeat
 from chief.persistence.chat_schedules import SCHEDULES_CHANGED
-from chief.persistence.models import SessionRow
 from chief.persistence.squads import SquadStore
 from chief.squads.board import Board
 from chief.squads.outcomes import Deletion
@@ -30,6 +28,7 @@ from tests.peers.test_peers import Ticks, owner
 from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import (
     assert_owners_mail,
+    forget_main,
     on_web,
     pings,
     post_to,
@@ -251,11 +250,7 @@ async def test_the_page_can_choose_a_primary_that_has_no_session_yet(
 ) -> None:
     async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
         await app.store.ensure_session("web:lead", "web")
-        async with app.store._factory() as db:  # nothing in chief can delete Main
-            await db.execute(
-                delete(SessionRow).where(SessionRow.thread_key == "web:main")
-            )
-            await db.commit()
+        await forget_main(app)
         [primary, *_] = (await client.get("/proxy?thread=web:lead")).json()["choices"]
         chosen = {"thread": "web:lead", "proxy": primary}
         resp = await client.post("/proxy", json=chosen)

@@ -32,7 +32,8 @@ async def test_the_owners_imessage_thread_and_main_start_guarded(
 async def test_main_is_there_and_protected_from_the_first_start(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    async with running(tmp_path, sock_path, FakeProvider([]), imessage_enabled=True) as (
+    provider = FakeProvider([])
+    async with running(tmp_path, sock_path, provider, imessage_enabled=True) as (
         app,
         _,
         _web,

@@ -92,6 +92,14 @@ async def test_a_placed_card_reaches_a_web_leader_and_nobody_else(rig: Rig) -> N
     assert drain(lead) == [("approval_resolved", "once")]
 
 
+async def test_main_hears_of_every_card_that_closes(rig: Rig) -> None:
+    main, own = rig.hub.listen("web:main"), rig.hub.listen("web:a")
+    card = await rig.park()
+    drain(own)
+    rig.cards.closed(card, "once")
+    assert drain(main) == drain(own) == [("approval_resolved", "once")]
+
+
 async def test_a_placed_card_is_sent_to_an_imessage_leader(rig: Rig) -> None:
     rig.place = led("imessage", PHONE)
     await rig.park()

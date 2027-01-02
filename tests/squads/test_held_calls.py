@@ -133,7 +133,7 @@ async def test_the_leader_escalates_and_the_owners_yes_runs_the_original_call(
         assert LEAK in shown["note"] and ASKED["note"] in shown["note"]
         assert dict(shown["args"]) == {"path": str(box.target), "content": "x"}
         assert "#1 web:a (answer in web:lead)" in await on_web(
-            box.app, "/approvals", "web:main"
+            box.app, "/approvals", "web:lead"
         )
         assert not box.target.exists()
 

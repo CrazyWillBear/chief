@@ -217,9 +217,11 @@ function onFrame(f){
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){
     addApproval(f); drawRuns();
-    if (isWorking()) working("Waiting for your answer");
+    /* another chat's card, listed here, is not what this turn waits on */
+    if (isWorking() && !f.from) working("Waiting for your answer");
   } else if (f.type === "approval_resolved"){
-    resolveApproval(f.id); drawRuns(); if (isWorking()) working("Working");
+    const here = resolveApproval(f.id); drawRuns();
+    if (here && isWorking()) working("Working");
   }
   else if (held) held.push(f);
   else {
@@ -284,5 +286,7 @@ async function onCommand(f){
   if (/^\/squad\b/.test(f.command)) loadSessions();
   if (!live && !isWorking()) await resync(tk, true);
   if (tk !== state.current) return;
-  addEph("owner", f.command); addEph("chief", f.text); follow();
+  addEph("owner", f.command); addEph("chief", f.text);
+  log.append(...log.querySelectorAll(".approval[data-from]"));  /* under their count */
+  follow();
 }
