@@ -12,7 +12,7 @@ can never spawn further subagents.
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -26,7 +26,7 @@ from chief.config import OFF
 from chief.private_file import write_private
 from chief.provider.base import ToolSpec
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
-from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.provider.model_names import UnknownModelError
 from chief.subagents.tool_filter import (
     SUBAGENT_NEVER,
     FilteredTools,
@@ -227,7 +227,7 @@ def _parse(path: Path, root: Path) -> AgentDef | None:
         description=str(meta.get("description") or "").strip(),
         system_prompt=body.strip(),
         tools=tuple(lists["tools"]) if not bad else (),
-        model=meta.get("model"),
+        model=str(meta["model"]) if meta.get("model") else None,
         effort=_effort(meta.get("effort")),
         # Kept beside another mistake, so that a renamed group is renamed here too.
         permission_groups=(
@@ -270,7 +270,8 @@ _SPAWN_SPEC = ToolSpec(
         "the result instead, or returns early with the subagent's first "
         "question, after which it runs on async. action=list shows your "
         "running subagents; action=cancel needs `id` and stops one of them. "
-        "`model` and `effort` override the agent file's values for this spawn. "
+        "`model` (a model or a model profile) and `effort` override the agent "
+        "file's values for this spawn; `effort` beats a profile's. "
         "`permission_groups` (required unless the agent file sets them or `tools`) "
         "name what the subagent may use, added up; `tools` adds single tools and "
         "`deny_tools` "
@@ -286,7 +287,10 @@ _SPAWN_SPEC = ToolSpec(
             "name": {"type": "string", "description": "agent name; default general"},
             "task": {"type": "string"},
             "wait": {"type": "boolean"},
-            "model": {"type": "string", "description": "spawn: validated like /model"},
+            "model": {
+                "type": "string",
+                "description": "spawn: a model profile, or a model as /model takes",
+            },
             "effort": {"type": "string", "description": "spawn: reasoning effort"},
             "permission_groups": {
                 **_GLOBS,
@@ -304,8 +308,7 @@ def register_spawn_tool(
     registry: ToolRegistry,
     agents: AgentRegistry,
     pool: "SubagentPool",
-    model_aliases: Set[str],
-    default_model: Callable[[], str],
+    check_model: Callable[[str], str],
     groups: "PassableGroups",
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
@@ -314,9 +317,8 @@ def register_spawn_tool(
         registry: Registry the tool is added to.
         agents: Source of the named subagent definitions.
         pool: Runs, lists and cancels the detached subagents.
-        model_aliases: Configured aliases a spawn's ``model`` may name.
-        default_model: The live default model, read at each spawn to validate
-            a ``model`` against.
+        check_model: Returns a spawn's ``model``, a profile's name or a model's,
+            or raises :class:`UnknownModelError` for neither.
         groups: The permission groups a chat can pass on, and the checks on a
             spawn's groups and lists.
     """
@@ -361,9 +363,7 @@ def register_spawn_tool(
             return admits
         if model:
             try:
-                model = validate_model_name(
-                    model, aliases=model_aliases, default_model=default_model()
-                )
+                model = check_model(model)
             except UnknownModelError as exc:
                 return f"error: {exc}"
         definition = replace(

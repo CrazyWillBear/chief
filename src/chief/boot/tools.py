@@ -277,7 +277,6 @@ def register_native_tools(
             registry,
             AgentRegistry(agents_dir),
             pool,
-            model_aliases=model_aliases,
-            default_model=lambda: manager.default_model,
+            check_model=lambda name: manager.defaults.check_name(name, model_aliases),
             groups=spawn_groups,
         )

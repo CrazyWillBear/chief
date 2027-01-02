@@ -196,6 +196,12 @@ Changes count after `reload`, with no restart.
   `/model-global <model>` (owner only), `/effort-global`,
   `/autocompact default` and the General page change the default profile;
   `/model-global <profile>` makes that one the default.
+- **Subagents and squad members.** Wherever chief can name a model for one
+  (`spawn_agent`, an agent file's `model`, `squad` and `session` making a
+  session), it can name a profile. A session made that way is on the profile. A
+  subagent takes its model and effort, live; an `effort` given by the spawn or the
+  file beats the profile's. A file naming a profile or model that is gone runs on
+  the default, and the result says so.
 - **Names.** A profile can't be named after a model, an alias, `default` or `jev`.
 - **What is wrong is said.** A broken entry is left out, a missing or unknown
   `default_profile` means the first one, and a chat whose profile is gone runs on
@@ -698,6 +704,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `state/model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `state/model-profiles.json` | every name that has been a model profile, to tell a deleted one from a model id |
 | `state/models-as-written.json` | which chats have chosen a removed alias as written since it went |
 | `state/missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `state/mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |

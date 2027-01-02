@@ -14,7 +14,7 @@ message.
 """
 
 import re
-from collections.abc import Iterator, Mapping, Set
+from collections.abc import Iterable, Iterator, Mapping, Set
 from typing import Protocol
 
 from chief.classifier_models import JEV
@@ -46,7 +46,7 @@ class NameStore(Protocol):
 
 
 class ModelNames:
-    """The aliases there are, and those there have been.
+    """The aliases there are, those there have been, and the profiles there have been.
 
     A stored choice is missing once it was an alias and no longer is, until its
     chat chooses it again. Any other name, ``jev`` or a provider's own model id,
@@ -54,19 +54,24 @@ class ModelNames:
     """
 
     def __init__(
-        self, known: NameStore | None = None, chosen: NameStore | None = None
+        self,
+        known: NameStore | None = None,
+        chosen: NameStore | None = None,
+        profiles: NameStore | None = None,
     ) -> None:
         """Start with no alias.
 
         Args:
             known: Keeps every name that has been an alias.
             chosen: Keeps which chats chose a removed one as written since.
+            profiles: Keeps every name that has been a model profile.
         """
         #: The aliases there are now; one set, shared by all who take a model name.
         self.aliases: set[str] = set()
         self._known: NameStore = set() if known is None else known
         # One "<name>\n<thread>" each.
         self._chosen: NameStore = set() if chosen is None else chosen
+        self._profiles: NameStore = set() if profiles is None else profiles
 
     def update(self, table: Mapping[str, AliasSpec]) -> None:
         """Take ``table`` as the aliases there are.
@@ -94,6 +99,19 @@ class ModelNames:
         if name == JEV or name in self.aliases or name not in self._known:
             return False
         return thread is None or f"{name}\n{thread}" not in self._chosen
+
+    def see_profiles(self, names: Iterable[str]) -> None:
+        """Remember ``names`` as model profiles, to tell one deleted from a model.
+
+        Args:
+            names: The profiles there are now.
+        """
+        for name in names:
+            self._profiles.add(name)
+
+    def was_profile(self, name: str) -> bool:
+        """Whether ``name`` has been a model profile."""
+        return name in self._profiles
 
     def lost(self, name: str) -> bool:
         """Whether a model that config or a file names now can't run.

@@ -317,6 +317,13 @@ async def _build_agent_core(
             REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
             CHAT_SETUP: lambda: not subagent and not other_people,
         }
+
+        def profiles() -> str:
+            return manager.defaults.describe_profiles()
+
+        def spawn_note(context: ToolContext = context) -> str:
+            return f"{profiles()} {spawn_groups.describe(context)}"
+
         offered = OfferScope(
             registry,
             offers,
@@ -324,7 +331,7 @@ async def _build_agent_core(
             notes=(
                 {}
                 if subagent
-                else {"spawn_agent": partial(spawn_groups.describe, context)}
+                else {"spawn_agent": spawn_note, "squad": profiles, "session": profiles}
             ),
         )
         gated = GatedTools(
@@ -556,12 +563,13 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     await history.ensure()
     screened = list(config.typesafe_screen_tools)  # a reload changes it in place
-    # Every name that has been an alias is kept, to tell a removed one, and which
-    # chats have chosen a removed one as written.
+    # Every name that has been an alias or a profile is kept, to tell a removed
+    # one, and which chats have chosen a removed alias as written.
     state = state_dir(config.db_path)
     model_names = ModelNames(
         ToldNames(state / "model-aliases.json"),
         ToldNames(state / "models-as-written.json"),
+        ToldNames(state / "model-profiles.json"),
     )
     model_names.update(config.provider_aliases)
     core = await _build_agent_core(

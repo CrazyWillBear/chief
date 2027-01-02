@@ -92,7 +92,7 @@ SESSION_SPEC = ToolSpec(
             },
             "model": {
                 "type": "string",
-                "description": "create-only: alias or model id the thread runs on",
+                "description": "create-only: model profile, alias or model id",
             },
             "effort": {
                 "type": "string",
