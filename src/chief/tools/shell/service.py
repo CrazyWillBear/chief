@@ -279,7 +279,9 @@ _SHELL_SPEC = ToolSpec(
     description=(
         "Run a shell command on the host and return its stdout/stderr and exit code. "
         "Shell state — environment variables, the current directory, background jobs — "
-        "persists across calls within a thread (but not across a restart). The working "
+        "persists across calls within a thread (but not across a restart). When the "
+        "owner stops a turn during a command, the shell ends too: its background jobs "
+        "end, and its directory and variables are reset. The working "
         "directory starts at the instance dir (`{home}`), or in your git worktree if "
         f"you have one as a squad's member. {HOST_SHELL_CONTRACT} "
         "There is no network by default. A command that needs it is held for "

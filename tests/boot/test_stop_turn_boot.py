@@ -13,7 +13,7 @@ import pytest
 
 from chief.adapters.base import OWNER, SYSTEM, Message
 from chief.adapters.imessage_fifo import ThreadFifo
-from chief.agent.session import INTERRUPTED_RESULT
+from chief.agent.session import INTERRUPTED_RESULT, STOPPED_SHELL
 from chief.agent.stoppable import STOPPED_TEXT
 from chief.boot.app import App
 from chief.commands import NOTHING_TO_STOP
@@ -81,6 +81,10 @@ async def history(app: App) -> list[dict[str, Any]]:
     return await app.store.load(THREAD)
 
 
+def shell_description(provider: FakeProvider) -> str:
+    return next(s.description for s in provider.tool_specs[-1] if s.name == "shell")
+
+
 def alive(pid: int) -> bool:
     """Whether a process runs; one ended and not yet reaped does not."""
     try:
@@ -137,7 +141,10 @@ async def test_stop_ends_a_long_shell_command_and_the_chat_goes_on(
             *("user", "assistant", "tool", "assistant"),
             *("user", "assistant"),
         ]
-        assert messages[2]["content"].endswith(INTERRUPTED_RESULT)
+        assert INTERRUPTED_RESULT in messages[2]["content"]
+        assert messages[2]["content"].endswith(STOPPED_SHELL)
+        assert "background jobs" in shell_description(provider)
+        assert "owner stops" in shell_description(provider)
         assert (await web_stop(app, base_url)).status_code == 409
 
         await app.dispatcher.handle(say("/stop"))
@@ -210,7 +217,7 @@ async def test_stop_closes_the_card_a_turn_waits_on(
         provider.then(text_turn("just text"))
         await app.dispatcher.handle(say("yes 1"))  # answers nothing any more
         assert not ran.exists()
-        assert (await history(app))[2]["content"].endswith(INTERRUPTED_RESULT)
+        assert INTERRUPTED_RESULT in (await history(app))[2]["content"]
 
 
 async def test_only_the_owner_can_stop(tmp_path: Path, sock_path: Path) -> None:

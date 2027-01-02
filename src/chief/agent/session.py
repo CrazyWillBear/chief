@@ -88,6 +88,12 @@ INTERRUPTED_RESULT = (
     "taken effect, so check before repeating it"
 )
 
+# Added to it for a ``shell`` call the owner's stop left open.
+STOPPED_SHELL = (
+    ". If the command had started, the stop ended its shell too: background jobs "
+    "are gone, and the directory and variables are reset."
+)
+
 
 async def _never_stopped() -> str | None:
     """Give no reason to hold the thread (the default)."""
@@ -1023,7 +1029,7 @@ class Session:
             await self._commit(unsaved)
         if ticket is not None:
             ticket.done()  # never resumed, not even after a restart
-        await self._repair_unanswered()
+        await self._repair_unanswered(stopped=True)
         said = []
         if partial.strip():
             cut = Completion(text=partial)
@@ -1436,12 +1442,13 @@ class Session:
         await self._store.append(self.thread_key, new_messages)
         self._messages.extend(new_messages)
 
-    async def _repair_unanswered(self) -> None:
+    async def _repair_unanswered(self, *, stopped: bool = False) -> None:
         """Answer each call a cut-off turn left open, before the next model call."""
-        repairs = [
-            tool_message(call["id"], INTERRUPTED_RESULT)
-            for call in unanswered_calls(self._messages)
-        ]
+        repairs = []
+        for call in unanswered_calls(self._messages):
+            shell = stopped and call["function"]["name"] == "shell"
+            result = INTERRUPTED_RESULT + (STOPPED_SHELL if shell else "")
+            repairs.append(tool_message(call["id"], result))
         if repairs:
             await self._commit(repairs)
 

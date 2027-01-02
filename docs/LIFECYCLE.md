@@ -222,22 +222,23 @@ one chat's running turn with `Session.stop_turn`. Neither waits behind that turn
 the web and socket run every message in its own task, `try_inject` runs `/stop`
 before iMessage queues it, and it does not wait for a boot resume's hold.
 
-The turn's long steps (a wait for a slot, compaction, the model and tool loop) each
-run in a task of their own (`agent/stoppable.py`), and only that task is cancelled,
-with `end_tasks`. No further tool call of a batch starts once a stop is asked, and
-no cancel is sent while an injected message is being handed into the turn or a call's
-usage recorded; a hand-over cancelled anyway puts the message back in the inbox, so
-it runs as a turn of its own. The task holding the turn then stores what is not stored yet, drops the in-flight record
-(so no restart brings the turn back), answers every open tool call with
-`INTERRUPTED_RESULT`, keeps the text streamed so far and adds the
-notice `Stopped by the owner.`, which is also the turn's reply. Once the turn has
-its answer a stop changes nothing. A shell command ends with its process group,
-and a card the turn was blocked on is withdrawn. A parked card blocks no turn and
-stays open. A cut-off model call is counted in the budget and the turn at the usage
-reported so far (Anthropic says it as the reply starts); OpenRouter and the other
-OpenAI-compatible backends report it only at the end, so a stopped call's cost there
-isn't counted. Queued messages and unread mail run next; subagents and a squad's
-other members go on, and a member's leader hears of the end as of any other.
+The turn's long steps (a wait for a slot, compaction, the model and tool loop) each run
+in a task of their own (`agent/stoppable.py`), and only that task is cancelled, with
+`end_tasks`. No further tool call of a batch starts once a stop is asked, and no cancel
+is sent while an injected message is being handed into the turn or a call's usage
+recorded; a hand-over cancelled anyway puts the message back in the inbox, so it runs as
+a turn of its own. The task holding the turn then stores what is not stored yet, drops
+the in-flight record (so no restart brings the turn back), answers every open tool call
+with `INTERRUPTED_RESULT`, keeps the text streamed so far and adds the notice `Stopped
+by the owner.`, which is also the turn's reply. Once the turn has its answer a stop
+changes nothing. A shell command ends with its process group, so its shell's background
+jobs end too and the next call starts a fresh shell, its directory and variables reset;
+the call's result says so. A card the turn was blocked on is withdrawn. A parked card
+blocks no turn and stays open. A cut-off model call is counted in the budget and the
+turn at the usage reported so far (Anthropic says it as the reply starts); OpenRouter
+and the other OpenAI-compatible backends report it only at the end, so a stopped call's
+cost there isn't counted. Queued messages and unread mail run next; subagents and a
+squad's other members go on, and a member's leader hears of the end as of any other.
 
 ### Stop — `Dispatcher.aclose`
 
