@@ -2,10 +2,11 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from chief.adapters.base import Message
 from chief.agent.restart_gate import NullTicket
@@ -290,6 +291,25 @@ async def test_a_chat_counts_as_removed_only_until_its_name_is_used_again(
 
     await manager.create("cli:t", "cli")
     assert not await manager.removed("cli:t")
+
+
+async def test_a_flag_set_as_its_chat_is_deleted_is_ignored(
+    store: MessageStore, monkeypatch: Any
+) -> None:
+    await store.ensure_session("cli:t", "cli")
+    get = AsyncSession.get
+
+    async def got_then_deleted(db: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        row = await get(db, *args, **kwargs)
+        monkeypatch.undo()
+        await store.delete_session("cli:t")
+        return row
+
+    # A write that reads the row first loses it right there.
+    monkeypatch.setattr(AsyncSession, "get", got_then_deleted)
+    await store.mark_owner_typed("cli:t")
+    monkeypatch.setattr(AsyncSession, "get", got_then_deleted)
+    await store.mark_turn_ended("cli:t", datetime.now(UTC))
 
 
 async def test_a_schedule_firing_as_its_chat_is_deleted_makes_no_chat(
