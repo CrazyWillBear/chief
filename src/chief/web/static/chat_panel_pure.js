@@ -110,6 +110,9 @@ function terminalNote(settings){
 const INSTRUCTIONS_MAX = 8000;
 const asTyped = (text) => text.replace(/\r\n?/g, "\n");  /* a text box never holds a \r */
 
+const INSTRUCTIONS_CHANGED =
+  "The file changed after you started typing. Copy your text, then discard it to see the file.";
+
 /* the draft once `typed` is in the box and the file reads `text`; null for none */
 function draftOnType(draft, typed, text){
   const before = draft?.before ?? text;

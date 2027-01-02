@@ -495,9 +495,7 @@ function drawInstructions(){
   const changed = draft && draft.before !== text;
   el("cp-count").textContent = instructionsCount(shown, draft);
   el("cp-discard").hidden = !draft; el("cp-save").disabled = finished || !draft;
-  showProblem("cp-instructions-problem", changed
-    ? "The file changed after you started typing. Copy your text, then discard it to see the file."
-    : problem);
+  showProblem("cp-instructions-problem", changed ? INSTRUCTIONS_CHANGED : problem);
 }
 instructionsBox.oninput = () => {
   const {thread, settings: {instructions: {text}}} = panelView, typed = instructionsBox.value;

@@ -217,7 +217,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Settings page** — `src/chief/web/static/permission_groups.js` (pure helpers in
   `permission_groups_pure.js`) is the page, its side menu and its Permission groups section, and
   `profiles.js` (with `profiles_pure.js`) its Profiles section, over
-  `src/chief/web/profile_routes.py`. The groups go over
+  `src/chief/web/profile_routes.py`. `prompt_files.js` is its Personality & instructions
+  section (Soul.md and the global Instructions.md), over
+  `src/chief/web/prompt_file_routes.py`. The groups go over
   `src/chief/web/permission_group_routes.py`; the rules are in
   `src/chief/web/permission_groups.py`. What a chat is offered is decided in
   `src/chief/agent/tool_sets.py`, never there.
