@@ -234,7 +234,8 @@ Notes on specific keys:
   counts at once, with no restart. Chats with neither their own model nor another
   profile, subagents whose agent file names no model, and the classifiers and tool
   screen (where no other model is set for them, below) use it from their next call.
-  A limit the new model can't take is lowered, with a warning. The reply lists the
+  A limit the new model's known window can't take is lowered, with a warning. The
+  reply lists the
   chats that have their own model. Bare `/model-global` shows the default. A failed
   write changes nothing and replies `error: …`.
 - **A removed model.** A chat's `/model` choice that was an alias and no longer is one
@@ -525,7 +526,8 @@ Notes on specific keys:
   The most is 95% of the model's window. A higher one set by a command or on the
   page is saved as 95% (of the chat's model for its own limit, of the default
   model for the default), with a warning that names both numbers; one written in
-  the file is held to 95% each time it is used. An amount below the chat's
+  the file is held to 95% each time it is used, and so is any while the window is
+  only assumed, which lowers nothing that is saved. An amount below the chat's
   smallest workable limit is refused, and the reply names that limit. A
   `compaction.ratio` other than its `0.40` default, with no limit set, keeps
   the older rule, `ratio * window`, capped at 95% too. A hand edit of
