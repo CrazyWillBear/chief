@@ -335,6 +335,10 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #chat-panel :is(select,textarea,input:not([type=radio],[type=checkbox])){min-width:0;
   background:var(--page); border:2px solid var(--line); border-radius:8px; padding:.3rem .5rem;}
 #cp-main label :is(select,#cp-limit){flex:0 1 11rem; width:11rem; text-overflow:ellipsis;}
+#cp-limit-form{display:flex; align-items:center; gap:.4rem;}
+#cp-limit-form label{flex:1;}
+#cp-window:empty{display:none;}
+#cp-edit-profile{padding-left:0; text-align:left;}
 #cp-instructions{display:block; width:100%; resize:vertical; margin-bottom:.35rem;}
 .cp-line{display:flex; align-items:center; justify-content:space-between; gap:.6rem;
   font-size:.9rem;}
@@ -422,7 +426,7 @@ dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 .cp-here{color:var(--ink);}
 .cp-meta .asks{color:var(--need);}
 .cp-meta .zero{opacity:.75;}
-.cp-mark{display:inline-block; width:.45rem; height:.45rem; border-radius:50%;
+.cp-mark, #cp-main label.changed > span::before{content:""; display:inline-block; width:.45rem; height:.45rem; border-radius:50%;
   background:var(--link); margin-right:.3rem; vertical-align:.1em;}
 :is(.cp-meta,.cp-note,#cp-changes) .link{padding:0 .15rem;}
 .cp-perm{padding:.55rem 0;}

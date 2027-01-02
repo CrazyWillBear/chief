@@ -30,7 +30,7 @@ async def member_report(
     lines = []
     for thread, role in roles(squad):
         row = rows.get(thread, {})
-        model = row.get("model") or manager.default_model
+        model = manager.model_of(thread)
         last = row.get("last") or "never"
         state = _state_of(squad, thread, manager, approvals)
         lines.append(

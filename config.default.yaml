@@ -14,13 +14,19 @@
 # relevance) and `classifier_backup` (answers when that one fails). Either may be
 # `jev`, which is TypeSafe (below), or any other model. Unset: `jev` if there is a
 # TypeSafe key, with the default model as its backup. docs/CONFIG.md has the order.
+model_profiles:
+  # A profile is what a chat runs on, by name: `model`, and optionally `effort`
+  # (low, medium, high, xhigh, max, or off; else the model's own, as below) and
+  # `autocompact` (tokens, or a share of the window as a decimal; else 300k).
+  # `/model <profile>` picks one for a chat. A profile can't have a model's name.
+  # `/model-global <model>`, `/effort-global <level>` and `/autocompact default
+  # <amount>` change the default one, and are written back here.
+  Everyday:
+    model: qwen/qwen3-coder
+# The profile of every chat that picked none. `/model-global <profile>` sets it.
+default_profile: Everyday
+
 models:
-  # Changed live, and written back here, by `/model-global <model>`.
-  default: qwen/qwen3-coder
-  # The effort of chats on the default model that have none of their own (low,
-  # medium, high, xhigh, max, or off). Empty: the model's own, as below. Changed
-  # live, and written back here, by `/effort-global <level>`.
-  default_effort:
   # classifier: jev
   # classifier_backup: haiku   # an alias, as under provider_aliases below
   # Sampling temperature for every LLM call (agent, monitors, compaction).
@@ -216,10 +222,11 @@ stream:
 
 # Context compaction: when a thread's transcript nears the model's context
 # window, the old messages are folded into one summary note and the tail kept.
-# The threshold is a token limit: the chat's own `/autocompact` setting, else
-# `limit`, else 300k; capped at 80% of the window and raised to the floor
+# The threshold is a token limit: the chat's own `/autocompact` setting, else its
+# profile's, else the default profile's `autocompact`, else 300k; capped at 95% of the window and raised to the floor
 # the prompt, tools and kept messages need. `ratio` is an older setting: while
-# `limit` is 0, a `ratio` other than 0.40 still decides as ratio * window.
+# `limit` is 0, a `ratio` other than 0.40 still decides as ratio * window. A
+# turn the model refuses as too long is compacted and sent once more.
 # The window tracks the thread's CURRENT model, resolved per turn: a `windows`
 # override wins; else it is fetched once from OpenRouter's /models metadata (only
 # for OpenRouter-backed models); else `default_window`. Set a `windows` entry for
@@ -232,10 +239,6 @@ stream:
 # (read fresh each time, so edits apply at once) and is sent it back to trim
 # while it runs over `note_max_tokens`; a compaction that fails changes nothing.
 compaction:
-  # For chats without their own `/autocompact` setting: a number of tokens, or a
-  # share of the window as a decimal (0.4 = 40%); 0 = none set, so the shipped
-  # 300k applies. `/autocompact default <amount>` writes it.
-  limit: 0
   keep_chat: 10
   keep_recent: 20
   trim_tool_tokens: 1000

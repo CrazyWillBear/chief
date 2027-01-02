@@ -21,6 +21,9 @@ class FixedWindow:
     def __init__(self, window: int) -> None:
         self.window = window
 
+    async def known(self, model: str) -> bool:
+        return True
+
     async def resolve(self, model: str) -> int:
         return self.window
 
@@ -343,16 +346,22 @@ async def test_the_shipped_default_is_300k_when_no_ratio_or_number_is_set() -> N
     assert (limit.tokens, limit.source, limit.asked) == (300_000, "default", 300_000)
 
 
-async def test_the_shipped_default_is_capped_at_80_percent_of_a_small_window() -> None:
+async def test_the_shipped_default_is_capped_at_95_percent_of_a_small_window() -> None:
     compactor = Compactor(FakeProvider([]), "m", FixedWindow(100_000))
     _, limit = await compactor.usage(chat(2))
-    assert (limit.tokens, limit.safe) == (80_000, 80_000)
+    assert (limit.tokens, limit.safe) == (95_000, 95_000)
 
 
 async def test_a_ratio_other_than_the_shipped_one_still_decides() -> None:
     compactor = Compactor(FakeProvider([]), "m", FixedWindow(1_000_000), ratio=0.95)
     _, limit = await compactor.usage(chat(2))
     assert (limit.tokens, limit.source, limit.asked) == (950_000, "ratio", None)
+
+
+async def test_a_ratio_is_held_to_95_percent_too() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(1_000_000), ratio=1.0)
+    _, limit = await compactor.usage(chat(2))
+    assert (limit.tokens, limit.source) == (950_000, "ratio")
 
 
 async def test_a_default_number_beats_the_ratio() -> None:
@@ -384,7 +393,7 @@ async def test_a_default_share_follows_the_window_and_beats_the_ratio(
 async def test_a_chats_own_share_is_capped_and_raised_like_a_number() -> None:
     compactor = Compactor(FakeProvider([]), "m", FixedWindow(1_000_000))
     _, high = await compactor.usage(chat(2), own_limit=1.0)
-    assert (high.tokens, high.asked, high.source) == (800_000, 1_000_000, "chat")
+    assert (high.tokens, high.asked, high.source) == (950_000, 1_000_000, "chat")
     _, low = await compactor.usage(chat(2), own_limit=0.001)
     assert (low.tokens, low.asked) == (low.floor, 1000)
 
@@ -395,10 +404,10 @@ async def test_a_chats_own_number_beats_the_default() -> None:
     assert (limit.tokens, limit.source, limit.asked) == (30_000, "chat", 30_000)
 
 
-async def test_a_limit_above_80_percent_of_the_window_is_capped() -> None:
+async def test_a_limit_above_95_percent_of_the_window_is_capped() -> None:
     compactor = Compactor(FakeProvider([]), "m", FixedWindow(100_000))
     _, limit = await compactor.usage(chat(2), own_limit=500_000)
-    assert (limit.tokens, limit.asked, limit.safe) == (80_000, 500_000, 80_000)
+    assert (limit.tokens, limit.asked, limit.safe) == (95_000, 500_000, 95_000)
 
 
 async def test_a_limit_below_the_floor_is_raised_to_it_in_thousands() -> None:

@@ -120,6 +120,7 @@ from chief.persistence.session_files import SessionFiles
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
+from chief.profile_renames import finish_renames, renames_file
 from chief.provider.base import Provider, ToolCall
 from chief.provider.model_names import ModelNames
 from chief.recipients import REPLY
@@ -253,8 +254,7 @@ async def _build_agent_core(
     spawn_checks = SpawnChecks(
         AgentRegistry(config.agents_dir),
         spawn_groups,
-        model_names.aliases,
-        lambda: manager.default_model,
+        lambda name: manager.defaults.check_name(name, model_names.aliases),
         withheld,
     )
 
@@ -359,6 +359,13 @@ async def _build_agent_core(
             REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
             CHAT_SETUP: lambda: not subagent and not other_people,
         }
+
+        def profiles() -> str:
+            return manager.defaults.describe_profiles()
+
+        def spawn_note(context: ToolContext = context) -> str:
+            return f"{profiles()} {spawn_groups.describe(context)}"
+
         offered = OfferScope(
             registry,
             offers,
@@ -366,7 +373,7 @@ async def _build_agent_core(
             notes=(
                 {}
                 if subagent
-                else {"spawn_agent": partial(spawn_groups.describe, context)}
+                else {"spawn_agent": spawn_note, "squad": profiles, "session": profiles}
             ),
         )
         gated = GatedTools(
@@ -442,6 +449,7 @@ async def _build_agent_core(
         audience=audience,
         phone=primary[1] if primary[0] == IMESSAGE_CHANNEL else None,
     )
+    manager.set_profiles(*config.profiles(), config.profile_notices)
 
     async def reads_all_chats(thread_key: str) -> bool | None:
         channel = await manager.channel(thread_key)
@@ -603,12 +611,13 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     await history.ensure()
     screened = list(config.typesafe_screen_tools)  # a reload changes it in place
-    # Every name that has been an alias is kept, to tell a removed one, and which
-    # chats have chosen a removed one as written.
+    # Every name that has been an alias or a profile is kept, to tell a removed
+    # one, and which chats have chosen a removed alias as written.
     state = state_dir(config.db_path)
     model_names = ModelNames(
         ToldNames(state / "model-aliases.json"),
         ToldNames(state / "models-as-written.json"),
+        ToldNames(state / "model-profiles.json"),
     )
     model_names.update(config.provider_aliases)
     core = await _build_agent_core(
@@ -647,6 +656,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
+    # And one during a profile's rename leaves chats and agent files on its old name.
+    await finish_renames(
+        core.manager, renames_file(config.db_path), AgentRegistry(config.agents_dir)
+    )
     made = made_session(core.hooks, config.hooks_timeout_seconds, logger)
     register_native_tools(
         core.registry,
@@ -799,6 +812,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         config=config,
         engine=engine,
         store=store,
+        manager=core.manager,
         dispatcher=core.dispatcher,
         sessions=sessions,
         socket_adapter=adapters.socket,

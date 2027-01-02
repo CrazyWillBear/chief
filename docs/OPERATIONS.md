@@ -340,6 +340,7 @@ The `reload` tool and `/reload` apply these from `config.yaml` while chief runs:
   `subagents.idle_timeout_s` (not the rest of `subagents`)
 - `shell.timeout_seconds`, `shell.output_limit`, `stream.channel_defaults`
 - `update.schedule`
+- `model_profiles`, `default_profile`
 - `models` (every role, `temperature` and `default_effort` among them), `classifiers`,
   `provider_base_url`, `provider_backends`, `provider_aliases`. A raised threshold
   lets more through, and the card says so

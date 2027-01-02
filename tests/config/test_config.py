@@ -199,6 +199,8 @@ EVERY_FIELD = {
 }
 #: Read from the environment or ``secrets/``, never from the yaml.
 SECRETS = {"openrouter_api_key", "typesafe_api_key", "web_password"}
+#: Read leniently; test_profiles.py covers them.
+PROFILES = {"model_profiles", "default_profile", "profile_notices"}
 
 
 def test_every_yaml_key_reaches_its_field(
@@ -212,7 +214,7 @@ def test_every_yaml_key_reaches_its_field(
     assert {name: getattr(config, name) for name in EVERY_FIELD} == EVERY_FIELD
     # A new key has to be added above, with a value that is not its default.
     names = {field.name for field in dataclasses.fields(Config)}
-    assert names == EVERY_FIELD.keys() | SECRETS
+    assert names == EVERY_FIELD.keys() | SECRETS | PROFILES
     default = Config()
     assert [n for n, v in EVERY_FIELD.items() if getattr(default, n) == v] == []
 

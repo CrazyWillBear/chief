@@ -15,9 +15,10 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
+from chief.autocompact_command import limit_text
 from chief.budget import BudgetState
 from chief.hub import Frame, ObserverHub
-from chief.model_settings import ModelSettings
+from chief.model_settings import ModelSettings, profile_fields
 from chief.persistence.stopping import finish_tasks
 from chief.subagents.pool import SubagentPool
 from chief.subagents.run import SubagentRun
@@ -163,14 +164,18 @@ class Composer:
         finished = thread in await manager.squads.finished()
         # A finished chat shows what its file says; a new one has no session yet.
         session = None if finished else await manager.existing(thread)
-        own, chosen, effort = self._models.chat(thread, session)
+        own, chosen, effort, profile = self._models.chat(thread, session)
+        inherited = manager.defaults.inherited_model(profile)
         running: str | None = chosen
         status = None
         if session is not None:
             running, status = await session.turn_model()
-        level, source = self._models.effort(effort, running or chosen)
+        # A downgraded turn is not on the chat's profile.
+        level, source = self._models.effort(
+            effort, running or chosen, profile if running in (None, chosen) else None
+        )
         room = await session.room() if session else None
-        names = {*self._models.names, manager.default_model, chosen}
+        names = {*self._models.names, inherited, chosen}
         fitting = await session.fitting(names) if session else names
         models = [
             {
@@ -180,11 +185,14 @@ class Composer:
             }
             for name in sorted(names)
         ]
+        limit = manager.files.autocompact(thread)
         return {
+            **profile_fields(manager.defaults, profile),
+            "autocompact": None if limit is None else limit_text(limit),
             "type": "composer",
             "thread": thread,
             "model": own,
-            "default_model": manager.default_model,
+            "default_model": inherited,
             "running": running,
             "spent": status is not None and status.state is BudgetState.EXHAUSTED,
             "effort": effort,
@@ -206,7 +214,7 @@ class Composer:
     def _row(self, run: SubagentRun, asking: bool) -> dict[str, Any]:
         effort = None
         if run.model and self._models.takes_effort(run.model):
-            effort = self._models.effort(run.agent.effort, run.model)[0]
+            effort = self._models.effort(run.effort, run.model)[0]
         return {
             "id": run.id,
             "name": run.agent.name,

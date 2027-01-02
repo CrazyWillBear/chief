@@ -24,7 +24,7 @@ from chief.persistence.models import ScheduleRow
 from chief.persistence.session_dirs import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
-from chief.provider.model_names import UnknownModelError, validate_model_name
+from chief.provider.model_names import UnknownModelError
 from chief.schedule_text import ended_note
 from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
@@ -169,13 +169,11 @@ class Seats:
         return Seat(WEB_PREFIX + name, WEB_CHANNEL, created=True)
 
     def _check_model(self, model: str | None) -> None:
-        """Refuse a model no backend would take."""
+        """Refuse a name that is no profile and no model a backend would take."""
         if model is None:
             return
         try:
-            validate_model_name(
-                model, aliases=self._aliases, default_model=self._manager.default_model
-            )
+            self._manager.defaults.check_name(model, self._aliases)
         except UnknownModelError as error:
             raise SquadError(str(error)) from error
 

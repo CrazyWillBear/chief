@@ -1,5 +1,6 @@
 /* What the message box and the line above it say: a chat's model, effort and room, and
-   its subagents. Run under node on its own. */
+   its subagents. Run under node with permission_groups_pure.js
+   and runs_pure.js. */
 
 const SOON = 10;  /* percent of room left from which a shortening is near */
 
@@ -19,9 +20,12 @@ const effortWords = ({effort_sent: sent, effort_now: level}) => !sent ? "no effo
    that the reply being written does not have */
 function modelLine(f, later){
   const name = f.running ?? f.model ?? f.default_model;
+  /* whose settings these are; `oneOff` and the rest are runs_pure.js's */
+  const who = oneOff(f) ? "This chat only"
+    : profileLabel(f) + (changedValues(f).length ? ", changed here" : "");
   const line = later ? "From the next reply"
     : f.spent ? `Budget spent, ${f.running ? effortWords(f) : "no replies"}`
-    : `${f.model || f.effort ? "This chat only" : "Default"}, ${effortWords(f)}`;
+    : `${who}, ${effortWords(f)}`;
   return {name, line};
 }
 

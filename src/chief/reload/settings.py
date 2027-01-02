@@ -10,7 +10,13 @@ from typing import Any
 
 from chief.classifier_files import instance_registry
 from chief.classifier_models import SCREEN_CLASSIFIER
-from chief.config import AliasSpec, BackendSpec, ClassifierSettings, Config
+from chief.config import (
+    AliasSpec,
+    BackendSpec,
+    ClassifierSettings,
+    Config,
+    ProfileSpec,
+)
 from chief.config.load import yaml_key
 from chief.cron.timing import parse_quiet_hours, validate_spec
 from chief.mcpclient.config import mask_url
@@ -50,6 +56,9 @@ SETTINGS = (
     "models",
     "temperature",
     "default_effort",
+    "model_profiles",
+    "default_profile",
+    "profile_notices",
     "classifiers",
     "provider_aliases",
     "provider_backends",
@@ -61,6 +70,8 @@ SETTINGS = (
     "typesafe_usd_per_mtok",
     "typesafe_timeout_s",
 )
+# With profiles, these only repeat the default one.
+_MIRRORED = ("default_effort", "compaction_limit", "compaction_ratio")
 # A line says only that these changed: no value, prefix or length.
 _KEYS = ("openrouter_api_key", "typesafe_api_key")
 
@@ -159,6 +170,11 @@ def setting_lines(
     lines = []
     for name in SETTINGS:
         was, now = getattr(old, name), getattr(new, name)
+        if new.model_profiles:
+            if name in _MIRRORED:
+                continue
+            if name == "models":
+                was, now = ({**m, "default": ""} for m in (was, now))
         if was == now:
             continue
         key = yaml_key(name)
@@ -173,6 +189,8 @@ def setting_lines(
             lines.append(_change(key, was, now, f"unused while {held} is set"))
         elif name == "provider_aliases":
             lines += _alias_lines(old, new, chats)
+        elif name == "profile_notices":
+            lines += [notice for notice in now if notice not in was]
         elif name == "provider_backends":
             lines += _backend_lines(old, new)
         elif isinstance(was, Mapping):
@@ -279,6 +297,11 @@ def _alias_lines(
                 for who, own in new.classifiers.items()
                 if own.model == name
             ]
+            named += [
+                f"model_profiles.{profile}.model"
+                for profile, spec in new.model_profiles.items()
+                if spec.model == name
+            ]
             if named:
                 why += f"; {', '.join(named)} still names it"
             gone = ModelNames({name})
@@ -381,6 +404,8 @@ def _schedule_line(key: str, was: str, new: Config) -> str:
 def _shown(value: object) -> str:
     if value is None:
         return "unset"
+    if isinstance(value, ProfileSpec):
+        value = {k: v for k, v in asdict(value).items() if v}
     if isinstance(value, StreamPolicy):
         value = value.to_dict()
     return json.dumps(value, default=str)

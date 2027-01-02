@@ -1,5 +1,7 @@
 """The config writer: deterministic deep-merge into config.yaml.
 
+styleguide: file-length — every edit of config.yaml, sharing one private round-trip.
+
 Writes go through here (via ``chief.config_apply``, package install scripts and
 the sampling policy's :func:`turn_off`) so standard keys are set byte-exactly
 instead of retyped by the model — and never appended, which the strict loader
@@ -26,7 +28,7 @@ from ruamel.yaml.scalarstring import SingleQuotedScalarString
 from ruamel.yaml.tokens import CommentToken
 
 from chief.config.load import load_config, load_raw
-from chief.config.schema import OFF, ConfigError
+from chief.config.schema import OFF, ConfigError, ProfileSpec
 from chief.private_file import write_private
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ _STR_TAG = "tag:yaml.org,2002:str"
 _ORDER = "tool_list_order"
 _PROFILES = "tool_profiles"
 _CLASSIFIERS = "classifiers"
+_MODEL_PROFILES = "model_profiles"
 _MODELS = "models"
 
 
@@ -55,6 +58,142 @@ def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> N
             load; the file is left as it was.
     """
     _edit(path, lambda document: _merge(document, updates, last=True))
+
+
+def save_default_profile(
+    name: str,
+    spec: ProfileSpec,
+    changed: Sequence[str],
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Write a profile's changed keys, or make it the default one, in one write.
+
+    A profile the file lacks is written whole and made the default. The first
+    profile of a file also takes away the keys that profiles replace.
+
+    Args:
+        name: The profile.
+        spec: What it holds.
+        changed: The keys of ``spec`` to write; none makes it the default.
+        path: The config file.
+
+    Raises:
+        ConfigError: When the result would not load, or the profile in it would
+            not work; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def works(written: Path) -> None:
+        # A broken entry only gets a notice, and would be lost on the next boot.
+        config = load_config(written)
+        if name not in config.model_profiles:
+            why = "; ".join(config.profile_notices)
+            raise ConfigError(f"mend model_profiles.{name} in {path} first: {why}")
+
+    def change(document: CommentedMap) -> None:
+        loaded = load_raw(path)
+        block = loaded.get(_MODEL_PROFILES)
+        exists = isinstance(block, Mapping) and name in block
+        values = profile_values(spec)
+        if exists:
+            values = {key: value for key, value in values.items() if key in changed}
+        if values:
+            _edit_block(document, path, _MODEL_PROFILES, {name: values}, None)
+        if not (exists and changed):
+            _add(document, "default_profile", pinned(name), last=True)
+        if _MODEL_PROFILES not in loaded:
+            for key, gone in (
+                (_MODELS, ("default", "default_effort")),
+                ("compaction", ("limit", "ratio")),
+            ):
+                if isinstance(document.get(key), CommentedMap):
+                    _edit_keys(document, key, dict.fromkeys(gone))
+
+    try:
+        _edit(path, change, works)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def profile_values(spec: ProfileSpec) -> dict[str, Any]:
+    """The keys of a ``model_profiles`` entry, None for one it leaves out.
+
+    Args:
+        spec: What the entry holds.
+    """
+    return {
+        "model": spec.model,
+        "effort": spec.effort,
+        "autocompact": spec.autocompact or None,
+    }
+
+
+def edit_model_profiles(
+    entries: Mapping[str, Mapping[str, Any] | None],
+    *,
+    default: str | None = None,
+    renamed: tuple[str, str] | None = None,
+    copied: str | None = None,
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Set, copy, rename or remove ``model_profiles`` entries, in one write.
+
+    Args:
+        entries: Each entry's keys by its name (before any rename), or None to
+            remove it. A key left out is kept, and one that is None is removed.
+        default: The new ``default_profile``; None leaves it alone.
+        renamed: An entry's old and new name; it keeps its place and comments.
+        copied: The entry a new one starts as a copy of.
+        path: The config file, which has a ``model_profiles`` block.
+
+    Raises:
+        ConfigError: When the result would not load, a profile that works would
+            be lost, or an entry can't be found or shares its settings through a
+            YAML anchor; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def change(document: CommentedMap) -> None:
+        if entries:
+            _edit_block(document, path, _MODEL_PROFILES, entries, copied)
+        if renamed is not None:
+            _rename(document, _MODEL_PROFILES, *renamed)
+        if default is not None:
+            _add(document, "default_profile", pinned(default), last=True)
+
+    def keeps_all(written: Path) -> None:
+        wanted = set(before.model_profiles)
+        wanted |= {n for n, v in entries.items() if v is not None}
+        wanted -= {n for n, v in entries.items() if v is None}
+        if renamed is not None:
+            wanted = wanted - {renamed[0]} | {renamed[1]}
+        config = load_config(written)
+        if wanted - set(config.model_profiles) or (
+            default is not None and config.default_profile != default
+        ):
+            raise ConfigError("; ".join(config.profile_notices))
+
+    try:
+        before = load_config(path)
+        _edit(path, change, keeps_all)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+
+def _rename(document: CommentedMap, block: str, old: str, new: str) -> None:
+    """Give an entry of ``block`` another name where it stands."""
+    entries = document.get(block)
+    names = {str(key): key for key in entries or {}}
+    if old not in names:
+        raise ConfigError(f"{block}.{old} can't be found in the file")
+    if new in names:
+        raise ConfigError(f"{block}.{new} is already there")
+    key = names[old]
+    at = list(entries).index(key)
+    comments = entries.ca.items.pop(key, None)
+    entries.insert(at, pinned(new), entries.pop(key))
+    if comments is not None:
+        entries.ca.items[pinned(new)] = comments
 
 
 def edit_tool_profiles(
@@ -122,7 +261,7 @@ def edit_classifiers(
 
     def change(document: CommentedMap) -> None:
         if roles:
-            _edit_roles(document, roles)
+            _edit_keys(document, _MODELS, roles)
         if own:
             _edit_block(document, path, _CLASSIFIERS, own, None, skip=(_MODELS,))
 
@@ -155,19 +294,36 @@ def _edit_block(
         )
 
 
-def _edit_roles(document: CommentedMap, roles: Mapping[str, str | None]) -> None:
-    """Set or remove keys of ``models``, keeping the comments below the block."""
-    present = _MODELS in document
-    after = _next_key(document, _MODELS) if present else None
-    below = _cut_below(document, _MODELS) if present else ""
-    block = document[_MODELS] if present else CommentedMap()
-    _set_keys(block, roles)
-    if block:
+def _edit_keys(document: CommentedMap, block: str, values: Mapping[str, Any]) -> None:
+    """Set or remove keys of a block; one left empty goes, and its comments stay."""
+    present = block in document
+    after = _next_key(document, block) if present else None
+    # Read first: what rides on a removed key goes with it.
+    kept = _comments(document, block) if present else ""
+    below = _cut_below(document, block) if present else ""
+    node = document[block] if present else CommentedMap()
+    _set_keys(node, values)
+    if node:
         if not present:
-            _add(document, _MODELS, block, last=True)
+            _add(document, block, node, last=True)
     elif present:
-        del document[_MODELS]
+        del document[block]
+        below = kept
     _put_above(document, after, below)
+
+
+def _comments(document: CommentedMap, block: str) -> str:
+    """Every comment of a block of plain values, a line each."""
+    node = document[block]
+    slots = [document.ca.items.get(block), *map(node.ca.items.get, node)]
+    return "".join(
+        f"{line.strip()}\n"
+        for slot in slots
+        for part in slot or ()
+        for token in (part if isinstance(part, list) else [part] if part else [])
+        for line in token.value.splitlines()
+        if line.strip().startswith("#")
+    )
 
 
 def _check_names(
@@ -295,13 +451,17 @@ def turn_off(
     return True
 
 
-def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
+def _edit(
+    path: Path,
+    change: Callable[[CommentedMap], None],
+    check: Callable[[Path], object] = load_config,
+) -> None:
     """Round-trip config.yaml through ``change``; rewrite it once the result loads."""
     load_raw(path)  # the strict loader names a duplicated key; ruamel would not
     text = path.read_text() if path.exists() else ""
     data = edit_yaml(text, change).encode()
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    write_private(path, data, mode, check=load_config, in_place=True)
+    write_private(path, data, mode, check=check, in_place=True)
 
 
 def edit_yaml(

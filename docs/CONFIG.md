@@ -83,6 +83,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `models.<role>` | `models` | `dict[str,str]` | `{"default": "qwen/qwen3-coder"}` | — |
 | `models.temperature` | `temperature` | `float` | `0.0` | — |
 | `models.default_effort` | `default_effort` | `str \| None` | `None` | — |
+| `model_profiles.<name>` | `model_profiles` | `dict[str,ProfileSpec]`: `{model, effort, autocompact}` | `{}` (the template ships `Everyday`) | — |
+| `default_profile` | `default_profile` | `str` | `""` | — |
 | `classifiers.<name>` | `classifiers` | `dict[str,ClassifierSettings]`: `model`, `threshold`, `thresholds` (below) | `{}` | — |
 | `provider_base_url` | `provider_base_url` | `str` | OpenRouter v1 | `CHIEF_PROVIDER_BASE_URL` |
 | `provider_backends.<n>` | `provider_backends` | `dict[str,BackendSpec]` | `{}` | via `api_key_env` |
@@ -161,20 +163,83 @@ A relative path, default or set, is under the instance dir.
 
 `Config.default_model` is a derived property: `self.models["default"]`, as loaded
 at boot or by the last `reload`. A `/model-global` change moves the live default,
-which this does not track.
+which this does not track. With profiles, it, `default_effort` and
+`compaction_limit` hold the default profile's values.
+
+## Model profiles
+
+A profile names what a chat runs on:
+
+```yaml
+model_profiles:
+  Everyday: {model: qwen/qwen3-coder}
+  Deep: {model: opus, effort: high, autocompact: 0.6}
+default_profile: Everyday
+```
+
+`model` is required. `effort` is a level as for `/effort`; `autocompact` is a
+compaction limit as `/autocompact` takes it in the file (tokens, or a share of the
+window as a decimal). Only the owner creates, changes or deletes a profile: a hand
+edit, or an agent's edit of `config.yaml`, which asks as any edit of it does.
+Changes count after `reload`, with no restart.
+
+The owner can also add, change, duplicate, delete and make default profiles under
+Settings, Profiles, on the web page. A save there counts at once and is written to
+`config.yaml`; renaming a profile moves its chats with it, and deleting one moves
+them to the default and drops the values set in them. A chat a rename couldn't
+move, through a crash or an unwritable file, is moved at the next start. The
+page lists the agent files that name a profile before a rename, which changes
+them, and before a delete. The default one can't be deleted.
+
+A chat's profile is picked in its settings panel or from the model button under the
+message box: a profile, "Default (name)" to follow the default, or "Other model…".
+The panel marks what was changed in the chat, with Undo, and links to the profile's
+row in Settings.
+
+- **Which chat is on which.** `/model <profile>` picks one and clears the model,
+  effort and limit set in that chat; `Settings.yaml` keeps it under `profile`.
+  A chat that picked none follows `default_profile`, also when that changes.
+- **What wins.** For model, effort and limit each: the chat's own value, else its
+  profile's, else the default profile's. A chat with its own model and no profile
+  is on a one-off model: its effort is its own, else the alias's, else `medium`,
+  unless that model is the default profile's.
+- **Commands.** `/model <profile or model>`, `/effort` and `/autocompact` change
+  this chat only. `/model default` leaves the chat's profile, clearing what was
+  set there; the web's "Default" model choice only clears the chat's own model.
+  `/model-global <model>` (owner only), `/effort-global` and
+  `/autocompact default` change the default profile;
+  `/model-global <profile>` makes that one the default.
+- **Subagents and squad members.** Wherever chief can name a model for one
+  (`spawn_agent`, an agent file's `model`, `squad` and `session` making a
+  session), it can name a profile. A session made that way is on the profile. A
+  subagent takes its model and effort, live; an `effort` given by the spawn or the
+  file beats the profile's. A file naming a profile or model that is gone runs on
+  the default, and the result says so.
+- **Names.** A profile can't be named after a model, an alias, `default` or `jev`.
+- **What is wrong is said.** A broken entry is left out, a missing or unknown
+  `default_profile` means the first one, and a chat whose profile is gone runs on
+  the default and keeps its choice. A profile whose model was removed runs on the
+  default profile's model. The owner is told of each once, and `/model` says so
+  too. With no profile that works, the notice names what runs instead, and a
+  change to a broken entry is refused until it is mended.
+- **Older instances.** The first start writes one profile, `Everyday`, from
+  `models.default`, `models.default_effort` and `compaction.limit` (or `ratio`),
+  and removes those keys. Set by hand afterwards they do nothing but bring a
+  notice. A release from before profiles would not see them.
 
 Notes on specific keys:
 
 - **`models` is merged, not replaced** — the shipped `default` role plus the
   roles you set; a blank role counts as unset.
-- **`models.default` changes live with `/model-global <model>`.** It validates
-  the name like `/model`, writes `models.default` to `config.yaml` (comments
-  kept) and updates the default at once, with no restart. Threads without their
-  own `/model` override, subagents whose agent file names no model, and the
-  classifiers and tool screen (where no other model is set for them, below) use
-  the new default from their next call. The reply lists the
-  threads that have their own model. Bare `/model-global` shows the default. A
-  failed write changes nothing and replies `error: …`.
+- **`/model-global <model>` gives the default profile a model**, owner only. It
+  validates the name like `/model`, writes it to `config.yaml` (comments kept) and
+  counts at once, with no restart. Chats with neither their own model nor another
+  profile, subagents whose agent file names no model, and the classifiers and tool
+  screen (where no other model is set for them, below) use it from their next call.
+  A limit the new model's known window can't take is lowered, with a warning. The
+  reply lists the
+  chats that have their own model. Bare `/model-global` shows the default. A failed
+  write changes nothing and replies `error: …`.
 - **A removed model.** A chat's `/model` choice that was an alias and no longer is one
   is *missing*: the default model is used in its place, after a `reload` and after a
   restart alike. The choice is kept, so it counts again once the alias is back.
@@ -187,12 +252,11 @@ Notes on specific keys:
   default model answers, except `models.downgrade`, where a spent budget then refuses
   the turn. Only names that have been aliases can be missing
   (`data/state/model-aliases.json`), and never `jev` or the default model; any other
-  name goes to the default backend as a model id. `models.default` naming a removed
-  alias is sent as that bare id, so change it too.
-- **`models.default_effort` changes live with `/effort-global <level>`**, owner
-  only: it writes the key and counts from each chat's next turn. The level is one
-  word, otherwise unchecked. Bare, it shows the value; `default` clears it, which
-  leaves the key empty. What it applies to: "Which effort a call sends", below.
+  name goes to the default backend as a model id. The default profile's model naming a
+  removed alias is sent as that bare id, so change it too.
+- **`/effort-global <level>` sets the default profile's effort**, owner only. The
+  level is one word, otherwise unchecked. Bare, it shows the value; `default`
+  clears it. What it applies to: "Which effort a call sends", below.
 - **Who answers a classifier** (`chief.classifier_models`). `jev` is a model name
   like any other: it is TypeSafe, and needs its key. The first model is, in order:
 
@@ -228,7 +292,7 @@ Notes on specific keys:
   `threshold` of that check in the classifier's file, and
   `classifiers.injection-screen.threshold` beats `typesafe.screen_threshold`; no other
   classifier uses `threshold`. Each is a number above 0 and up to 1, and counts only
-  while `jev` answers, as other models give no scores. The Classifiers tab of the
+  while `jev` answers, as other models give no scores. The Classifiers section of the
   Settings page writes these keys and the models, comments kept, and applies them
   without a restart, as `/reload` does a hand edit. **Before going back to a release without these two keys, take them
   out:** it refuses to start on them, also when a failed update reverts itself.
@@ -368,16 +432,17 @@ Notes on specific keys:
   1. the chat's own: `/effort <level>`, kept under `effort` in its
      `sessions/<thread>/Settings.yaml`. `/effort off` sends none, `/effort default`
      clears it, and the agent's `session` create `effort` seeds it on a new chat
-  2. `models.default_effort`, if the chat runs on the default model
-  3. the alias's `effort`
-  4. `medium`
+  2. its profile's `effort`
+  3. the default profile's, if the chat picked a profile or runs on the default
+     profile's model
+  4. the alias's `effort`
+  5. `medium`
 
-  So a default model and a default effort are one pair: a chat on another model
-  keeps what that model's alias says. Bare `/effort` says which one applies.
+  So a one-off model keeps what its alias says. Bare `/effort` says which one applies.
   A squad member is a chat like any other. A subagent run follows the same order
   for its model, where its own effort is the spawn's `effort`, else its agent
   file's; it does not inherit the parent chat's `/effort`. Background calls
-  (compaction, classifiers, the screen) skip 1 and 2. Wire: the `openai` kind
+  (compaction, classifiers, the screen) skip 1 to 3. Wire: the `openai` kind
   sends a top-level `reasoning_effort`, the `anthropic` kind `output_config.effort`.
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
@@ -451,19 +516,23 @@ Notes on specific keys:
 - **`quiet_hours` is `"HH:MM-HH:MM"`** and may span midnight; prompt-waking
   schedule fires inside the window defer to its end (command schedules run
   silently and are never deferred).
-- **`compaction` limit: the chat's own, else the default.** A chat's own limit
+- **`compaction` limit: the chat's own, else its profile's.** A chat's own limit
   is `autocompact` in its `Settings.yaml`, set by `/autocompact <amount>`
   (`100`, `100k` or `1m` tokens, or `40%` or `0.4` of the window;
-  `/autocompact default` removes it). Without one, the default applies:
-  `compaction.limit`, set by `/autocompact default <amount>`
-  (`/autocompact default clear` writes `0`), and when that is `0`, 300,000
-  tokens. Both keys hold a whole number of tokens or a share as a decimal
+  `/autocompact default` removes it). Without one, its profile's `autocompact`
+  applies, else the default profile's (`/autocompact default <amount>` sets it,
+  `/autocompact default clear` removes it), else 300,000 tokens. In a file with no
+  profiles, `compaction.limit` stands for the default one's. Both hold a whole number of tokens or a share as a decimal
   (`0.4`; `1.0` is all of it, `1` is one token). A share is stored as it is and
   worked out against the window each turn, so it follows a change of model.
-  Either is capped at 80% of the window. An amount below the chat's
+  The most is 95% of the model's window. A higher one set by a command or on the
+  page is saved as 95% (of the chat's model for its own limit, of the default
+  model for the default), with a warning that names both numbers; one written in
+  the file is held to 95% each time it is used, and so is any while the window is
+  only assumed, which lowers nothing that is saved. An amount below the chat's
   smallest workable limit is refused, and the reply names that limit. A
   `compaction.ratio` other than its `0.40` default, with no limit set, keeps
-  the older rule, `ratio * window`, which has no cap. A hand edit of
+  the older rule, `ratio * window`, capped at 95% too. A hand edit of
   `autocompact` applies at the next turn. The limit is measured on the messages
   plus everything else each call sends (system prompt, tool specs, hook
   context), calibrated after every turn against the provider's reported prompt
@@ -480,6 +549,11 @@ Notes on specific keys:
   compaction is about to run on their thread; on a thread that reaches someone
   else, only an open cockpit view of that thread shows it; the owner's phone and
   other surfaces are not told.
+- **A chat too long for its model recovers.** When a turn's request is refused
+  as too long, the chat is compacted and the request sent once more, keeping the
+  tool results already in the turn (no tool runs again). With nothing older to
+  fold, the turn's long tool output is trimmed instead, without a note. With nothing to
+  shorten either way, a failed compaction or a second refusal, the model's error is shown.
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last
@@ -645,6 +719,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `state/model-aliases.json` | every name that has been an alias, to tell a removed one from a provider's own model id |
+| `state/model-profiles.json` | every name that has been a model profile, to tell a deleted one from a model id |
 | `state/models-as-written.json` | which chats have chosen a removed alias as written since it went |
 | `state/missing-model-told.json` | the chats the owner has been told are set to a removed alias |
 | `state/mcp-start-notified.json` | MCP servers the owner has already been told read a name from the instance that they now look for in the code folder |
@@ -661,7 +736,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `name` (what the owner calls the chat on the web page; display only, its key stays), its `model` and `effort` (`/effort`) overrides and its own `autocompact` limit, in tokens or as a share of the window (`/autocompact`), its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees; a bad `mcp` block hides them all), its gate rules (`allow`: what "Always here" saved, cleared in this chat only; `ask`: hand-written, cards every call of those tools in this chat, once only; `send_msg(to="x")` cards any send that reaches `x` in `to`, `cc` or `bcc`; a `shell: …` ask rule cards a networked command whose words include the rule's words in order, as written or with its quotes removed and ignoring case, so it catches the usual ways of writing that command (`git -C . push`, `timeout 9 git push`, `sh -c 'git push'`, `/usr/bin/git push`, `git pu''sh`, `GIT Push`), and may card more than the command runs; a script file, an alias or an encoded command can still hide what runs, so plain `shell` in `ask`, which cards every command, is the only sure catch; a command that can't be read, or that expands or globs (`$`, `{`, `*`, `?`), is carded when any `shell: …` ask rule is set, and a scoped call whose value can't be read when any of its `name(…)` ask rules is set; an `allow` rule matches its parts exactly), `auto: true|false` is the chat's own auto mode (`/auto-mode-this-session`; absent, it follows the global switch), `permissions: {chats: own\|all, internet: no\|ask\|yes, files: own\|any}` says whose messages the chat may read, whether its terminal commands get the internet and which files its file tools reach (absent, its permission groups decide; see above; read live, and a bad entry counts as its narrowest value), and `pinned: true` keeps the chat at the top of the web sidebar (display only), and `tools` is the chat's tool offer (`session action=tools`; the web chat's settings panel writes the same entries, and the other keys here but `mcp` and `pinned`, each change in one write and through the same checks): `off` maps each tool taken from the chat to the session that took it (`server:<name>` takes a whole MCP server, tools it adds later included; an exact name in `on` beats that entry, and an exact name in `off` beats everything) (`owner` for one the owner switched off, which no session can give back; a tool whose holder is deleted or can no longer change the chat can be given back; a session named `owner` cannot change any chat's tools), while `set` names the chat's permission group, or several, which add up (see "Permission groups" above); an empty `set: []` is a chat whose last group was taken away: it has no tools from groups, where no `set` at all means `full` in the owner's chats, and `on` adds tool names on top. In a chat only the owner is in, `on` without `set` adds only what a changed `full` leaves out, so an owner's chat made from one with no `set` does not copy it; a chat with other people and no `set` takes `texting`, so its `on` always counts. The panel's On and Ask both put a tool in `on` that the chat's groups don't give, or whose server is off, and Ask adds its `ask` rule; a choice that is just what the groups give writes nothing, so the tool goes on following them; `unasked: [send_msg]`, which only the panel's On for Message another chat writes, lets a chat with other people message your own chats without a card (`send_msg` in `on` only offers it); a hand-typed `on:`/`off:` key is read as that name, and a bad `tools` block is not ignored but offers only the reporting tools (nothing in a chat with other people) until it is fixed. A session made by `session create` or a squad copies its maker's `ask` rules, `tools` block and hidden `mcp` globs, except that a chat with other people made from an owner's chat gets only the block's `off` and starts on `texting` alone; a maker with a bad one of those makes no session until it is fixed; a maker whose chat has other people in it makes only chats with other people, never a web, cli or owner-handle chat, and its permission group is written into the new chat's `set`, the default `texting` included, while its `unasked` is not copied, since only the owner lets a chat message theirs unasked; a `session` delete of a chat with limits its maker's chats would lack, a narrower permission group included, is carded. A settings file that cannot be used (unreadable, over 8000 chars, not valid YAML, not a mapping, or in a symlinked folder, which is never followed) makes every call in its chat ask the owner, turns auto mode off, and refuses saves until it is fixed. A bad single key is kept as written and reported: a bad `ask` asks every call of the chat, a bad `auto` is off, a bad `tools` offers only the reporting tools (nothing in a chat with other people), a bad `mcp` hides every MCP tool, and any other bad key is ignored. A hand edit to `model`, `effort` or `mcp` applies when the session is next created (the chat's first turn after a restart) or on `/clear`; the other keys apply once the file's mtime or size changes; the owner is told once about a bad file; a rule save that would make the file over 8000 chars is refused, and its card says the rule was not saved. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. Every new thread's `Instructions.md` is seeded when its row is created: an iMessage thread's from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread), any other thread's empty; a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; a chat that is first made takes nothing from a folder already there: its `Settings.yaml` and `Instructions.md` are removed before it gets its own (nothing is deleted through a symlinked folder), so write a hand-written `Instructions.md` once the chat exists; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder makes every call in its chat ask until the link is removed, and deleting the thread unlinks the link, leaving its target alone |
 | `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
 | `chief.sock` | unix socket for `chief cli` |
-| `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), each change made on the Classifiers tab (`classifier_settings`: the action, the classifier, its models, scores and check names, and any watches deleted; never the wording), each MCP login step (`mcp_auth_*`: server + reason only), and each schedule a chat's delete ended (`schedule_ended`: its id, chat, maker and what it `was`: when it ran, its description and its command or the chat it woke) |
+| `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), each change made on the Classifiers section (`classifier_settings`: the action, the classifier, its models, scores and check names, and any watches deleted; never the wording), each MCP login step (`mcp_auth_*`: server + reason only), and each schedule a chat's delete ended (`schedule_ended`: its id, chat, maker and what it `was`: when it ran, its description and its command or the chat it woke) |
 | `state/stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, named iMessage chats that now start on `texting`, and four notices about classifiers: `jev` named without a TypeSafe key, files whose `model:` answers instead of another model, names under `classifiers:` that no file has, and files that are not used because another file has their name. A classifier notice is sent again when what it says changes, or when it applies again after a start where it did not |
 | `state/left-behind-schedules-told` | the ids of schedules the owner was told at boot still run for a chat that is gone (named once each; a notice that can't be recorded in the owner's main chat is tried at the next boot). A command the owner kept at a delete is not among them. Nothing is deleted; the owner ends one by asking chief |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |

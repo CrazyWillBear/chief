@@ -244,14 +244,32 @@ def build_settings_routes(
             string(body, "before"),
         )
 
+    def known_model(name: str) -> str:
+        return validate_model_name(
+            name, aliases=models, default_model=manager.default_model
+        )
+
     async def model(chat: _Chat, body: Body) -> None:
         if not (chosen := string(body, "model").strip()):
             await manager.clear_model(chat.thread, chat.channel)
             return
-        known = validate_model_name(
-            chosen, aliases=models, default_model=manager.default_model
+        await manager.set_model(chat.thread, chat.channel, known_model(chosen))
+
+    async def profile(chat: _Chat, body: Body) -> None:
+        """Pick a profile, "" for the default; ``model`` then makes it a one-off."""
+        name = string(body, "profile")
+        if name and name not in manager.defaults.profiles:
+            raise HTTPException(409, f"there is no profile called {name}")
+        chosen = body.get("model") and known_model(string(body, "model").strip())
+        await manager.pick_profile(chat.thread, chat.channel, name or None)
+        if chosen:
+            await manager.set_model(chat.thread, chat.channel, chosen)
+
+    async def undo(chat: _Chat, body: Body) -> None:
+        """Drop what was changed in the chat, which stays on its profile."""
+        await manager.pick_profile(
+            chat.thread, chat.channel, files.profile(chat.thread)
         )
-        await manager.set_model(chat.thread, chat.channel, known)
 
     async def effort(chat: _Chat, body: Body) -> None:
         level = string(body, "effort").strip()
@@ -291,6 +309,8 @@ def build_settings_routes(
         "permissions": permissions,
         "instructions": instructions,
         "model": model,
+        "profile": profile,
+        "undo": undo,
         "effort": effort,
         "autocompact": autocompact,
         "compact": compact,

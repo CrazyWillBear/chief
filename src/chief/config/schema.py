@@ -91,6 +91,26 @@ class AliasSpec:
 
 
 @dataclass(frozen=True)
+class ProfileSpec:
+    """One ``model_profiles`` entry: how a chat on it runs.
+
+    ``effort`` None leaves it to the default profile; ``autocompact`` is tokens,
+    a share of the window, or 0 for the default profile's.
+    """
+
+    model: str
+    effort: str | None = None
+    autocompact: int | float = 0
+
+
+#: Where a chat is compacted when nothing sets it.
+DEFAULT_LIMIT_TOKENS = 300_000
+
+#: The profile made of the keys that came before profiles.
+FIRST_PROFILE = "Everyday"
+
+
+@dataclass(frozen=True)
 class ClassifierSettings:
     """One classifier's own settings from ``classifiers``, which beat its file.
 
@@ -158,8 +178,15 @@ class Config:
         default_factory=lambda: {"default": "qwen/qwen3-coder"}
     )
     temperature: float = 0.0
-    # The effort of chats on the default model without their own; None leaves it
-    # to the model's alias (chief.agent.model_defaults has the whole order).
+    # The named setups a chat can run on, and the default one's name. Where there
+    # are any, ``models.default``, ``default_effort`` and ``compaction_limit`` hold
+    # the default profile's values, whatever config.yaml says under those keys.
+    model_profiles: dict[str, ProfileSpec] = field(default_factory=dict)
+    default_profile: str = ""
+    # What was wrong with the profiles; the loader fills it, not a config key.
+    profile_notices: tuple[str, ...] = ()
+    # The effort of the default profile; None leaves it to the model's alias
+    # (chief.agent.model_defaults has the whole order).
     default_effort: str | None = None
     # Each classifier's own settings by name, from ``classifiers.<name>``; they beat
     # its file's ``model:`` and thresholds (chief.classifier_models has the order).
@@ -239,7 +266,7 @@ class Config:
     # Context compaction: fold old history into a summary note when a thread's
     # transcript nears the model's context window. The threshold is a token
     # limit: the chat's own /autocompact setting, else limit, else ratio
-    # if it is set to anything but 0.40, else 300k; capped at 80% of the window
+    # if it is set to anything but 0.40, else 300k; capped at 95% of the window
     # and raised to the floor. The window is the thread's *current* model's,
     # resolved per turn (config override -> OpenRouter metadata -> default_window).
     compaction_ratio: Ratio = 0.40
@@ -315,3 +342,23 @@ class Config:
     def default_model(self) -> str:
         """The model of the ``default`` role."""
         return self.models["default"]
+
+    @property
+    def unprofiled_limit(self) -> int | float:
+        """What a chat with no limit of its own is compacted at, as set here."""
+        if self.compaction_limit:
+            return self.compaction_limit
+        ratio = self.compaction_ratio
+        return DEFAULT_LIMIT_TOKENS if ratio == type(self).compaction_ratio else ratio
+
+    def profiles(self) -> tuple[dict[str, ProfileSpec], str]:
+        """The profiles and the default one's name.
+
+        Without any, the default model, effort and limit make up one.
+        """
+        if self.model_profiles:
+            return dict(self.model_profiles), self.default_profile
+        spec = ProfileSpec(
+            self.default_model, self.default_effort, self.compaction_limit
+        )
+        return {FIRST_PROFILE: spec}, FIRST_PROFILE

@@ -17,7 +17,7 @@ from typing import Any
 
 from chief.agent.loop import run_turn
 from chief.agent.turn_budget import SpendStop
-from chief.budget import Budget, BudgetState, BudgetStatus
+from chief.budget import Budget, BudgetState
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Provider, Usage
 from chief.provider.markers import strip_tags
@@ -43,7 +43,7 @@ def _as_named(model: str | None) -> str | None:
     return model
 
 
-def _no_default(model: str) -> str | None:
+def _no_default(model: str, named: str | None) -> str | None:
     """No default effort is set (the default)."""
     return None
 
@@ -67,15 +67,17 @@ class RunDeps:
             the subagent).
         downgrade_model: Returns the model to fall back to once the budget is
             spent, None to stop the run.
-        own_model: Returns the model an agent names if it can run, else None.
+        own_model: Returns the model of what an agent names, a model or a
+            profile, if it can run, else None.
         member_slots: Holds the turns of runs a squad member spawned, apart
             from ``slots``; None sends every run through ``slots``.
         stopped: Returns whether a parent thread's squad is stopped; a run
             whose parent is stopped makes no further call and ends.
         charged_to: Returns the squad a run's calls are charged to, given its
             parent thread; None charges none.
-        default_effort: Returns the effort of a run on a given model whose agent
-            names none, or None to leave it to the model.
+        default_effort: Returns the effort of a run that has none of its own, on
+            a given model and under what its agent names (a profile's effort
+            counts), or None to leave it to the model.
     """
 
     provider: Provider
@@ -88,7 +90,7 @@ class RunDeps:
     member_slots: MemberSlots | None = None
     stopped: Callable[[str], Awaitable[bool]] = _never_stopped
     charged_to: Callable[[str], Awaitable[str | None]] = _never_charged
-    default_effort: Callable[[str], str | None] = _no_default
+    default_effort: Callable[[str, str | None], str | None] = _no_default
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
@@ -127,6 +129,11 @@ async def drive(
 
     async def end(outcome: str, text: str) -> None:
         run.close(outcome)
+        if run.lost_model:
+            text = (
+                f"{text}\n\nNote: {run.lost_model!r} is no profile or model now, "
+                "so it ran on the default."
+            )
         await report(run, text)
 
     try:
@@ -134,7 +141,8 @@ async def drive(
             if await deps.stopped(run.parent_key):
                 return await end("squad", run.ended("stopped with its squad"))
             status = await deps.budget.status() if deps.budget is not None else None
-            model = _model(run, deps, status)
+            exhausted = status is not None and status.state is BudgetState.EXHAUSTED
+            model = _model(run, deps, exhausted)
             spend = SpendStop(status)
 
             async def spent(usage: Usage, spend: SpendStop = spend) -> None:
@@ -156,13 +164,16 @@ async def drive(
             if model is None:
                 return await end("budget", run.ended("stopped: budget exhausted"))
             run.model = model
+            # The model for a spent budget is on no profile.
+            named = None if exhausted else run.agent.model
+            run.effort = run.agent.effort or deps.default_effort(model, named)
             run.set_state("queued")
             async with _slot(run, deps):  # held only while a turn runs, never idle
                 run.set_state("working")
                 result = await run_turn(
                     provider=deps.provider,
                     model=model,
-                    effort=run.agent.effort or deps.default_effort(model),
+                    effort=run.effort,
                     messages=run.messages,
                     tools=tools,
                     on_delta=_drop_delta,
@@ -207,11 +218,14 @@ def _slot(run: SubagentRun, deps: RunDeps) -> AbstractAsyncContextManager[object
     return deps.member_slots.hold(run.parent_key, deps.slots)
 
 
-def _model(run: SubagentRun, deps: RunDeps, status: BudgetStatus | None) -> str | None:
+def _model(run: SubagentRun, deps: RunDeps, exhausted: bool) -> str | None:
     """Pick the run's next model: its own, else the downgrade, else None (stop)."""
-    if status is None or status.state is not BudgetState.EXHAUSTED:
-        return deps.own_model(run.agent.model) or deps.default_model()
-    return deps.downgrade_model()
+    if exhausted:
+        return deps.downgrade_model()
+    own = deps.own_model(run.agent.model)
+    if run.agent.model and own is None:
+        run.lost_model = run.agent.model
+    return own or deps.default_model()
 
 
 def _span(seconds: float) -> str:

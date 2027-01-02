@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.model_defaults import ModelDefaults
 from chief.budget import Budget
+from chief.config import ProfileSpec
 from chief.persistence.db import make_session_factory
 from chief.provider.base import Completion, ToolCall, ToolSpec, Usage
 from chief.subagents import AgentDef
@@ -243,12 +244,12 @@ async def test_a_run_with_no_effort_takes_the_default_on_the_default_model(
 ) -> None:
     provider = FakeProvider([text_turn("ok")])
     run = make_run(agent=replace(AGENT, model=model, effort=effort))
-    defaults = ModelDefaults("n", "high")
+    defaults = ModelDefaults({"one": ProfileSpec("n", "high")}, "one")
     deps = RunDeps(
         provider,
         lambda: defaults.model,
         asyncio.Semaphore(1),
-        default_effort=defaults.effort_for,
+        default_effort=defaults.inherited_effort,
     )
     await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert [s.effort for s in provider.samplings] == [asked]
@@ -311,7 +312,10 @@ async def test_a_run_whose_model_is_missing_runs_on_the_default(
         own_model=lambda model: None if model == "gone" else model,
     )
     await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
-    assert provider.models == ["m"] and reports == ["done"]
+    assert provider.models == ["m"]
+    assert reports == [
+        "done\n\nNote: 'gone' is no profile or model now, so it ran on the default."
+    ]
     assert run.agent.model == "gone"
 
 

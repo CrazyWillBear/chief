@@ -237,7 +237,7 @@ def spawn_naming(
     root = tmp_path / "agents"
     root.mkdir(exist_ok=True)
     (root / "a.md").write_text(f"---\nname: a\ndescription: d\n{agent}\n---\nGo.\n")
-    checks = SpawnChecks(AgentRegistry(root), groups, set(), lambda: "m")
+    checks = SpawnChecks(AgentRegistry(root), groups, str)
     plan = checks.plan(CONTEXT, "a", permission_groups=["readonly"], tools=[tool])
     return plan if isinstance(plan, str) else None
 
