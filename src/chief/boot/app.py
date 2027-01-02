@@ -119,6 +119,7 @@ from chief.persistence.session_files import SessionFiles
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
+from chief.profile_renames import finish_renames, renames_file
 from chief.provider.base import Provider, ToolCall
 from chief.provider.model_names import ModelNames
 from chief.recipients import REPLY
@@ -648,6 +649,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
+    # And one during a profile's rename leaves chats on its old name.
+    await finish_renames(core.manager, renames_file(config.db_path))
     made = made_session(core.hooks, config.hooks_timeout_seconds, logger)
     register_native_tools(
         core.registry,

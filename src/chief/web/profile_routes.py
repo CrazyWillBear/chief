@@ -37,6 +37,7 @@ from chief.config import (
 )
 from chief.model_settings import ModelSettings, apply_profiles
 from chief.owner import WEB_MAIN
+from chief.profile_renames import finish_renames, note_rename
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.provider.sampling import DEFAULT
 from chief.web.json_routes import Body, Refusal, answering, string
@@ -75,11 +76,16 @@ class _Page:
     """What the section shows, and the rules for changing it."""
 
     def __init__(
-        self, manager: SessionManager, models: ModelSettings, path: Path
+        self,
+        manager: SessionManager,
+        models: ModelSettings,
+        path: Path,
+        renames: Path,
     ) -> None:
         self._manager = manager
         self._models = models
         self._path = path
+        self._renames = renames
 
     def _read(self) -> _Profiles:
         defaults = self._manager.defaults
@@ -222,16 +228,35 @@ class _Page:
             kept = profile_values(old)
             values = {k: v for k, v in values.items() if v != kept[k]}
         renamed = (was, name) if was and name != was else None
-        self._write(
-            found,
-            {was or name: values},
-            renamed=renamed,
-            default=name if was == found.default else None,
-            keep_refused=old is not None and effort == old.effort,
-        )
         if renamed:
-            await self._move(*renamed)
+            self._note(*renamed)
+        failed = ""
+        try:
+            self._write(
+                found,
+                {was or name: values},
+                renamed=renamed,
+                default=name if was == found.default else None,
+                keep_refused=old is not None and effort == old.effort,
+            )
+        finally:
+            # Moves the chats; after a refused write, only forgets the note.
+            if renamed:
+                failed = await finish_renames(self._manager, self._renames)
+        if failed:
+            warning = (
+                f"{warning} The profile was renamed, but not every chat could be "
+                f"saved: {failed}. Chief tries again when it next starts."
+            ).strip()
         return warning
+
+    def _note(self, old: str, new: str) -> None:
+        try:
+            note_rename(self._renames, old, new)
+        except OSError as error:
+            raise Refusal(
+                f"The rename couldn't be started, so nothing changed: {error}"
+            ) from error
 
     def _check_name(self, found: _Profiles, name: str, was: str, model: str) -> None:
         if not name:
@@ -320,7 +345,14 @@ class _Page:
         if agreed != question:
             return question
         self._write(found, {name: None})
-        await self._move(name, None)
+        try:
+            await self._manager.move_chats(name, None)
+        except OSError as error:
+            logger.exception("could not move the chats of profile %s", name)
+            raise Refusal(
+                f"The profile was deleted, but not every chat on it could be "
+                f"moved: {error}. Those run on the default; pick a profile in them."
+            ) from error
         return ""
 
     def _write(
@@ -348,16 +380,6 @@ class _Page:
             raise Refusal(str(error)) from error
         apply_profiles(self._manager, self._path, keep_refused=keep_refused)
 
-    async def _move(self, old: str, new: str | None) -> None:
-        try:
-            await self._manager.move_chats(old, new)
-        except OSError as error:
-            logger.exception("could not move the chats of profile %s", old)
-            raise Refusal(
-                f"The profile was changed, but not every chat on {old} could be "
-                f"moved: {error}. Those run on the default; pick a profile in them."
-            ) from error
-
 
 def _shown(spec: ProfileSpec) -> dict[str, str]:
     """A profile's values as the page was sent them."""
@@ -372,6 +394,8 @@ def build_profile_routes(
     manager: SessionManager,
     models: ModelSettings,
     path: Path = Path("config.yaml"),
+    *,
+    renames: Path,
 ) -> list[Route]:
     """Build the routes that show and change the model profiles.
 
@@ -379,11 +403,12 @@ def build_profile_routes(
         manager: Holds the live profiles and knows the chats.
         models: The model names there are, and the effort each runs on.
         path: The config file.
+        renames: Where a rename is written down until its chats have it.
 
     Returns:
         ``GET /profiles`` and the ``POST`` routes below it.
     """
-    page = _Page(manager, models, path)
+    page = _Page(manager, models, path, renames)
 
     async def show(request: Request) -> Response:
         return JSONResponse(await page.show())

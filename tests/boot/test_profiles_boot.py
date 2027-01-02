@@ -6,6 +6,7 @@ from typing import Any
 import yaml
 
 from chief.model_settings import upgrade_profiles
+from chief.profile_renames import note_rename, renames_file
 from tests.boot import test_reload
 from tests.boot.test_app import read_finals
 from tests.boot.test_reload import Box
@@ -249,3 +250,21 @@ async def test_a_profiles_removed_model_is_told(box: Box) -> None:
         while "gone-soon" not in history or "no longer set up" not in history:
             await asyncio.sleep(0.05)
             history = str(await box.app.store.load("web:main"))
+
+
+async def test_a_rename_cut_short_by_a_crash_is_finished_at_the_next_start(
+    box: Box,
+) -> None:
+    _write(box, Deep=DEEP)
+    await box.start(text_turn("ok"))
+    await _say(box, "/model Deep")
+    await box.stop()
+    # What a crash leaves: the name written down and in config.yaml, not in the chat.
+    record = renames_file(box.instance / "data/chief.db")
+    note_rename(record, "Deep", "Deeper")
+    _write(box, Deeper=DEEP)
+
+    await box.start(text_turn("ok"))
+
+    assert await _turn(box) == ("deep-model", "high")
+    assert not record.exists()

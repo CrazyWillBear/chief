@@ -11,6 +11,7 @@ from chief.agent.manager import SessionManager
 from chief.config import AliasSpec, ProfileSpec, load_config
 from chief.model_settings import ModelSettings, apply_profiles
 from chief.persistence.store import MessageStore
+from chief.profile_renames import finish_renames
 from chief.web.profile_routes import build_profile_routes
 from tests.test_autocompact_command import home, manager_for
 
@@ -41,7 +42,9 @@ def page(store: MessageStore, home: Path) -> Page:
     (home / "config.yaml").write_text(CONFIG)
     apply_profiles(manager, home / "config.yaml")
     models = ModelSettings(manager, frozenset(aliases), aliases)
-    routes = build_profile_routes(manager, models, home / "config.yaml")
+    routes = build_profile_routes(
+        manager, models, home / "config.yaml", renames=home / "renames.json"
+    )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     return httpx.AsyncClient(transport=transport, base_url="http://web"), manager
 
@@ -172,7 +175,7 @@ async def test_renaming_takes_its_chats_and_the_default_along(
 
 
 async def test_one_chat_that_cant_be_saved_does_not_stop_a_rename(
-    page: Page, monkeypatch: pytest.MonkeyPatch
+    page: Page, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, manager = page
     for thread in ("web:one", "web:two"):
@@ -192,6 +195,9 @@ async def test_one_chat_that_cant_be_saved_does_not_stop_a_rename(
     failed, moved = asked
     assert f"{failed} is read only" in reply.text
     assert manager.files.profile(moved) == "Deeper"
+    monkeypatch.undo()
+    await finish_renames(manager, home / "renames.json")  # as a start does
+    assert manager.files.profile(failed) == "Deeper"
 
 
 async def test_saving_over_a_change_made_elsewhere_is_refused(

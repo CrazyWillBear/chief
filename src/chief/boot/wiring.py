@@ -54,6 +54,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.pkg import CLONED_PACKAGES_DIR
 from chief.policy import owner_audience
+from chief.profile_renames import renames_file
 from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.registry_apply import INSTALLED_REGISTRY
@@ -399,7 +400,11 @@ def build_adapters(
                     tool_names,
                     frozenset(config.provider_aliases),
                 ),
-                *build_profile_routes(core.manager, commands.models),
+                *build_profile_routes(
+                    core.manager,
+                    commands.models,
+                    renames=renames_file(config.db_path),
+                ),
                 *build_permission_group_routes(
                     PermissionGroups(
                         core.tool_sets,
