@@ -8,6 +8,7 @@ import pytest
 from chief.agent.manager import SessionManager
 from chief.agent.model_defaults import ModelDefaults
 from chief.config import AliasSpec, ProfileSpec
+from chief.model_settings import ModelSettings
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider
 from chief.provider.model_names import ModelNames, UnknownModelError
@@ -262,3 +263,25 @@ def test_a_profile_deleted_before_a_restart_is_still_known_to_be_gone() -> None:
     )
 
     assert restarted.subagent_model("Deep") is None
+
+
+async def test_followers_counts_other_profiles_that_take_the_default_effort(
+    store: MessageStore,
+) -> None:
+    manager = _manager(store, FakeProvider([]), None)
+    manager.set_profiles(
+        {
+            "Everyday": ProfileSpec(DEFAULT_MODEL, "high"),
+            "Bare": ProfileSpec("a/b"),
+            "Fixed": ProfileSpec("a/b", "low"),
+        },
+        "Everyday",
+    )
+    await manager.get_or_create("cli:plain", "cli")
+    for thread, profile in (("bare", "Bare"), ("own", "Bare"), ("fixed", "Fixed")):
+        await manager.pick_profile(f"cli:{thread}", "cli", profile)
+    await manager.set_model("cli:own", "cli", "c/d")
+
+    count = await ModelSettings(manager, frozenset(), {}).followers()
+
+    assert (count.chats, count.model, count.effort) == (4, 1, 3)

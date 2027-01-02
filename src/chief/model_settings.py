@@ -197,7 +197,7 @@ class ModelSettings:
         return alias is None or alias.effort != OFF
 
     async def followers(self) -> Followers:
-        """Count the chats on the default model, and those on its effort too.
+        """Count the chats on the default model, and those that take its effort.
 
         Returns:
             The counts; finished sessions are left out.
@@ -207,13 +207,16 @@ class ModelSettings:
         model = effort = 0
         for row in rows:
             thread = row["thread"]
-            on_default = defaults.profile_of(files.profile(thread)) == defaults.default
+            stored = files.profile(thread)
+            on_default = defaults.profile_of(stored) == defaults.default
             model += on_default and row["model"] is None
-            effort += (
-                on_default
-                and row["model"] in (None, defaults.model)
-                and files.effort(thread) is None
-            )
+            if files.effort(thread) is not None:
+                continue
+            # As ``ModelDefaults.inherited_effort`` hands it out.
+            if stored in defaults.profiles:
+                effort += on_default or not defaults.profiles[stored].effort
+            else:
+                effort += row["model"] in (None, defaults.model)
         return Followers(chats=len(rows), model=model, effort=effort)
 
 
