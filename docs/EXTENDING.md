@@ -274,10 +274,10 @@ core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
 A file with no groups and no `tools` caps nothing itself but what its `deny_tools`
-takes away; `general` is one. No subagent gets more than its
-chat has, nor anything in **`SUBAGENT_NEVER`** — hardcoded
-ahead of the filters, so no definition can grant those. SUBSYSTEMS.md, "Subagents",
-lists them and says why.
+takes away; `general` is one. No subagent gets more than its chat has, unless its
+agent file asks for more and the owner says yes for that run. None ever gets anything
+in **`SUBAGENT_NEVER`** — hardcoded ahead of the filters, so no definition or yes can
+grant those. SUBSYSTEMS.md, "Subagents", lists them and says why.
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is
