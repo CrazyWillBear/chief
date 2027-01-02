@@ -8,6 +8,7 @@ the public surface re-exported here so callers keep importing from
 
 from chief.config.load import load_config, load_raw, yaml_position
 from chief.config.schema import (
+    FIRST_PROFILE,
     OFF,
     AliasSpec,
     AlwaysScope,
@@ -15,16 +16,19 @@ from chief.config.schema import (
     ClassifierSettings,
     Config,
     ConfigError,
+    ProfileSpec,
     ToolProfile,
 )
 from chief.config.write import (
     edit_classifiers,
     edit_tool_profiles,
     merge_config,
+    save_default_profile,
     turn_off,
 )
 
 __all__ = [
+    "FIRST_PROFILE",
     "OFF",
     "AliasSpec",
     "AlwaysScope",
@@ -32,6 +36,7 @@ __all__ = [
     "ClassifierSettings",
     "Config",
     "ConfigError",
+    "ProfileSpec",
     "ToolProfile",
     "edit_classifiers",
     "edit_tool_profiles",
@@ -39,5 +44,6 @@ __all__ = [
     "load_raw",
     "yaml_position",
     "merge_config",
+    "save_default_profile",
     "turn_off",
 ]

@@ -83,6 +83,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `models.<role>` | `models` | `dict[str,str]` | `{"default": "qwen/qwen3-coder"}` | — |
 | `models.temperature` | `temperature` | `float` | `0.0` | — |
 | `models.default_effort` | `default_effort` | `str \| None` | `None` | — |
+| `model_profiles.<name>` | `model_profiles` | `dict[str,ProfileSpec]`: `{model, effort, autocompact}` | `{}` (the template ships `Everyday`) | — |
+| `default_profile` | `default_profile` | `str` | `""` | — |
 | `classifiers.<name>` | `classifiers` | `dict[str,ClassifierSettings]`: `model`, `threshold`, `thresholds` (below) | `{}` | — |
 | `provider_base_url` | `provider_base_url` | `str` | OpenRouter v1 | `CHIEF_PROVIDER_BASE_URL` |
 | `provider_backends.<n>` | `provider_backends` | `dict[str,BackendSpec]` | `{}` | via `api_key_env` |
@@ -161,20 +163,63 @@ A relative path, default or set, is under the instance dir.
 
 `Config.default_model` is a derived property: `self.models["default"]`, as loaded
 at boot or by the last `reload`. A `/model-global` change moves the live default,
-which this does not track.
+which this does not track. With profiles, it, `default_effort` and
+`compaction_limit` hold the default profile's values.
+
+## Model profiles
+
+A profile names what a chat runs on:
+
+```yaml
+model_profiles:
+  Everyday: {model: qwen/qwen3-coder}
+  Deep: {model: opus, effort: high, autocompact: 0.6}
+default_profile: Everyday
+```
+
+`model` is required. `effort` is a level as for `/effort`; `autocompact` is a
+compaction limit as `/autocompact` takes it in the file (tokens, or a share of the
+window as a decimal). Only the owner creates, changes or deletes a profile: a hand
+edit, or an agent's edit of `config.yaml`, which asks as any edit of it does.
+Changes count after `reload`, with no restart.
+
+- **Which chat is on which.** `/model <profile>` picks one and clears the model,
+  effort and limit set in that chat; `Settings.yaml` keeps it under `profile`.
+  A chat that picked none follows `default_profile`, also when that changes.
+- **What wins.** For model, effort and limit each: the chat's own value, else its
+  profile's, else the default profile's. A chat with its own model and no profile
+  is on a one-off model: its effort is its own, else the alias's, else `medium`,
+  unless that model is the default profile's.
+- **Commands.** `/model <profile or model>`, `/effort` and `/autocompact` change
+  this chat only. `/model default` leaves the chat's profile, clearing what was
+  set there; the web's "Default" model choice only clears the chat's own model.
+  `/model-global <model>` (owner only), `/effort-global`,
+  `/autocompact default` and the General page change the default profile;
+  `/model-global <profile>` makes that one the default.
+- **Names.** A profile can't be named after a model, an alias, `default` or `jev`.
+- **What is wrong is said.** A broken entry is left out, a missing or unknown
+  `default_profile` means the first one, and a chat whose profile is gone runs on
+  the default and keeps its choice. A profile whose model was removed runs on the
+  default profile's model. The owner is told of each once, and `/model` says so
+  too. With no profile that works, the notice names what runs instead, and a
+  change to a broken entry is refused until it is mended.
+- **Older instances.** The first start writes one profile, `Everyday`, from
+  `models.default`, `models.default_effort` and `compaction.limit` (or `ratio`),
+  and removes those keys. Set by hand afterwards they do nothing but bring a
+  notice. A release from before profiles would not see them.
 
 Notes on specific keys:
 
 - **`models` is merged, not replaced** — the shipped `default` role plus the
   roles you set; a blank role counts as unset.
-- **`models.default` changes live with `/model-global <model>`.** It validates
-  the name like `/model`, writes `models.default` to `config.yaml` (comments
-  kept) and updates the default at once, with no restart. Threads without their
-  own `/model` override, subagents whose agent file names no model, and the
-  classifiers and tool screen (where no other model is set for them, below) use
-  the new default from their next call. The reply lists the
-  threads that have their own model. Bare `/model-global` shows the default. A
-  failed write changes nothing and replies `error: …`.
+- **`/model-global <model>` gives the default profile a model**, owner only. It
+  validates the name like `/model`, writes it to `config.yaml` (comments kept) and
+  counts at once, with no restart. Chats with neither their own model nor another
+  profile, subagents whose agent file names no model, and the classifiers and tool
+  screen (where no other model is set for them, below) use it from their next call.
+  A limit the new model can't take is lowered, with a warning. The reply lists the
+  chats that have their own model. Bare `/model-global` shows the default. A failed
+  write changes nothing and replies `error: …`.
 - **A removed model.** A chat's `/model` choice that was an alias and no longer is one
   is *missing*: the default model is used in its place, after a `reload` and after a
   restart alike. The choice is kept, so it counts again once the alias is back.
@@ -187,12 +232,11 @@ Notes on specific keys:
   default model answers, except `models.downgrade`, where a spent budget then refuses
   the turn. Only names that have been aliases can be missing
   (`data/state/model-aliases.json`), and never `jev` or the default model; any other
-  name goes to the default backend as a model id. `models.default` naming a removed
-  alias is sent as that bare id, so change it too.
-- **`models.default_effort` changes live with `/effort-global <level>`**, owner
-  only: it writes the key and counts from each chat's next turn. The level is one
-  word, otherwise unchecked. Bare, it shows the value; `default` clears it, which
-  leaves the key empty. What it applies to: "Which effort a call sends", below.
+  name goes to the default backend as a model id. The default profile's model naming a
+  removed alias is sent as that bare id, so change it too.
+- **`/effort-global <level>` sets the default profile's effort**, owner only. The
+  level is one word, otherwise unchecked. Bare, it shows the value; `default`
+  clears it. What it applies to: "Which effort a call sends", below.
 - **Who answers a classifier** (`chief.classifier_models`). `jev` is a model name
   like any other: it is TypeSafe, and needs its key. The first model is, in order:
 
@@ -368,16 +412,17 @@ Notes on specific keys:
   1. the chat's own: `/effort <level>`, kept under `effort` in its
      `sessions/<thread>/Settings.yaml`. `/effort off` sends none, `/effort default`
      clears it, and the agent's `session` create `effort` seeds it on a new chat
-  2. `models.default_effort`, if the chat runs on the default model
-  3. the alias's `effort`
-  4. `medium`
+  2. its profile's `effort`
+  3. the default profile's, if the chat picked a profile or runs on the default
+     profile's model
+  4. the alias's `effort`
+  5. `medium`
 
-  So a default model and a default effort are one pair: a chat on another model
-  keeps what that model's alias says. Bare `/effort` says which one applies.
+  So a one-off model keeps what its alias says. Bare `/effort` says which one applies.
   A squad member is a chat like any other. A subagent run follows the same order
   for its model, where its own effort is the spawn's `effort`, else its agent
   file's; it does not inherit the parent chat's `/effort`. Background calls
-  (compaction, classifiers, the screen) skip 1 and 2. Wire: the `openai` kind
+  (compaction, classifiers, the screen) skip 1 to 3. Wire: the `openai` kind
   sends a top-level `reasoning_effort`, the `anthropic` kind `output_config.effort`.
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
@@ -451,13 +496,13 @@ Notes on specific keys:
 - **`quiet_hours` is `"HH:MM-HH:MM"`** and may span midnight; prompt-waking
   schedule fires inside the window defer to its end (command schedules run
   silently and are never deferred).
-- **`compaction` limit: the chat's own, else the default.** A chat's own limit
+- **`compaction` limit: the chat's own, else its profile's.** A chat's own limit
   is `autocompact` in its `Settings.yaml`, set by `/autocompact <amount>`
   (`100`, `100k` or `1m` tokens, or `40%` or `0.4` of the window;
-  `/autocompact default` removes it). Without one, the default applies:
-  `compaction.limit`, set by `/autocompact default <amount>`
-  (`/autocompact default clear` writes `0`), and when that is `0`, 300,000
-  tokens. Both keys hold a whole number of tokens or a share as a decimal
+  `/autocompact default` removes it). Without one, its profile's `autocompact`
+  applies, else the default profile's (`/autocompact default <amount>` sets it,
+  `/autocompact default clear` removes it), else 300,000 tokens. In a file with no
+  profiles, `compaction.limit` stands for the default one's. Both hold a whole number of tokens or a share as a decimal
   (`0.4`; `1.0` is all of it, `1` is one token). A share is stored as it is and
   worked out against the window each turn, so it follows a change of model.
   The most is 95% of the model's window. A higher one set by a command or on the

@@ -1,5 +1,7 @@
 """The config writer: deterministic deep-merge into config.yaml.
 
+styleguide: file-length — every edit of config.yaml, sharing one private round-trip.
+
 Writes go through here (via ``chief.config_apply``, package install scripts and
 the sampling policy's :func:`turn_off`) so standard keys are set byte-exactly
 instead of retyped by the model — and never appended, which the strict loader
@@ -26,7 +28,7 @@ from ruamel.yaml.scalarstring import SingleQuotedScalarString
 from ruamel.yaml.tokens import CommentToken
 
 from chief.config.load import load_config, load_raw
-from chief.config.schema import OFF, ConfigError
+from chief.config.schema import OFF, ConfigError, ProfileSpec
 from chief.private_file import write_private
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ _STR_TAG = "tag:yaml.org,2002:str"
 _ORDER = "tool_list_order"
 _PROFILES = "tool_profiles"
 _CLASSIFIERS = "classifiers"
+_MODEL_PROFILES = "model_profiles"
 _MODELS = "models"
 
 
@@ -55,6 +58,65 @@ def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> N
             load; the file is left as it was.
     """
     _edit(path, lambda document: _merge(document, updates, last=True))
+
+
+def save_default_profile(
+    name: str,
+    spec: ProfileSpec,
+    changed: Sequence[str],
+    path: Path = Path("config.yaml"),
+) -> None:
+    """Write a profile's changed keys, or make it the default one, in one write.
+
+    A profile the file lacks is written whole and made the default. The first
+    profile of a file also takes away the keys that profiles replace.
+
+    Args:
+        name: The profile.
+        spec: What it holds.
+        changed: The keys of ``spec`` to write; none makes it the default.
+        path: The config file.
+
+    Raises:
+        ConfigError: When the result would not load, or the profile in it would
+            not work; the file is left as it was.
+        OSError: The write failed.
+    """
+
+    def works(written: Path) -> None:
+        # A broken entry only gets a notice, and would be lost on the next boot.
+        config = load_config(written)
+        if name not in config.model_profiles:
+            why = "; ".join(config.profile_notices)
+            raise ConfigError(f"mend model_profiles.{name} in {path} first: {why}")
+
+    def change(document: CommentedMap) -> None:
+        loaded = load_raw(path)
+        block = loaded.get(_MODEL_PROFILES)
+        exists = isinstance(block, Mapping) and name in block
+        values = {
+            "model": spec.model,
+            "effort": spec.effort,
+            "autocompact": spec.autocompact or None,
+        }
+        if exists:
+            values = {key: value for key, value in values.items() if key in changed}
+        if values:
+            _edit_block(document, path, _MODEL_PROFILES, {name: values}, None)
+        if not (exists and changed):
+            _add(document, "default_profile", pinned(name), last=True)
+        if _MODEL_PROFILES not in loaded:
+            for key, gone in (
+                (_MODELS, ("default", "default_effort")),
+                ("compaction", ("limit", "ratio")),
+            ):
+                if isinstance(node := document.get(key), CommentedMap):
+                    _set_keys(node, dict.fromkeys(gone))
+
+    try:
+        _edit(path, change, works)
+    except (yaml.YAMLError, RoundTripError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
 
 
 def edit_tool_profiles(
@@ -295,13 +357,17 @@ def turn_off(
     return True
 
 
-def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
+def _edit(
+    path: Path,
+    change: Callable[[CommentedMap], None],
+    check: Callable[[Path], object] = load_config,
+) -> None:
     """Round-trip config.yaml through ``change``; rewrite it once the result loads."""
     load_raw(path)  # the strict loader names a duplicated key; ruamel would not
     text = path.read_text() if path.exists() else ""
     data = edit_yaml(text, change).encode()
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    write_private(path, data, mode, check=load_config, in_place=True)
+    write_private(path, data, mode, check=check, in_place=True)
 
 
 def edit_yaml(

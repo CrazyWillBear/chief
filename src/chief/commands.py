@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
+from chief.agent.session import Session
 from chief.config import AliasSpec
 from chief.cron.service import CronService
 from chief.idle_commands import IdleCompactCommand
@@ -25,7 +26,17 @@ from chief.verbs import UsageError, split_words
 
 logger = logging.getLogger(__name__)
 
-_EFFORT_SOURCES = {"chat": "this thread", "default": "follows the default"}
+_EFFORT_SOURCES = {
+    "chat": "this thread",
+    "profile": "from its profile",
+    "default": "follows the default",
+}
+_PROFILES_HELP = (
+    "A model profile names a model, an effort and a compaction limit. "
+    "/model <profile or model> picks for this chat; /effort and /autocompact change "
+    "this chat only; /model-global <profile or model>, /effort-global and "
+    "/autocompact default change the default profile."
+)
 
 CommandHandler = Callable[[str, Message], Awaitable[str]]
 
@@ -170,7 +181,7 @@ class CommandSet:
 
     async def _help(self, args: str, message: Message) -> str:
         names = ", ".join(f"/{n}" for n in sorted(self._commands))
-        return f"commands: {names}"
+        return f"commands: {names}\n{_PROFILES_HELP}"
 
     async def _list_monitors(self, args: str, message: Message) -> str:
         rows = await self._monitors.list_monitors()
@@ -232,20 +243,27 @@ class CommandSet:
         return await session.context()
 
     async def _model(self, args: str, message: Message) -> str:
-        session = await self._manager.get_or_create(message.thread_key, message.channel)
+        """Show, or pick a profile or a model for THIS thread."""
+        tk, channel = message.thread_key, message.channel
+        session = await self._manager.get_or_create(tk, channel)
+        defaults = self._manager.defaults
         if not args:
-            stored = session.model_override
-            where = "this thread" if stored else "default"
-            defaults = self._manager.defaults
-            if stored and defaults.own(stored, message.thread_key) is None:
-                where = f"default, until {stored} is set up again"
-            return f"model: {session.model} ({where})"
+            return f"model: {session.model} ({self._model_source(session)})"
         if args == DEFAULT:
-            await self._manager.clear_model(message.thread_key, message.channel)
+            if (profile := session.profile) is None:
+                await self._manager.clear_model(tk, channel)
+                return (
+                    f"model reset to default ({self._manager.default_model}) "
+                    "for this thread"
+                )
+            await self._manager.pick_profile(tk, channel, None)
             return (
-                f"model reset to default ({self._manager.default_model}) "
-                "for this thread"
+                f"this thread left the profile {profile}, and what was set here, "
+                f"for the default ({self._manager.default_model})"
             )
+        if args in defaults.profiles:
+            await self._manager.pick_profile(tk, channel, args)
+            return f"this thread is on the profile {args} ({session.model})"
         try:
             name = validate_model_name(
                 args,
@@ -254,14 +272,37 @@ class CommandSet:
             )
         except UnknownModelError as exc:
             return f"error: {exc}"
-        await self._manager.set_model(message.thread_key, message.channel, name)
+        await self._manager.set_model(tk, channel, name)
         return f"model set to {name} for this thread"
 
+    def _model_source(self, session: Session) -> str:
+        """Say why a chat runs on its model."""
+        defaults, stored = self._manager.defaults, session.model_override
+        profile = session.profile
+        gone = profile is not None and profile not in defaults.profiles
+        parts = []
+        if stored and defaults.own(stored, session.thread_key) is not None:
+            parts.append("this thread")
+        elif stored:
+            parts.append(f"default, until {stored} is set up again")
+        if gone:
+            parts.append(f"default, until the profile {profile} is set up again")
+        elif profile:
+            parts.append(f"profile {profile}")
+        own = stored and defaults.own(stored, session.thread_key)
+        if not own and (lost := defaults.lost_model(profile)):
+            parts.append(f"default model, until {lost} is set up again")
+        return ", ".join(parts) or "default"
+
     async def _model_global(self, args: str, message: Message) -> str:
-        """Change the default model, persisted to config.yaml and live."""
+        """Change the default profile or its model; owner only."""
         if not args:
             return f"default model: {self._manager.default_model}"
-        if (error := self.models.save_model(args)) is not None:
+        if message.sender != OWNER:
+            return "error: only the owner can use /model-global."
+        profile = args in self._manager.defaults.profiles
+        error, warning = await self.models.save_model(args)
+        if error is not None:
             return f"error: {error}"
         pinned = sorted(
             (row["thread"], row["model"])
@@ -269,6 +310,9 @@ class CommandSet:
             if row["model"]
         )
         head = f"default model set to {self._manager.default_model}"
+        if profile:
+            head = f"default profile set to {args} ({self._manager.default_model})"
+        head += f".{warning}" if warning else ""
         if not pinned:
             return f"{head}\nall sessions follow the default"
         lines = "\n".join(f"- {thread}: {model}" for thread, model in pinned)
@@ -290,12 +334,14 @@ class CommandSet:
             if unsent:
                 reply += f" — it applies after switching models: {unsent}"
             return reply
-        level, source = self.models.effort(session.effort, session.model)
+        level, source = self.models.effort(
+            session.effort, session.model, session.profile
+        )
         line = f"effort: {level} ({_EFFORT_SOURCES.get(source, source)})"
         return f"{line} — not sent: {unsent}" if unsent else line
 
     async def _effort_global(self, args: str, message: Message) -> str:
-        """Show, set or clear the default model's effort; owner only."""
+        """Show, set or clear the default profile's effort; owner only."""
         if message.sender != OWNER:
             return "error: only the owner can use /effort-global."
         if args and (error := self.models.save_effort(args)) is not None:

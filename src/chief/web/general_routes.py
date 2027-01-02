@@ -77,8 +77,13 @@ def build_general_routes(
             "followers": chats - own,
         }
 
-    async def save_model(body: dict[str, Any]) -> str | None:
-        return models.save_model(text_of(body, "model"))
+    async def save_model(request: Request) -> Response:
+        reason, warning = await models.save_model(
+            text_of(await request.json(), "model")
+        )
+        if reason:
+            return PlainTextResponse(reason, status_code=409)
+        return PlainTextResponse(warning.strip())
 
     async def save_effort(body: dict[str, Any]) -> str | None:
         return models.save_effort(text_of(body, "effort"))
@@ -98,7 +103,7 @@ def build_general_routes(
 
     return [
         Route("/general", show, methods=["GET"]),
-        Route("/general/model", _saving(save_model), methods=["POST"]),
+        Route("/general/model", save_model, methods=["POST"]),
         Route("/general/effort", _saving(save_effort), methods=["POST"]),
         Route("/general/limit", save_limit, methods=["POST"]),
     ]

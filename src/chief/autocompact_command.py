@@ -6,7 +6,8 @@ import time
 from chief.adapters.base import OWNER, Message
 from chief.agent.compaction import SAFE_RATIO, Limit, limit_tokens
 from chief.agent.manager import SessionManager
-from chief.idle_commands import save_compaction
+from chief.config import ConfigError
+from chief.idle_commands import NOT_SAVED
 
 USAGE = (
     "usage: /autocompact [amount] or /autocompact default [amount | clear]; "
@@ -152,12 +153,41 @@ async def set_chat_limit(
     if measured is None:
         raise LimitRefused(NOT_CONFIGURED)
     _, limit = measured
+    profile = manager.files.profile(thread_key)
+    followed = f"the profile {profile}" if profile else "the default"
     lead = (
-        "This chat now follows the default."
+        f"This chat now follows {followed}."
         if setting is None
         else f"This chat is now shortened at {_shown(setting, limit.window)}."
     )
     return lead + warning + _explain(limit)
+
+
+async def lower_default_limit(manager: SessionManager) -> str:
+    """Hold the default profile's limit to what its model can take.
+
+    For a profile that was just given a model.
+
+    Args:
+        manager: Holds the profiles and what shortens chats.
+
+    Returns:
+        The warning when the limit was lowered, or why it could not be saved;
+        else "".
+    """
+    compactor, setting = manager.compactor, manager.defaults.spec.autocompact
+    if compactor is None or not setting:
+        return ""
+    model = manager.default_model
+    _, limit = await compactor.usage([], model)
+    lowered, warning = _lowered(setting, model, limit)
+    if not warning:
+        return ""
+    try:
+        manager.change_default_profile(autocompact=lowered)
+    except (ConfigError, OSError) as error:
+        return f" {model} can't take the compaction limit, and it stays: {error}"
+    return warning
 
 
 class AutocompactCommand:
@@ -197,9 +227,13 @@ class AutocompactCommand:
         used, limit = measured
         share = limit.share if limit.tokens == limit.asked else None
         shown = _shown(share or limit.tokens, limit.window)
+        source = SOURCES[limit.source]
+        files = self._manager.files
+        # The chat's limit is its profile's when it has none of its own.
+        if limit.source == "chat" and files.autocompact(message.thread_key) is None:
+            source = f"from the profile {files.profile(message.thread_key)}"
         return (
-            f"Compacts at {shown}, {SOURCES[limit.source]}. "
-            f"This chat is at {_format(used)}."
+            f"Compacts at {shown}, {source}. This chat is at {_format(used)}."
         ) + _explain(limit)
 
     async def _chat(self, setting: int | float | None, message: Message) -> str:
@@ -223,7 +257,7 @@ class AutocompactCommand:
         return USAGE
 
     async def _set_default(self, setting: int | float | None, message: Message) -> str:
-        """Save the default in config.yaml and live, or with None clear it."""
+        """Save the default profile's limit, or with None clear it."""
         if message.sender != OWNER:
             return OWNER_ONLY
         thread, channel = message.thread_key, message.channel
@@ -255,7 +289,7 @@ class AutocompactCommand:
         channel: str,
         name: str = "this chat",
     ) -> str:
-        """Save the default limit in config.yaml and live, or with None clear it.
+        """Save the default profile's limit, or with None clear it.
 
         Args:
             setting: Tokens as an int, or a share of the window as a float.
@@ -280,17 +314,24 @@ class AutocompactCommand:
         model = self._manager.default_model
         _, of_default = await compactor.usage([], model)
         setting, warning = _lowered(setting, model, of_default)
-        saved = setting or 0  # 0 in config.yaml means none is set
-        if (error := save_compaction("limit", saved)) is not None:
-            raise LimitRefused(error)
-        self._manager.set_default_autocompact(saved)
+        try:
+            # 0 means the profile sets none.
+            self._manager.change_default_profile(autocompact=setting or 0)
+        except (ConfigError, OSError) as error:
+            raise LimitRefused(f"{NOT_SAVED}: {error}") from error
         return warning
 
     async def own_count(self) -> tuple[int, int]:
-        """Count the chats with their own limit, and all chats."""
+        """Count the chats that don't follow the default limit, and all chats."""
+        files, defaults = self._manager.files, self._manager.defaults
         rows = await self._manager.list_sessions()
         own = sum(
-            self._manager.files.autocompact(row["thread"]) is not None for row in rows
+            defaults.limit_of(
+                defaults.profile_of(files.profile(thread)), files.autocompact(thread)
+            )
+            != (defaults.spec.autocompact or None)
+            or files.autocompact(thread) is not None
+            for thread in (row["thread"] for row in rows)
         )
         return own, len(rows)
 

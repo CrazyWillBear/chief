@@ -41,6 +41,7 @@ from chief.agent.compaction_keep import (
 )
 from chief.agent.compaction_note import instruction, write_note
 from chief.agent.loop import OnUsage
+from chief.config.schema import DEFAULT_LIMIT_TOKENS
 from chief.home import code_dir
 from chief.provider.base import NOTE_PREFIX, Provider, ToolSpec, for_model, is_note
 from chief.provider.images import IMAGE_TOKENS, image_count
@@ -51,7 +52,6 @@ logger = logging.getLogger(__name__)
 
 # The config template used to write this value, so it counts as "no ratio chosen".
 DEFAULT_RATIO = 0.40
-DEFAULT_LIMIT_TOKENS = 300_000
 # Leaves room in the window for the reply, the note and the chars/4 estimate's error.
 SAFE_RATIO = 0.95
 KEEP_CHAT = 10

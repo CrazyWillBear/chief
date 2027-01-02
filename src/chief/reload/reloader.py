@@ -280,7 +280,10 @@ class Reloader:
             )
             if "update_schedule" in plan.settings:
                 said += await self._reschedule(plan.new)
-            if "provider_aliases" in plan.settings:
+            # What a chat names can go missing with either.
+            if {"provider_aliases", "model_profiles", "profile_notices"} & set(
+                plan.settings
+            ):
                 await self.missing.tell_owner()
             await self.warn([server.config for server in prepared if server.shown])
             return said

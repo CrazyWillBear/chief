@@ -279,8 +279,8 @@ async def test_a_reply_and_each_change_send_the_composer_again(
     async with cockpit(tmp_path, sock_path, provider, **TINY) as page:
         await page.send("hi")
         after = await page.latest("composer", lambda f: _room(f)["used"])
-        # The default window's 80%, as the shipped 300k is more than that.
-        assert after["room"]["limit"] == 48_000
+        # The default window's 95%, as the shipped 300k is more than that.
+        assert after["room"]["limit"] == 57_000
         assert [m["fits"] for m in after["models"]] == [True, False]
 
         await page.post("/settings/effort", effort="high")

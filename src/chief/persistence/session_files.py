@@ -127,6 +127,25 @@ class SessionFiles:
         """Return the thread's model override, or None."""
         return self._string(thread_key, "model")
 
+    def profile(self, thread_key: str) -> str | None:
+        """Return the model profile the chat picked, or None for the default."""
+        return self._string(thread_key, "profile")
+
+    def pick_profile(self, thread_key: str, name: str | None) -> None:
+        """Save a chat's profile and drop the values set in it, in one write.
+
+        Args:
+            thread_key: The chat.
+            name: The profile, or None for the default.
+
+        Raises:
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        self._store_many(
+            thread_key,
+            {"profile": name, "model": None, "effort": None, "autocompact": None},
+        )
+
     def name(self, thread_key: str) -> str | None:
         """Return the name the owner gave the chat on the web page, or None."""
         return self._string(thread_key, "name")

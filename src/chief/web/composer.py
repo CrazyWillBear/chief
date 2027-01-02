@@ -163,14 +163,18 @@ class Composer:
         finished = thread in await manager.squads.finished()
         # A finished chat shows what its file says; a new one has no session yet.
         session = None if finished else await manager.existing(thread)
-        own, chosen, effort = self._models.chat(thread, session)
+        own, chosen, effort, profile = self._models.chat(thread, session)
+        inherited = manager.defaults.inherited_model(profile)
         running: str | None = chosen
         status = None
         if session is not None:
             running, status = await session.turn_model()
-        level, source = self._models.effort(effort, running or chosen)
+        # A downgraded turn is not on the chat's profile.
+        level, source = self._models.effort(
+            effort, running or chosen, profile if running in (None, chosen) else None
+        )
         room = await session.room() if session else None
-        names = {*self._models.names, manager.default_model, chosen}
+        names = {*self._models.names, inherited, chosen}
         fitting = await session.fitting(names) if session else names
         models = [
             {
@@ -184,7 +188,7 @@ class Composer:
             "type": "composer",
             "thread": thread,
             "model": own,
-            "default_model": manager.default_model,
+            "default_model": inherited,
             "running": running,
             "spent": status is not None and status.state is BudgetState.EXHAUSTED,
             "effort": effort,
