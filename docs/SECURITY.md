@@ -224,6 +224,11 @@ path the shell can write and then opens it must do the same, resolving with
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
      sandboxed shell cannot write them either; the file tools hit the floor.
+   - **An agent with more than its chat** (`elevated_agent+card:<answer>`,
+     `subagents.SpawnChecks.card`): a `spawn_agent` whose agent file would give the run
+     tools the chat isn't offered raises a card only the owner can answer, once per run.
+     The run gets the chat's tools plus the ones the card listed, whatever the file or
+     its groups say by then.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
    - **This chat's `ask` rules** (`Settings.yaml`), and every call of a chat whose

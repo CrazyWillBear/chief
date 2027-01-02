@@ -251,7 +251,10 @@ Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `deny_tools` (deny globs), `model` and `effort` (a reasoning level such as `high`; a
 bare `off` sends none); the body is its system prompt. A `spawn_agent` call's own
 `model` or `effort` overrides the file's for that spawn; its `permission_groups`, `tools` and `deny_tools` only
-narrow the file's tools. A file that names neither groups nor `tools` means "Same
+narrow the file's tools, and naming what neither the chat nor the file has is refused.
+A file may ask for more than the chat that starts it has: each such start then waits
+on the owner's approval card, which lists the extra tools and the task, and covers
+that one run. A file that names neither groups nor `tools` means "Same
 as the chat": its runs get the permissions of the chat that started them, and lose
 any the chat loses while they run. A spawn that names neither gets just that. A
 spawn that gives `tools` must name `permission_groups` for them to add to.
