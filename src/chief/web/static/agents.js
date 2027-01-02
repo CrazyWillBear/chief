@@ -4,6 +4,8 @@
 const agDialog = el("ag-dialog"), agName = el("ag-name"), agDescription = el("ag-description"),
   agInstructions = el("ag-instructions"), agModel = el("ag-model"), agText = el("ag-text");
 const AG_SEEDED = "general.md";  /* the one chief puts back */
+/* said when a name goes away */
+const AG_UNTOUCHED = "Schedules and instructions that name";
 let agPage = null;   /* the agents as the server last sent them */
 let agWas = null;    /* the one being edited; null for a new one */
 let agStart = "";    /* what the fields held when the dialog opened */
@@ -36,6 +38,7 @@ function agRow(agent){
   li.append(words);
   const button = (label, act) => {
     const b = make("button", "link", label); b.type = "button";
+    b.setAttribute("aria-label", `${label} ${agent.name}`);
     b.dataset.key = `ag ${label} ${agent.file}`; b.onclick = act; li.append(b);
   };
   if (!agent.locked) button("Edit", () => editAgent(agent));
@@ -117,7 +120,12 @@ el("ag-form").onsubmit = async (e) => {
     {file: agWas?.file ?? "", version: agWas?.version ?? "", ...values});
   button.disabled = false;
   showProblem("ag-problem", reason);
-  if (!reason){ agDialog.close(); notice("Saved. The agent\u2019s next run uses it."); }
+  if (!reason){
+    const renamed = agWas && values.name !== undefined && values.name.trim() !== agWas.name;
+    agDialog.close();
+    notice("Saved. The agent\u2019s next run uses it." + (renamed
+      ? ` ${AG_UNTOUCHED} \u201c${agWas.name}\u201d aren\u2019t changed.` : ""));
+  }
   await loadAgents();
 };
 
@@ -126,7 +134,8 @@ async function agDelete(agent){
     ? "chief puts its own copy back at the next start, without your changes. Until then, "
       + "a start that names no agent fails."
     : "Chats can\u2019t start it any more.";
-  if (!await ask(`Delete ${agent.name}?`, words, "Delete")) return;
+  if (!await ask(`Delete ${agent.name}?`,
+    `${words} ${AG_UNTOUCHED} it aren\u2019t changed.`, "Delete")) return;
   const reason = await postJSON("/agents/delete", {file: agent.file, version: agent.version});
   if (reason) notice(reason, "bad");
   await loadAgents();

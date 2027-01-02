@@ -38,11 +38,15 @@ deny_tools: [shell]
 Do it by hand.
 """
 
+UNTOUCHED = "Schedules and instructions that name"
+
 CONFIG = """\
 model_profiles:
   Everyday: {model: test-model}
   Deep: {model: deep-model}
 default_profile: Everyday
+tool_profiles:
+  diary: {allow: [load_skill]}
 """
 
 
@@ -155,15 +159,25 @@ async def test_an_agent_is_made_changed_and_deleted_and_runs_use_it(
     await page.click("#ag-save")
 
     await expect(_row(page, "Night owl")).to_contain_text("diary")
+    diary = page.locator('#pg-list > li[data-name="diary"]')
+    await page.click("#st-tab-groups")
+    await expect(diary).to_contain_text("Night owl")
     await _spawn(page, provider, "GO2", "HOOT2")
     assert _run_models(provider, "HOOT2")[0] == "deep-model"
 
     await open_settings(page)
-    await _row(page, "Night owl").get_by_role("button", name="Delete").click()
-    await expect(page.locator("#ask")).to_be_visible()
+    await page.click("#st-tab-agents")
+    await (
+        _row(page, "Night owl")
+        .get_by_role("button", name="Delete Night owl", exact=True)
+        .click()
+    )
+    await expect(page.locator("#ask-body")).to_contain_text(UNTOUCHED)
     await page.click("#ask-ok")
     await expect(_row(page, "Night owl")).to_have_count(0)
     assert not (agents / "Night owl.md").exists()
+    await page.click("#st-tab-groups")
+    await expect(diary).not_to_contain_text("Night owl")
 
 
 async def test_a_hand_written_file_keeps_what_the_page_does_not_show(
@@ -172,7 +186,8 @@ async def test_a_hand_written_file_keeps_what_the_page_does_not_show(
     _, base, agents = live
     page = await _agents_page(browser, base)
 
-    await _row(page, "hand").get_by_role("button", name="Edit").click()
+    edit = _row(page, "hand").get_by_role("button", name="Edit hand", exact=True)
+    await edit.click()
     await expect(page.locator("#ag-extra")).to_contain_text("tools: read_file")
     await expect(page.locator("#ag-extra")).to_contain_text("deny_tools: shell")
     await expect(page.locator("#ag-instructions")).to_have_value("Do it by hand.")
@@ -193,9 +208,17 @@ async def test_a_hand_written_file_keeps_what_the_page_does_not_show(
     await expect(_row(page, "hand")).to_contain_text("Still by hand")
     text = (agents / "hand.md").read_text()
     assert "tools: [read_file]\ndeny_tools: [shell]\n" in text
+    await expect(page.locator("#toast")).not_to_contain_text(UNTOUCHED)
+
+    await edit.click()
+    await page.fill("#ag-name", "helper")
+    await page.click("#ag-save")
+    await expect(page.locator("#toast")).to_contain_text(
+        f"{UNTOUCHED} \u201chand\u201d"
+    )
 
     await page.click("#ag-new")
-    await page.fill("#ag-name", "Hand")
+    await page.fill("#ag-name", "Helper")
     await page.click("#ag-save")
     await expect(page.locator("#ag-problem")).to_contain_text("already")
 
@@ -218,6 +241,7 @@ async def test_a_broken_file_is_fixed_and_general_warns(
     await expect(page.locator("#ask-body")).to_contain_text(
         "puts its own copy back at the next start"
     )
+    await expect(page.locator("#ask-body")).to_contain_text(UNTOUCHED)
     await page.click("#ask-cancel")
     assert (agents / "general.md").exists()
 
