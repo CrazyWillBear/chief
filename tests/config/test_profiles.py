@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from chief.config import ProfileSpec, load_config, load_raw, save_default_profile
+from chief.config import (
+    Config,
+    ProfileSpec,
+    load_config,
+    load_raw,
+    save_default_profile,
+)
 
 GOOD = """\
 model_profiles:
@@ -14,7 +20,7 @@ default_profile: Deep
 """
 
 
-def load(tmp_path: Path, text: str) -> tuple[object, Path]:
+def load(tmp_path: Path, text: str) -> tuple[Config, Path]:
     path = tmp_path / "config.yaml"
     path.write_text(text)
     return load_config(path), path

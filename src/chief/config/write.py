@@ -1,5 +1,7 @@
 """The config writer: deterministic deep-merge into config.yaml.
 
+styleguide: file-length — every edit of config.yaml, sharing one private round-trip.
+
 Writes go through here (via ``chief.config_apply``, package install scripts and
 the sampling policy's :func:`turn_off`) so standard keys are set byte-exactly
 instead of retyped by the model — and never appended, which the strict loader
