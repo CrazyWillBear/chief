@@ -420,7 +420,8 @@ once, then posts `/settings/compact`. A chat that is not made yet shows the defa
 (`draft` from `GET /profiles`) and an unknown room; a finished chat says what it ran on as plain text;
 one that can only be read keeps both controls under its note.
 
-Opening the room's popover asks `GET /context?thread=` once for what fills the chat:
+Opening the room's popover asks `GET /context?thread=` for what fills the chat, and an
+open one asks again once the total drops or the limit changes:
 `{parts}`, the estimated tokens of each part that has any (`prompt`, `files`, `notes`,
 `tools`, `people`, `replies`, `results`, `summary`), or null for a chat with no room to
 show (`Session.context_split`, `agent/context_parts.py`). The page scales them to the
@@ -479,9 +480,10 @@ elsewhere at its next reload, or when Settings is opened. The login page gets
   a magnet nor grows a fill from an edge: a hover highlight just appears.
 - **Colours.** Standard, red-green (protanopia, deuteranopia), blue-yellow (tritanopia)
   and no colour (achromatopsia). A scheme is the values of `--bad`, `--ok`, `--need` and
-  the eight `--part-*` colours in `app.css`, light and dark, and nothing else;
-  `tests/web/test_colour_schemes.py` holds each apart under a simulation and its text at
-  4.5 to 1 on the page. On a button filled by hover or opening, status words turn ink,
+  the eight `--part-*` colours in `app.css`, light and dark (No colour adds a
+  `--part-edge` rim in dark); `tests/web/test_colour_schemes.py` holds each apart under a
+  simulation (Standard's parts for full colour vision and all three) and its text at 4.5
+  to 1 on the page. On a button filled by hover or opening, status words turn ink,
   since their colour is too faint there. Link and permission group colours stay.
 
 Colour is never the only sign, in any scheme:

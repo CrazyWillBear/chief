@@ -1,4 +1,4 @@
-"""The colour-blind schemes in ``app.css``, seen as the eyes they are for see them.
+"""The colour schemes in ``app.css``, seen as the eyes they are for see them.
 
 Colour blindness is simulated with Machado et al. 2009 at full severity, and
 distances are taken in OKLab (x100). Every pair of context bar colours is held apart,
@@ -30,6 +30,7 @@ TRITAN: Matrix = (
     (-0.078411, 0.930809, 0.147602),
     (0.004733, 0.691367, 0.303900),
 )
+NORMAL: Matrix = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
 _LUMINANCE = (0.2126, 0.7152, 0.0722)
 ACHROMAT: Matrix = (_LUMINANCE, _LUMINANCE, _LUMINANCE)
 
@@ -148,6 +149,16 @@ def test_a_scheme_s_colours_are_told_apart(name: str, theme: str) -> None:
             assert gap >= PARTS_APART, (one, other)
     for part in parts:
         assert contrast(part, _page(theme)) >= PART_CONTRAST, part
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_standard_parts_are_told_apart_by_every_eye(theme: str) -> None:
+    held = _variables(':root,[data-colours="standard"]', theme)
+
+    for eye in (NORMAL, PROTAN, DEUTAN, TRITAN):
+        for one, other in itertools.combinations(PARTS, 2):
+            gap = apart(held[f"part-{one}"], held[f"part-{other}"], eye)
+            assert gap >= PARTS_APART, (one, other)
 
 
 def test_with_no_colour_a_dark_part_has_a_rim_that_shows_on_the_page() -> None:
