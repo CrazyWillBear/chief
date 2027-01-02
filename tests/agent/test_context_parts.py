@@ -4,11 +4,17 @@ import asyncio
 from typing import Any
 
 from chief.agent.compaction import Compactor
+from chief.agent.context_parts import context_parts
 from chief.agent.session import Session
 from chief.hooks import HookRegistry, TurnContext
 from chief.persistence.store import MessageStore
 from chief.provider.base import NOTE_PREFIX, ToolSpec
-from chief.provider.images import HOOK_KEY, INJECTED_KEY
+from chief.provider.images import (
+    HOOK_KEY,
+    IMAGE_TOKENS,
+    IMAGES_KEY,
+    INJECTED_KEY,
+)
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow
 from tests.agent.test_compaction_budget import budgeted
@@ -141,3 +147,12 @@ async def test_a_group_chat_near_its_budget_splits_only_its_messages(
 async def test_an_empty_chat_has_no_split(store: MessageStore) -> None:
     session = await build(store, FakeProvider([]), messages=[])
     assert await session.context_split() is None
+
+
+def test_only_the_photos_the_model_is_sent_are_counted() -> None:
+    old = {"role": "user", "content": "old", IMAGES_KEY: ["a.png", "d.png"]}
+    asked = {"role": "user", "content": "new", IMAGES_KEY: ["b.png"]}
+    added = {"role": "user", "content": "more", IMAGES_KEY: ["c.png"]}
+    reply = {"role": "assistant", "content": "ok"}
+    people = context_parts([old, reply, asked, {**added, INJECTED_KEY: True}])["people"]
+    assert 2 * IMAGE_TOKENS <= people < 2 * IMAGE_TOKENS + 100

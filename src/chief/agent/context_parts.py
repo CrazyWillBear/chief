@@ -1,14 +1,15 @@
 """What fills a chat's context, part by part, in estimated tokens.
 
 Each part is sized as :func:`~chief.agent.compaction.estimate_tokens` sizes a
-transcript. The page scales the parts to the total it shows.
+transcript, where a photo the model is no longer sent counts only as its stub.
+The page scales the parts to the total it shows.
 """
 
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from chief.agent.compaction import estimate_tokens
+from chief.agent.compaction import tokens_each
 from chief.provider.base import ToolSpec, is_note
 from chief.provider.images import HOOK_KEY
 
@@ -58,7 +59,7 @@ def context_parts(
     for tag, text in (sections or {}).items():
         part = "notes" if tag == "skills" else "files"
         parts[part] = parts.get(part, 0) + len(text) // 4
-    for message in messages:
+    for message, tokens in zip(messages, tokens_each(messages), strict=True):
         part = _part_of(message)
-        parts[part] = parts.get(part, 0) + estimate_tokens([message])
+        parts[part] = parts.get(part, 0) + tokens
     return {part: tokens for part, tokens in parts.items() if tokens}
