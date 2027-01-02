@@ -181,7 +181,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `/clear`, `/prune`, `/model <profile or model>` (`/model default` clears the override),
   `/model-global <profile or model>` (the default profile), `/effort`,
   `/effort-global <level>` (the default profile's effort),
-  `/compact`, `/idle-compact`, `/autocompact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
+  `/compact`, `/idle-compact`, `/autocompact`, `/context`, `/stop`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
   `/squad`, `/proxy`, `/session`, …). These run *before* a turn. Commands that take
   words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
   The default profile is read and saved in `src/chief/model_settings.py`, which the

@@ -113,7 +113,8 @@ the owner**. The last connection to speak on a thread receives its replies. No
 per-thread serialization at this layer; ordering comes only from `Session._lock`.
 
 Client is `chief cli` (`cli.py`) — a client only, so quitting it leaves the
-daemon running.
+daemon running. It sends one line and waits for its reply; only a `/stop` typed
+meanwhile goes at once.
 
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
 
@@ -213,6 +214,24 @@ SECURITY.md, the non-owner output rule); hub frames still fire.
 **Leftover inbox:** right after `session.run_turn` returns (no await between the
 lock release and the take), anything delivered to the session too late for a
 tool step starts a follow-up `system` turn as a tracked background task.
+
+### The owner stops a turn — `/stop`
+
+`/stop` (owner only; chief has no tool for it) and the web page's `POST /stop` end
+one chat's running turn with `Session.stop_turn`. Neither waits behind that turn:
+the web and socket run every message in its own task, `try_inject` runs `/stop`
+before iMessage queues it, and it does not wait for a boot resume's hold.
+
+The turn's long steps (a wait for a slot, compaction, the model and tool loop) each
+run in a task of their own (`agent/stoppable.py`), and only that task is cancelled,
+with `end_tasks`. The task holding the turn then stores what is not stored yet,
+drops the in-flight record (so no restart brings the turn back), answers every open
+tool call with `INTERRUPTED_RESULT`, keeps the text streamed so far and adds the
+notice `Stopped by the owner.`, which is also the turn's reply. Once the turn has
+its answer a stop changes nothing. A shell command ends with its process group,
+and a card the turn was blocked on is withdrawn. A parked card blocks no turn and
+stays open. Queued messages and unread mail run next; subagents and a squad's
+other members go on, and a member's leader hears of the end as of any other.
 
 ### Stop — `Dispatcher.aclose`
 
