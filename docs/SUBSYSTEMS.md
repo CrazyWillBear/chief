@@ -209,9 +209,9 @@ banner shown), having no core send path. A squad member's chat shows a note that
 links to its leader; its input stays, for slash commands; sending in any other chat
 whose surface reaches a non-owner asks first (`send_guard`).
 
-Main can never be deleted, guarded or not. `SessionManager.delete` alone enforces it
-(`owner.deletable`), with `DeleteRefusedError`, for the page, the route, `/session delete`
-and the `session` tool, whose delete of Main raises no card. The route rejects an empty
+Main exists from the first start, and can never be deleted. `SessionManager.delete`
+enforces it (`owner.deletable`), with `DeleteRefusedError`, for the page, the route,
+`/session delete` and the `session` tool (`store.delete_session` refuses it too), whose delete of Main raises no card. The route rejects an empty
 key (400); every refusal of `manager.delete()` (Main, a guarded thread's `ShieldedError`,
 `False` for one mid-turn) surfaces as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
@@ -302,8 +302,10 @@ default is `agent`, so a caller that does not say it acts for the owner is refus
   run (`cron/firing.py`).
 
 Main and the owner's iMessage thread (`owner.owner_thread`) are guarded when their row is
-made. Boot also guards any such row from before the column existed (NULL); a row the
-owner has unguarded holds `false` and is left alone.
+made. Boot also guards any such row from before the column existed (NULL); an iMessage
+row the owner has unguarded holds `false` and is left alone. Main can't be unguarded or
+unverified (`SessionManager.set_shielded` / `set_verified` refuse, for the route and
+`/session`), the page shows both as fixed, and boot switches back on one that was off.
 
 ### Squad page
 

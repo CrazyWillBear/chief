@@ -162,8 +162,10 @@ async def test_boot_guards_the_owners_old_threads_and_keeps_a_choice(
     assert not await store.shielded("web:a") and not await store.verified("web:a")
 
     await store.set_shielded("web:main", False)
+    await store.set_shielded(HANDLE, False)
     await store.start_owner_threads()  # the next boot
-    assert not await store.shielded("web:main")
+    assert await store.shielded("web:main")
+    assert not await store.shielded(HANDLE)
     await engine.dispose()
 
 
@@ -183,17 +185,17 @@ async def test_an_upgrade_keeps_an_owner_thread_the_owner_had_unguarded(
             text("INSERT INTO sessions VALUES ('web:main', 'web', '2026-01-01', 0)")
         )
         await conn.execute(
-            text("INSERT INTO sessions VALUES (:t, 'imessage', '2026-01-01', NULL)"),
+            text("INSERT INTO sessions VALUES (:t, 'imessage', '2026-01-01', 0)"),
             {"t": HANDLE},
         )
     await init_schema(engine)
     store = own_store(engine)
     await store.start_owner_threads()
 
-    assert not await store.shielded("web:main")
-    assert await store.shielded(HANDLE) and await store.verified(HANDLE)
+    assert await store.shielded("web:main") and await store.verified("web:main")
+    assert not await store.shielded(HANDLE)
     async with engine.connect() as conn:
         rows = await conn.execute(text("SELECT thread_key, verified FROM sessions"))
         flags = {(key, flag) for key, flag in rows.all()}
-    assert flags == {("web:main", 0), (HANDLE, 1)}
+    assert flags == {("web:main", 1), (HANDLE, 0)}
     await engine.dispose()

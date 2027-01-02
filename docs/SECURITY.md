@@ -84,6 +84,8 @@ A leader's post in the group chat is `lead` only for the members it mentions
   surfaces (`policy.owner_audience`) can be verified, and verifying also guards it: an
   unguard is refused while it is verified (`agent.manager.set_verified`). Main and the
   owner's own iMessage thread start verified (`persistence.settings.start_owner_threads`).
+  Main stays so: nobody, the owner included, can unguard or unverify it, and every boot
+  switches both back on.
 - **Only the owner makes a proxy.** Agents can change one with the `session` and `squad`
   tools, which core allows outright, so the tools raise the owner's card themselves
   (`SquadProxies.ask_proxy`): no approved list, `"*"` or hook skips it. The one exception

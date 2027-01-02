@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider
 from tests.squads.test_squad_daemon import on_web
@@ -36,6 +38,22 @@ async def test_the_sidebar_guards_and_unguards_a_chat(web: WebParts) -> None:
     assert await _shielded(web) == {"+15551234567"}
     assert await _shield(web, "+15551234567", False) == 200
     assert await _shielded(web) == set()
+
+
+@pytest.mark.parametrize(
+    ("route", "flag"), [("/shield", "shielded"), ("/verify", "verified")]
+)
+async def test_main_stays_guarded_and_verified(
+    web: WebParts, route: str, flag: str
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    reply = await client.post(route, json={"thread": "web:main", flag: False})
+    assert (reply.status_code, reply.text) == (
+        409,
+        "Main is always guarded and verified",
+    )
 
 
 async def test_guarding_refuses_an_unknown_chat_or_a_bad_value(web: WebParts) -> None:

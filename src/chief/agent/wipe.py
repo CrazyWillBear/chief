@@ -14,9 +14,6 @@ Actor = Literal["owner", "agent", "schedule"]
 #: What the owner is told when a guard keeps a session from being deleted.
 UNGUARD_FIRST = "it is guarded; unguard it first"
 
-#: What anyone is told who tries to delete Main.
-MAIN_STAYS = "Main can never be deleted"
-
 
 class ShieldedError(Exception):
     """A session is guarded, which refuses this wipe."""
