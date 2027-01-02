@@ -48,12 +48,12 @@ async def assemble_hook_messages(
 
     ``pre_turn`` hooks run every turn, ``session_start`` hooks only when
     ``first_turn``; all of them run side by side. Each hook's block goes to the
-    saved or the ephemeral message by its ``preserve_message`` flag. Both are user-role, because the
-    Anthropic wire hoists every system message to the front, and both are
-    marked injected so neither counts as the message that starts a turn
-    (``provider.images.loadable``). Both are marked :data:`HOOK_KEY`, so a
-    transcript view can tell them from the owner's words and ``for_model``
-    leaves their tags alone.
+    saved or the ephemeral message by its ``preserve_message`` flag. Both are
+    user-role, because the Anthropic wire hoists every system message to the
+    front, and both are marked injected so neither counts as the message that
+    starts a turn (``provider.images.loadable``). Both are marked
+    :data:`HOOK_KEY`, so a transcript view can tell them from the owner's words
+    and ``for_model`` leaves their tags alone.
 
     Args:
         hooks: Registry of context hooks, or None for no blocks.
