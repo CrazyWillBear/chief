@@ -132,6 +132,22 @@ async def test_a_check_lowers_a_limit_and_says_when_a_window_is_a_guess(
     assert said["problem"].startswith("Use an amount")
 
 
+async def test_clearing_the_default_profiles_limit_previews_the_built_in_one(
+    page: Page, home: Path
+) -> None:
+    client, _ = page
+    old = "Everyday: {model: m, autocompact: 100000}"
+    (home / "config.yaml").write_text(CONFIG.replace("Everyday: {model: m}", old))
+
+    async def tokens(was: str) -> int:
+        body = {"was": was, "model": "m", "limit": ""}
+        said = (await client.post("/profiles/check", json=body)).json()
+        return int(said["tokens"])
+
+    assert await tokens("Everyday") == 300_000
+    assert await tokens("Deep") == 100_000  # another one still takes the default's
+
+
 async def test_a_new_profile_is_written_and_live(page: Page, home: Path) -> None:
     reply = await _save(
         page, "", name="Quick", model="small", effort="low", limit="900k"

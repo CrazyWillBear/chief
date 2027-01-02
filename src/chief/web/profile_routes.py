@@ -157,10 +157,13 @@ class _Page:
             ],
         }
 
-    def _unset_limit(self, found: _Profiles) -> int | float:
-        """What a profile with no limit of its own is shortened at."""
+    def _unset_limit(self, found: _Profiles, *, cleared: bool = False) -> int | float:
+        """What a profile with no limit of its own is shortened at.
+
+        ``cleared`` when the default profile's own limit is being taken away.
+        """
         compactor = self._manager.compactor
-        own = found.specs[found.default].autocompact
+        own = 0 if cleared else found.specs[found.default].autocompact
         return own or (compactor.unset_limit if compactor else 0)
 
     async def _view(self, model: str, setting: int | float) -> dict[str, Any]:
@@ -186,7 +189,7 @@ class _Page:
         held, warning = lowered(setting, model, limit, known=known)
         return held or 0, warning.strip()
 
-    async def check(self, model: str, typed: str) -> dict[str, Any]:
+    async def check(self, was: str, model: str, typed: str) -> dict[str, Any]:
         """Say what saving this model and limit would do, and save nothing."""
         setting: int | float = 0
         warning = problem = ""
@@ -195,7 +198,11 @@ class _Page:
                 problem = _BAD_LIMIT
             else:
                 setting, warning = await self._held(model, parsed)
-        view = await self._view(model, setting or self._unset_limit(self._read()))
+        found = self._read()
+        cleared = not typed.strip() and was == found.default
+        view = await self._view(
+            model, setting or self._unset_limit(found, cleared=cleared)
+        )
         return view | {
             "warning": warning,
             "problem": problem,
@@ -448,7 +455,8 @@ def build_profile_routes(
         return JSONResponse(await page.show())
 
     async def check(body: Body) -> Response:
-        said = await page.check(string(body, "model").strip(), string(body, "limit"))
+        model = string(body, "model").strip()
+        said = await page.check(string(body, "was"), model, string(body, "limit"))
         return JSONResponse(said)
 
     async def save(body: Body) -> Response:

@@ -354,3 +354,20 @@ async def test_a_rename_asks_before_changing_agent_files(
         await expect(_row(page, "Deeper")).to_be_visible()
         assert list(_saved()) == ["Everyday", "Deeper"]
         assert 'model: "Deeper"' in agent.read_text()
+
+
+async def test_clearing_the_default_profiles_limit_previews_the_built_in_one(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        limit, ends = page.locator("#pr-limit"), page.locator("#pr-window")
+        await _open(page, "Everyday")
+        await limit.fill("40k")
+        await page.click("#pr-save")
+        await expect(page.locator("#pr-unsaved")).to_be_hidden()
+        await expect(ends).to_contain_text("Shortened at 40k")
+        await limit.fill("")
+        await limit.blur()
+        # The built-in 300k, which this model's window holds to 57k.
+        await expect(ends).to_contain_text("Shortened at 57k")

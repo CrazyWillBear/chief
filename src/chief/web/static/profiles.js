@@ -225,7 +225,7 @@ function prPaint(){
 /* asks what saving this model and limit would do. A limit too high shows lowered in the
    preview and warning only: the typed one stays, for a bigger model tried next */
 async function prCheck(){
-  const seq = ++prSeq, sent = {model: prDraft.model, limit: prDraft.limit};
+  const seq = ++prSeq, sent = {was: prOpen, model: prDraft.model, limit: prDraft.limit};
   let reply = null;
   const reason = await postJSON("/profiles/check", sent, (t) => { reply = JSON.parse(t); });
   if (seq !== prSeq) return;
