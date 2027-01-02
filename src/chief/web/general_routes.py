@@ -1,4 +1,4 @@
-"""Routes behind the Settings page's General tab.
+"""Routes behind the Settings page's General section.
 
 The tab reads and saves the default model, the default effort and when chats are
 shortened. A refused save is a 409 with its reason, and has changed nothing.

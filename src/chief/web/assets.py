@@ -28,7 +28,7 @@ SCRIPT_PARTS = (
     "pointer.js",  # the ripple and magnet hover effects
     "tools_pure.js",
     "tools.js",  # expandable steps and approval cards
-    "tabs.js",  # a row of tabs: the squad page's and the settings page's
+    "tabs.js",  # tabs: the squad page's row and the settings page's menu
     "squad_page_pure.js",  # the squad page's task references and task edits
     "squad_mentions.js",  # its message box: "@" names, and whom a message will wake
     "squad_page.js",  # the squad page: one squad's members, settings and refreshes
@@ -40,10 +40,10 @@ SCRIPT_PARTS = (
     "chat_panel.js",  # the open chat's settings panel, and the rank in the header
     "chat_panel_groups.js",  # its permission groups: the chips and the search to add
     "chat_panel_tools.js",  # its second level: each tool On, Ask or Off
-    "classifiers.js",  # the settings page's classifiers tab: the list and each page
+    "classifiers.js",  # the settings page's classifiers: the list and each page
     "classifiers_own.js",  # the owner's own classifiers: new, fields, delete, watch
-    "general_pure.js",  # what the General tab and a chat's settings say in words
-    "general.js",  # the settings page's General tab
+    "general_pure.js",  # what General and a chat's settings say in words
+    "general.js",  # the settings page's General section
     "composer_pure.js",  # what the message box and the line above it say
     "composer.js",  # the chat's model, effort and room, at the message box
     "subagents.js",  # the line of subagents above it, and its list

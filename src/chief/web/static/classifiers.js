@@ -1,4 +1,4 @@
-/* The settings page's classifiers tab: who judges, one row per classifier, each one's own
+/* The settings page's classifiers section: who judges, one row per classifier, each one's own
    page, and the bar that saves the changes. The state comes from GET /classifiers and is
    drawn here. The draft holds what the owner has changed and not saved, in the shape POST
    /classifiers/save takes, and only what differs from the page. Names are prefixed cl,
@@ -35,7 +35,7 @@ function drawClassifiers(){
 
 /* puts the open view on screen. A half-filled new classifier is left as typed. */
 function clShow(){
-  el("st-tabs").hidden = el("cl-home").hidden = !!clView;
+  el("cl-home").hidden = !!clView;
   el("cl-page").hidden = !clView;
   if (clView !== "new") el("cl-page").replaceChildren(...(clView ? clDetail(clPageRow(clView)) : []));
   else if (!el("cl-page").querySelector("#cl-new-form")) el("cl-page").replaceChildren(clNewScreen());
@@ -47,7 +47,7 @@ function clGo(view){
   clView = view; clAdvOpen = false;
   el("cl-page").replaceChildren();
   clShow();
-  el("settingspage").scrollTop = 0;
+  el("st-body").scrollTop = 0;
   (view ? el("cl-dname") : el("cl-new")).focus();
 }
 
@@ -417,7 +417,7 @@ function clDrop(){
 const clUnsaved = () => clDraft !== null || clHalf();
 
 /* whether Settings may close: what is unsaved is asked about first, and dropped when the
-   owner agrees to leave. The tab opens on its list again. */
+   owner agrees to leave. The section opens on its list again. */
 function mayLeaveSettings(){
   if (clUnsaved() && !confirm("Leave Settings without saving your classifier changes?")) return false;
   clDrop();

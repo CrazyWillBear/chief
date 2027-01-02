@@ -1,4 +1,4 @@
-"""The settings page's General tab, in a real browser against a live daemon."""
+"""The settings page's General section, in a real browser against a live daemon."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -29,7 +29,7 @@ pytestmark = [
 async def _general(
     tmp_path: Path, sock_path: Path, browser: Browser, size: ViewportSize = DESKTOP
 ) -> AsyncIterator[tuple[SessionManager, Page]]:
-    """A daemon with three chats, one on ``haiku``, and its General tab."""
+    """A daemon with three chats, one on ``haiku``, and its General section."""
     config = live_config(
         tmp_path,
         sock_path,
@@ -116,18 +116,7 @@ async def test_a_chats_settings_say_when_it_follows_the_defaults(
             await page.keyboard.press("Escape")
 
 
-async def test_the_arrow_keys_move_between_the_settings_tabs(
-    tmp_path: Path, sock_path: Path, browser: Browser
-) -> None:
-    async with _general(tmp_path, sock_path, browser) as (_, page):
-        await page.focus("#st-tab-general")
-        await page.keyboard.press("ArrowRight")
-        await expect(page.locator("#st-tab-groups")).to_be_focused()
-        await expect(page.locator("#st-groups")).to_be_visible()
-        await expect(page.locator("#st-general")).to_be_hidden()
-
-
-async def test_the_general_tab_fits_a_phone(
+async def test_the_general_section_fits_a_phone(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:
     async with _general(tmp_path, sock_path, browser, PHONE) as (_, page):

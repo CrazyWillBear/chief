@@ -1,4 +1,4 @@
-"""The Settings page's General tab: the default model, effort and chat length."""
+"""The Settings page's General section: the default model, effort and chat length."""
 
 from pathlib import Path
 from typing import Any
