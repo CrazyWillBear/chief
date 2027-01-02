@@ -57,10 +57,12 @@ def parse_chunk(data: str, *, finished: bool) -> dict[str, Any] | None:
 
 # Backends share no error code for a request longer than the model's context
 # (OpenAI/OpenRouter "maximum context length", Anthropic "prompt is too long",
-# Gemini "exceeds the maximum number of tokens"), so the wording is all there is.
+# Gemini "exceeds the maximum number of tokens", xAI "maximum prompt length",
+# llama.cpp "exceeds the available context size"), so the wording is all there is.
 _OVERFLOW = re.compile(
     r"context[ _](length|limit|window)|prompt is too long|input is too long"
-    r"|too many tokens|exceeds the maximum number of tokens",
+    r"|too many tokens|exceeds the maximum number of tokens"
+    r"|maximum prompt length|exceeds the available context size",
     re.IGNORECASE,
 )
 
