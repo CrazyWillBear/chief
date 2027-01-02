@@ -12,6 +12,7 @@ from chief.autocompact_command import (
     USAGE,
     AutocompactCommand,
     limit_text,
+    lower_default_limit,
     parse_limit,
 )
 from chief.config import load_config
@@ -213,6 +214,25 @@ async def test_a_limit_above_95_percent_is_stored_as_95_with_a_warning(
         f"Default limit is now {shown}. 1 of 1 chats keep their own." + warning
     )
     assert load_config(home / "config.yaml").compaction_limit == saved
+
+
+async def test_an_assumed_window_lowers_nothing_and_is_not_said_as_fact(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=200_000)
+    await manager.set_model("web:a", "web", "guess")
+    assumed = " 195k is above 95% of the window chief assumes, so 190k is used."
+
+    assert await say(manager, "195k") == (
+        "This chat is now shortened at 195k tokens." + assumed
+    )
+    assert manager.files.autocompact("web:a") == 195_000
+    manager.change_default_profile(model="guess")
+    assert await say(manager, "default 195k") == (
+        "Default limit is now 195k tokens. 1 of 1 chats keep their own." + assumed
+    )
+    assert await lower_default_limit(manager) == ""
+    assert load_config(home / "config.yaml").compaction_limit == 195_000
 
 
 @pytest.mark.parametrize(

@@ -114,8 +114,9 @@ async def test_a_check_lowers_a_limit_and_says_when_a_window_is_a_guess(
     assert (said["tokens"], said["sent"]) == (190_000, False)
     assert said["warning"] == "small holds 200k, so this was lowered to 190k."
     said = await check("guess", "99%")
-    assert said["window"] is None
-    assert said["warning"].startswith("Chief assumes guess holds ")
+    # Nothing is known of its window, so only the cap at use applies.
+    assert (said["window"], said["warning"]) == (None, "")
+    assert said["tokens"] == said["most"]
     said = await check("big", "lots")
     assert said["problem"].startswith("Use an amount")
 
@@ -140,6 +141,15 @@ async def test_a_smaller_model_lowers_the_limit_there_already_is(
 
     assert reply.text == "small holds 200k, so this was lowered to 190k."
     assert _saved(home)["Deep"] == ProfileSpec("small", "high", 190_000)
+
+
+async def test_an_assumed_window_saves_the_limit_as_typed(
+    page: Page, home: Path
+) -> None:
+    reply = await _save(page, "Deep", model="guess", limit="20m")
+
+    assert (reply.status_code, reply.text) == (200, "")
+    assert _saved(home)["Deep"] == ProfileSpec("guess", "high", 20_000_000)
 
 
 async def test_renaming_takes_its_chats_and_the_default_along(
