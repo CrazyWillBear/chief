@@ -297,7 +297,7 @@ details[open]::details-content{height:auto; opacity:1;}
     border:2px solid var(--soft); border-radius:12px;}
   #st-tabs [role=tab]{flex:1 1 40%; min-height:44px; text-align:center;}
 }
-#ax-form{display:grid; gap:1.4rem;}
+#ax-form{display:grid; gap:1.4rem; margin-top:1.4rem;}
 #ax-form fieldset{border:0; margin:0; padding:0; min-width:0; display:grid; gap:.6rem;}
 #ax-form legend{padding:0; margin-bottom:.4rem; font-weight:700;}
 #ax-form label{display:flex; flex-wrap:wrap; align-items:center; gap:0 .5rem; cursor:pointer;
