@@ -28,7 +28,7 @@ from chief.boot.app import App
 from chief.config import AliasSpec
 from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.boot.test_e2e_squads import _squads, browser
-from tests.fakes import FakeProvider, text_turn, write_settings
+from tests.fakes import FakeProvider, text_turn, tool_turn, write_settings
 from tests.subagents.test_subagents_async import (
     SPAWN_PASSES,
     SUB_PROMPT,
@@ -48,12 +48,19 @@ DESKTOP: ViewportSize = {"width": 1280, "height": 800}
 PHONE: ViewportSize = {"width": 390, "height": 844}
 CHAT = "web:main"
 TASK = "dig into it"
+PART_KEYS = "prompt files notes tools people replies results summary".split()
 HOSTILE = '<img src=x onerror="window.broke = 1">'
 # What a press must have room for on a phone.
 TOO_SMALL = """(selector) => [...document.querySelectorAll(selector)]
   .filter((e) => e.getClientRects().length && e.getBoundingClientRect().height < 44)
   .map((e) => e.id || e.className || e.textContent)"""
 Open = Callable[..., AbstractAsyncContextManager[tuple[App, Page]]]
+
+
+def _tokens(size: str) -> float:
+    """The number in "about 1.2k tokens"."""
+    number = size.split()[1]
+    return float(number.rstrip("k")) * (1000 if number.endswith("k") else 1)
 
 
 @pytest.fixture
@@ -222,6 +229,156 @@ async def test_a_new_chat_has_no_room_yet_and_a_reply_brings_it(cockpit: Open) -
         await expect(ask.get_by_role("button", name="Keep everything")).to_be_focused()
         await ask.get_by_role("button", name="Shorten now").click()
         await expect(page.locator("#toast")).to_contain_text("nothing to compact")
+
+
+async def test_the_room_details_show_what_fills_the_chat(
+    cockpit: Open,
+) -> None:
+    read = tool_turn("read_file", {"path": "data/memory/Soul.md"})
+    async with cockpit(FakeProvider([read, text_turn("hello there")])) as (app, page):
+        # In the daemon's own folder, which the turn reads it from.
+        Path("data/memory").mkdir(parents=True, exist_ok=True)
+        Path("data/memory/Soul.md").write_text("Be kind and brief. " * 200)
+        await _say(page, "read my soul " * 50)
+        await expect(page.locator("#rbtn")).to_contain_text("% room left")
+        await expect(page.locator("#working")).to_be_hidden()
+        await page.click("#rbtn")
+        details = page.locator("#rm")
+        bar = details.get_by_role("group", name="What fills this chat")
+        lines = details.get_by_role("listitem")
+        names = [
+            "Chief\u2019s own prompt",
+            "Soul and Instructions",
+            "Tool descriptions",
+            "Messages from people",
+            "Chief\u2019s messages",
+            "Tool results",
+        ]
+        for name in names:
+            await expect(lines.filter(has_text=name)).to_contain_text(
+                re.compile(r"about [\d.]+k? tokens")
+            )
+            await expect(bar.get_by_role("img", name=re.compile(name))).to_be_visible()
+        # Biggest first in the list; the bar keeps the parts' own order.
+        sizes = await lines.locator(".size").all_inner_texts()
+        tokens = [_tokens(size) for size in sizes]
+        assert tokens == sorted(tokens, reverse=True)
+        order = await bar.locator(".part").evaluate_all(
+            "parts => parts.map((p) => p.dataset.part)"
+        )
+        assert order == [k for k in PART_KEYS if k in order]
+        widths = await bar.locator(".part").evaluate_all(
+            "parts => parts.map((p) => p.getBoundingClientRect().width)"
+        )
+        assert (
+            min(widths) >= 6
+            and sum(widths) < (await _box(page, "#rm .parts-bar"))["width"]
+        )
+
+        soul = lines.filter(has_text="Soul and Instructions")
+        label = details.locator(".part-tip")
+        await expect(label).to_be_hidden()
+        await soul.hover()
+        await expect(label).to_contain_text("Soul and Instructions: about ")
+        await expect(soul).to_have_class("on")
+        shown = await _box(page, "#rm .part-tip")
+        listed = await _box(page, "#rm .parts-list")
+        explained = await page.get_by_text("When the room runs out").bounding_box()
+        assert explained
+        assert shown["y"] >= listed["y"] + listed["height"]
+        assert shown["y"] + shown["height"] <= explained["y"]
+        await bar.get_by_role("img", name=re.compile("^Tool results")).focus()
+        await page.mouse.move(0, 0)
+        await expect(label).to_contain_text("Tool results: about ")
+        await expect(lines.filter(has_text="Tool results")).to_have_class("on")
+
+        # The small bar fills as the chat is used, by what the words leave out.
+        left = await page.locator("#rbtn .l1").inner_text()
+        meter = page.locator("#rbtn .meter i")
+        used = 100 - int(left.split("%")[0])
+        assert await meter.evaluate("e => e.style.width") == f"{used}%"
+
+        # Nearly out of room: the title and the outline warn, the parts keep colours.
+        _composer(app, room={"used": 399_000, "limit": 400_000})
+        await expect(details.get_by_role("heading")).to_have_class("low")
+        await expect(bar).to_have_class("parts-bar low")
+        await expect(soul).to_be_visible()
+
+        await page.set_viewport_size(PHONE)
+        await expect(details).to_be_visible()
+        assert await details.evaluate("e => e.scrollWidth <= e.clientWidth")
+
+
+async def _asked(urls: list[str], times: int) -> None:
+    await wait_for(lambda: len(urls) >= times)
+
+
+async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> None:
+    async with cockpit() as (app, page):
+        asked: list[str] = []
+        held = asyncio.Event()
+
+        async def answer(route: Route) -> None:
+            asked.append(route.request.url)
+            if len(asked) > 1:
+                await held.wait()
+            part = "results" if len(asked) == 1 else "summary"
+            await route.fulfill(json={"parts": {part: 1}})
+
+        await page.route("**/context?*", answer)
+        _composer(app)
+        await expect(page.locator("#rbtn")).to_contain_text("30% room left")
+        await page.click("#rbtn")
+        lines = page.locator("#rm").get_by_role("listitem")
+        await expect(lines).to_contain_text(["Tool results"])
+
+        # A larger total keeps the split, scaled to it.
+        _composer(app, room={"used": 300_000, "limit": 400_000})
+        await expect(lines).to_contain_text(["about 300k"])
+        assert len(asked) == 1
+
+        # A smaller one, or another limit, drops it until the new one is here.
+        for asks, limit in enumerate((400_000, 2), start=2):
+            _composer(app, room={"used": 100_000, "limit": limit})
+            await expect(page.locator("#rm .meter")).to_be_visible()
+            await expect(lines).to_have_count(0)
+            await _asked(asked, asks)
+            # The shorter popup is still at its button, not where the taller one was.
+            popup, button = await _box(page, "#rm"), await _box(page, "#rbtn")
+            assert popup["y"] + popup["height"] == pytest.approx(button["y"] - 6, abs=2)
+        held.set()
+        await expect(lines).to_contain_text(["Earlier summary"])
+        assert len(asked) == 3
+
+
+async def test_a_part_of_the_bar_keeps_the_focus_through_a_new_split(
+    cockpit: Open,
+) -> None:
+    async with cockpit() as (app, page):
+        asked: list[str] = []
+        held = asyncio.Event()
+
+        async def answer(route: Route) -> None:
+            asked.append(route.request.url)
+            if len(asked) > 1:
+                await held.wait()
+            await route.fulfill(json={"parts": {"people": 1, "results": 1}})
+
+        await page.route("**/context?*", answer)
+        _composer(app)
+        await expect(page.locator("#rbtn")).to_contain_text("30% room left")
+        await page.click("#rbtn")
+        part = page.locator('#rm .part[data-part="results"]')
+        await part.focus()
+
+        _composer(app, room={"used": 200_000, "limit": 400_000})
+        await expect(part).to_have_count(0)
+        await expect(page.locator("#rm")).to_be_focused()
+        # Drawn again while the parts are still gone.
+        _composer(app, room={"used": 240_000, "limit": 400_000})
+        await expect(page.locator("#rm h2")).to_have_text("40% room left")
+        held.set()
+        await expect(part).to_be_focused()
 
 
 async def test_the_way_to_change_the_point_leads_to_the_panels_field(
@@ -552,15 +709,15 @@ async def test_the_room_never_reads_below_none_and_says_soon(cockpit: Open) -> N
         width = "bar => bar.style.width"
         _composer(app)
         await expect(room).to_contain_text("30% room left")
-        assert await page.locator("#rbtn .meter i").evaluate(width) == "30%"
+        assert await page.locator("#rbtn .meter i").evaluate(width) == "70%"
         await room.click()
-        assert await page.locator("#rm .meter i").evaluate(width) == "30%"
+        assert await page.locator("#rm .meter i").evaluate(width) == "70%"
         await page.keyboard.press("Escape")
 
         _composer(app, room={"used": 500_000, "limit": 400_000})
         await expect(room).to_contain_text("0% room left")
         await expect(room).to_contain_text("Shortens soon")
-        assert await page.locator("#rbtn .meter i").evaluate(width) == "0%"
+        assert await page.locator("#rbtn .meter i").evaluate(width) == "100%"
         await expect(page.locator("#rbtn .meter")).to_have_class("meter low")
         _composer(app, spent=True, running="cheap", room=None)
         await expect(page.locator("#mbtn")).to_contain_text("Budget spent")

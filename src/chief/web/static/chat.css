@@ -300,10 +300,27 @@ details[open]::details-content{height:auto; opacity:1;}
     border:2px solid var(--soft); border-radius:12px;}
   #st-tabs [role=tab]{flex:1 1 40%; min-height:44px; text-align:center;}
 }
+#ax-form{display:grid; gap:1.4rem; margin-top:1.4rem;}
+#ax-form fieldset{border:0; margin:0; padding:0; min-width:0; display:grid; gap:.6rem;}
+#ax-form legend{padding:0; margin-bottom:.4rem; font-weight:700;}
+#ax-form label{display:flex; flex-wrap:wrap; align-items:center; gap:0 .5rem; cursor:pointer;
+  min-height:2rem;}
+#ax-form input{accent-color:var(--ink);}
+.ax-scheme{display:grid; gap:.3rem; padding:.5rem .8rem .7rem; border:2px solid var(--soft);
+  border-radius:12px;}
+.ax-scheme:has(:checked){border-color:var(--ink);}
+.ax-preview{display:grid; gap:.4rem; max-width:24rem; margin:0;}
+.ax-marks{display:flex; flex-wrap:wrap; gap:.2rem 1rem; font-size:.85rem; font-weight:700;}
+.ax-bad{color:var(--bad);}
+.ax-need{color:var(--need);}
+.ax-ok{color:var(--ok);}
+.ax-preview .parts-bar .part{flex:1;}
 #settings-open{display:flex; align-items:center; gap:.4rem; margin-bottom:.4rem;
   padding:.3rem 0; color:var(--ink);}
 #settings-open svg{width:1.15rem; height:1.15rem;}
 #settings-open[aria-current]{font-weight:700;}
+/* a warning says so by shape too, not by its colour alone */
+#toast.bad::before,.set-notice:not(:empty)::before{content:"\26A0\FE0E\00A0" / "";}
 #st-groups{display:grid; gap:.9rem;}
 #pg-new{flex:none;}
 /* the colors a permission group can have; each reads on either theme's page */

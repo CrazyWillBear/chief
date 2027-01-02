@@ -107,7 +107,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `PREAMBLE` carries `STAMP_NOTE` too; its system message is that preamble,
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
-  `Session._assemble_system` and `assemble_system` (`agent/prompt.py`): the
+  `Session._assemble_system` and `system_sections` (`agent/prompt.py`): the
   base, how the session reaches the owner (`agent/reach.py`), and, for a session in a
   squad, its `<squad>` section, and for one with or acting as a proxy, its `<proxy>`
   section, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
@@ -232,7 +232,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `src/chief/web/permission_groups.py`. What a chat is offered is decided in
   `src/chief/agent/tool_sets.py`, never there. `agents.js` is its Agents section, over
   `src/chief/web/agent_routes.py`, which writes `agents/<name>.md` through
-  `src/chief/subagents/definition.py`.
+  `src/chief/subagents/definition.py`. The Accessibility section is
+  `accessibility.js` over `src/chief/web/accessibility.py`
+  ([SUBSYSTEMS.md](./SUBSYSTEMS.md#accessibility-settings)).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never

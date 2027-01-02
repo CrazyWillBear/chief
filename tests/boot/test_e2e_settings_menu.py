@@ -34,6 +34,7 @@ SECTIONS = [
     ("Permission groups", "#st-groups", "#pg-list > li"),
     ("Classifiers", "#st-classifiers", "#cl-key:not(:empty)"),
     ("Personality & instructions", "#st-prompts", "#pf-soul:enabled"),
+    ("Accessibility", "#st-accessibility", "#ax-form :checked"),
 ]
 SIDEWAYS = "() => document.documentElement.scrollWidth - innerWidth"
 # who cuts off the focused element's outline: ancestors that clip their overflow
@@ -117,10 +118,12 @@ async def test_the_menu_works_by_keyboard(
             ("ArrowDown", "Permission groups"),
             ("ArrowDown", "Classifiers"),
             ("ArrowDown", "Personality & instructions"),
+            ("ArrowDown", "Accessibility"),
             ("ArrowDown", "Profiles"),
-            ("ArrowUp", "Personality & instructions"),
+            ("ArrowUp", "Accessibility"),
             ("Home", "Profiles"),
-            ("End", "Personality & instructions"),
+            ("End", "Accessibility"),
+            ("ArrowLeft", "Personality & instructions"),
             ("ArrowLeft", "Classifiers"),
             ("ArrowLeft", "Permission groups"),
         ):

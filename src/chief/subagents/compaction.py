@@ -8,8 +8,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from chief.agent.compaction import BACKOFF, Compactor, static_overhead
+from chief.agent.compaction import BACKOFF, Compactor
 from chief.agent.compaction_note import CompactionError
+from chief.agent.context_parts import static_overhead
 from chief.agent.model_call import OnUsage
 from chief.subagents.run import SubagentRun
 from chief.tools import ToolDispatcher

@@ -465,3 +465,25 @@ async def test_a_chat_whose_own_model_is_gone_reads_alike_in_panel_and_box(
             assert shown[key] == frame[key], key
         # Kept for when the alias is back.
         assert manager.files.model(CHAT) == "big"
+
+
+async def test_the_context_split_is_asked_for_and_reads_only(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("hello")])
+    async with cockpit(tmp_path, sock_path, provider) as page:
+
+        async def split(thread: str) -> Any:
+            response = await page.client.get("/context", params={"thread": thread})
+            assert response.status_code == 200
+            return response.json()["parts"]
+
+        assert await split("web:new") is None
+        assert await page.app.store.channel("web:new") is None  # asking made none
+
+        await page.send("hi")
+        await page.latest("composer", lambda f: _room(f)["used"])
+        parts = await split(CHAT)
+        assert {"prompt", "tools", "people", "replies"} <= set(parts)
+        assert all("parts" not in f for f in page.of("composer"))
+        assert len(provider.calls) == 1

@@ -1421,7 +1421,9 @@ Default bind is `127.0.0.1:8130` — loopback only. `web_password` is deliberate
 
 `/app.css`, `/app.js`, `/theme.js` and the two font files are static and
 intentionally unauthenticated. So is `/instance`, a short hash of the instance's path
-that tells the installer and `chief status` whose chief answers. Every other route
+that tells the installer and `chief status` whose chief answers. The login page carries
+the owner's reduced-motion choice, and not the colour one, which would tell a visitor
+about their sight. Every other route
 re-checks `is_authed` — except `/oauth/callback`, whose check is the link's
 `state` instead (next section).
 

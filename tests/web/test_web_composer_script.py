@@ -162,3 +162,24 @@ def test_a_rows_time_and_tokens() -> None:
     assert meta(900, status="finished", ended=160, tokens=100) == "1 min, 100 used"
     assert meta(340, status="queued", tokens=0) == "Not started"
     assert meta(340, status="queued", tokens=100) == "4 min, 100 used"
+
+
+def test_parts_are_scaled_to_add_up_to_the_total_in_their_own_order() -> None:
+    weights = "{summary: 1, people: 1, prompt: 1, results: 0, new: 5}"
+    parts = js(f"roomParts({weights}, 1000)")
+    assert [p["key"] for p in parts] == ["prompt", "people", "summary"]
+    assert [p["tokens"] for p in parts] == [333, 334, 333]
+    assert parts[0]["name"] == "Chief\u2019s own prompt"
+    assert js("roomParts(null, 1000)") == []
+    assert js("roomParts({}, 1000)") == []
+
+
+def test_every_part_has_a_name_and_they_add_up() -> None:
+    weights = (
+        "{prompt: 7, files: 11, notes: 13, tools: 17, people: 19, replies: 23, "
+        "results: 29, summary: 31}"
+    )
+    parts = js(f"roomParts({weights}, 123457)")
+    assert len(parts) == 8
+    assert all(p["name"] for p in parts)
+    assert sum(p["tokens"] for p in parts) == 123_457

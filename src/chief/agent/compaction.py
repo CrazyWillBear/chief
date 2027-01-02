@@ -49,7 +49,7 @@ from chief.agent.model_call import OnUsage
 from chief.config.schema import DEFAULT_LIMIT_TOKENS
 from chief.home import code_dir
 from chief.provider.base import NOTE_PREFIX, Provider, ToolSpec, for_model, is_note
-from chief.provider.images import IMAGE_TOKENS, image_count
+from chief.provider.images import IMAGE_TOKENS, image_count, loadable
 
 Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budget?
 
@@ -191,24 +191,27 @@ def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     Returns:
         The rough token count, adding :data:`IMAGE_TOKENS` per stored photo.
     """
-    text = sum(len(json.dumps(m)) for m in for_model(messages)) // 4
-    return text + IMAGE_TOKENS * image_count(messages)
+    return sum(_lengths(messages)) // 4 + IMAGE_TOKENS * image_count(messages)
 
 
-def static_overhead(system: str, tools: Sequence[ToolSpec]) -> int:
-    """Estimate the tokens every call carries beyond the transcript.
+def tokens_each(messages: list[dict[str, Any]]) -> list[int]:
+    """Estimate each message's share of :func:`estimate_tokens`.
+
+    Which photos load depends on the whole transcript, so a message can't be
+    measured alone.
 
     Args:
-        system: The system prompt.
-        tools: The tool specs offered.
-
-    Returns:
-        The rough token count.
+        messages: Transcript to measure.
     """
-    specs = json.dumps(
-        [{"n": t.name, "d": t.description, "p": t.parameters} for t in tools]
-    )
-    return (len(system) + len(specs)) // 4
+    load = loadable(messages)
+    return [
+        length // 4 + IMAGE_TOKENS * load.get(i, 0)
+        for i, length in enumerate(_lengths(messages))
+    ]
+
+
+def _lengths(messages: list[dict[str, Any]]) -> list[int]:
+    return [len(json.dumps(m)) for m in for_model(messages)]
 
 
 def message_tokens(messages: list[dict[str, Any]]) -> int:

@@ -121,8 +121,13 @@ async def test_working_shows_for_a_shortening_and_ends_with_it(
             await page.locator(place).get_by_role("button", name="Shorten now").click()
         await expect(stop).to_be_visible()
         await expect(working).to_be_visible()
+        await page.click("#rbtn")  # the room's details, open as it ends
+        parts = page.locator("#rm").get_by_role("listitem")
+        await expect(parts.first).to_be_visible()
+        await expect(parts.filter(has_text="Earlier summary")).to_have_count(0)
         provider.gate.set()
         # Well within a heartbeat: the server says it ended, as no tick does.
         await expect(working).to_be_hidden()
         await expect(stop).to_be_hidden()
+        await expect(parts.filter(has_text="Earlier summary")).to_be_visible()
         await expect(page.locator("#log .shortened")).to_be_visible()
