@@ -106,8 +106,8 @@ def save_default_profile(
                 (_MODELS, ("default", "default_effort")),
                 ("compaction", ("limit", "ratio")),
             ):
-                if isinstance(node := document.get(key), CommentedMap):
-                    _set_keys(node, dict.fromkeys(gone))
+                if isinstance(document.get(key), CommentedMap):
+                    _edit_keys(document, key, dict.fromkeys(gone))
 
     try:
         _edit(path, change, works)
@@ -261,7 +261,7 @@ def edit_classifiers(
 
     def change(document: CommentedMap) -> None:
         if roles:
-            _edit_roles(document, roles)
+            _edit_keys(document, _MODELS, roles)
         if own:
             _edit_block(document, path, _CLASSIFIERS, own, None, skip=(_MODELS,))
 
@@ -294,19 +294,36 @@ def _edit_block(
         )
 
 
-def _edit_roles(document: CommentedMap, roles: Mapping[str, str | None]) -> None:
-    """Set or remove keys of ``models``, keeping the comments below the block."""
-    present = _MODELS in document
-    after = _next_key(document, _MODELS) if present else None
-    below = _cut_below(document, _MODELS) if present else ""
-    block = document[_MODELS] if present else CommentedMap()
-    _set_keys(block, roles)
-    if block:
+def _edit_keys(document: CommentedMap, block: str, values: Mapping[str, Any]) -> None:
+    """Set or remove keys of a block; one left empty goes, and its comments stay."""
+    present = block in document
+    after = _next_key(document, block) if present else None
+    # Read first: what rides on a removed key goes with it.
+    kept = _comments(document, block) if present else ""
+    below = _cut_below(document, block) if present else ""
+    node = document[block] if present else CommentedMap()
+    _set_keys(node, values)
+    if node:
         if not present:
-            _add(document, _MODELS, block, last=True)
+            _add(document, block, node, last=True)
     elif present:
-        del document[_MODELS]
+        del document[block]
+        below = kept
     _put_above(document, after, below)
+
+
+def _comments(document: CommentedMap, block: str) -> str:
+    """Every comment of a block of plain values, a line each."""
+    node = document[block]
+    slots = [document.ca.items.get(block), *map(node.ca.items.get, node)]
+    return "".join(
+        f"{line.strip()}\n"
+        for slot in slots
+        for part in slot or ()
+        for token in (part if isinstance(part, list) else [part] if part else [])
+        for line in token.value.splitlines()
+        if line.strip().startswith("#")
+    )
 
 
 def _check_names(

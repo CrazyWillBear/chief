@@ -228,3 +228,27 @@ def test_an_edit_that_would_lose_a_profile_is_refused(
         edit_model_profiles(entries, renamed=renamed, path=path)
 
     assert path.read_text() == NOTED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "models:\n  # mine\n  default: a/b\n",
+        "compaction:\n  # mine\n  limit: 5000\nlog_level: INFO\n",
+        "models:  # mine\n  default: a/b  # theirs\n  # low\n  default_effort: low\n",
+    ],
+)
+def test_a_block_the_first_save_empties_goes_and_keeps_its_comments(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+
+    save_default_profile("Everyday", ProfileSpec("a/b"), (), path)
+
+    raw, written = load_raw(path), path.read_text()
+    assert "models" not in raw and "compaction" not in raw
+    for comment in [
+        line[line.index("#") :] for line in text.split("\n") if "#" in line
+    ]:
+        assert comment in written
