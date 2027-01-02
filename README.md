@@ -45,8 +45,10 @@ iMessage is built into the core too. It only works on macOS, and stays off
 until the bundled `build-imessage` package sets it up.
 
 Chief has a Soul, its personality, from its first start
-(`~/.chief/data/memory/Soul.md`), yours and its own to change. You edit it, and the
-instructions every chat follows, in the web UI's Settings.
+(`~/.chief/data/memory/Soul.md`). In the first chat it asks how you'd like it to
+be. It only suggests changes, on a card showing the old and new text, and nothing
+is written before your yes. You edit it, and the instructions every chat follows,
+in the web UI under Settings, Personality & instructions.
 
 Everything else (Google, a browser, memory, other channels) is a package. A
 package can be as simple as a setup script, or walk an OAuth flow and configure
@@ -128,8 +130,8 @@ chief wizard     # re-run the first-run wizard
 chief uninstall  # remove service + launcher; --purge-data removes data too
 ```
 
-The first conversation is the setup: Chief introduces itself and offers
-packages. `chief cli` chats with it in the terminal instead. `chief squad`
+The first conversation is the setup: Chief introduces itself, offers packages
+and asks how you'd like it to be. `chief cli` chats with it in the terminal instead. `chief squad`
 and `chief session` send their words to the running daemon, quoted as you would
 in chat (`chief session new "two words" --message "hi"`).
 

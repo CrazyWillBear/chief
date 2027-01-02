@@ -6,8 +6,9 @@ Two pieces with different lifecycles:
   (how to read a stamp, the shell line and the pending note) are appended after
   it at boot. To change how chief behaves, edit ``Instructions.md`` below.
 - The **soul** (``data/memory/Soul.md``, seeded at boot when missing) and the
-  **instructions** (``data/memory/Instructions.md``) are the owner's files. They
-  are edited with the ordinary file/git tools and need no restart, so
+  **instructions** (``data/memory/Instructions.md``) are the owner's files. The
+  owner edits them, chief suggests changes (:mod:`chief.agent.suggest`), and
+  neither needs a restart, so
   ``read_owner_file`` is called by the session per turn, and each file gets its
   own tagged section of the system message. Edits take effect on the next turn.
 - The **skills index** is not part of the boot prompt. It is a section of its
@@ -43,12 +44,13 @@ SOUL_PATH = Path("data/memory/Soul.md")
 # Persistent operational instructions — how to work, not who I am.
 INSTRUCTIONS_PATH = Path("data/memory/Instructions.md")
 
-# Appended on a fresh install: the first conversation *is* onboarding.
+# For the first chat of a fresh install: that conversation *is* onboarding.
 ONBOARDING_SUFFIX = (
     "\n\nThis is a fresh install and this first conversation is onboarding: "
     "introduce yourself briefly, mention the owner can create monitors and "
     "recurring schedules by asking, and offer to help set up additional "
-    "channels or packages."
+    "channels or packages. Also ask the owner how they would like you to be, "
+    "and suggest a Soul.md from their answer with suggest_change."
 )
 
 SOUL_INTRO = "This is your Soul.md, your personality:"
@@ -86,14 +88,10 @@ def _warn_if_system_md_left() -> None:
         )
 
 
-async def boot_prompt(store: MessageStore, extras: str) -> str:
+def boot_prompt(extras: str) -> str:
     """Build the boot-time prompt: base, then the host notes, then extras.
 
-    The host's notes follow the built-in base. The onboarding suffix is
-    added while no session exists yet.
-
     Args:
-        store: Message store, checked for existing sessions.
         extras: Skill and shell lines appended after the stamp explanation.
 
     Returns:
@@ -101,10 +99,19 @@ async def boot_prompt(store: MessageStore, extras: str) -> str:
     """
     _warn_if_system_md_left()
     notes = (DEFAULT_SYSTEM_PROMPT, MARKERS_NOTE, STAMP_NOTE, HOOK_NOTE)
-    prompt = "\n\n".join(notes) + extras
-    if not await store.has_sessions():
-        prompt += ONBOARDING_SUFFIX
-    return prompt
+    return "\n\n".join(notes) + extras
+
+
+async def first_chat_note(store: MessageStore) -> str:
+    """Return the onboarding text, or nothing once any chat has existed.
+
+    Read at boot, before Main is made. The session manager adds it to the prompt
+    of one chat only.
+
+    Args:
+        store: Message store, checked for existing sessions.
+    """
+    return "" if await store.has_sessions() else ONBOARDING_SUFFIX
 
 
 def read_owner_file(path: Path) -> str:

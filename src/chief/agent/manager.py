@@ -78,6 +78,7 @@ class SessionManager:
         default_model: str,
         default_effort: str | None = None,
         system_prompt: str,
+        first_chat_note: str = "",
         max_concurrent: int,
         max_concurrent_members: int | None = None,
         budget: Budget | None = None,
@@ -106,6 +107,8 @@ class SessionManager:
             default_model: Model for threads with no override.
             default_effort: Effort for threads on that model with none of their own.
             system_prompt: System prompt for every session.
+            first_chat_note: Added to the prompt of the first session built for
+                a chat only the owner reads, and to no other.
             max_concurrent: Cap on turns running at once across threads.
             max_concurrent_members: Cap on squad members' turns running at once,
                 apart from ``max_concurrent``; None leaves members under it.
@@ -142,6 +145,7 @@ class SessionManager:
             model_names or ModelNames(),
         )
         self._system_prompt = system_prompt
+        self._first_chat_note = first_chat_note
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._member_semaphore: asyncio.Semaphore | None = None
         if max_concurrent_members is not None:
@@ -256,6 +260,10 @@ class SessionManager:
         origin = await self._store.channel(thread_key)
         # Before tools_factory: its MCP filter reads these live.
         self.mcp.load(thread_key)
+        owner_only = self._audience(origin or channel, thread_key)
+        note = ""
+        if owner_only:
+            note, self._first_chat_note = self._first_chat_note, ""
         session = Session(
             thread_key=thread_key,
             provider=self._provider,
@@ -266,7 +274,7 @@ class SessionManager:
             defaults=self.defaults,
             settings_problem=partial(self._files.take_problem, thread_key),
             clear_effort=partial(self._files.set, thread_key, "effort", None),
-            system_prompt=self._system_prompt,
+            system_prompt=self._system_prompt + note,
             history=history,
             turn_semaphore=self._semaphore,
             member_slot=partial(self._member_slot, thread_key),
@@ -275,7 +283,7 @@ class SessionManager:
             limit_reader=partial(self._files.autocompact, thread_key),
             restart_gate=self._restart_gate,
             origin_channel=origin,
-            owner_only=self._audience(origin or channel, thread_key),
+            owner_only=owner_only,
             soul_reader=self._soul_reader,
             instructions_reader=self._instructions_reader,
             skills_reader=self._skills_reader,

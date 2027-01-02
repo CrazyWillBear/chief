@@ -95,7 +95,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   validates what `config.yaml` sets against it (see [CONFIG.md](./CONFIG.md)).
   `mcp_servers` in particular is a runtime value read straight from `config.yaml`.
 - **System prompt** — the boot-static base is `src/chief/agent/prompt.py`
-  (`DEFAULT_SYSTEM_PROMPT` + `ONBOARDING_SUFFIX`); `boot_prompt` there appends the
+  (`DEFAULT_SYSTEM_PROMPT`); `boot_prompt` there appends the
   host's own notes after it — the stamp explanation (`STAMP_NOTE`, defined
   beside `stamp()` in `timestamps.py`; it says what the sent and read times
   mean, that a message's relative times count from the sent time, that the
@@ -129,7 +129,11 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   (`neutralize_tags`), so a file cannot close or forge a section; `for_model`
   escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
-  edits apply to existing threads on the next turn.
+  edits apply to existing threads on the next turn. `ONBOARDING_SUFFIX`
+  (introduce yourself, offer packages, ask how to be and suggest a Soul from the
+  answer) is not part of that base: when boot finds no chat, the
+  `SessionManager` adds it to the first owner-only chat it builds, and to no
+  other, until a restart.
 - **Compaction** — the limit (`Limit`: the chat's own, else the default, set as tokens or a share of the window) and `Compactor` are `src/chief/agent/compaction.py`, and `/autocompact` (`src/chief/autocompact_command.py`) sets it;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model

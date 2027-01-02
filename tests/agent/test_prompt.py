@@ -9,6 +9,7 @@ from chief.agent.prompt import (
     DEFAULT_SYSTEM_PROMPT,
     HOOK_NOTE,
     boot_prompt,
+    first_chat_note,
     read_owner_file,
 )
 from chief.agent.timestamps import STAMP_NOTE
@@ -57,19 +58,30 @@ def test_the_stamp_note_says_the_stamp_is_host_added_and_not_to_be_written() -> 
     assert "never write one yourself" in STAMP_NOTE
 
 
-async def test_a_box_on_the_default_prompt_is_told_about_the_stamp_once(
-    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_box_on_the_default_prompt_is_told_about_the_stamp_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)  # no leftover data/system.md here
 
-    prompt = await boot_prompt(store, "")
+    prompt = boot_prompt("")
 
     assert prompt.startswith(DEFAULT_SYSTEM_PROMPT)
     assert prompt.count(STAMP_NOTE) == 1  # not also inside the default itself
 
 
-async def test_a_leftover_system_md_is_ignored_and_warned_about(
+async def test_only_a_fresh_install_is_asked_how_chief_should_be(
     store: MessageStore,
+) -> None:
+    fresh = await first_chat_note(store)
+    await store.ensure_session("main", "web")
+    upgraded = await first_chat_note(store)
+
+    for part in ("how they would like you to be", "suggest_change"):
+        assert part in fresh
+    assert upgraded == ""
+
+
+def test_a_leftover_system_md_is_ignored_and_warned_about(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -79,7 +91,7 @@ async def test_a_leftover_system_md_is_ignored_and_warned_about(
     (tmp_path / "data" / "system.md").write_text("You are a custom chief.")
 
     with caplog.at_level("WARNING", logger="chief.agent.prompt"):
-        prompt = await boot_prompt(store, "\n\nSkills: none")
+        prompt = boot_prompt("\n\nSkills: none")
 
     assert "custom chief" not in prompt
     assert prompt.startswith(DEFAULT_SYSTEM_PROMPT)
@@ -91,8 +103,7 @@ async def test_a_leftover_system_md_is_ignored_and_warned_about(
     assert "Instructions.md" in warning.getMessage()
 
 
-async def test_an_empty_system_md_is_not_warned_about(
-    store: MessageStore,
+def test_an_empty_system_md_is_not_warned_about(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -102,13 +113,13 @@ async def test_an_empty_system_md_is_not_warned_about(
     (tmp_path / "data" / "system.md").write_text("  \n")
 
     with caplog.at_level("WARNING", logger="chief.agent.prompt"):
-        await boot_prompt(store, "")
+        boot_prompt("")
 
     assert not caplog.records
 
 
-async def test_an_unreadable_or_linked_system_md_never_stops_boot(
-    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_unreadable_or_linked_system_md_never_stops_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data").mkdir()
@@ -116,12 +127,12 @@ async def test_an_unreadable_or_linked_system_md_never_stops_boot(
     secret.write_text("hunter2")
     (tmp_path / "data" / "system.md").symlink_to(secret)
 
-    assert (await boot_prompt(store, "")).startswith(DEFAULT_SYSTEM_PROMPT)
+    assert boot_prompt("").startswith(DEFAULT_SYSTEM_PROMPT)
 
     (tmp_path / "data" / "system.md").unlink()
     (tmp_path / "data" / "system.md").mkdir()  # a directory: OSError on read
 
-    assert (await boot_prompt(store, "")).startswith(DEFAULT_SYSTEM_PROMPT)
+    assert boot_prompt("").startswith(DEFAULT_SYSTEM_PROMPT)
 
 
 @pytest.mark.timeout(10)

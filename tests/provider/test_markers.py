@@ -8,7 +8,6 @@ import pytest
 from chief.agent.loop import run_turn
 from chief.agent.prompt import DEFAULT_SYSTEM_PROMPT, boot_prompt
 from chief.agent.timestamps import tool_message, user_message
-from chief.persistence.store import MessageStore
 from chief.provider.base import Completion, TextDelta, ToolCall, for_model
 from chief.provider.images import HOOK_KEY, INJECTED_KEY, UNSENT_KEY
 from chief.provider.markers import (
@@ -242,5 +241,5 @@ def test_prompts_carry_the_turn_end_line_and_the_marker_note() -> None:
     assert MARKERS_NOTE in PREAMBLE
 
 
-async def test_boot_prompt_explains_the_markers(store: MessageStore) -> None:
-    assert MARKERS_NOTE in await boot_prompt(store, "")
+def test_boot_prompt_explains_the_markers() -> None:
+    assert MARKERS_NOTE in boot_prompt("")
