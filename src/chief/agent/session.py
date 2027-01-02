@@ -13,7 +13,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -40,7 +40,7 @@ from chief.agent.inbox import (
     one_each,
 )
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
-from chief.agent.model_call import OnDelta
+from chief.agent.model_call import OnDelta, assistant_message
 from chief.agent.model_defaults import ModelDefaults
 from chief.agent.prompt import (
     INSTRUCTIONS_PATH,
@@ -50,6 +50,7 @@ from chief.agent.prompt import (
 )
 from chief.agent.reply_reminder import TALK, Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
+from chief.agent.stoppable import STOPPED_TEXT, Stoppable, Stopped
 from chief.agent.timestamps import tool_message, user_message
 from chief.agent.turn_budget import (
     BUDGET_STOP_TEXT,
@@ -67,8 +68,9 @@ from chief.hooks import (
     tool_screener,
 )
 from chief.hooks.context import TurnResult
+from chief.hooks.messages import HookMessages
 from chief.persistence.store import MessageStore
-from chief.provider.base import Provider, ToolCall, Usage, for_model
+from chief.provider.base import Completion, Provider, ToolCall, Usage, for_model
 from chief.provider.images import HOOK_KEY, INJECTED_KEY, NOTICE_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.skills import LOAD_SKILL
@@ -328,6 +330,8 @@ class Session:
         # the cap: the transcript is still free to take an outcome.
         self._not_begun = False
         self._deleted = False
+        # The running turn or forced compaction, for ``stop_turn``; None between.
+        self._stoppable: Stoppable | None = None
         self.restart(history)
 
     def retire(self) -> None:
@@ -412,6 +416,17 @@ class Session:
             False when no turn is running, else True.
         """
         return self._inbox.offer(item)
+
+    async def stop_turn(self) -> bool:
+        """Stop the running turn, or forced compaction, at once.
+
+        What the turn did stays, a cut-off tool call gets
+        ``INTERRUPTED_RESULT``, and the transcript says the owner stopped it.
+
+        Returns:
+            False when nothing was running that could still be stopped.
+        """
+        return self._stoppable is not None and await self._stoppable.stop()
 
     def offer_mail(self, mail_id: str, on_leftover: Callable[[], None]) -> bool:
         """Tell the in-flight turn a saved message is waiting for it.
@@ -678,13 +693,29 @@ class Session:
         slot = (await self._member_slot() if self._member_slot else None) or (
             self._semaphore
         )
-        async with slot:
+        stoppable = self._stoppable = Stoppable(lambda: self._inbox.handing_over)
+        held = entered = False
+
+        # Each flag is set in the step itself, so no cancel can fall between.
+        async def take_slot() -> None:
+            nonlocal held
+            await slot.acquire()
+            held = True
+
+        async def enter() -> None:
+            nonlocal entered
+            await self._gate.enter_turn()
+            entered = True
+
+        try:
             # Held new turns wait here while a restart drains; active ones
             # are tracked so the restart waits for this turn to commit. The
             # restart itself fires at the outermost boundary (dispatcher /
             # imessage poll) once the reply — and the inbound cursor — are
             # durable too, never here where the reply is still un-sent.
-            await self._gate.enter_turn()
+            # A stop ends either wait, and the turn goes on only to record it.
+            if await stoppable.allows(take_slot()):
+                await stoppable.allows(enter())
             self._inbox.open(on_mail)
             try:
                 self._not_begun = False
@@ -724,11 +755,16 @@ class Session:
                 try:
                     self._inbox.close()
                 finally:
-                    self._gate.leave_turn()
+                    if entered:
+                        self._gate.leave_turn()
                     self._on_activity()
                     # Last, so a cancelled stamp can't strand the gate.
                     await self._stamp_turn_end()
                     await self._record_change()
+        finally:
+            self._stoppable = None
+            if held:
+                slot.release()
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -777,19 +813,14 @@ class Session:
             return await refuse_over_budget(self._commit, opening, status)
         spend = SpendStop(status)
         on_usage = self._on_usage(spend, woken_by)
-        await self._maybe_compact(on_usage, on_compact)
-        turn = self._turn_context(user_text, sender, is_group)
-        system = await self._assemble_system(turn)
-        self._last_system = system
-        tasks = await self._read_tasks() if self._read_tasks else ""
-        hooks = await assemble_hook_messages(
-            hooks=self._hooks,
-            turn=turn,
-            first_turn=not self._session_started,
-            start_saved=self._start_saved,
-            timeout=self._hooks_timeout_seconds,
-            logger=logger,
-        )
+        stoppable = self._stoppable
+        assert stoppable is not None  # set by ``_admitted``
+        try:
+            await stoppable.run(self._maybe_compact(on_usage, on_compact))
+            turn = self._turn_context(user_text, sender, is_group)
+            system, tasks, hooks = await stoppable.run(self._prepare(turn))
+        except Stopped:
+            return await self._record_stop(opening, "", ticket, status)
         # Preserved hook output is a real transcript message, saved just before
         # the user turn on the same turn; the unsaved blocks never are.
         saved = [hooks.saved] if hooks.saved is not None else []
@@ -805,6 +836,8 @@ class Session:
         self._start_saved = self._start_saved or hooks.saved_start
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
+            # At once, so a death while the stop runs can't bring the turn back.
+            stoppable.on_stop = ticket.done
         # The unsaved blocks sit just before the user turn: the baseline is
         # taken after the opening, so neither path below that slices new
         # messages off it can capture one, and run_turn only appends, so each
@@ -832,9 +865,20 @@ class Session:
                 start -= 1
 
         async def stop() -> bool:
-            return spend.stop() or await self._stop_text() is not None
+            if stoppable.asked or spend.stop():
+                return True
+            return await self._stop_text() is not None
+
+        # The text of the reply being written, which a stop keeps.
+        writing: list[str] = []
+        streamed = self._streamed(on_delta)
+
+        async def keep_delta(text: str) -> None:
+            writing.append(text)
+            await streamed(text)
 
         async def commit(message: dict[str, Any]) -> None:
+            writing.clear()
             appended.append(message)
             await self._live_append(message)
 
@@ -861,29 +905,42 @@ class Session:
             sent[:] = rebuilt
             return start + len(unsaved) if start >= at else start
 
-        result = await run_turn(
-            provider=self._provider,
-            model=model,
-            messages=transcript,
-            start=start,
-            tools=self._tools,
-            on_delta=self._streamed(on_delta),
-            post_tool=tool_screener(self._hooks, self._hooks_timeout_seconds, logger),
-            on_commit=commit,
-            shorten=shorten,
-            on_tool=self._tool_started(on_tool),
-            on_tool_result=self._tool_ended(on_tool_result),
-            injections=self._inbox,
-            on_interim=on_interim,
-            on_reasoning=self._streamed(on_reasoning),
-            # Not output for the page: only moves the quiet check's stamp.
-            on_progress=self._stamp,
-            stop=stop,
-            on_usage=on_usage,
-            effort=self._effort_on(model),
-            undelivered=unstreamed(self._origin_channel),
-            reply=self._reply,
-        )
+        async def answer() -> TurnResult:
+            result = await run_turn(
+                provider=self._provider,
+                model=model,
+                messages=transcript,
+                start=start,
+                tools=self._tools,
+                on_delta=keep_delta,
+                post_tool=tool_screener(
+                    self._hooks, self._hooks_timeout_seconds, logger
+                ),
+                on_commit=commit,
+                shorten=shorten,
+                on_tool=self._tool_started(on_tool),
+                on_tool_result=self._tool_ended(on_tool_result),
+                injections=self._inbox,
+                on_interim=on_interim,
+                on_reasoning=self._streamed(on_reasoning),
+                # Not output for the page: only moves the quiet check's stamp.
+                on_progress=self._stamp,
+                stop=stop,
+                on_usage=on_usage,
+                effort=self._effort_on(model),
+                undelivered=unstreamed(self._origin_channel),
+                reply=self._reply,
+            )
+            last = appended[-1] if appended else {}
+            answered = last.get("role") == "assistant" and not last.get("tool_calls")
+            # Here, in the step a stop cancels: no stop can come after it unseen.
+            stoppable.finish(answered=answered)
+            return result
+
+        try:
+            result = await stoppable.run(answer())
+        except Stopped:
+            return await self._record_stop([], "".join(writing), ticket, status)
         self._session_started = True
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
@@ -905,14 +962,61 @@ class Session:
         result = await settle_budget(self._budget, result, status)
         return await self._settle_sampling(result, model)
 
+    async def _prepare(self, turn: TurnContext) -> tuple[str, str, HookMessages]:
+        """Build what a turn sends besides the transcript: prompt, tasks, hooks."""
+        system = await self._assemble_system(turn)
+        self._last_system = system
+        tasks = await self._read_tasks() if self._read_tasks else ""
+        hooks = await assemble_hook_messages(
+            hooks=self._hooks,
+            turn=turn,
+            first_turn=not self._session_started,
+            start_saved=self._start_saved,
+            timeout=self._hooks_timeout_seconds,
+            logger=logger,
+        )
+        return system, tasks, hooks
+
+    async def _record_stop(
+        self,
+        unsaved: list[dict[str, Any]],
+        partial: str,
+        ticket: TurnTicket | None,
+        status: BudgetStatus | None,
+    ) -> TurnResult:
+        """Leave a stopped turn's transcript whole and saying it was stopped.
+
+        Args:
+            unsaved: The turn's opening messages, if not stored yet.
+            partial: The text of the reply being written when the stop came.
+            ticket: The turn's in-flight record.
+            status: The budget as the turn began.
+        """
+        if unsaved:
+            await self._commit(unsaved)
+        if ticket is not None:
+            ticket.done()  # never resumed, not even after a restart
+        await self._repair_unanswered()
+        said = []
+        if partial.strip():
+            cut = Completion(text=partial)
+            said = [assistant_message(cut, unsent=self._reply is not None)]
+        note = {"role": "assistant", "content": STOPPED_TEXT, NOTICE_KEY: True}
+        await self._commit([*said, note])
+        result = TurnResult(text=STOPPED_TEXT, from_host=True)
+        return await settle_budget(self._budget, result, status)
+
     def _on_usage(self, spend: SpendStop, woken_by: WokenBy) -> OnUsage:
         """Count each model call as it lands: to the turn's stop, and the budget."""
 
         async def on_usage(usage: Usage) -> None:
-            await spend.on_usage(usage)
-            if self._budget is not None:
-                charged = await self._charged_to(woken_by)
-                await self._budget.record(self.thread_key, usage.cost, charged)
+            # A call that was paid for is counted, whenever a stop comes.
+            stoppable = self._stoppable
+            with stoppable.guard() if stoppable else nullcontext():
+                await spend.on_usage(usage)
+                if self._budget is not None:
+                    charged = await self._charged_to(woken_by)
+                    await self._budget.record(self.thread_key, usage.cost, charged)
 
         return on_usage
 
@@ -1266,10 +1370,15 @@ class Session:
             return CompactResult("busy", "thread is mid-turn — try again in a moment")
         async with self._lock:
             self._compacting = True
+            stoppable = self._stoppable = Stoppable()
             try:
-                return await self._compact_held(self._compactor, focus)
+                return await stoppable.run(self._compact_held(self._compactor, focus))
+            except Stopped:
+                # Not "busy" or "failed": idle compaction would then try again.
+                return CompactResult("nothing", "stopped by the owner")
             finally:
                 self._compacting = False
+                self._stoppable = None
 
     async def _compact_held(
         self, compactor: Compactor, focus: str | None

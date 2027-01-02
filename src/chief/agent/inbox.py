@@ -155,6 +155,8 @@ class Inbox:
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
+        #: Set from a take until its messages are stored (``committed``).
+        self.handing_over = False
 
     def open(self, on_mail: OnMail | None = None) -> None:
         """Start accepting offers.
@@ -233,6 +235,7 @@ class Inbox:
         Returns:
             The user messages taken.
         """
+        self.handing_over = True
         taken = []
         while self._items:
             item = self._items.pop(0)
@@ -267,13 +270,14 @@ class Inbox:
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""
+        self.handing_over = False
         taken, self._taken = self._taken, []
         for item in taken:
             item.on_committed()
 
     def close(self) -> None:
         """Stop accepting and hand every untaken message back for requeueing."""
-        self._open = self._context = False
+        self._open = self._context = self.handing_over = False
         items, self._items = self._items, []
         mail, self._mail = self._mail, {}
         self._mail_read.clear()
