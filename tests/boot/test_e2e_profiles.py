@@ -400,3 +400,22 @@ async def test_the_new_profile_row_asks_before_dropping_what_was_typed(
         await expect(page.locator("#pr-name")).to_have_value("Quick")
         await toggle.click()
         await expect(page.locator("#pr-name")).to_have_count(0)
+
+
+async def test_a_draft_of_a_profile_removed_elsewhere_is_dropped_and_said(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with _profiles(tmp_path, sock_path, browser) as rig:
+        page = rig.page
+        broke: list[str] = []
+        page.on("pageerror", lambda error: broke.append(str(error)))
+        await _open(page, "Deep")
+        await page.fill("#pr-name", "Deeper")
+        Path("config.yaml").write_text(CONFIG.replace("  Deep:", "  Other:"))
+        await page.evaluate("loadProfiles()")
+        await expect(page.locator("#toast")).to_contain_text(
+            "Deep was removed somewhere else"
+        )
+        await expect(page.locator("#pr-name")).to_have_count(0)
+        await expect(_row(page, "Other")).to_be_visible()
+        assert broke == []

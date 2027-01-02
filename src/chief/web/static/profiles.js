@@ -18,9 +18,11 @@ async function loadProfiles(){
   const page = await getJSON("/profiles");
   if (!page) return notice("Couldn\u2019t load the profiles. Open Settings again.", "bad");
   prPage = page;
-  if (prOpen && !prUnsaved()){
-    if (prProfile(prOpen)) prFill(prProfile(prOpen)); else prDrop();
-  }
+  if (prOpen && !prProfile(prOpen)){
+    if (prUnsaved()) notice(
+      `${prOpen} was removed somewhere else, so your changes to it were dropped.`, "bad");
+    prDrop();
+  } else if (prOpen && !prUnsaved()) prFill(prProfile(prOpen));
   el("pr-notices").replaceChildren(...page.notices.map((t) => make("p", "set-notice", t)));
   el("pr-models").replaceChildren(...page.models.map((name) => new Option(name)));
   drawProfiles();
