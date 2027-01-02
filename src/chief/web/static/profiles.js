@@ -31,6 +31,17 @@ function prFill(profile){
   prDraft = prFields(profile); prBefore = prFields(profile);
   prView = profile.view;
 }
+/* Settings at one profile's open row, which a chat's panel links to; without a name,
+   at the table */
+async function showProfile(name){
+  await openSettings("profiles");
+  if (!name || !prPage || !prProfile(name)) return;
+  if (prOpen !== name) prToggle(name);
+  const row = el("pr-table")
+    .querySelector(`[data-key="${CSS.escape("pr-open " + name)}"]`);
+  row.closest("tbody").scrollIntoView({block: "start"});
+  row.focus({preventScroll: true});
+}
 const prMayDiscard = () => !prUnsaved()
   || confirm(`Discard your changes to ${prOpen || "the new profile"}?`);
 

@@ -311,15 +311,19 @@
           </section>
           <section aria-labelledby="cp-model-h" data-file>
             <h3 id="cp-model-h">Model</h3>
-            <p id="pol-runs"></p>
-            <label>Model <select id="cp-model"></select></label>
-            <label>Effort <select id="cp-effort"></select></label>
-            <form id="cp-limit-form"><label>Shorten at
+            <label>Profile <select id="cp-profile" data-key="profile"></select></label>
+            <p id="cp-profile-here" class="cp-meta" hidden></p>
+            <label><span>Model</span> <select id="cp-model"></select></label>
+            <label><span>Effort</span> <select id="cp-effort"></select></label>
+            <form id="cp-limit-form"><label><span>Shorten at</span>
               <input id="cp-limit" placeholder="The default" autocomplete="off"
-                aria-describedby="cp-limit-note"></label></form>
+                aria-describedby="cp-limit-note cp-window"></label>
+              <span id="cp-window" class="meta"></span></form>
             <p id="cp-limit-note" class="meta">How many tokens this chat may hold before chief
               shortens it, such as 100k, or 40% of what the model can hold.</p>
+            <p id="pol-runs"></p>
             <p id="cp-room" class="meta"></p>
+            <button id="cp-edit-profile" class="link cp-look" type="button"></button>
           </section>
           <section aria-labelledby="cp-asking-h" data-file>
             <h3 id="cp-asking-h">Asking you first</h3>
