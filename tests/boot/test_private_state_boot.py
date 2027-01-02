@@ -35,6 +35,7 @@ from tests.fakes import FakeProvider, text_turn, tool_turn
 ALLOWED = {
     "skills/": "core's skills, seeded for chief to edit",
     "agents/": "core's agents, seeded the same way",
+    "data/memory/Soul.md": "the starter Soul, seeded once for chief to edit",
     "data/contacts.yaml": "the roster chief and its owner write; chats need it",
     "data/attachments/": "the owner's photos, which chats open",
     "data/chief.log": "the log, which the service's launcher opens",

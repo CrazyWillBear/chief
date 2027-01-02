@@ -44,6 +44,9 @@ The core stays small on purpose:
 iMessage is built into the core too. It only works on macOS, and stays off
 until the bundled `build-imessage` package sets it up.
 
+Chief has a Soul, its personality, from its first start
+(`~/.chief/data/memory/Soul.md`), yours and its own to change.
+
 Everything else (Google, a browser, memory, other channels) is a package. A
 package can be as simple as a setup script, or walk an OAuth flow and configure
 an integration. Ask for one in chat and Chief installs it. More live in

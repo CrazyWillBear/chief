@@ -669,7 +669,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
 | `packages/` | clone of `packages_repo`, moved forward by the `update` tool, `chief update` and `chief-pkg` |
 | `hooks/<package>/` | per-package hook scratch state |
-| `memory/` | soul + memory vault (its own git repo when the package is installed) |
+| `memory/` | `Soul.md` (boot writes a starter when it is missing and never changes an existing one; empty means no Soul), the global `Instructions.md`, and a memory package's notes (its own git repo when one makes it so) |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
 
 ### `secrets/`

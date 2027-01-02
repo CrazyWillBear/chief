@@ -37,7 +37,8 @@ are anchored with `code_dir()`. Boot seeds the instance from `core-skills/`,
 `core-classifiers/`, `core-agents/` and installed bundled packages' `classifiers/`,
 and replaces a copy only while it is still an unedited older version, so a change
 there reaches existing boxes; an edited classifier keeps its wording and only gains new
-`checks`. A core file listed in `_RETIRED` (`chief/instance_seed.py`) is
+`checks`. `core-memory/Soul.md` is only written where the instance has no Soul,
+never over one. A core file listed in `_RETIRED` (`chief/instance_seed.py`) is
 removed when unedited; any other core file no longer shipped stays. Attach the
 plain-REPL socket client with `chief cli`, or `uv run chief-cli` from a clone
 (`--socket` overrides `socket_path`); it is only a client, so quitting it leaves
