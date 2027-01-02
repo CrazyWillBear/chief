@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 
 from chief.agent.group_compare import names_tool
-from chief.agent.mcp_globs import McpGlobs, mcp_offered
+from chief.agent.mcp_globs import McpGlobs, mcp_hidden, mcp_offered
 from chief.agent.tool_sets import ToolSets
 from chief.config.coerce import READONLY
 from chief.config.schema import FULL, ToolProfile
@@ -152,7 +152,8 @@ class PassableGroups:
         """The tools an agent's run would have that the chat isn't offered, sorted.
 
         As for a chat, a tool of an ``opt_in`` MCP server is had only when a group
-        or a single tool names it or its server, never through ``*``.
+        or a single tool names it or its server, never through ``*``. A tool hidden
+        from the chat is left out, as the run can't use it.
 
         Args:
             context: The chat the spawn is made in.
@@ -161,7 +162,8 @@ class PassableGroups:
             tools: The agent file's single tools.
         """
         offered = self._offered(context)
-        opt_in, servers = self._mcp().opt_in, self._servers or {}
+        globs, servers = self._mcp(), self._servers or {}
+        opt_in, hidden = globs.opt_in, globs.hidden(context.thread_key)
         lists = [self._tool_sets.lists[g] for g in groups if g in self._tool_sets.lists]
         lists.append(ToolProfile(allow=tuple(tools)))
         return sorted(
@@ -169,6 +171,7 @@ class PassableGroups:
             for spec in self._specs()
             if spec.name not in SUBAGENT_NEVER
             and spec.name not in offered
+            and not mcp_hidden(spec.name, globs.registered, hidden)
             and all(layer(spec) for layer in admits)
             and (
                 spec.name not in opt_in

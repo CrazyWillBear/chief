@@ -213,3 +213,17 @@ def test_a_changed_full_says_what_it_leaves_out(tmp_path: Path) -> None:
     admits = groups.layer(CONTEXT, ["full"], (), ())
     named = {s.name for s in SPECS if admits(s)}
     assert "mcp_docs_search" in named and "shell" not in named
+
+
+def test_a_tool_hidden_from_the_chat_is_nothing_beyond_it(tmp_path: Path) -> None:
+    # The run keeps the chat's hidden tools hidden, so no yes could give it one.
+    groups, mcp, files = passable(tmp_path)
+    files.set_tools_list(THREAD, ["lean"])
+    mcp.registered.add("mcp_docs_search")
+    mcp.load(THREAD)
+    admits = [groups.layer(CONTEXT, ["docs"], (), ())]
+    assert groups.beyond(CONTEXT, admits, ["docs"], ()) == ["mcp_docs_search"]
+
+    mcp.set_hidden(THREAD, ("mcp_*",))
+
+    assert groups.beyond(CONTEXT, admits, ["docs"], ()) == []
