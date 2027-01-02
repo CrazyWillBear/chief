@@ -9,7 +9,6 @@ before each turn; each model call's cost is recorded as it lands.
 """
 
 import asyncio
-import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -21,6 +20,7 @@ from typing import Any
 
 from chief.agent.activity import Activity, read_activity, typed_by_owner
 from chief.agent.compaction import (
+    BACKOFF,
     Compactor,
     CompactResult,
     Limit,
@@ -28,6 +28,7 @@ from chief.agent.compaction import (
     Shortened,
     announce,
     estimate_tokens,
+    static_overhead,
 )
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
@@ -76,9 +77,6 @@ from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
-# Turns that run uncompacted after a threshold compaction fails, before the
-# next try; the history is whole meanwhile, and 0.4 of the window leaves room.
-COMPACT_BACKOFF_TURNS = 5
 
 # The answer a tool call gets when its turn is cut off before the result is kept.
 INTERRUPTED_RESULT = (
@@ -1119,7 +1117,7 @@ class Session:
             # on the very next turn would cost every owner message a slow
             # notice and a few large note calls, so wait a few turns first.
             # ponytail: fixed turn count, grow it if failures persist in practice
-            self._compact_backoff = COMPACT_BACKOFF_TURNS
+            self._compact_backoff = BACKOFF
             logger.warning("compaction of %s failed: %s", self.thread_key, error)
             return
         if compacted is not None:
@@ -1168,17 +1166,10 @@ class Session:
 
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
-        # Chars/4 of the system prompt and tool specs. The soul, instructions,
-        # session instructions, skills and hook context are learned from the
-        # first turn's reported size (reading them here would consume a
-        # stateful reader).
-        specs = json.dumps(
-            [
-                {"n": t.name, "d": t.description, "p": t.parameters}
-                for t in self._tools.specs()
-            ]
-        )
-        return (len(self._system_prompt) + len(specs)) // 4
+        # The soul, instructions, session instructions, skills and hook context
+        # are learned from the first turn's reported size (reading them here
+        # would consume a stateful reader).
+        return static_overhead(self._system_prompt, self._tools.specs())
 
     async def usage(self, *, own: bool = True) -> tuple[int, Limit] | None:
         """Measure the transcript against the chat's compaction limit.

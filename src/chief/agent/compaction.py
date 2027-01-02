@@ -20,6 +20,10 @@ bypasses the threshold and compacts whatever old history exists. What stays
 verbatim, and how kept tool output is trimmed, is
 :mod:`~chief.agent.compaction_keep`.
 
+A subagent's run is compacted between the model calls of its turn
+(``keep_steps``): every request it was given stays, and at the threshold the
+newest step, which the model has yet to read, is not trimmed.
+
 A thread whose audience is more than the owner (a group chat, a friend's 1:1)
 also compacts once its messages alone pass ``message_budget`` tokens — the
 system prompt and the summary note are not counted. Those threads are where a
@@ -36,6 +40,7 @@ from typing import Any, Literal, NamedTuple, Protocol
 
 from chief.agent.compaction_keep import (
     Split,
+    last_step,
     split_tail,
     trim_messages,
 )
@@ -59,6 +64,10 @@ KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000
 NOTE_MAX_TOKENS = 7500
 PROMPT_FILE = code_dir() / "prompts" / "compaction.md"
+# What runs uncompacted after a threshold compaction fails, before the next try:
+# a chat's turns, a subagent run's model calls. The history is whole meanwhile,
+# and 0.4 of the window leaves room.
+BACKOFF = 5
 
 
 @dataclass(frozen=True)
@@ -184,6 +193,22 @@ def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     """
     text = sum(len(json.dumps(m)) for m in for_model(messages)) // 4
     return text + IMAGE_TOKENS * image_count(messages)
+
+
+def static_overhead(system: str, tools: Sequence[ToolSpec]) -> int:
+    """Estimate the tokens every call carries beyond the transcript.
+
+    Args:
+        system: The system prompt.
+        tools: The tool specs offered.
+
+    Returns:
+        The rough token count.
+    """
+    specs = json.dumps(
+        [{"n": t.name, "d": t.description, "p": t.parameters} for t in tools]
+    )
+    return (len(system) + len(specs)) // 4
 
 
 def message_tokens(messages: list[dict[str, Any]]) -> int:
@@ -319,6 +344,7 @@ class Compactor:
         on_usage: OnUsage | None = None,
         own_limit: int | float | None = None,
         keep_last: int = 0,
+        keep_steps: bool = False,
     ) -> Shortened | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
@@ -346,6 +372,10 @@ class Compactor:
             keep_last: The running turn's messages, all of which stay verbatim.
                 With nothing older to fold, their long tool output is still
                 trimmed, without a note.
+            keep_steps: A subagent run's transcript: every user message stays
+                verbatim, and so does the newest step, trimmed only when
+                ``force`` is set. With nothing older to fold, ``force`` trims
+                long tool output without a note.
 
         Returns:
             The compacted transcript and its kept tail's length, or None when
@@ -355,11 +385,12 @@ class Compactor:
             CompactionError: If no note could be written; ``messages`` is
                 untouched.
         """
-        split = self._split(messages, keep_last)
+        split = self._split(messages, keep_last, keep_steps)
         if split is None:
-            return self._trimmed(messages) if keep_last else None
+            trim = keep_last or (keep_steps and force)
+            return self._trimmed(messages) if trim else None
         if not force and not await self._due(
-            messages, split, model, thread, overhead, own_limit
+            messages, split, model, thread, overhead, own_limit, keep_steps
         ):
             return None
         prompt = instruction(self._prompt_file, split, focus, self._note_max_tokens)
@@ -375,7 +406,13 @@ class Compactor:
             tools=tools,
             on_usage=on_usage,
         )
-        kept = trim_messages(split.kept, self._trim_tool_tokens)
+        # A run's newest results are still unread unless a model refused them.
+        unread = keep_steps and not force
+        cut = last_step(split.kept) if unread else len(split.kept)
+        kept = [
+            *trim_messages(split.kept[:cut], self._trim_tool_tokens),
+            *split.kept[cut:],
+        ]
         logger.info(
             "compacted %d messages into a note, kept %d", len(split.old), len(kept)
         )
@@ -390,6 +427,7 @@ class Compactor:
         model: str | None = None,
         overhead: int = 0,
         own_limit: int | float | None = None,
+        keep_steps: bool = False,
     ) -> tuple[int, Limit]:
         """Estimate a transcript's tokens and the limit it is compared against.
 
@@ -399,11 +437,12 @@ class Compactor:
                 model when None.
             overhead: Tokens sent besides the transcript.
             own_limit: The chat's own limit, if it has one.
+            keep_steps: As :meth:`compact` takes it; it raises the floor.
 
         Returns:
             The estimated tokens (transcript plus overhead) and the limit.
         """
-        floor = self._floor(messages, overhead)
+        floor = self._floor(messages, overhead, keep_steps)
         used = estimate_tokens(messages) + overhead
         return used, await self._limit(model, floor, own_limit)
 
@@ -434,23 +473,32 @@ class Compactor:
         return Shortened(messages=trimmed, tail=len(trimmed))
 
     def _split(
-        self, messages: list[dict[str, Any]], keep_last: int = 0
+        self,
+        messages: list[dict[str, Any]],
+        keep_last: int = 0,
+        keep_steps: bool = False,
     ) -> Split | None:
         return split_tail(
             messages,
             keep_chat=self._keep_chat,
             keep_recent=self._keep_recent,
             keep_last=keep_last,
+            keep_steps=keep_steps,
         )
 
-    def _floor(self, messages: list[dict[str, Any]], overhead: int) -> int:
+    def _floor(
+        self,
+        messages: list[dict[str, Any]],
+        overhead: int,
+        keep_steps: bool = False,
+    ) -> int:
         """The least limit that keeps a compacted transcript under itself.
 
         Counts what a compaction leaves behind: the tokens sent besides the
         transcript, the note at its cap, and the kept tail. A leading note is
         replaced by the new one, so it is not counted.
         """
-        split = self._split(messages)
+        split = self._split(messages, keep_steps=keep_steps)
         kept = split.kept if split else messages
         if kept and is_note(kept[0]):
             kept = kept[1:]
@@ -526,6 +574,7 @@ class Compactor:
         thread: tuple[str, str] | None,
         overhead: int = 0,
         own_limit: int | float | None = None,
+        keep_steps: bool = False,
     ) -> bool:
         if (
             (budget := self._budget_of(thread))
@@ -533,5 +582,5 @@ class Compactor:
             and _folds(split, budget)
         ):
             return True
-        used, limit = await self.usage(messages, model, overhead, own_limit)
+        used, limit = await self.usage(messages, model, overhead, own_limit, keep_steps)
         return used >= limit.tokens

@@ -134,7 +134,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model
   writes under a token cap, and its retry ladder, is `compaction_note.py`,
-  prompted from `prompts/compaction.md` (read fresh each time). **Idle
+  prompted from `prompts/compaction.md` (read fresh each time). A subagent's
+  run goes through the same `Compactor` from `subagents/compaction.py`. **Idle
   compaction** is `src/chief/agent/idle_compact.py` — a loop started beside
   cron that compacts a thread once after it sits idle; the timer is three
   columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
