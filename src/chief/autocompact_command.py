@@ -146,12 +146,13 @@ async def set_chat_limit(
     # One time for both lookups: measuring waits, and a delete may run then.
     taken = time.monotonic()
     session = await manager.get_or_create(thread_key, channel, taken=taken)
-    measured, compactor = await session.usage(), manager.compactor
-    if measured is None or compactor is None:
+    measured = await session.usage()
+    if measured is None:
         raise LimitRefused(NOT_CONFIGURED)
     if (refusal := smallest_refusal(setting, measured[1])) is not None:
         raise LimitRefused(refusal)
-    known = await compactor.knows_window(session.model)
+    compactor = manager.compactor
+    known = compactor is not None and await compactor.knows_window(session.model)
     setting, warning = lowered(setting, session.model, measured[1], known=known)
     try:
         await manager.set_autocompact(thread_key, channel, setting, taken=taken)
