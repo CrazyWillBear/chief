@@ -345,6 +345,7 @@ async def test_a_split_the_total_has_outgrown_is_read_again(cockpit: Open) -> No
             await _asked(asked, asks)
         held.set()
         await expect(lines).to_contain_text(["Earlier summary"])
+        assert len(asked) == 3
 
 
 async def test_the_way_to_change_the_point_leads_to_the_panels_field(
